@@ -276,8 +276,33 @@ pub const AndroidApkOptions = struct {
     // resolves its own dependencies for that exact target), and returns the imports to
     // add alongside "zigui". Lets an app import more than zigui without the packaging
     // being tied to any one dependency.
-    extra: ?*const fn (b: *std.Build, target: std.Build.ResolvedTarget, zigui: *std.Build.Module) []const std.Build.Module.Import = null,
+    extra: ?ExtraImports = null,
 };
+
+// One named type keeps the androidApk and iosApp hooks identical.
+pub const ExtraImports = *const fn (
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    zigui: *std.Build.Module,
+) []const std.Build.Module.Import;
+
+// An app root imports a handful of modules; far more means a runaway hook.
+const extra_imports_max = 64;
+
+fn root_imports(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    zigui: *std.Build.Module,
+    extra: ?ExtraImports,
+) []const std.Build.Module.Import {
+    const extras = if (extra) |hook| hook(b, target, zigui) else &.{};
+    std.debug.assert(extras.len <= extra_imports_max);
+    for (extras) |imp| std.debug.assert(!std.mem.eql(u8, imp.name, "zigui"));
+    const imports = b.allocator.alloc(std.Build.Module.Import, 1 + extras.len) catch @panic("OOM");
+    imports[0] = .{ .name = "zigui", .module = zigui };
+    @memcpy(imports[1..], extras);
+    return imports;
+}
 
 pub fn androidApk(b: *std.Build, opts: AndroidApkOptions) ?*std.Build.Step {
     const sdk = android_env(b, "ANDROID_HOME") orelse {
@@ -461,11 +486,6 @@ fn android_lib(
         .android_biometric = opts.include_biometric,
     });
     const zigui = zigui_dep.module("zigui");
-    var imports: std.ArrayList(std.Build.Module.Import) = .empty;
-    imports.append(b.allocator, .{ .name = "zigui", .module = zigui }) catch @panic("OOM");
-    if (opts.extra) |extra| {
-        for (extra(b, target, zigui)) |imp| imports.append(b.allocator, imp) catch @panic("OOM");
-    }
     const lib = b.addLibrary(.{
         .name = opts.name,
         .linkage = .dynamic,
@@ -473,7 +493,7 @@ fn android_lib(
             .root_source_file = opts.source,
             .target = target,
             .optimize = opts.optimize,
-            .imports = imports.items,
+            .imports = root_imports(b, target, zigui, opts.extra),
         }),
     });
     lib.setLibCFile(libc);
@@ -515,22 +535,32 @@ pub const IOSAppOptions = struct {
     // Which simulator to install onto: a UDID from `xcrun simctl list`, or "booted" for the
     // running one. Real-device install (devicectl + signing) is a separate path.
     device: []const u8 = "booted",
+    // Extra module imports for the app's root source, built for the simulator target alongside
+    // zigui (the same hook as androidApk's), so a consumer resolves its own dependencies for
+    // the same target.
+    extra: ?ExtraImports = null,
 };
 
-pub fn iosApp(b: *std.Build, opts: IOSAppOptions) *std.Build.Step {
+// Null on a non-macOS host: the simulator SDK and simctl come with Xcode, and resolving the SDK
+// path at configure time would fail every build there, not just the iOS one.
+pub fn iosApp(b: *std.Build, opts: IOSAppOptions) ?*std.Build.Step {
+    std.debug.assert(opts.name.len > 0);
+    std.debug.assert(opts.bundle_id.len > 0);
+    if (b.graph.host.result.os.tag != .macos) return null;
     const target = b.resolveTargetQuery(.{
         .cpu_arch = b.graph.host.result.cpu.arch,
         .os_tag = .ios,
         .abi = .simulator,
     });
     const zigui_dep = b.dependency("zigui", .{ .target = target, .optimize = opts.optimize });
+    const zigui = zigui_dep.module("zigui");
     const exe = b.addExecutable(.{
         .name = opts.name,
         .root_module = b.createModule(.{
             .root_source_file = opts.source,
             .target = target,
             .optimize = opts.optimize,
-            .imports = &.{.{ .name = "zigui", .module = zigui_dep.module("zigui") }},
+            .imports = root_imports(b, target, zigui, opts.extra),
         }),
     });
     ios_sim_paths(b, exe.root_module);
@@ -565,8 +595,9 @@ pub fn iosApp(b: *std.Build, opts: IOSAppOptions) *std.Build.Step {
 // ---- run dispatcher (consumer build-time API) ----
 pub const RunTarget = struct {
     name: []const u8,
-    // The platform's launch step; null when its toolchain is unconfigured (e.g. androidApk
-    // with no ANDROID_HOME), so that target is skipped.
+    // The platform's launch step; null when this host can not build the target (androidApk
+    // with no ANDROID_HOME, iosApp off macOS). `run` then fails with a message if that target
+    // is the one picked.
     step: ?*std.Build.Step,
 };
 
@@ -576,10 +607,13 @@ pub const RunTarget = struct {
 pub fn runStep(b: *std.Build, targets: []const RunTarget) void {
     std.debug.assert(targets.len > 0);
     const run = b.step("run", "Run a target on a device: zig build run -- <target> [device]");
-    const which = b.option([]const u8, "run-target", "which declared target to run") orelse targets[0].name;
+    const which = b.option([]const u8, "run-target", "which declared target to run") orelse
+        targets[0].name;
     for (targets) |t| {
         if (std.mem.eql(u8, t.name, which)) {
-            if (t.step) |s| run.dependOn(s);
+            const step = t.step orelse
+                &b.addFail(b.fmt("run: target '{s}' is unavailable on this host", .{which})).step;
+            run.dependOn(step);
             return;
         }
     }
