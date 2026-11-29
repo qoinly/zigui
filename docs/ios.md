@@ -49,7 +49,22 @@ it with `simctl`. A Debug build is forced to at least `ReleaseSmall` (a Debug iO
 pulls a MachO-symbolizer symbol the simulator SDK lacks).
 
 `zigui.iosApp` is the low-level helper (one target, finer control); `zigui.app` is the
-high-level entry the CLI scaffolds.
+high-level entry the CLI scaffolds. Its options:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `name` | required | the bundle + executable name; matches `CFBundleExecutable` |
+| `source` | required | the app's root Zig source (imports the `zigui` module) |
+| `info_plist` | required | the app's `Info.plist` |
+| `bundle_id` | required | the bundle identifier, for `simctl launch` |
+| `optimize` | required | the optimize mode |
+| `device` | `"booted"` | the simulator UDID to install onto (`xcrun simctl list`) |
+| `extra` | `null` | a `zigui.ExtraImports` hook for the app root's imports beyond `zigui`, built for the simulator target (the same hook as androidApk's, see android.md) |
+
+`iosApp` returns null on a host that is not macOS, where Xcode is absent: it resolves the
+simulator SDK while `build.zig` is configured, so wiring it unconditionally would otherwise
+fail every build there. A consumer wires its iOS steps only when it gets a step back; the
+`run` dispatcher fails with "unavailable on this host" if that target is picked.
 
 ## Info.plist
 

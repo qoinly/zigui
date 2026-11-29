@@ -85,11 +85,31 @@ common fields (`name`, `manifest`, `package_name`, `out_name`, `activity`, the
 | `include_notification_listener` | `false` | the notification-listener service (Java + native) |
 | `include_broadcast_receiver` | `false` | the static broadcast receiver (headless broadcasts) |
 | `include_biometric` | `false` | the biometric result-callback bridge (native) |
+| `include_secure_store` | `false` | the hardware-backed secret store (AndroidKeyStore), read via `napi.secure` |
+| `device` | `""` | the `adb` serial `zig build run` installs onto; empty = the single connected one |
+| `extra` | `null` | an `ExtraImports` hook: the app root's imports beyond `zigui` (see below) |
 
-These four are the capability opt-in. Each off (the default) means the app compiles
-**neither** the Java **nor** the native code for that capability - a minimal app
-carries zero accessibility / notification-listener / broadcast / biometric code. The
-matching `napi.*` calls degrade to a safe no-op when the capability is not opted in.
+The five `include_*` options are the capability opt-in. Each off (the default) means the
+app compiles **neither** the Java **nor** the native code for that capability - a
+minimal app carries zero accessibility / notification-listener / broadcast / biometric /
+secure-store code. The matching `napi.*` calls degrade to a safe no-op when the
+capability is not opted in.
+
+### More modules in the app root
+
+An app that imports more than `zigui` (its own dependencies, build options, embedded
+assets) passes `extra`, a `zigui.ExtraImports`:
+
+```zig
+fn imports(b: *std.Build, target: std.Build.ResolvedTarget, zigui: *std.Build.Module) []const std.Build.Module.Import {
+    const dep = b.dependency("mylib", .{ .target = target }).module("mylib");
+    return b.allocator.dupe(std.Build.Module.Import, &.{.{ .name = "mylib", .module = dep }}) catch @panic("OOM");
+}
+```
+
+androidApk calls it once per device ABI with that ABI's resolved target, so each module is
+built for the same target as zigui. `iosApp` takes the same hook. An extra import may not be
+named `zigui`.
 
 ### Manifest
 

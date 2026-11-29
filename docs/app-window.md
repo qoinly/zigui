@@ -296,7 +296,9 @@ loop-side facts:
 iOS behaves like [On Android](#on-android) - `run` does not return (`UIApplicationMain`
 owns the loop), one fullscreen surface, no window chrome - so the same module-scope-state
 rule applies. The window is scene-managed, so a rotation reflows the surface and `f.body`'s
-safe-area insets follow (in landscape they move to the side). See [docs/ios.md](ios.md).
+safe-area insets follow (in landscape they move to the side). `App.init` takes the same
+`Options` as the other platforms: the `theme` and `feel` given there (or a theme set later at
+runtime) style the surface as they do on Android. See [docs/ios.md](ios.md).
 
 ## deinit
 
