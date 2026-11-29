@@ -153,7 +153,9 @@ call is never a crash:
 The status bar's glyphs follow the theme on their own: dark on a light `background`, light
 on a dark one, set whenever a theme is applied. `display.status_bar_dark_icons` still
 overrides that until the next theme change. The frosted bars (`cupertino.nav_bar`, the iOS
-`bottom_bar`) follow it too: milky glass on a light theme, smoky glass on a dark one.
+`bottom_bar`) follow it too: milky glass on a light theme, smoky glass on a dark one, solid
+with Reduce Transparency on (see
+[design languages](design-languages.md#glass-and-reduce-transparency)).
 
 `display.orientation(.landscape \| .portrait \| .auto)` locks the interface; because the
 window is scene-managed it rotates and reflows the surface immediately. The caller owns

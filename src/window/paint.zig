@@ -983,6 +983,7 @@ pub const PaintContext = struct {
                     .{ 0.97, 0.97, 0.98 }
                 else
                     .{ 0.09, 0.09, 0.09 };
+                self.renderer.frost_mix = if (custom_shell.cupertino_glass()) 0.6 else 1;
             }
             self.renderer.draw_frame_frost(
                 clear,

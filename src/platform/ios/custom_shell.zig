@@ -63,6 +63,13 @@ pub fn touch_move() ?TouchMove {
     return g_touch;
 }
 
+extern "c" fn UIAccessibilityIsReduceTransparencyEnabled() bool;
+
+// Reduce Transparency (Settings > Accessibility > Display & Text Size) asks for solid bars.
+pub fn cupertino_glass() bool {
+    return !UIAccessibilityIsReduceTransparencyEnabled();
+}
+
 const UIEdgeInsets = extern struct {
     top: objc.CGFloat,
     left: objc.CGFloat,

@@ -72,6 +72,15 @@ search)` and stacks the bar on top with `layers`.
 - Text, glyphs and glass follow the theme (`foreground`, `muted_foreground`): smoky glass on
   a dark theme, milky glass on a light one.
 
+### Glass and Reduce Transparency
+
+The cupertino surfaces wear Liquid Glass: the nav bar's scroll edge band and glass buttons,
+the iOS tab bar, and any node with `.frost` blur what is behind them, tinted near-white on a
+light theme and near-black on a dark one (by the background's lightness). With Reduce
+Transparency on (Settings > Accessibility > Display & Text Size) that glass turns solid in
+the same tint, as the system bars do. The setting is read every frame, so a change shows on
+the next one.
+
 ### material.app_bar
 
 `zigui.material.app_bar(title, .{ ... })` is the flat bar: the theme background, a 1px bottom

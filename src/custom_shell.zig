@@ -47,6 +47,13 @@ pub fn theme_applied(theme: types.Theme) void {
     if (comptime builtin.abi.isAndroid() or builtin.os.tag == .ios) impl.theme_applied(theme);
 }
 
+// Whether the iOS glass surfaces are see-through right now: false once Reduce Transparency
+// is on, so they paint solid. Read live each frame, so a change shows on the next one.
+pub fn cupertino_glass() bool {
+    if (comptime builtin.os.tag == .ios) return impl.cupertino_glass();
+    return true;
+}
+
 // Raise the soft keyboard for a multi-line editor that keeps its own text; edits come back as
 // key events. Only touch platforms have a soft keyboard to raise.
 pub fn show_text_delta() bool {

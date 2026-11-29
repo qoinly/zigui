@@ -194,6 +194,8 @@ pub const Renderer = struct {
     frost_buffer: Id,
     // What the frost mixes toward: set from the theme, so the glass reads dark or light.
     frost_tint: [3]f32 = .{ 0.09, 0.09, 0.09 },
+    // How much of the tint covers the blur: glass shows the backdrop, 1 paints it solid.
+    frost_mix: f32 = 0.6,
     frame_pipeline_state: ?Id = null,
     frame_nv12_pipeline_state: ?Id = null,
     metal_texture_cache: ?*anyopaque = null,
@@ -928,7 +930,7 @@ pub const Renderer = struct {
                 .rect = .{ fr[0] * scale, fr[1] * scale, fr[2] * scale, fr[3] * scale },
                 .viewport = .{ vw, vh },
                 .corner = fr[4] * scale,
-                .tint = 0.6,
+                .tint = self.frost_mix,
                 .strength = fr[5],
                 .tint_rgb = self.frost_tint,
             };
