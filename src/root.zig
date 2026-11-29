@@ -486,6 +486,8 @@ pub fn top_bar(title: []const u8, o: kit_nodes.TopBar) *node.Node {
     return kit_nodes.top_bar(fc.arena, fc.theme, title, oo);
 }
 pub const TopBarOpts = kit_nodes.TopBar;
+// Where content under the top bar starts, below the safe-area top (iOS; it floats there).
+pub const top_bar_inset = kit_nodes.top_bar_inset;
 pub const TopBarStyle = kit_nodes.TopBarStyle;
 pub fn toggle_group(
     items: []const kit.toggle_group.ToggleGroupItem,

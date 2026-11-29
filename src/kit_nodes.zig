@@ -1094,6 +1094,7 @@ pub fn bottom_bar(
 }
 
 pub const TopBarStyle = top_bar_kit.Style;
+pub const top_bar_inset = top_bar_kit.content_inset;
 
 pub const TopBar = struct {
     style: top_bar_kit.Style = .inline_,

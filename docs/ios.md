@@ -110,6 +110,29 @@ custom chrome.
 
 `examples/ios-app` is a full working app driving the kit and the native APIs.
 
+## Navigation bar
+
+`zigui.top_bar(title, .{ ... })` is the iOS nav bar. It floats over the body (it reserves no
+layout space), so a page lays its content out from the line the bar leaves free and lets it
+scroll underneath, where the bar's frost blurs it:
+
+```zig
+const top = f.body.origin.y + zigui.top_bar_inset(.large, false); // 116pt on iPhone 17 Pro
+const content = zigui.col(.{}, &.{ zigui.col(.{ .height = top }, &.{}), rows });
+return zigui.layers(&.{
+    zigui.scroll(&list, .{ .grow = 1 }, content),
+    zigui.top_bar("Inbox", .{ .style = .large, .scroll = &list }),
+});
+```
+
+- The nav row is 44pt under the safe area, as the built-in apps measure. `.large` puts a 34pt
+  title in that row, 16pt from the edge, and collapses it into the small centered title as
+  `scroll` moves; `.inline_` shows only the small title.
+- `on_back` / `on_action` add 44pt glass circle buttons in the nav row, 16pt from the edges.
+- `top_bar_inset(style, search)` is where content starts below `f.body.origin.y`: the nav row,
+  plus a 10pt gap under a large title, plus the search row when `search` is set.
+- Text, glyphs and the glass follow the theme (`foreground`, `muted_foreground`).
+
 ## Native APIs
 
 Platform integration lives under `zigui.napi.*`, one struct per domain. Every call

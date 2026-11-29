@@ -24,11 +24,14 @@ const SizeF = @import("../geometry.zig").SizeF;
 const Rgba = @import("../color.zig").Rgba;
 pub const ScrollState = node.ScrollState;
 
-const IOS_NAV_H: f32 = 44; // the small nav-title row, below the status bar
-const IOS_LARGE_H: f32 = 48; // the large-title row, below the nav row
+// Measured on the built-in iOS 26 apps (Photos): a 44pt nav row under the safe area, its
+// buttons and the large title sharing that row, content starting 10pt below it.
+const IOS_NAV_H: f32 = 44; // the nav row, below the status bar
+const IOS_LARGE_H: f32 = 48; // the scroll distance over which the large title collapses
+const IOS_LARGE_GAP: f32 = 10; // between a large-title row and the content
+const IOS_LARGE_SIZE: f32 = 34;
+const IOS_EDGE: f32 = 16; // the title's and the buttons' inset from the screen edges
 const SEARCH_H: f32 = 52; // the sticky search-field row, below the nav row
-const ios_title = Rgba{ .r = 0.96, .g = 0.96, .b = 0.98, .a = 1 };
-const ios_muted = Rgba{ .r = 0.62, .g = 0.62, .b = 0.66, .a = 1 };
 
 pub const Style = enum {
     none, // no nav title (the page supplies its own, e.g. inside the content)
@@ -59,6 +62,16 @@ const CIRCLE_D: f32 = 44; // the glass circle buttons' diameter (the iOS nav tou
 // iOS floats the bar (no flow space); other platforms reserve the nav row.
 pub fn height() f32 {
     return if (builtin.os.tag == .ios) 0 else IOS_NAV_H;
+}
+
+// Where a body under the bar starts its content, below the safe-area top: it scrolls under
+// the frosted bar from there.
+pub fn content_inset(style: Style, search: bool) f32 {
+    const rows: f32 = switch (style) {
+        .none, .inline_ => IOS_NAV_H,
+        .large, .large_sticky, .large_hide => IOS_NAV_H + IOS_LARGE_GAP,
+    };
+    return rows + if (search) SEARCH_H else 0;
 }
 
 pub fn render(b: *RenderBuilder, x: f32, y: f32, w: f32, opts: Options) RenderError!SizeF {
@@ -98,15 +111,16 @@ pub fn render(b: *RenderBuilder, x: f32, y: f32, w: f32, opts: Options) RenderEr
     if (opts.frost) {
         if (opts.paint) |p| add_frost(p, b, .{ x, 0, w, nav_frost_h, 0, frost_strength });
     }
-    try render_titles(b, x, w, top, opts.title, small_a, large_a);
+    try render_titles(b, x, w, top, opts.title, small_a, large_a, opts.theme);
     if (opts.search) |placeholder| {
-        if (search_a > 0.01) try render_search(b, x, w, top, placeholder, search_a);
+        if (search_a > 0.01) try render_search(b, x, w, top, placeholder, search_a, opts.theme);
     }
     // Circle glass buttons (additive, any style): back at the left, optional action right.
-    if (opts.on_back) |cb| try circle_button(b, x + 16, top + 6, .chevron_left, cb, opts);
+    const button_y = top + (IOS_NAV_H - CIRCLE_D) / 2;
+    if (opts.on_back) |cb| try circle_button(b, x + IOS_EDGE, button_y, .chevron_left, cb, opts);
     if (opts.on_action) |cb| {
-        const ax = x + w - 16 - CIRCLE_D;
-        if (opts.action_icon) |ic| try circle_button(b, ax, top + 6, ic, cb, opts);
+        const ax = x + w - IOS_EDGE - CIRCLE_D;
+        if (opts.action_icon) |ic| try circle_button(b, ax, button_y, ic, cb, opts);
     }
     return SizeF.init(w, 0);
 }
@@ -121,18 +135,21 @@ fn render_titles(
     title: []const u8,
     small_a: f32,
     large_a: f32,
+    theme: *const Theme,
 ) RenderError!void {
     if (small_a > 0.01) {
-        const c = fade(ios_title, small_a);
+        const c = fade(theme.foreground, small_a);
         const sty = label.Style{ .font_size = 17, .weight = .semi_bold, .color = c };
         const lm = label.measure(b, title, sty);
         const ty = top + (IOS_NAV_H - (lm.ascent + lm.descent)) / 2;
         _ = try label.render(b, x + w / 2 - lm.width / 2, ty, title, sty);
     }
     if (large_a > 0.01) {
-        const c = fade(ios_title, large_a);
-        const sty = label.Style{ .font_size = 32, .weight = .bold, .color = c };
-        _ = try label.render(b, x + 20, top + 8, title, sty);
+        const c = fade(theme.foreground, large_a);
+        const sty = label.Style{ .font_size = IOS_LARGE_SIZE, .weight = .bold, .color = c };
+        const lm = label.measure(b, title, sty);
+        const ty = top + (IOS_NAV_H - (lm.ascent + lm.descent)) / 2;
+        _ = try label.render(b, x + IOS_EDGE, ty, title, sty);
     }
 }
 
@@ -145,15 +162,16 @@ fn render_search(
     top: f32,
     placeholder: []const u8,
     alpha: f32,
+    theme: *const Theme,
 ) RenderError!void {
     const sy = top + IOS_NAV_H + 6;
     const fh: f32 = SEARCH_H - 16;
-    var field = Quad.init(x + 16, sy, w - 32, fh);
-    _ = field.set_background(.{ .r = 1, .g = 1, .b = 1, .a = 0.14 * alpha });
+    var field = Quad.init(x + IOS_EDGE, sy, w - IOS_EDGE * 2, fh);
+    _ = field.set_background(fade(theme.foreground, 0.14 * alpha));
     _ = field.set_corner_radius(10);
     try b.append_quad(field);
     const isz: f32 = 18;
-    const muted = fade(ios_muted, alpha);
+    const muted = fade(theme.muted_foreground, alpha);
     const iy = sy + (fh - isz) / 2;
     _ = try icon_render.render_icon_centered_xy(b, x + 24, iy, isz, isz, .search, .{
         .point_size = 16,
@@ -186,11 +204,19 @@ fn circle_button(
             .{ .x = cx, .y = cy, .w = CIRCLE_D, .h = CIRCLE_D, .on_click = cb, .ctx = opts.ctx },
         );
     }
+    // The frost alone vanishes into a same-colored page; a faint fill and rim give the disc
+    // the edge native glass buttons show on both light and dark surfaces.
+    var disc = Quad.init(cx, cy, CIRCLE_D, CIRCLE_D);
+    _ = disc.set_background(fade(opts.theme.foreground, 0.08));
+    _ = disc.set_corner_radius(CIRCLE_D / 2);
+    _ = disc.set_border_color(fade(opts.theme.foreground, 0.12));
+    _ = disc.set_border_width(1);
+    try b.append_quad(disc);
     const isz: f32 = 24;
     const iy = cy + (CIRCLE_D - isz) / 2;
     _ = try icon_render.render_icon_centered_xy(b, cx, iy, CIRCLE_D, isz, icon, .{
         .point_size = 21,
-        .color = ios_title,
+        .color = opts.theme.foreground,
     });
 }
 
