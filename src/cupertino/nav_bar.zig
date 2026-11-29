@@ -47,7 +47,7 @@ const SEARCH_H: f32 = 52; // the sticky search-field row, below the nav row
 
 pub const Style = enum {
     none, // no nav title (the page supplies its own, e.g. inside the content)
-    inline_, // a small centered title, always frosted
+    inline_, // a small centered title; the band shows once content scrolls under it
     large, // a large title that collapses to the small one as the body scrolls
     large_sticky, // a large title that stays put; a frost ramps in as content scrolls under
     large_hide, // a large title that fades away entirely as the body scrolls down
@@ -103,7 +103,7 @@ pub fn render(b: *RenderBuilder, x: f32, y: f32, w: f32, opts: Options) RenderEr
     // keeps the large title and ramps the band in on any scroll; hide fades the bar away.
     const swap = std.math.clamp((offset - (IOS_LARGE_ROW - IOS_SWAP_RAMP)) / IOS_SWAP_RAMP, 0, 1);
     const frost_strength: f32 = switch (opts.style) {
-        .none => 1,
+        .none => 0,
         .inline_, .large_sticky => std.math.clamp(offset / IOS_BAND_RAMP, 0, 1),
         .large => swap,
         .large_hide => 0,
@@ -166,7 +166,8 @@ fn render_titles(
     theme: *const Theme,
 ) RenderError!void {
     std.debug.assert(top >= 0);
-    std.debug.assert(small_a >= 0 and large_a >= 0);
+    std.debug.assert(small_a >= 0);
+    std.debug.assert(large_a >= 0);
     if (small_a > 0.01) {
         const c = fade(theme.foreground, small_a);
         const sty = label.Style{ .font_size = 17, .weight = .semi_bold, .color = c };
@@ -193,6 +194,9 @@ fn render_search(
     alpha: f32,
     theme: *const Theme,
 ) RenderError!void {
+    std.debug.assert(w > IOS_EDGE * 2);
+    std.debug.assert(alpha > 0);
+    std.debug.assert(alpha <= 1);
     const sy = row_y + 6;
     const fh: f32 = SEARCH_H - 16;
     var field = Quad.init(x + IOS_EDGE, sy, w - IOS_EDGE * 2, fh);
@@ -246,7 +250,8 @@ fn circle_button(
     ctx: ?*anyopaque,
     opts: Options,
 ) RenderError!void {
-    std.debug.assert(CIRCLE_D > 0);
+    std.debug.assert(!(opts.show_back and opts.on_back != null)); // one back control only
+    std.debug.assert(cy >= 0);
     if (opts.paint) |p| {
         p.add_frost(b, .{ cx, cy, CIRCLE_D, CIRCLE_D, CIRCLE_D / 2, 1 });
         try p.add_hitbox(
