@@ -35,9 +35,9 @@ fn inbox(f: *zigui.Frame, app: *App) *zigui.Node {
 - `page(f, bar, body)` puts `body` under its bar. On iOS the bar floats over the body, which
   scrolls under it; elsewhere the bar takes its own space above the body.
 - `body_inset(f, large)` is the room a body leaves at its top: on iOS the safe area plus the
-  floating bar (so content starts where the built-in apps start it, 116pt on iPhone 17 Pro
-  with a large title); 0 under material's bar. Put it inside the scroll, so content scrolls
-  under the bar.
+  floating bar (so content starts where the built-in apps start it, 168pt on an iPhone with
+  a 62pt safe area under a large title); 0 under material's bar. Put it inside the scroll,
+  so content scrolls under the bar.
 - `Bar`: `title`; `large` (iOS: a large title that collapses into the bar as `scroll` moves;
   material has one size); `scroll`; `show_back`; `trailing` (a control at the bar's end,
   centered in its row, 16pt from the edge on iOS).
@@ -52,10 +52,12 @@ fn inbox(f: *zigui.Frame, app: *App) *zigui.Node {
 no layout space), so the page lays out from `f.body.origin.y + cupertino.nav_bar_inset(style,
 search)` and stacks the bar on top with `layers`.
 
-- The nav row is 44pt under the safe area. `.large` puts a 34pt title in that row, 16pt from
-  the edge, collapsing into a small centered 17pt title as `scroll` moves; `.inline_` shows
-  only the small title; `.large_sticky` keeps the large title and fades the frost in;
-  `.large_hide` fades the whole bar away; `.none` draws only its buttons.
+- The nav row is 44pt under the safe area and holds the buttons. The large styles add a 52pt
+  row below it for a 34pt bold title 16pt from the edge (as Settings and Mail on iOS 27).
+  `.large` moves that title up with `scroll`; once it has crossed its row it hands over to a
+  small centered 17pt title and the scroll edge band. `.inline_` shows only the small title;
+  `.large_sticky` keeps the large title in place and fades the band in; `.large_hide` fades
+  the whole bar away; `.none` draws only its buttons.
 - `show_back` adds a 44pt glass back button raising the back request; `on_back` instead calls
   the app's own handler (an app without a `NavStack`). `on_action` + `action_icon` add a glass
   button at the right. `ctx` reaches `on_back` / `on_action` (default: the run state).
@@ -64,7 +66,8 @@ search)` and stacks the bar on top with `layers`.
   in landscape too. At rest (offset 0) it is gone, so a pushed page needs `scroll` for it; a
   page whose content never runs under the bar passes none. `search` adds a sticky search row.
 - `nav_bar_inset(style, search)`: where content starts under the bar: the 44pt nav row, plus
-  24pt on a pushed (`.inline_`) page or 10pt under a large title, plus the search row when set.
+  24pt on a pushed (`.inline_`) page or the 52pt title row plus 10pt under a large title, plus
+  the search row when set (below the title row).
 - `nav_row_height`: the 44pt nav row alone, for placing a control centered in it.
 - Text, glyphs and glass follow the theme (`foreground`, `muted_foreground`): smoky glass on
   a dark theme, milky glass on a light one.

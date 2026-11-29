@@ -25,11 +25,15 @@ const SizeF = @import("../geometry.zig").SizeF;
 const Rgba = @import("../color.zig").Rgba;
 pub const ScrollState = node.ScrollState;
 
-// Measured on the built-in iOS 26 apps (Photos): a 44pt nav row under the safe area, its
-// buttons and the large title sharing that row, content starting 10pt below it.
+// Measured on the built-in iOS 27 apps (Settings): a 44pt nav row under the safe area for
+// the buttons, the large title on its own 52pt row below it, content 10pt below that.
 pub const IOS_NAV_H: f32 = 44; // the nav row, below the status bar
-const IOS_LARGE_H: f32 = 48; // the scroll distance over which the large title collapses
-const IOS_LARGE_GAP: f32 = 10; // between a large-title row and the content
+// The large-title row. Scrolling moves the title up with the content; once it has climbed
+// the whole row into the nav row it gives way to the small centered title and the band.
+const IOS_LARGE_ROW: f32 = 52;
+const IOS_LARGE_GAP: f32 = 10; // between the large-title row and the content
+const IOS_LARGE_BASELINE: f32 = 45; // the large title's baseline, below its row's top
+const IOS_SWAP_RAMP: f32 = 6; // the points over which the large title hands over
 // Between a pushed page's nav row and its content (Settings > General: 27.7pt on iOS 26).
 const IOS_INLINE_GAP: f32 = 24;
 // The scroll edge (Settings > Appearance, iOS 27): once content scrolls under the bar, a frost
@@ -79,7 +83,7 @@ pub fn content_inset(style: Style, search: bool) f32 {
     const rows: f32 = switch (style) {
         .none => IOS_NAV_H,
         .inline_ => IOS_NAV_H + IOS_INLINE_GAP,
-        .large, .large_sticky, .large_hide => IOS_NAV_H + IOS_LARGE_GAP,
+        .large, .large_sticky, .large_hide => IOS_NAV_H + IOS_LARGE_ROW + IOS_LARGE_GAP,
     };
     return rows + if (search) SEARCH_H else 0;
 }
@@ -91,38 +95,44 @@ pub fn render(b: *RenderBuilder, x: f32, y: f32, w: f32, opts: Options) RenderEr
     const top: f32 = @floatCast(custom_shell.safe_area_insets().top);
     std.debug.assert(top >= 0);
     const offset = if (opts.scroll) |s| s.y else 0;
-    const collapse = std.math.clamp(offset / IOS_LARGE_H, 0, 1); // 0 expanded, 1 collapsed
-    // For the collapsing large title: it fades over the first part of the scroll; the frost
-    // + small title ramp in only after it is gone, so a visible large title never sits on a
-    // card. Sticky keeps the large title and ramps the frost in on any scroll; hide fades
-    // the whole bar (and its frost) away.
+    const collapse = std.math.clamp(offset / IOS_LARGE_ROW, 0, 1); // 0 expanded, 1 collapsed
+    // The collapsing large title rides up with the content until it has crossed its row, then
+    // hands over to the small title and the band, so the two never show together. Sticky
+    // keeps the large title and ramps the band in on any scroll; hide fades the bar away.
+    const swap = std.math.clamp((offset - (IOS_LARGE_ROW - IOS_SWAP_RAMP)) / IOS_SWAP_RAMP, 0, 1);
     const frost_strength: f32 = switch (opts.style) {
         .none => 1,
         .inline_, .large_sticky => std.math.clamp(offset / IOS_BAND_RAMP, 0, 1),
-        .large => std.math.clamp((collapse - 0.6) / 0.4, 0, 1),
+        .large => swap,
         .large_hide => 0,
     };
     const small_a: f32 = switch (opts.style) {
         .inline_ => 1,
         .none, .large_sticky, .large_hide => 0,
-        .large => frost_strength,
+        .large => swap,
     };
     const large_a: f32 = switch (opts.style) {
         .none, .inline_ => 0,
         .large_sticky => 1,
-        .large => std.math.clamp(1 - collapse / 0.6, 0, 1),
-        .large_hide => std.math.clamp(1 - collapse, 0, 1),
+        .large => 1 - swap,
+        .large_hide => 1 - collapse,
     };
+    // Only the collapsing title moves with the content; the others hold their row.
+    const lift: f32 = if (opts.style == .large) @min(@max(offset, 0), IOS_LARGE_ROW) else 0;
     // The search field fades with the bar in the hide style; otherwise it stays put (pinned).
     const search_a: f32 = if (opts.style == .large_hide) large_a else 1;
     // The scroll edge band (configurable); a search field extends it over the field's row.
-    const band_h = top + IOS_NAV_H + IOS_BAND_PAD + (if (opts.search != null) SEARCH_H else 0);
+    const one_row = opts.style == .none or opts.style == .inline_;
+    const search_y = top + IOS_NAV_H + (if (one_row) 0 else IOS_LARGE_ROW);
+    const bar_bottom = if (opts.search != null) search_y + SEARCH_H else top + IOS_NAV_H;
+    const band_h = bar_bottom + IOS_BAND_PAD;
     if (opts.frost and frost_strength > 0.01) {
         if (opts.paint) |p| try scroll_edge(b, p, x, w, band_h, frost_strength, opts.theme);
     }
-    try render_titles(b, x, w, top, opts.title, small_a, large_a, opts.theme);
-    if (opts.search) |placeholder| {
-        if (search_a > 0.01) try render_search(b, x, w, top, placeholder, search_a, opts.theme);
+    const large_y = top + IOS_NAV_H - lift;
+    try render_titles(b, x, w, top, large_y, opts.title, small_a, large_a, opts.theme);
+    if (opts.search) |hint| {
+        if (search_a > 0.01) try render_search(b, x, w, search_y, hint, search_a, opts.theme);
     }
     // Circle glass buttons (additive, any style): back at the left, optional action right.
     const button_y = top + (IOS_NAV_H - CIRCLE_D) / 2;
@@ -147,11 +157,14 @@ fn render_titles(
     x: f32,
     w: f32,
     top: f32,
+    large_y: f32, // the large-title row's top
     title: []const u8,
     small_a: f32,
     large_a: f32,
     theme: *const Theme,
 ) RenderError!void {
+    std.debug.assert(top >= 0);
+    std.debug.assert(small_a >= 0 and large_a >= 0);
     if (small_a > 0.01) {
         const c = fade(theme.foreground, small_a);
         const sty = label.Style{ .font_size = 17, .weight = .semi_bold, .color = c };
@@ -163,8 +176,7 @@ fn render_titles(
         const c = fade(theme.foreground, large_a);
         const sty = label.Style{ .font_size = IOS_LARGE_SIZE, .weight = .bold, .color = c };
         const lm = label.measure(b, title, sty);
-        const ty = top + (IOS_NAV_H - (lm.ascent + lm.descent)) / 2;
-        _ = try label.render(b, x + IOS_EDGE, ty, title, sty);
+        _ = try label.render(b, x + IOS_EDGE, large_y + IOS_LARGE_BASELINE - lm.ascent, title, sty);
     }
 }
 
@@ -174,12 +186,12 @@ fn render_search(
     b: *RenderBuilder,
     x: f32,
     w: f32,
-    top: f32,
+    row_y: f32, // the search row's top
     placeholder: []const u8,
     alpha: f32,
     theme: *const Theme,
 ) RenderError!void {
-    const sy = top + IOS_NAV_H + 6;
+    const sy = row_y + 6;
     const fh: f32 = SEARCH_H - 16;
     var field = Quad.init(x + IOS_EDGE, sy, w - IOS_EDGE * 2, fh);
     _ = field.set_background(fade(theme.foreground, 0.14 * alpha));
