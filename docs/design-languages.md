@@ -138,6 +138,12 @@ below the previous card and 6pt above its own; 35pt between headerless sections;
 switch with a capsule thumb. On a dark theme the cards lift off a plain page; on a light
 one they sit white on a dimmed page. `chevron` is the `navigates` disclosure.
 
+`icon_tile` (and a tile's `icon`) keeps its white glyph legible on any theme: a fill too light
+for it, such as a pastel accent, is darkened in OKLCH lightness with its hue kept and its
+chroma lifted so it does not turn dull, to the lightest shade where white on it reaches the
+3:1 contrast WCAG asks of graphics. A gray only darkens and stays gray. A fill that already
+reads is used as given.
+
 ### material lists
 
 `material.list_section`, `list_tile`, `toggle`, `list_background`: a 12pt medium label in the

@@ -118,8 +118,123 @@ pub fn icon_tile(a: A, ic: Icon, color: Rgba) *Node {
         .shrink = 0,
         .cross = .center,
         .justify = .center,
-        .bg = color,
+        .bg = legible_fill(color),
     }, &.{kit_nodes.icon(a, ic, .{ .size = 17, .color = WHITE })});
+}
+
+// The white glyph must read on any theme's hue: a light or pastel fill is darkened in OKLCH
+// lightness, its hue kept and its chroma lifted to a floor so it does not go dull, to the
+// lightest shade where white on it reaches the 3:1 contrast WCAG asks of graphics. A gray
+// has no hue to keep (its hue angle is rounding noise), so it only darkens.
+const MIN_CONTRAST: f32 = 3.0;
+const CHROMA_FLOOR: f32 = 0.15;
+const NEUTRAL: f32 = 0.02; // below this chroma a color reads as gray
+const L_MIN: f32 = 0.2;
+
+fn legible_fill(c: Rgba) Rgba {
+    std.debug.assert(!std.math.isNan(c.r));
+    std.debug.assert(!std.math.isNan(c.g));
+    if (contrast_with_white(c) >= MIN_CONTRAST) return c;
+    const lab = to_oklab(c);
+    const hue = std.math.atan2(lab[2], lab[1]);
+    const own = std.math.hypot(lab[1], lab[2]);
+    const chroma = if (own < NEUTRAL) own else @max(own, CHROMA_FLOOR);
+    // Contrast with white rises as lightness falls, so bisect for the lightest passing shade.
+    var lo = L_MIN;
+    var hi = @max(lab[0], L_MIN);
+    var out = in_gamut(lo, chroma, hue);
+    var step: u32 = 0;
+    while (step < 12) : (step += 1) {
+        const mid = (lo + hi) / 2;
+        const cand = in_gamut(mid, chroma, hue);
+        if (contrast_with_white(cand) >= MIN_CONTRAST) {
+            lo = mid;
+            out = cand;
+        } else hi = mid;
+    }
+    return .{ .r = out.r, .g = out.g, .b = out.b, .a = c.a };
+}
+
+// The most chroma up to `chroma` that the sRGB gamut holds at this lightness and hue.
+fn in_gamut(l: f32, chroma: f32, hue: f32) Rgba {
+    std.debug.assert(l > 0);
+    std.debug.assert(l <= 1);
+    std.debug.assert(chroma >= 0);
+    const ca = @cos(hue);
+    const sa = @sin(hue);
+    if (from_oklab(l, chroma * ca, chroma * sa)) |rgb| return rgb;
+    var best = from_oklab(l, 0, 0) orelse Rgba{ .r = l, .g = l, .b = l, .a = 1 };
+    var lo: f32 = 0;
+    var hi = chroma;
+    var step: u32 = 0;
+    while (step < 8) : (step += 1) {
+        const mid = (lo + hi) / 2;
+        if (from_oklab(l, mid * ca, mid * sa)) |rgb| {
+            lo = mid;
+            best = rgb;
+        } else hi = mid;
+    }
+    return best;
+}
+
+fn contrast_with_white(c: Rgba) f32 {
+    std.debug.assert(c.r >= 0);
+    std.debug.assert(c.r <= 1);
+    const y = 0.2126 * to_linear(c.r) + 0.7152 * to_linear(c.g) + 0.0722 * to_linear(c.b);
+    std.debug.assert(y >= 0);
+    return 1.05 / (y + 0.05);
+}
+
+fn to_linear(v: f32) f32 {
+    std.debug.assert(!std.math.isNan(v));
+    std.debug.assert(v >= -0.01);
+    return if (v <= 0.04045) v / 12.92 else std.math.pow(f32, (v + 0.055) / 1.055, 2.4);
+}
+
+fn to_srgb(v: f32) f32 {
+    std.debug.assert(!std.math.isNan(v));
+    std.debug.assert(v >= 0);
+    return if (v <= 0.0031308) 12.92 * v else 1.055 * std.math.pow(f32, v, 1.0 / 2.4) - 0.055;
+}
+
+fn to_oklab(c: Rgba) [3]f32 {
+    std.debug.assert(c.g >= 0);
+    std.debug.assert(c.g <= 1);
+    std.debug.assert(c.b >= 0);
+    std.debug.assert(c.b <= 1);
+    const r = to_linear(c.r);
+    const g = to_linear(c.g);
+    const b = to_linear(c.b);
+    const l = std.math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+    const m = std.math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+    const s = std.math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    return .{
+        0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+        1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+        0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+    };
+}
+
+// Null when the color falls outside sRGB.
+fn from_oklab(l: f32, a: f32, b: f32) ?Rgba {
+    std.debug.assert(!std.math.isNan(l));
+    std.debug.assert(!std.math.isNan(a));
+    std.debug.assert(!std.math.isNan(b));
+    const lr = l + 0.3963377774 * a + 0.2158037573 * b;
+    const mr = l - 0.1055613458 * a - 0.0638541728 * b;
+    const sr = l - 0.0894841775 * a - 1.2914855480 * b;
+    const lc = lr * lr * lr;
+    const mc = mr * mr * mr;
+    const sc = sr * sr * sr;
+    const lin = [3]f32{
+        4.0767416621 * lc - 3.3077115913 * mc + 0.2309699292 * sc,
+        -1.2684380046 * lc + 2.6097574011 * mc - 0.3413193965 * sc,
+        -0.0041960863 * lc - 0.7034186147 * mc + 1.7076147010 * sc,
+    };
+    for (lin) |v| if (v < -0.001 or v > 1.001) return null;
+    const r = to_srgb(std.math.clamp(lin[0], 0, 1));
+    const g = to_srgb(std.math.clamp(lin[1], 0, 1));
+    return .{ .r = r, .g = g, .b = to_srgb(std.math.clamp(lin[2], 0, 1)), .a = 1 };
 }
 
 pub const Section = struct {
@@ -210,5 +325,25 @@ test "cupertino list: tiles, a section and both switches build" {
         const sec = section(a, t, .{ .header = "Network" }, &.{ plain, two, off });
         try std.testing.expect(sec.children.len > 0);
         try std.testing.expect(grouped_background(t).a > 0);
+    }
+}
+
+test "icon tiles keep a white glyph legible on any hue" {
+    const pastels = [_]u24{ 0xcba6f7, 0x89b4fa, 0x89dceb, 0xa6e3a1, 0xfab387, 0xf38ba8 };
+    for (pastels) |h| {
+        const c = Rgba.from_hex(h);
+        try std.testing.expect(contrast_with_white(c) < MIN_CONTRAST);
+        try std.testing.expect(contrast_with_white(legible_fill(c)) >= MIN_CONTRAST);
+    }
+    const vivid = Rgba.from_hex(0x155dfc); // already legible: left as is
+    const kept = legible_fill(vivid);
+    try std.testing.expectApproxEqAbs(vivid.r, kept.r, 0.0001);
+    const grays = [_]u24{ 0xffffff, 0xf2f2f7, 0xe5e5ea, 0xd1d1d6, 0xc7c7cc, 0xaeaeb2 };
+    for (grays) |h| {
+        const g = legible_fill(Rgba.from_hex(h));
+        try std.testing.expect(contrast_with_white(g) >= MIN_CONTRAST);
+        // Still a gray: no channel strays from the others.
+        try std.testing.expect(@abs(g.r - g.b) < 0.04);
+        try std.testing.expect(@abs(g.g - g.b) < 0.04);
     }
 }
