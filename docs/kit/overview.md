@@ -115,6 +115,8 @@ The structural nodes (`col`, `row`, `grid`, `grid_cols`, `spacer`, `scroll`,
 video / remote screen) and `image` (a static picture) are in
 [External frames](../frames.md).
 
-Mobile-navigation widgets - `top_bar`, `app_bar`, `nav_page`, `push_slide`,
-`carousel`, `handle_back` (over a `NavStack`) - drive iOS-style push/pop screens
-and are exercised in the iOS example (`examples/ios-app`).
+Mobile-navigation widgets - `nav_page`, `push_slide`, `carousel`, `handle_back`
+(over a `NavStack`) - drive push/pop screens; their bars are per design language
+(`cupertino.nav_bar`, `material.app_bar`, `adaptive.page`, see
+[Design languages](../design-languages.md)). The iOS example (`examples/ios-app`)
+exercises them.

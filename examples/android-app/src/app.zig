@@ -101,7 +101,7 @@ pub const App = struct {
         // nav_page renders the current page, or slides the two during a push / pop.
         const page = zigui.nav_page(f, App, &app.nav, app, router.dispatch);
         return zigui.col(.{}, &.{
-            zigui.app_bar(app.nav.current_title(), .{ .show_back = app.nav.depth > 1 }),
+            zigui.material.app_bar(app.nav.current_title(), .{ .show_back = app.nav.depth > 1 }),
             page,
         });
     }

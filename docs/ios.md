@@ -127,26 +127,9 @@ custom chrome.
 
 ## Navigation bar
 
-`zigui.top_bar(title, .{ ... })` is the iOS nav bar. It floats over the body (it reserves no
-layout space), so a page lays its content out from the line the bar leaves free and lets it
-scroll underneath, where the bar's frost blurs it:
-
-```zig
-const top = f.body.origin.y + zigui.top_bar_inset(.large, false); // 116pt on iPhone 17 Pro
-const content = zigui.col(.{}, &.{ zigui.col(.{ .height = top }, &.{}), rows });
-return zigui.layers(&.{
-    zigui.scroll(&list, .{ .grow = 1 }, content),
-    zigui.top_bar("Inbox", .{ .style = .large, .scroll = &list }),
-});
-```
-
-- The nav row is 44pt under the safe area, as the built-in apps measure. `.large` puts a 34pt
-  title in that row, 16pt from the edge, and collapses it into the small centered title as
-  `scroll` moves; `.inline_` shows only the small title.
-- `on_back` / `on_action` add 44pt glass circle buttons in the nav row, 16pt from the edges.
-- `top_bar_inset(style, search)` is where content starts below `f.body.origin.y`: the nav row,
-  plus a 10pt gap under a large title, plus the search row when `search` is set.
-- Text, glyphs and the glass follow the theme (`foreground`, `muted_foreground`).
+The iOS nav bar is `zigui.cupertino.nav_bar`, or `zigui.adaptive.page` for a screen shared
+with Android and desktop. Both float the bar over the body, which scrolls under it. See
+[Design languages](design-languages.md).
 
 ## Native APIs
 
@@ -169,7 +152,7 @@ call is never a crash:
 
 The status bar's glyphs follow the theme on their own: dark on a light `background`, light
 on a dark one, set whenever a theme is applied. `display.status_bar_dark_icons` still
-overrides that until the next theme change. The frosted bars (`top_bar`, the iOS
+overrides that until the next theme change. The frosted bars (`cupertino.nav_bar`, the iOS
 `bottom_bar`) follow it too: milky glass on a light theme, smoky glass on a dark one.
 
 `display.orientation(.landscape \| .portrait \| .auto)` locks the interface; because the

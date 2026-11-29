@@ -1,9 +1,10 @@
 // Page-route navigation, the Flutter-feel shell. The route STACK is plain app
 // state (immediate-mode: UI is a function of state, so a stack is just data); the
 // app owns the route->view dispatch while this file owns the machine: the stack
-// ops and the app-bar chrome (a flat shadcn bar with an auto back-chevron at depth
-// > 1). The platform Back / desktop Esc -> pop wiring lives in the paint loop
-// (PaintContext.take_back) + the facade handle_back.
+// ops and the back request every bar's back button raises. The bars themselves are
+// per design language (material.app_bar, cupertino.nav_bar). The platform Back /
+// desktop Esc -> pop wiring lives in the paint loop (PaintContext.take_back) + the
+// facade handle_back.
 //
 // Navigation carries data both ways, the startActivity/onActivityResult shape: a
 // push hands the new page a byte payload (its args, an intent's extras), and a page
@@ -11,15 +12,7 @@
 // fixed storage, so the whole stack stays allocation-free.
 
 const std = @import("std");
-const render = @import("../render/root.zig");
-const RenderBuilder = render.RenderBuilder;
-const RenderError = render.RenderError;
-const types = @import("../window/types.zig");
-const Theme = types.Theme;
-const label = @import("../render/label.zig");
-const icon_render = @import("../render/icon.zig");
 const custom_paint = @import("../window/paint.zig");
-const Quad = @import("../primitives.zig").Quad;
 
 // Per-entry byte cap for a route id and its title; a stack is a handful of short
 // routes, so fixed inline storage keeps NavStack allocation-free.
@@ -29,9 +22,6 @@ pub const DEPTH_MAX: usize = 12;
 // Per-entry byte cap for a forward payload (push args) and a returned result; a
 // hard cap rather than truncation, so a caller never silently loses data.
 pub const ARG_MAX: usize = 256;
-
-// The app-bar band height in points; the back-chevron reuses it as a square slot.
-pub const BAR_H: f32 = 48;
 
 pub const NavStack = struct {
     routes: [DEPTH_MAX][ROUTE_MAX]u8 = undefined,
@@ -199,94 +189,11 @@ fn store_bytes(buf: []u8, len: *usize, s: []const u8) void {
     len.* = n;
 }
 
-pub const AppBarOptions = struct {
-    show_back: bool = false,
-    paint: ?*custom_paint.PaintContext = null,
-    // Make the title a menu trigger (e.g. a workspace or account switcher): a chevron
-    // follows it and a tap on either fires this with title_ctx.
-    on_title: ?*const fn (ctx: ?*anyopaque) void = null,
-    title_ctx: ?*anyopaque = null,
-};
-
-const TITLE_CHEVRON: f32 = 16; // the down chevron after a tappable title
-const TITLE_GAP: f32 = 4; // title to chevron
-const TITLE_HIT_PAD: f32 = 8; // the tap target reaches this far past the ink
-
 // The back-chevron tap funnels through the same back request as Esc / the Android
 // Back button (handle_back pops on it), so a navigator needs no per-bar callback.
-fn request_back(ctx: ?*anyopaque) void {
+pub fn request_back(ctx: ?*anyopaque) void {
     std.debug.assert(ctx != null); // the hitbox always carries the PaintContext
     const p: *custom_paint.PaintContext = @ptrCast(@alignCast(ctx.?));
     p.back_pressed = true;
     p.request_redraw();
-}
-
-// The flat themed band: theme background + a 1px bottom border (the title-band /
-// sidebar idiom), the centered title, and an optional left back-chevron whose
-// square slot is hovered + clickable.
-pub fn app_bar(
-    b: *RenderBuilder,
-    x: f32,
-    y: f32,
-    w: f32,
-    title: []const u8,
-    theme: *const Theme,
-    opts: AppBarOptions,
-) RenderError!void {
-    std.debug.assert(w > 0);
-    var bar = Quad.init(x, y, w, BAR_H);
-    _ = bar.set_background(theme.background);
-    try b.append_quad(bar);
-    var sep = Quad.init(x, y + BAR_H - 1, w, 1);
-    _ = sep.set_background(theme.border);
-    try b.append_quad(sep);
-
-    // The title's ink, not its text box, lands on the 16pt content edge: a 17pt semibold
-    // capital starts about 1pt into its advance.
-    var title_x = x + 15;
-    if (opts.show_back) {
-        std.debug.assert(w >= BAR_H); // the bar must seat the square chevron slot
-        if (opts.paint) |p| {
-            if (p.is_hovered(x, y, BAR_H, BAR_H)) {
-                var wash = Quad.init(x, y, BAR_H, BAR_H);
-                _ = wash.set_background(.{ .r = 1, .g = 1, .b = 1, .a = 0.06 });
-                try b.append_quad(wash);
-            }
-            try p.add_hitbox(.{
-                .x = x,
-                .y = y,
-                .w = BAR_H,
-                .h = BAR_H,
-                .on_click = request_back,
-                .ctx = p,
-            });
-        }
-        _ = try icon_render.render_icon_centered_xy(b, x, y, BAR_H, BAR_H, .chevron_left, .{
-            .point_size = 22,
-            .color = theme.foreground,
-        });
-        title_x = x + BAR_H;
-    }
-    std.debug.assert(title_x >= x); // the title never sits left of the bar origin
-
-    const ls = label.Style{ .font_size = 17, .weight = .semi_bold, .color = theme.foreground };
-    const m = label.measure(b, title, ls);
-    const top = y + (BAR_H - (m.ascent + m.descent)) / 2;
-
-    if (opts.on_title) |cb| if (opts.paint) |p| {
-        const chevron_x = title_x + m.width + TITLE_GAP;
-        const hit_x = title_x - TITLE_HIT_PAD;
-        const hit_w = @min(chevron_x + TITLE_CHEVRON + TITLE_HIT_PAD, x + w) - hit_x;
-        if (p.is_hovered(hit_x, y, hit_w, BAR_H)) {
-            var wash = Quad.init(hit_x, y + 6, hit_w, BAR_H - 12);
-            _ = wash.set_background(.{ .r = 1, .g = 1, .b = 1, .a = 0.06 }).set_corner_radius(8);
-            try b.append_quad(wash);
-        }
-        try p.add_hitbox(.{ .x = hit_x, .y = y, .w = hit_w, .h = BAR_H, .on_click = cb, .ctx = opts.title_ctx });
-        _ = try icon_render.render_icon_centered_xy(b, chevron_x, y, TITLE_CHEVRON, BAR_H, .chevron_down, .{
-            .point_size = TITLE_CHEVRON,
-            .color = theme.muted_foreground,
-        });
-    };
-    _ = try label.render(b, title_x, top, title, ls);
 }

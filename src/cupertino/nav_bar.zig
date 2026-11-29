@@ -1,4 +1,4 @@
-// The iOS top navigation bar. Content scrolls under it (edge-to-edge per Apple's HIG);
+// The Cupertino nav bar. Content scrolls under it (edge-to-edge per Apple's HIG);
 // the frost is the scroll edge effect. It floats (reserves no flow space). Several
 // native styles via `style`: a small inline title, or a large title that either
 // collapses to the inline one as the body scrolls, stays put while a frost ramps in, or
@@ -14,6 +14,7 @@ const icon_render = @import("../render/icon.zig");
 const callbacks = @import("../callbacks.zig");
 const custom_paint = @import("../window/paint.zig");
 const custom_shell = @import("../custom_shell.zig");
+const navigator = @import("../kit/navigator.zig");
 const node = @import("../node.zig");
 const primitives = @import("../primitives.zig");
 const Quad = primitives.Quad;
@@ -49,7 +50,8 @@ pub const Options = struct {
     scroll: ?*ScrollState = null, // the scrolled body; drives the collapse
     frost: bool = true, // a full-width frosted nav background (the scroll edge effect)
     search: ?[]const u8 = null, // a sticky search field below the nav (placeholder text)
-    on_back: ?callbacks.ClickFn = null, // a circle glass back button at the left
+    show_back: bool = false, // a circle glass back button raising the back request
+    on_back: ?callbacks.ClickFn = null, // or one calling this (an app without a NavStack)
     on_action: ?callbacks.ClickFn = null, // an optional circle glass action button, right
     action_icon: ?Icon = null, // the action button's glyph
     ctx: ?*anyopaque = null,
@@ -117,10 +119,16 @@ pub fn render(b: *RenderBuilder, x: f32, y: f32, w: f32, opts: Options) RenderEr
     }
     // Circle glass buttons (additive, any style): back at the left, optional action right.
     const button_y = top + (IOS_NAV_H - CIRCLE_D) / 2;
-    if (opts.on_back) |cb| try circle_button(b, x + IOS_EDGE, button_y, .chevron_left, cb, opts);
+    const back_x = x + IOS_EDGE;
+    if (opts.show_back) {
+        const back = navigator.request_back;
+        if (opts.paint) |p| try circle_button(b, back_x, button_y, .chevron_left, back, p, opts);
+    } else if (opts.on_back) |cb| {
+        try circle_button(b, back_x, button_y, .chevron_left, cb, opts.ctx, opts);
+    }
     if (opts.on_action) |cb| {
         const ax = x + w - IOS_EDGE - CIRCLE_D;
-        if (opts.action_icon) |ic| try circle_button(b, ax, button_y, ic, cb, opts);
+        if (opts.action_icon) |ic| try circle_button(b, ax, button_y, ic, cb, opts.ctx, opts);
     }
     return SizeF.init(w, 0);
 }
@@ -195,13 +203,14 @@ fn circle_button(
     cy: f32,
     icon: Icon,
     cb: callbacks.ClickFn,
+    ctx: ?*anyopaque,
     opts: Options,
 ) RenderError!void {
     std.debug.assert(CIRCLE_D > 0);
     if (opts.paint) |p| {
         add_frost(p, b, .{ cx, cy, CIRCLE_D, CIRCLE_D, CIRCLE_D / 2, 1 });
         try p.add_hitbox(
-            .{ .x = cx, .y = cy, .w = CIRCLE_D, .h = CIRCLE_D, .on_click = cb, .ctx = opts.ctx },
+            .{ .x = cx, .y = cy, .w = CIRCLE_D, .h = CIRCLE_D, .on_click = cb, .ctx = ctx },
         );
     }
     // The frost alone vanishes into a same-colored page; a faint fill and rim give the disc

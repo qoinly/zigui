@@ -1,4 +1,4 @@
-// The cross-platform navigator on the desktop: the same NavStack + app_bar the
+// The cross-platform navigator on the desktop: the same NavStack + material.app_bar the
 // mobile shell uses, with Esc standing in for the Android Back button. The home
 // page pushes a detail route WITH a payload (startActivity extras); the detail page
 // reads it, and a "Save" button stages a result that pop hands back (setResult).
@@ -40,7 +40,7 @@ fn render(f: *zigui.Frame, app: *App) *zigui.Node {
     // nav_page renders the current page, or slides the two pages during a push/pop.
     const page = zigui.nav_page(f, App, &nav, app, dispatch);
     return zigui.col(.{}, &.{
-        zigui.app_bar(nav.current_title(), .{ .show_back = nav.depth > 1 }),
+        zigui.material.app_bar(nav.current_title(), .{ .show_back = nav.depth > 1 }),
         page,
     });
 }

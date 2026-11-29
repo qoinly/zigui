@@ -152,7 +152,7 @@ fn page(
 ) *Node {
     return zigui.col(.{}, &.{
         zigui.scroll(list, .{ .height = f.size.height }, safe_h_inset(f, content)),
-        zigui.top_bar(title, .{ .style = .large, .scroll = list }),
+        zigui.cupertino.nav_bar(title, .{ .style = .large, .scroll = list }),
     });
 }
 
@@ -420,7 +420,7 @@ fn detail_body(f: *Frame, app: *App, safe_top: f32) *Node {
     });
     return zigui.col(.{}, &.{
         zigui.scroll(&app.detail_list, .{ .height = f.size.height }, content),
-        zigui.top_bar(art.title, .{
+        zigui.cupertino.nav_bar(art.title, .{
             .style = .none,
             .frost = false,
             .on_back = zigui.on(App, go_back),

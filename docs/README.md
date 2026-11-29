@@ -71,6 +71,7 @@ Variants exist for callbacks that carry an argument: `zigui.on_id` (an id),
 - [Layout](layout.md)
 - [Theming](theming.md)
 - [Kit](kit/overview.md)
+- [Design languages](design-languages.md) - cupertino, material, adaptive; the navigation bars
 - [Rendering](rendering.md)
 - [Debugging layout](debugging.md): see where every node landed, drawn on screen or as numbers
 - [External frames](frames.md) - draw a decoded video / remote screen, or a static image

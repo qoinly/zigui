@@ -477,18 +477,6 @@ pub const BottomBarState = kit.bottom_bar.State;
 pub const BottomBarItem = kit.bottom_bar.Item;
 pub const BottomBarStyle = kit.bottom_bar.Style;
 pub const BottomBarOpts = kit_nodes.BottomBar;
-// A frosted top navigation bar (iOS): a centered title over content scrolling under it.
-pub fn top_bar(title: []const u8, o: kit_nodes.TopBar) *node.Node {
-    const fc = frame_ctx.get();
-    var oo = o;
-    oo.paint = fc.paint;
-    oo.ctx = oo.ctx orelse fc.state;
-    return kit_nodes.top_bar(fc.arena, fc.theme, title, oo);
-}
-pub const TopBarOpts = kit_nodes.TopBar;
-// Where content under the top bar starts, below the safe-area top (iOS; it floats there).
-pub const top_bar_inset = kit_nodes.top_bar_inset;
-pub const TopBarStyle = kit_nodes.TopBarStyle;
 pub fn toggle_group(
     items: []const kit.toggle_group.ToggleGroupItem,
     o: kit_nodes.ToggleGrp,
@@ -611,23 +599,12 @@ pub const TabBarState = kit.tabbar.TabBarState;
 
 // Page-route navigation (cross-platform, Flutter-feel). The route stack is plain
 // app state; the app owns the route->view dispatch. NavStack.push/pop/go drive
-// it; app_bar draws the flat themed bar with an auto back-chevron; handle_back
-// pops on Esc / the Android Back button (and publishes the depth so Android Back
-// backgrounds the app at the root instead of popping).
+// it; a bar's back button (material.app_bar, cupertino.nav_bar, adaptive.page) raises
+// the back request, and handle_back pops on it, on Esc, and on the Android Back button
+// (and publishes the depth so Android Back backgrounds the app at the root instead of
+// popping).
 pub const NavStack = kit.navigator.NavStack;
 
-pub fn app_bar(title: []const u8, o: kit_nodes.AppBar) *node.Node {
-    const fc = frame_ctx.get();
-    var oo = o;
-    oo.paint = fc.paint;
-    oo.title_ctx = oo.title_ctx orelse fc.state;
-    return kit_nodes.app_bar(fc.arena, fc.theme, title, oo);
-}
-pub const AppBarOpts = kit_nodes.AppBar;
-
-// The app-bar's fixed height in points; content placed below the bar sizes against
-// it (a full-height scroll page subtracts it from the body height).
-pub const app_bar_height = kit.navigator.BAR_H;
 // The height a bottom bar reserves: style-dependent on desktop/Android, the floating
 // capsule + its bottom gap on iOS. Consumers subtract it to size the body above it.
 pub const bottom_bar_height = kit.bottom_bar.height;
@@ -1085,6 +1062,11 @@ pub fn on_move2(
 }
 
 pub const kit = @import("kit/root.zig");
+// The design languages, Flutter-style: cupertino draws the iOS look, material the Android
+// and desktop look, and adaptive picks one per platform at compile time.
+pub const cupertino = @import("cupertino/root.zig");
+pub const material = @import("material/root.zig");
+pub const adaptive = @import("adaptive.zig");
 
 pub const app = @import("app.zig");
 // Android's high-level App owns a different lifecycle (the surface arrives async
