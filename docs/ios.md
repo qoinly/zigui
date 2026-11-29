@@ -129,6 +129,11 @@ call is never a crash:
 | `napi.biometric` | the Face ID / Touch ID prompt |
 | `napi.sms` | open the system composer (the inbox is private, so no read) |
 
+The status bar's glyphs follow the theme on their own: dark on a light `background`, light
+on a dark one, set whenever a theme is applied. `display.status_bar_dark_icons` still
+overrides that until the next theme change. The frosted bars (`top_bar`, the iOS
+`bottom_bar`) follow it too: milky glass on a light theme, smoky glass on a dark one.
+
 `display.orientation(.landscape \| .portrait \| .auto)` locks the interface; because the
 window is scene-managed it rotates and reflows the surface immediately. The caller owns
 the policy (per page or whole app) - zigui provides the mechanism.

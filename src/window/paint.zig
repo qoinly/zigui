@@ -976,6 +976,13 @@ pub const PaintContext = struct {
         } else if (self.frost_count > 0) {
             // The iOS bars marked frosted regions: the backdrop (up to the backdrop_*
             // split) blurs under them, the bars' items draw crisp on top.
+            // Only the Metal frost takes a tint; the other backends blur untinted.
+            if (@hasField(renderer.Renderer, "frost_tint")) {
+                self.renderer.frost_tint = if (self.handle.theme.background.is_light())
+                    .{ 0.97, 0.97, 0.98 }
+                else
+                    .{ 0.09, 0.09, 0.09 };
+            }
             self.renderer.draw_frame_frost(
                 clear,
                 self.prims.items,

@@ -44,7 +44,7 @@ pub const text_field_value = impl.text_field_value;
 
 // The window took a new theme; a platform that tints system chrome to match follows it.
 pub fn theme_applied(theme: types.Theme) void {
-    if (comptime builtin.abi.isAndroid()) impl.theme_applied(theme);
+    if (comptime builtin.abi.isAndroid() or builtin.os.tag == .ios) impl.theme_applied(theme);
 }
 
 // Raise the soft keyboard for a multi-line editor that keeps its own text; edits come back as

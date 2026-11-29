@@ -84,17 +84,19 @@ const BLUR_DOWNSAMPLE: NSUInteger = 4;
 const OFFSCREEN_IDLE_FRAMES: u32 = 8;
 
 // Matches FrostUniform in ../ios/shaders.metal (48 bytes; the instanced array stride
-// must agree, so the float4 leaves the struct at 48 with the padding).
+// must agree, so the shader packs its float3).
 const FrostUniform = extern struct {
     rect: [4]f32,
     viewport: [2]f32,
     corner: f32,
     tint: f32,
     strength: f32,
-    pad0: f32 = 0,
-    pad1: f32 = 0,
-    pad2: f32 = 0,
+    tint_rgb: [3]f32,
 };
+
+comptime {
+    std.debug.assert(@sizeOf(FrostUniform) == 48);
+}
 
 // The frosted regions drawn in one instanced pass: a nav bg + its circle buttons + a
 // tab bar, with slack.
@@ -190,6 +192,8 @@ pub const Renderer = struct {
     blit_pipeline_state: ?Id = null,
     frost_pipeline_state: ?Id = null,
     frost_buffer: Id,
+    // What the frost mixes toward: set from the theme, so the glass reads dark or light.
+    frost_tint: [3]f32 = .{ 0.09, 0.09, 0.09 },
     frame_pipeline_state: ?Id = null,
     frame_nv12_pipeline_state: ?Id = null,
     metal_texture_cache: ?*anyopaque = null,
@@ -926,6 +930,7 @@ pub const Renderer = struct {
                 .corner = fr[4] * scale,
                 .tint = 0.6,
                 .strength = fr[5],
+                .tint_rgb = self.frost_tint,
             };
         }
         objc.msg_send(void, enc, "setRenderPipelineState:", .{pipeline});

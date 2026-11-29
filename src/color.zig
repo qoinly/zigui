@@ -10,6 +10,13 @@ pub const Rgba = extern struct {
         return .{ .r = r, .g = g, .b = b, .a = a };
     }
 
+    // A surface whose Rec. 709 luma is past mid-grey: system chrome over it goes dark.
+    pub fn is_light(self: Rgba) bool {
+        std.debug.assert(!std.math.isNan(self.r));
+        std.debug.assert(!std.math.isNan(self.g));
+        return 0.2126 * self.r + 0.7152 * self.g + 0.0722 * self.b > 0.5;
+    }
+
     pub fn from_u8(r: u8, g: u8, b: u8, a: u8) Rgba {
         const inv: f32 = 1.0 / 255.0;
         return .{

@@ -9,11 +9,9 @@ struct FrostUniform {
     float4 rect;     // x, y, w, h of the capsule, in pixels
     float2 viewport; // drawable size, pixels
     float corner;    // corner radius, pixels (h/2 = a capsule)
-    float tint;      // dark-mix amount (0 = clear blur, 1 = dark)
+    float tint;      // how far the blur mixes toward tint_rgb (0 = clear blur)
     float strength;  // overall opacity: 0 = invisible, 1 = full frost
-    float pad0;
-    float pad1;
-    float pad2;
+    packed_float3 tint_rgb; // packed keeps the struct at 48 bytes, the Zig side's stride
 };
 
 struct FrostOut {
@@ -53,7 +51,7 @@ fragment float4 frost_fragment(
     constant FrostUniform& u = us[in.idx];
     constexpr sampler s(mag_filter::linear, min_filter::linear, address::clamp_to_edge);
     float4 col = blurred.sample(s, in.screen / u.viewport); // the frost = blurred backdrop
-    col.rgb = mix(col.rgb, float3(0.09), u.tint);          // darken into a smoky glass
+    col.rgb = mix(col.rgb, float3(u.tint_rgb), u.tint); // smoky dark or milky light glass
     float2 center = u.rect.xy + u.rect.zw * 0.5;
     float2 hs = u.rect.zw * 0.5;
     float2 p = in.screen - center;

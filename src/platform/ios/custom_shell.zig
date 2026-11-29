@@ -14,6 +14,7 @@ const native = @import("native.zig");
 const shell_types = @import("../linux/shell_types.zig");
 const types = @import("../../window/types.zig");
 const geometry = @import("../../geometry.zig");
+const ios_app = @import("app.zig");
 
 pub const KeyMods = shell_types.KeyMods;
 pub const KeyCode = shell_types.KeyCode;
@@ -395,4 +396,9 @@ pub fn display_bounds(index: u32) geometry.BoundsF {
             .height = @floatFromInt(window.height_pt),
         },
     };
+}
+
+// The status bar's glyphs follow the theme: dark on a light surface, light on a dark one.
+pub fn theme_applied(theme: types.Theme) void {
+    ios_app.set_status_dark(theme.background.is_light());
 }

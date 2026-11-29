@@ -54,7 +54,9 @@ follows shadcn naming: a base/foreground pair per surface.
 
 `Rgba` is `{ r, g, b: f32 = 0, a: f32 = 1 }`. Build one with
 `zigui.Rgba.init(r, g, b, a)`, `zigui.Rgba.from_u8(r, g, b, a)`, or
-`zigui.Rgba.from_hex(0xRRGGBB)` / `from_hex(0xRRGGBBAA)`.
+`zigui.Rgba.from_hex(0xRRGGBB)` / `from_hex(0xRRGGBBAA)`. `color.is_light()` tells a
+light surface from a dark one (Rec. 709 luma past mid-grey); system chrome uses it to pick
+dark or light glyphs and glass.
 
 ### Defaults
 
