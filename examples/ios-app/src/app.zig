@@ -93,7 +93,7 @@ pub const App = struct {
     detail_idx: usize = 0,
     push: zigui.PushState = .{},
     bottom_nav: zigui.BottomBarState = .{},
-    scrolls: [tabs.len]zigui.ScrollState = [_]zigui.ScrollState{.{}} ** tabs.len,
+    scrolls: [tabs.len]zigui.ScrollState = @splat(.{}),
     detail_list: zigui.ScrollState = .{},
     item_ctx: [articles.len]ItemCtx = undefined,
     // Native-tab napi state.
