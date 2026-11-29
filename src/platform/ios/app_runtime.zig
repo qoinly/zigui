@@ -32,18 +32,8 @@ pub const App = struct {
     paint_cb: ?paint.PaintCallback = null,
     closed_cb: ?*const fn (?*anyopaque, u32) void = null,
 
-    pub const Options = struct {
-        title: []const u8 = "",
-        size: [2]f32,
-        min_size: ?[2]f32 = null,
-    };
-
-    pub const WindowOptions = struct {
-        title: []const u8 = "",
-        id: u32 = 0,
-        size: ?[2]f32 = null,
-        min_size: ?[2]f32 = null,
-    };
+    pub const Options = app_runtime.App.Options;
+    pub const WindowOptions = app_runtime.App.WindowOptions;
 
     pub fn init(opts: Options) !*App {
         std.debug.assert(opts.size[0] > 0);
@@ -113,12 +103,17 @@ pub const App = struct {
     fn build(self: *App) void {
         std.debug.assert(self.win == null);
         const cb = self.paint_cb orelse return; // run() sets it before any surface event
-        const theme = types.Theme.default_dark();
+        // A theme picked at runtime wins over the one given to App.init, which wins over
+        // the built-in dark theme.
+        const theme = app_runtime.applied_theme orelse self.opts.theme orelse
+            types.Theme.default_dark();
+        custom_shell.theme_applied(theme);
         const handle = custom_shell.open(.{
             .title = self.opts.title,
             .width = @floatCast(self.opts.size[0]),
             .height = @floatCast(self.opts.size[1]),
             .chrome = .custom,
+            .feel = self.opts.feel,
             .theme = theme,
         }) catch return;
         self.win = .{
