@@ -73,3 +73,83 @@ fn trailing_row(top: f32, height: f32, edge: f32, control: *node.Node) *node.Nod
         }),
     });
 }
+
+pub const ListSection = struct {
+    header: ?[]const u8 = null,
+    first: bool = false, // the page's first section
+    // cupertino: where the dividers start from the card's left edge, at the label. Null
+    // keeps the icon rows' 60; rows with no icon pass 20, a custom leading view its own.
+    divider_inset: ?f32 = null,
+};
+
+pub const ListTile = struct {
+    title: []const u8,
+    subtitle: []const u8 = "", // a second line on either platform
+    summary: []const u8 = "", // material only: Android Settings explains a row under its title
+    icon: ?@import("icon.zig").Icon = null, // cupertino: a colored tile; material: a tinted glyph
+    icon_color: @import("color.zig").Rgba = .{ .r = 0.5, .g = 0.5, .b = 0.5, .a = 1 },
+    leading: ?*node.Node = null,
+    value: []const u8 = "",
+    trailing: ?*node.Node = null,
+    navigates: bool = false, // opens a detail screen: cupertino adds the chevron
+    on_click: ?@import("callbacks.zig").ClickFn = null,
+    ctx: ?*anyopaque = null,
+};
+
+// A settings-style section: cupertino's inset-grouped card, material's labeled card.
+pub fn list_section(o: ListSection, tiles: []const *node.Node) *node.Node {
+    std.debug.assert(tiles.len > 0);
+    std.debug.assert(o.header == null or o.header.?.len > 0);
+    if (comptime is_cupertino) {
+        var c: cupertino.ListSection = .{ .header = o.header, .first = o.first };
+        if (o.divider_inset) |d| c.divider_inset = d;
+        return cupertino.list_section(c, tiles);
+    }
+    return material.list_section(.{ .header = o.header, .first = o.first }, tiles);
+}
+
+pub fn list_tile(o: ListTile) *node.Node {
+    std.debug.assert(o.title.len > 0);
+    std.debug.assert(o.icon == null or o.leading == null);
+    if (comptime is_cupertino) return cupertino.list_tile(.{
+        .title = o.title,
+        .subtitle = o.subtitle,
+        .icon = o.icon,
+        .icon_color = o.icon_color,
+        .leading = o.leading,
+        .value = o.value,
+        .trailing = o.trailing,
+        .chevron = o.navigates,
+        .on_click = o.on_click,
+        .ctx = o.ctx,
+    });
+    return material.list_tile(.{
+        .title = o.title,
+        .subtitle = if (o.subtitle.len > 0) o.subtitle else o.summary,
+        .icon = o.icon,
+        .icon_color = o.icon_color,
+        .leading = o.leading,
+        .value = o.value,
+        .trailing = o.trailing,
+        .on_click = o.on_click,
+        .ctx = o.ctx,
+    });
+}
+
+pub fn list_background() @import("color.zig").Rgba {
+    const c = if (comptime is_cupertino)
+        cupertino.list_background()
+    else
+        material.list_background();
+    std.debug.assert(c.a >= 0);
+    std.debug.assert(c.a <= 1);
+    return c;
+}
+
+// The platform switch, visual only: put it in a tile's `trailing`.
+pub fn toggle(on: bool) *node.Node {
+    const n = if (comptime is_cupertino) cupertino.toggle(on) else material.toggle(on);
+    std.debug.assert(n.kind == .box);
+    std.debug.assert(n.children.len == 1); // the thumb
+    return n;
+}

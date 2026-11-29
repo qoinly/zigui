@@ -58,3 +58,40 @@ pub fn app_bar(title: []const u8, o: AppBar) *node.Node {
     std.debug.assert(spec.o.title_ctx != null or spec.o.on_title == null);
     return node.leaf(fc.arena, AppBarSpec.measure, AppBarSpec.draw, spec);
 }
+
+const list_kit = @import("list.zig");
+const Rgba = @import("../color.zig").Rgba;
+pub const ListTile = list_kit.Tile;
+pub const ListSection = list_kit.Section;
+
+// A settings section: an accent label over a soft rounded card of tiles.
+pub fn list_section(o: ListSection, tiles: []const *node.Node) *node.Node {
+    const fc = frame_ctx.get();
+    std.debug.assert(tiles.len > 0);
+    std.debug.assert(o.header == null or o.header.?.len > 0);
+    return list_kit.section(fc.arena, fc.theme, o, tiles);
+}
+
+// One row of a list section: a tinted glyph, the title and an optional summary line.
+pub fn list_tile(o: ListTile) *node.Node {
+    const fc = frame_ctx.get();
+    std.debug.assert(o.title.len > 0);
+    std.debug.assert(o.icon == null or o.leading == null);
+    var oo = o;
+    oo.ctx = oo.ctx orelse fc.state;
+    return list_kit.tile(fc.arena, fc.theme, oo);
+}
+
+// The page color behind list sections.
+pub fn list_background() Rgba {
+    const fc = frame_ctx.get();
+    std.debug.assert(fc.theme.background.a >= 0);
+    return list_kit.grouped_background(fc.theme);
+}
+
+// The Material 3 switch, visual only: put it in a tile's `trailing`.
+pub fn toggle(on: bool) *node.Node {
+    const fc = frame_ctx.get();
+    std.debug.assert(fc.theme.primary.a >= 0);
+    return list_kit.toggle(fc.arena, fc.theme, on);
+}

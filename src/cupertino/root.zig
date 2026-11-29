@@ -75,3 +75,48 @@ pub fn nav_bar(title: []const u8, o: NavBar) *node.Node {
     if (spec.o.ctx == null) spec.o.ctx = fc.state;
     return node.leaf(fc.arena, NavBarSpec.measure, NavBarSpec.draw, spec);
 }
+
+const list_kit = @import("list.zig");
+const Rgba = @import("../color.zig").Rgba;
+const Icon = @import("../icon.zig").Icon;
+pub const ListTile = list_kit.Tile;
+pub const ListSection = list_kit.Section;
+
+// An inset-grouped section (Settings): an optional header over a rounded card of tiles.
+pub fn list_section(o: ListSection, tiles: []const *node.Node) *node.Node {
+    const fc = frame_ctx.get();
+    std.debug.assert(tiles.len > 0);
+    std.debug.assert(o.header == null or o.header.?.len > 0);
+    return list_kit.section(fc.arena, fc.theme, o, tiles);
+}
+
+// One 52pt row of a list section.
+pub fn list_tile(o: ListTile) *node.Node {
+    const fc = frame_ctx.get();
+    std.debug.assert(o.title.len > 0);
+    std.debug.assert(o.icon == null or o.leading == null);
+    var oo = o;
+    oo.ctx = oo.ctx orelse fc.state;
+    return list_kit.tile(fc.arena, fc.theme, oo);
+}
+
+// The page color behind list sections.
+pub fn list_background() Rgba {
+    const fc = frame_ctx.get();
+    std.debug.assert(fc.theme.background.a >= 0);
+    return list_kit.grouped_background(fc.theme);
+}
+
+// A white glyph on a colored rounded square, the leading icon of a Settings row.
+pub fn icon_tile(ic: Icon, color: Rgba) *node.Node {
+    std.debug.assert(color.a >= 0);
+    std.debug.assert(color.a <= 1);
+    return list_kit.icon_tile(frame_ctx.get().arena, ic, color);
+}
+
+// The capsule switch, visual only: put it in a tile's `trailing` and let the tile take the tap.
+pub fn toggle(on: bool) *node.Node {
+    const fc = frame_ctx.get();
+    std.debug.assert(fc.theme.primary.a >= 0);
+    return list_kit.toggle(fc.arena, fc.theme, on);
+}

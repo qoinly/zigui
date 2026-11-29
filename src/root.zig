@@ -1240,4 +1240,7 @@ test {
     _ = @import("kit/textarea.zig"); // refAllDecls is non-recursive; pull kit/* tests in explicitly
     _ = @import("platform/android/napi/utf8.zig"); // pure helper, host-testable
     _ = @import("background.zig");
+    _ = @import("cupertino/list.zig");
+    _ = @import("material/list.zig");
+    _ = @import("kit/kids.zig");
 }

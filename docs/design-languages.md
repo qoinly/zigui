@@ -10,7 +10,7 @@ zigui draws two design languages, the way Flutter does:
 
 `adaptive` is what a cross-platform app reaches for: its screens carry no platform
 branches, and a build carries only its platform's language. Components move into these
-namespaces one at a time; the navigation bars are the first.
+namespaces one at a time: the navigation bars first, then the settings-style lists.
 
 ## Navigation bars
 
@@ -89,3 +89,60 @@ border, a 17pt title, `material.app_bar_height` (48) tall in the layout.
 - `show_back` adds a back chevron raising the back request.
 - `on_title` makes the title a menu trigger (a chevron follows it); `title_ctx` reaches it
   (default: the run state).
+
+## Lists
+
+A settings-style list: sections of tappable rows with icons, values and switches.
+
+```zig
+const list = zigui.adaptive;
+zigui.col(.{ .grow = 1, .bg = list.list_background() }, &.{
+    list.list_section(.{ .header = "Network", .first = true }, &.{
+        list.list_tile(.{
+            .title = "Verify SSL certificates",
+            .summary = "Reject invalid certificates.",
+            .icon = .lock,
+            .icon_color = green,
+            .trailing = list.toggle(state.ssl_verify),
+            .on_click = zigui.on(State, toggle_ssl),
+        }),
+        list.list_tile(.{ .title = "Theme", .value = "Dark", .navigates = true, ... }),
+    }),
+});
+```
+
+### adaptive lists
+
+- `list_section(.{ header, first, divider_inset }, tiles)`: one section. `first` marks the
+  page's first section (cupertino starts it right at the content edge). `divider_inset`
+  (cupertino) is where the dividers start from the card's left edge, at the label: null
+  keeps the icon rows' 60pt; rows with no icon pass 20, rows with a custom leading view
+  their own label start. A section holds at most 32 tiles.
+- `list_tile(.{ ... })`: `title`; `subtitle` (a second line on both); `summary` (material
+  only: Android Settings explains a row under its title, iOS Settings does not); `icon` +
+  `icon_color` (cupertino: a white glyph on a colored rounded tile; material: the glyph
+  tinted); `leading` (a custom view instead); `value` (a muted trailing value);
+  `trailing` (a control); `navigates` (the row opens a detail screen: cupertino adds the
+  chevron); `on_click` + `ctx` (default: the run state).
+- `toggle(on)`: the platform switch, visual only. Put it in a tile's `trailing` and let the
+  tile take the tap, so the whole row toggles.
+- `list_background()`: the page color behind the sections.
+
+### cupertino lists
+
+`cupertino.list_section`, `list_tile`, `icon_tile`, `toggle`, `list_background` (measured on
+Settings, iOS 27): cards 16pt from the screen edge with a 26pt radius; 52pt rows (64pt with a
+subtitle); a 28pt icon tile 18pt in, the label at 60pt; dividers 1pt from the label to 20pt
+before the card's right edge; 17pt titles and values; a 17pt semibold muted header, 29pt
+below the previous card and 6pt above its own; 35pt between headerless sections; a 63x28
+switch with a capsule thumb. On a dark theme the cards lift off a plain page; on a light
+one they sit white on a dimmed page. `chevron` is the `navigates` disclosure.
+
+### material lists
+
+`material.list_section`, `list_tile`, `toggle`, `list_background`: a 12pt medium label in the
+theme's primary color over a card with a 22pt radius on the plain surface; 48pt rows (54pt with
+a subtitle) with a 14pt-rounded press highlight; a 20pt tinted glyph in a 24pt box; 13pt
+titles over 11pt summaries; the Material 3 switch (an outlined track with a small thumb when
+off, a filled track with a large thumb when on).
+
