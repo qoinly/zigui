@@ -1243,4 +1243,5 @@ test {
     _ = @import("cupertino/list.zig");
     _ = @import("material/list.zig");
     _ = @import("kit/kids.zig");
+    _ = @import("kit/floating_tab_bar.zig");
 }

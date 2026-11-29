@@ -95,3 +95,40 @@ pub fn toggle(on: bool) *node.Node {
     std.debug.assert(fc.theme.primary.a >= 0);
     return list_kit.toggle(fc.arena, fc.theme, on);
 }
+
+const tab_kit = @import("../kit/floating_tab_bar.zig");
+pub const TabBar = tab_kit.Options;
+pub const TabBarItem = tab_kit.Item;
+pub const TabBarState = tab_kit.State;
+
+// A compact floating capsule 1dp above the safe area, which already ends above the gesture
+// handle.
+const tab_metrics = tab_kit.Metrics{
+    .height = 52,
+    .pad = 3,
+    .side = 12,
+    .min_w = 64,
+    .label = 12,
+    .inactive_weight = .medium,
+    .icon = 22,
+    .icon_gap = 2,
+    .edge = 10,
+    .lift = 1,
+};
+
+// The floating tab bar, as a full-size layer for `layers`.
+pub fn tab_bar(f: anytype, o: TabBar) *node.Node {
+    std.debug.assert(o.items.len > 0);
+    std.debug.assert(o.active < o.items.len);
+    return tab_kit.overlay(f, tab_metrics, o);
+}
+
+pub const tab_bar_geometry = tab_kit.geometry(tab_metrics);
+
+// The empty space a scroll view under the tab bar ends with.
+pub fn tab_bar_clearance() f32 {
+    const c = tab_kit.clearance(tab_metrics);
+    std.debug.assert(c > tab_metrics.height);
+    std.debug.assert(c < 200);
+    return c;
+}

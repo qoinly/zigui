@@ -120,3 +120,40 @@ pub fn toggle(on: bool) *node.Node {
     std.debug.assert(fc.theme.primary.a >= 0);
     return list_kit.toggle(fc.arena, fc.theme, on);
 }
+
+const tab_kit = @import("../kit/floating_tab_bar.zig");
+pub const TabBar = tab_kit.Options;
+pub const TabBarItem = tab_kit.Item;
+pub const TabBarState = tab_kit.State;
+
+// Measured on iOS 27's Files and Photos: a 62pt capsule whose bottom sits 21pt above the
+// screen edge (in the home-indicator band, so the layer must reach the edge), a pill inset 4pt.
+const tab_metrics = tab_kit.Metrics{
+    .height = 62,
+    .pad = 4,
+    .side = 12,
+    .min_w = 86,
+    .label = 11,
+    .inactive_weight = .semi_bold,
+    .icon = 27,
+    .icon_gap = 1,
+    .edge = 21,
+    .lift = 21,
+};
+
+// The floating Liquid Glass tab bar, as a full-size layer for `layers`.
+pub fn tab_bar(f: anytype, o: TabBar) *node.Node {
+    std.debug.assert(o.items.len > 0);
+    std.debug.assert(o.active < o.items.len);
+    return tab_kit.overlay(f, tab_metrics, o);
+}
+
+pub const tab_bar_geometry = tab_kit.geometry(tab_metrics);
+
+// The empty space a scroll view under the tab bar ends with.
+pub fn tab_bar_clearance() f32 {
+    const c = tab_kit.clearance(tab_metrics);
+    std.debug.assert(c > tab_metrics.height);
+    std.debug.assert(c < 200);
+    return c;
+}

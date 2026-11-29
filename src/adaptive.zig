@@ -153,3 +153,32 @@ pub fn toggle(on: bool) *node.Node {
     std.debug.assert(n.children.len == 1); // the thumb
     return n;
 }
+
+const tab_kit = @import("kit/floating_tab_bar.zig");
+pub const TabBar = tab_kit.Options;
+pub const TabBarItem = tab_kit.Item;
+pub const TabBarState = tab_kit.State;
+
+// The floating tab bar in the platform's metrics, as a full-size layer for `layers`. On iOS
+// it floats in the home-indicator band, so the layer runs to the screen's bottom edge.
+pub fn tab_bar(f: anytype, o: TabBar) *node.Node {
+    std.debug.assert(o.items.len > 0);
+    std.debug.assert(o.active < o.items.len);
+    if (comptime is_cupertino) return cupertino.tab_bar(f, o);
+    return material.tab_bar(f, o);
+}
+
+pub const tab_bar_geometry = if (is_cupertino)
+    cupertino.tab_bar_geometry
+else
+    material.tab_bar_geometry;
+
+pub fn tab_bar_clearance() f32 {
+    const c = if (comptime is_cupertino)
+        cupertino.tab_bar_clearance()
+    else
+        material.tab_bar_clearance();
+    std.debug.assert(c > 0);
+    std.debug.assert(c < 200);
+    return c;
+}

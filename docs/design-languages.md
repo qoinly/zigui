@@ -10,7 +10,8 @@ zigui draws two design languages, the way Flutter does:
 
 `adaptive` is what a cross-platform app reaches for: its screens carry no platform
 branches, and a build carries only its platform's language. Components move into these
-namespaces one at a time: the navigation bars first, then the settings-style lists.
+namespaces one at a time: the navigation bars first, then the settings-style lists and the
+floating tab bar.
 
 ## Navigation bars
 
@@ -151,4 +152,41 @@ theme's primary color over a card with a 22pt radius on the plain surface; 48pt 
 a subtitle) with a 14pt-rounded press highlight; a 20pt tinted glyph in a 24pt box; 13pt
 titles over 11pt summaries; the Material 3 switch (an outlined track with a small thumb when
 off, a filled track with a large thumb when on).
+
+## Tab bars
+
+A floating tab bar: a frosted capsule centered above the bottom edge, sized to its tabs
+rather than the screen, with the active pill sliding between them and each tab's tint
+crossfading as the pill passes. It is a full-size layer for `layers`, transparent except the
+capsule, so taps elsewhere reach the content beneath.
+
+```zig
+var bar: zigui.adaptive.TabBarState = .{};
+const tabs = [_]zigui.adaptive.TabBarItem{
+    .{ .icon = .folder, .label = "Collections" },
+    .{ .icon = .gear, .label = "Settings" },
+};
+zigui.layers(&.{ page, zigui.adaptive.tab_bar(f, .{
+    .items = &tabs,
+    .active = state.tab,
+    .state = &bar,
+    .on_select = select_tab, // fn (ctx: ?*anyopaque, index: usize) void
+}) });
+```
+
+- `TabBar`: `items` (up to 8), `active`, `state` (the pill's slide, kept across frames),
+  `on_select` + `ctx` (default: the run state), `room_width` (the width the capsule centers
+  in; default the window's, or pass a pane's).
+- Each tab hugs its label; a bar wider than the room shrinks every tab alike.
+- `tab_bar_clearance()`: the empty space a scroll view under the bar ends with, so its last
+  row scrolls clear of it. `tab_bar_geometry` (`height`, `lift`): the capsule's height and its
+  lift off the bottom, for a control that should sit on the same line.
+- cupertino (measured on iOS 27's Files and Photos): a 62pt capsule whose bottom sits 21pt
+  above the screen edge, in the home-indicator band, so the layer must run to the bottom
+  edge (the iOS body is edge to edge; inset the content, not the layer); tabs at least 86pt
+  wide, a pill inset 4pt, 27pt icons over 11pt
+  semibold labels, 21pt from the sides at the least.
+- material: a 52pt capsule 1dp above the safe area (which already ends above the gesture
+  handle), tabs at least 64dp, a pill inset 3dp, 22dp icons over 12dp labels (medium,
+  semibold when active), 10dp from the sides at the least.
 
