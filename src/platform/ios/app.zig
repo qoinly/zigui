@@ -358,8 +358,8 @@ fn touches_ended(_: Id, _: objc.Sel, _: Id, _: Id) callconv(.c) void {
 
 fn touches_cancelled(_: Id, _: objc.Sel, _: Id, _: Id) callconv(.c) void {
     const d = custom_shell.mouse_dispatch() orelse return;
+    d.on_exit(d.ctx); // first, so the pending tap drops (a cancel is not a release)
     d.on_up(d.ctx);
-    d.on_exit(d.ctx);
 }
 
 fn touch_point(view: Id, touches: Id) ?native.CGPoint {

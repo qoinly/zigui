@@ -439,6 +439,9 @@ pub const PaintContext = struct {
 
     pub fn on_mouse_exited(self: *PaintContext) void {
         self.mouse_inside = false;
+        // A touch cancelled by the system (an alert, a system gesture) exits before its
+        // up, so the pending tap drops instead of firing on a row the finger never left.
+        if (touch_input) self.touch_pending = false;
         self.renderer.request_redraw();
     }
 

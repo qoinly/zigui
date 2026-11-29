@@ -109,9 +109,13 @@ fn dispatch(event: *native.AInputEvent) bool {
         native.AMOTION_EVENT_ACTION_MOVE => {
             if (custom_shell.touch_move()) |tm| tm.cb(tm.ctx, x, y);
         },
-        native.AMOTION_EVENT_ACTION_UP, native.AMOTION_EVENT_ACTION_CANCEL => {
+        native.AMOTION_EVENT_ACTION_UP => {
             d.on_up(d.ctx);
             d.on_exit(d.ctx); // no hover on touch: clear the inside state down set
+        },
+        native.AMOTION_EVENT_ACTION_CANCEL => {
+            d.on_exit(d.ctx); // first, so the pending tap drops (a cancel is not a release)
+            d.on_up(d.ctx);
         },
         else => return false, // POINTER_DOWN/UP (multi-touch) has no single-pointer map
     }
