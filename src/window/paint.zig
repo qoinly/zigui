@@ -23,9 +23,10 @@ pub const CustomShellHandle = custom_shell.CustomShellHandle;
 pub const RenderBuilder = render.RenderBuilder;
 pub const HitBox = types.HitBox;
 
-// Android routes a finger through the pointer dispatch; it gets tap-on-release + long-press
-// semantics (PaintContext.touch_down). Desktop pointers keep press-to-click.
-const touch_input = builtin.abi.isAndroid();
+// Android and iOS route a finger through the pointer dispatch; it gets tap-on-release +
+// long-press semantics (PaintContext.touch_down), so a drag that starts on a row scrolls
+// instead of opening it. Desktop pointers keep press-to-click.
+const touch_input = builtin.abi.isAndroid() or builtin.os.tag == .ios;
 const TOUCH_SLOP: f32 = 8; // points a press may wander and still be a tap (Android touch slop)
 const LONG_PRESS_S: f64 = 0.45;
 const Quad = primitives.Quad;
