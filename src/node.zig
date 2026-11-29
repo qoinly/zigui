@@ -359,6 +359,9 @@ pub const ScrollState = struct {
     // (real rows for the visible slice, spacers for the rest) instead of building
     // nodes the clip would discard - and stays under the layout children cap.
     viewport_h: f32 = 0,
+    // iOS: a resting scroll inside (0, snap_top) settles to whichever end is nearer, as a
+    // large title never stops half collapsed. cupertino.nav_bar's .large style sets it.
+    snap_top: f32 = 0,
 };
 
 // hidden: wheel-scrollable but no thumb drawn. auto: thumb shows while overflowing.
@@ -914,7 +917,19 @@ fn scroll_step_ios(
         p.animating = true;
     } else {
         st.vel = 0;
+        scroll_snap(p, st, max_y, dt);
     }
+}
+
+// A scroll at rest part-way into its snap zone springs to the nearer end of it.
+fn scroll_snap(p: *paint.PaintContext, st: *ScrollState, max_y: f32, dt: f32) void {
+    std.debug.assert(max_y >= 0);
+    std.debug.assert(dt > 0);
+    const zone = @min(st.snap_top, max_y);
+    if (!(zone > 0) or st.y <= 0 or st.y >= zone) return;
+    const target: f32 = if (st.y < zone / 2) 0 else zone;
+    st.y += (target - st.y) * @min(@as(f32, 1.0), dt * SCROLL_SPRING_RATE);
+    if (@abs(st.y - target) > SCROLL_SNAP_EPS) p.animating = true else st.y = target;
 }
 
 // The child kept its natural height (flex_shrink 0), so its laid-out height is

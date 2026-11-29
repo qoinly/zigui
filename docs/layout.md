@@ -142,6 +142,11 @@ to the `y .. y + viewport_h` slice (real rows for what's visible, a spacer for t
 rest) instead of building nodes the clip would discard - it keeps you under the
 layout children cap.
 
+`snap_top: f32` (default `0`, iOS only): a scroll that comes to rest inside
+`(0, snap_top)` springs to whichever end is nearer, so it never stops part-way through a
+collapsing header. `cupertino.nav_bar`'s `.large` style sets it to its title row (52pt) on
+the `scroll` it is given; other styles reset it to `0`.
+
 ## Layers
 
 `layers` stacks its children on the same box. They overlap instead of flowing,

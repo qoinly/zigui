@@ -95,6 +95,8 @@ pub fn render(b: *RenderBuilder, x: f32, y: f32, w: f32, opts: Options) RenderEr
     const top: f32 = @floatCast(custom_shell.safe_area_insets().top);
     std.debug.assert(top >= 0);
     const offset = if (opts.scroll) |s| s.y else 0;
+    // A collapsing title never rests half way: its scroll snaps across the title row.
+    if (opts.scroll) |s| s.snap_top = if (opts.style == .large) IOS_LARGE_ROW else 0;
     const collapse = std.math.clamp(offset / IOS_LARGE_ROW, 0, 1); // 0 expanded, 1 collapsed
     // The collapsing large title rides up with the content until it has crossed its row, then
     // hands over to the small title and the band, so the two never show together. Sticky
