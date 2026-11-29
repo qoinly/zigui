@@ -16,10 +16,12 @@ const nav_bar_kit = @import("nav_bar.zig");
 pub const NavBarStyle = nav_bar_kit.Style;
 // Where content under the nav bar starts, below f.body.origin.y: it floats over the body.
 pub const nav_bar_inset = nav_bar_kit.content_inset;
+// The nav row's height (its buttons and inline title center in it), below f.body.origin.y.
+pub const nav_row_height = nav_bar_kit.IOS_NAV_H;
 
 pub const NavBar = struct {
     style: NavBarStyle = .inline_,
-    scroll: ?*nav_bar_kit.ScrollState = null, // the body it collapses with (large styles)
+    scroll: ?*nav_bar_kit.ScrollState = null, // the body under it: collapse + scroll edge
     frost: bool = true,
     search: ?[]const u8 = null,
     show_back: bool = false, // a glass back button raising the back request handle_back pops

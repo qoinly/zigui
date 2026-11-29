@@ -31,8 +31,7 @@ pub fn page(f: anytype, bar: Bar, body: *node.Node) *node.Node {
         const end = bar.trailing orelse return node.layers(fc.arena, &.{ body, nav });
         const top: f32 = f.body.origin.y;
         std.debug.assert(top >= 0);
-        const row_h = cupertino.nav_bar_inset(.inline_, false);
-        const end_row = trailing_row(top, row_h, cupertino_edge, end);
+        const end_row = trailing_row(top, cupertino.nav_row_height, cupertino_edge, end);
         return node.layers(fc.arena, &.{ body, nav, end_row });
     }
     const app_bar = material.app_bar(bar.title, .{ .show_back = bar.show_back });

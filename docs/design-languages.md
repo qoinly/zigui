@@ -59,9 +59,13 @@ search)` and stacks the bar on top with `layers`.
 - `show_back` adds a 44pt glass back button raising the back request; `on_back` instead calls
   the app's own handler (an app without a `NavStack`). `on_action` + `action_icon` add a glass
   button at the right. `ctx` reaches `on_back` / `on_action` (default: the run state).
-- `frost` (default on) blurs the content under the bar; `search` adds a sticky search row.
-- `nav_bar_inset(style, search)`: the nav row, plus 10pt under a large title, plus the search
-  row when set.
+- `frost` (default on) is the scroll edge: once `scroll` content runs under the bar, a frost
+  band covers it down to 10pt below the nav row, closed by a one-pixel hairline, edge to edge
+  in landscape too. At rest (offset 0) it is gone, so a pushed page needs `scroll` for it; a
+  page whose content never runs under the bar passes none. `search` adds a sticky search row.
+- `nav_bar_inset(style, search)`: where content starts under the bar: the 44pt nav row, plus
+  24pt on a pushed (`.inline_`) page or 10pt under a large title, plus the search row when set.
+- `nav_row_height`: the 44pt nav row alone, for placing a control centered in it.
 - Text, glyphs and glass follow the theme (`foreground`, `muted_foreground`): smoky glass on
   a dark theme, milky glass on a light one.
 

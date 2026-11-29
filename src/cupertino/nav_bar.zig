@@ -27,9 +27,16 @@ pub const ScrollState = node.ScrollState;
 
 // Measured on the built-in iOS 26 apps (Photos): a 44pt nav row under the safe area, its
 // buttons and the large title sharing that row, content starting 10pt below it.
-const IOS_NAV_H: f32 = 44; // the nav row, below the status bar
+pub const IOS_NAV_H: f32 = 44; // the nav row, below the status bar
 const IOS_LARGE_H: f32 = 48; // the scroll distance over which the large title collapses
 const IOS_LARGE_GAP: f32 = 10; // between a large-title row and the content
+// Between a pushed page's nav row and its content (Settings > General: 27.7pt on iOS 26).
+const IOS_INLINE_GAP: f32 = 24;
+// The scroll edge (Settings > Appearance, iOS 27): once content scrolls under the bar, a frost
+// band covers it down to 10pt below the nav row and ends on a one-pixel hairline. At rest it
+// is gone. It ramps in over the first points of scroll.
+const IOS_BAND_PAD: f32 = 10;
+const IOS_BAND_RAMP: f32 = 12;
 const IOS_LARGE_SIZE: f32 = 34;
 const IOS_EDGE: f32 = 16; // the title's and the buttons' inset from the screen edges
 const SEARCH_H: f32 = 52; // the sticky search-field row, below the nav row
@@ -70,7 +77,8 @@ pub fn height() f32 {
 // the frosted bar from there.
 pub fn content_inset(style: Style, search: bool) f32 {
     const rows: f32 = switch (style) {
-        .none, .inline_ => IOS_NAV_H,
+        .none => IOS_NAV_H,
+        .inline_ => IOS_NAV_H + IOS_INLINE_GAP,
         .large, .large_sticky, .large_hide => IOS_NAV_H + IOS_LARGE_GAP,
     };
     return rows + if (search) SEARCH_H else 0;
@@ -89,9 +97,9 @@ pub fn render(b: *RenderBuilder, x: f32, y: f32, w: f32, opts: Options) RenderEr
     // card. Sticky keeps the large title and ramps the frost in on any scroll; hide fades
     // the whole bar (and its frost) away.
     const frost_strength: f32 = switch (opts.style) {
-        .none, .inline_ => 1,
+        .none => 1,
+        .inline_, .large_sticky => std.math.clamp(offset / IOS_BAND_RAMP, 0, 1),
         .large => std.math.clamp((collapse - 0.6) / 0.4, 0, 1),
-        .large_sticky => std.math.clamp(offset / 12, 0, 1),
         .large_hide => 0,
     };
     const small_a: f32 = switch (opts.style) {
@@ -107,11 +115,10 @@ pub fn render(b: *RenderBuilder, x: f32, y: f32, w: f32, opts: Options) RenderEr
     };
     // The search field fades with the bar in the hide style; otherwise it stays put (pinned).
     const search_a: f32 = if (opts.style == .large_hide) large_a else 1;
-    // A full-width frosted nav background (configurable): the scroll edge effect. A search
-    // field extends it to cover the field's row too.
-    const nav_frost_h = top + IOS_NAV_H + (if (opts.search != null) SEARCH_H else 0);
-    if (opts.frost) {
-        if (opts.paint) |p| add_frost(p, b, .{ x, 0, w, nav_frost_h, 0, frost_strength });
+    // The scroll edge band (configurable); a search field extends it over the field's row.
+    const band_h = top + IOS_NAV_H + IOS_BAND_PAD + (if (opts.search != null) SEARCH_H else 0);
+    if (opts.frost and frost_strength > 0.01) {
+        if (opts.paint) |p| try scroll_edge(b, p, x, w, band_h, frost_strength, opts.theme);
     }
     try render_titles(b, x, w, top, opts.title, small_a, large_a, opts.theme);
     if (opts.search) |placeholder| {
@@ -191,8 +198,27 @@ fn render_search(
     _ = try label.render(b, x + 24 + isz + 8, ty, placeholder, sty);
 }
 
-fn add_frost(p: *custom_paint.PaintContext, b: *RenderBuilder, rect: [6]f32) void {
-    p.add_frost(b, rect);
+// The frost band under the bar and the hairline that closes it, both at `strength`.
+fn scroll_edge(
+    b: *RenderBuilder,
+    p: *custom_paint.PaintContext,
+    x: f32,
+    w: f32,
+    h: f32,
+    strength: f32,
+    theme: *const Theme,
+) RenderError!void {
+    std.debug.assert(h > 0);
+    std.debug.assert(strength > 0 and strength <= 1);
+    // Edge to edge, past the side safe insets a landscape body leaves.
+    const sides = custom_shell.safe_area_insets();
+    const bx = x - sides.left;
+    const bw = w + sides.left + sides.right;
+    p.add_frost(b, .{ bx, 0, bw, h, 0, strength });
+    const px = 1 / @max(p.scale_factor, 1);
+    var line = Quad.init(bx, h - px, bw, px);
+    _ = line.set_background(fade(theme.foreground, 0.12 * strength));
+    try b.append_quad(line);
 }
 
 // A circle Liquid-Glass button (the modern iOS nav idiom): a frosted disc + a glyph,
@@ -208,17 +234,18 @@ fn circle_button(
 ) RenderError!void {
     std.debug.assert(CIRCLE_D > 0);
     if (opts.paint) |p| {
-        add_frost(p, b, .{ cx, cy, CIRCLE_D, CIRCLE_D, CIRCLE_D / 2, 1 });
+        p.add_frost(b, .{ cx, cy, CIRCLE_D, CIRCLE_D, CIRCLE_D / 2, 1 });
         try p.add_hitbox(
             .{ .x = cx, .y = cy, .w = CIRCLE_D, .h = CIRCLE_D, .on_click = cb, .ctx = ctx },
         );
     }
-    // The frost alone vanishes into a same-colored page; a faint fill and rim give the disc
-    // the edge native glass buttons show on both light and dark surfaces.
+    // The frost alone vanishes into a same-colored page. Native glass lifts the disc a little
+    // toward white on both themes (iOS 27: 247 on a 242 page, 32 on black) with a faint rim.
+    const lift: f32 = if (opts.theme.background.is_light()) 0.55 else 0.12;
     var disc = Quad.init(cx, cy, CIRCLE_D, CIRCLE_D);
-    _ = disc.set_background(fade(opts.theme.foreground, 0.08));
+    _ = disc.set_background(fade(Rgba.white, lift));
     _ = disc.set_corner_radius(CIRCLE_D / 2);
-    _ = disc.set_border_color(fade(opts.theme.foreground, 0.12));
+    _ = disc.set_border_color(fade(opts.theme.foreground, 0.06));
     _ = disc.set_border_width(1);
     try b.append_quad(disc);
     const isz: f32 = 24;
