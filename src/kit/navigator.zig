@@ -55,6 +55,19 @@ pub const NavStack = struct {
     // While true, current()/current_title()/current_args() return the transition's
     // from-page; the navigator flips it around building the leaving page.
     build_from: bool = false,
+    // A pop handed over from a back swipe starts this far along (0..1), where the finger
+    // let go, instead of from the top page fully shown.
+    trans_from: f32 = 0,
+
+    // The interactive back swipe (iOS): the finger drags the top page right over its
+    // parent; a release past half the width, or a flick, pops, else it springs back.
+    swipe: Swipe = .{},
+    // Set by handle_back for the frame: no overlay holds Back, so the page may offer the
+    // swipe. nav_page clears it.
+    back_ok: bool = false,
+    // While true, current()/current_title()/current_args() return the parent of the top
+    // page; the navigator flips it around building the page under the swipe.
+    build_parent: bool = false,
 
     // Flat replace (reset to a single root entry), the showcase's go(section). A
     // reseeded root has no parent to receive a result, so any pending one is dropped.
@@ -65,6 +78,8 @@ pub const NavStack = struct {
         self.result_out_valid = false;
         self.trans_active = false; // a flat replace cancels any mid-flight slide
         self.build_from = false;
+        self.build_parent = false;
+        self.swipe = .{ .ignore = self.swipe.on or self.swipe.ignore };
         self.push(route, title);
         std.debug.assert(self.depth == 1); // go always leaves exactly the root
     }
@@ -137,7 +152,7 @@ pub const NavStack = struct {
         std.debug.assert(self.depth <= DEPTH_MAX);
         if (self.build_from and self.trans_active) return self.trans_route[0..self.trans_route_len];
         if (self.depth == 0) return "";
-        const i = self.depth - 1;
+        const i = self.shown_index();
         std.debug.assert(self.route_lens[i] <= ROUTE_MAX); // the slice stays inside the entry
         return self.routes[i][0..self.route_lens[i]];
     }
@@ -146,7 +161,7 @@ pub const NavStack = struct {
         std.debug.assert(self.depth <= DEPTH_MAX);
         if (self.build_from and self.trans_active) return self.trans_title[0..self.trans_title_len];
         if (self.depth == 0) return "";
-        const i = self.depth - 1;
+        const i = self.shown_index();
         std.debug.assert(self.title_lens[i] <= ROUTE_MAX);
         return self.titles[i][0..self.title_lens[i]];
     }
@@ -156,9 +171,31 @@ pub const NavStack = struct {
         std.debug.assert(self.depth <= DEPTH_MAX);
         if (self.build_from and self.trans_active) return self.trans_args[0..self.trans_arg_len];
         if (self.depth == 0) return "";
-        const i = self.depth - 1;
+        const i = self.shown_index();
         std.debug.assert(self.arg_lens[i] <= ARG_MAX);
         return self.args[i][0..self.arg_lens[i]];
+    }
+
+    // The depth of the page being built (1 = the root): the top's, the parent's under a back
+    // swipe, or the leaving page's during a push or pop. A page that looks different at the
+    // root (a large title, the tab bar) reads this rather than `depth`.
+    pub fn current_depth(self: *const NavStack) usize {
+        std.debug.assert(self.depth <= DEPTH_MAX);
+        std.debug.assert(!(self.build_from and self.build_parent));
+        if (self.build_from and self.trans_active) {
+            return if (self.trans_pop) self.depth + 1 else self.depth -| 1;
+        }
+        if (self.build_parent and self.depth > 1) return self.depth - 1;
+        return self.depth;
+    }
+
+    // The entry the current_* accessors read: the top, or its parent while the page under
+    // a back swipe is being built.
+    fn shown_index(self: *const NavStack) usize {
+        std.debug.assert(self.depth > 0);
+        std.debug.assert(self.depth <= DEPTH_MAX);
+        if (self.build_parent and self.depth > 1) return self.depth - 2;
+        return self.depth - 1;
     }
 
     // Capture the live top as the transition's from-page (push: the parent being left;
@@ -169,11 +206,61 @@ pub const NavStack = struct {
         self.trans_active = true;
         self.trans_pop = is_pop;
         self.trans_start = -1; // stamped on the first render frame
+        self.trans_from = 0; // a swipe's hand-over sets its own start after the pop
+        // Any push or pop ends a swipe. A finger still down stays ignored until it lifts, so
+        // it cannot start dragging the next page without a fresh claim.
+        self.swipe = .{ .ignore = self.swipe.on or self.swipe.ignore };
+        self.build_parent = false;
         set_str(&self.trans_route, &self.trans_route_len, self.routes[i][0..self.route_lens[i]]);
         set_str(&self.trans_title, &self.trans_title_len, self.titles[i][0..self.title_lens[i]]);
         store_bytes(&self.trans_args, &self.trans_arg_len, self.args[i][0..self.arg_lens[i]]);
     }
 };
+
+pub const Swipe = struct {
+    on: bool = false, // following the finger
+    x0: f32 = 0, // where the finger went down
+    dx: f32 = 0, // how far right it has dragged
+    released: bool = false, // let go; the next frame decides pop or spring back
+    vel: f32 = 0,
+    last_dx: f32 = 0,
+    last_t: f64 = -1, // the frame time of the last tracked move; < 0 = none yet
+    settling: bool = false, // springing back after a short release
+    settle_from: f32 = 0, // the top page's shown fraction when the spring began
+    settle_t0: f64 = 0,
+    shown: f32 = 1, // the top page's shown fraction as last drawn
+    width: f32 = 0, // the page width as last drawn
+    ignore: bool = false, // a push or pop cut the swipe short: drop moves until the lift
+};
+
+// The back swipe's press and drags, from the paint loop's claim: the top page follows the
+// finger rightward only.
+pub fn swipe_point(ctx: ?*anyopaque, x: f32, y: f32) void {
+    _ = y;
+    const st: *NavStack = @ptrCast(@alignCast(ctx orelse return));
+    std.debug.assert(st.depth <= DEPTH_MAX);
+    std.debug.assert(!std.math.isNan(x));
+    if (st.trans_active or st.depth < 2 or st.swipe.ignore) return;
+    if (!st.swipe.on) {
+        // Caught while springing back: carry on from where the page is, not from shown.
+        const dx = (1 - st.swipe.shown) * st.swipe.width;
+        st.swipe = .{ .on = true, .x0 = x - dx, .dx = dx };
+        return;
+    }
+    // A re-grab starts part way, so the finger could carry the page past the screen.
+    const most = if (st.swipe.width > 0) st.swipe.width else std.math.inf(f32);
+    st.swipe.dx = std.math.clamp(x - st.swipe.x0, 0, most);
+}
+
+pub fn swipe_end(ctx: ?*anyopaque) void {
+    const st: *NavStack = @ptrCast(@alignCast(ctx orelse return));
+    std.debug.assert(st.depth <= DEPTH_MAX);
+    std.debug.assert(st.swipe.dx >= 0);
+    st.swipe.ignore = false; // the finger is up: the next claim may start a swipe
+    if (!st.swipe.on) return;
+    st.swipe.on = false;
+    st.swipe.released = true;
+}
 
 fn set_str(buf: *[ROUTE_MAX]u8, len: *usize, s: []const u8) void {
     std.debug.assert(s.len > 0); // a route/title segment is never empty
@@ -196,4 +283,33 @@ pub fn request_back(ctx: ?*anyopaque) void {
     const p: *custom_paint.PaintContext = @ptrCast(@alignCast(ctx.?));
     p.back_pressed = true;
     p.request_redraw();
+}
+
+test "navigator: a back swipe tracks the finger and the depth each page is built at" {
+    var nav: NavStack = .{};
+    nav.go("root", "Root");
+    nav.push("detail", "Detail");
+    nav.trans_active = false; // as if the push slide had settled
+    try std.testing.expect(nav.current_depth() == 2);
+    swipe_point(&nav, 40, 300);
+    swipe_point(&nav, 150, 305);
+    swipe_point(&nav, 20, 305); // leftward past the start stays at 0
+    try std.testing.expect(nav.swipe.dx == 0);
+    swipe_point(&nav, 240, 305);
+    try std.testing.expect(nav.swipe.dx == 200);
+    nav.swipe.width = 390;
+    swipe_point(&nav, 2000, 305); // never past the page
+    try std.testing.expect(nav.swipe.dx == 390);
+    swipe_point(&nav, 240, 305);
+    nav.build_parent = true;
+    try std.testing.expect(std.mem.eql(u8, nav.current(), "root"));
+    try std.testing.expect(nav.current_depth() == 1);
+    nav.build_parent = false;
+    swipe_end(&nav);
+    try std.testing.expect(nav.swipe.released);
+    nav.pop();
+    try std.testing.expect(!nav.swipe.released); // the pop took the swipe over
+    nav.build_from = true;
+    try std.testing.expect(nav.current_depth() == 2); // the leaving page
+    try std.testing.expect(std.mem.eql(u8, nav.current(), "detail"));
 }

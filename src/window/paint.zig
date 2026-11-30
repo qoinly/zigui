@@ -165,6 +165,12 @@ pub const PaintContext = struct {
     drag_ctx: ?*anyopaque = null,
     // Fired once on release if the captured hitbox had one (drop / click-end).
     drag_end_cb: ?*const fn (ctx: ?*anyopaque) void = null,
+    // A navigator offers its interactive back swipe each frame it can pop (iOS). A touch
+    // that leaves its slop rightward, more across than down, is claimed for it instead of
+    // tapping or scrolling, from wherever on the page it started.
+    back_swipe_cb: ?*const fn (ctx: ?*anyopaque, x: f32, y: f32) void = null,
+    back_swipe_end: ?*const fn (ctx: ?*anyopaque) void = null,
+    back_swipe_ctx: ?*anyopaque = null,
     // Vertical scroll offset (points). The consumer sets max_scroll_y each
     // frame from its content height; onScroll accumulates + clamps here.
     scroll_y: f32 = 0,
@@ -839,9 +845,10 @@ pub const PaintContext = struct {
         self.mouse_x = x;
         self.mouse_y = y;
         self.mouse_inside = true;
-        // Past the slop the press is a scroll, not a tap or long-press.
+        // Past the slop the press is a scroll (or a back swipe), not a tap or long-press.
         if (self.touch_pending and (@abs(x - self.touch_x0) > TOUCH_SLOP or @abs(y - self.touch_y0) > TOUCH_SLOP)) {
             self.touch_pending = false;
+            self.claim_back_swipe(x, y);
         }
         if (!self.touch_pending and self.drag_cb == null) self.hover_suppressed = true; // no press highlight while scrolling
         if (self.drag_cb) |cb| {
@@ -850,6 +857,37 @@ pub const PaintContext = struct {
             self.on_scroll(0, dy); // feeds wheel_dy; the hovered scroll region consumes it
         }
         self.renderer.request_redraw();
+    }
+
+    // A press that left its slop going right, more across than down, becomes the back
+    // swipe the navigator offered this frame: it follows the finger until the release.
+    fn claim_back_swipe(self: *PaintContext, x: f32, y: f32) void {
+        std.debug.assert(!self.touch_pending);
+        std.debug.assert(!std.math.isNan(x));
+        const cb = self.back_swipe_cb orelse return;
+        if (self.drag_cb != null) return;
+        const dx = x - self.touch_x0;
+        if (dx <= TOUCH_SLOP or dx < 1.5 * @abs(y - self.touch_y0)) return;
+        self.drag_cb = cb;
+        self.drag_ctx = self.back_swipe_ctx;
+        self.drag_end_cb = self.back_swipe_end;
+        self.hover_suppressed = true;
+        // The page starts following from here, as a native pan does once it is recognized.
+        cb(self.back_swipe_ctx, x, y);
+    }
+
+    // A navigator that can pop offers its back swipe for this frame.
+    pub fn offer_back_swipe(
+        self: *PaintContext,
+        ctx: ?*anyopaque,
+        cb: *const fn (ctx: ?*anyopaque, x: f32, y: f32) void,
+        end: *const fn (ctx: ?*anyopaque) void,
+    ) void {
+        std.debug.assert(ctx != null);
+        std.debug.assert(touch_input);
+        self.back_swipe_cb = cb;
+        self.back_swipe_end = end;
+        self.back_swipe_ctx = ctx;
     }
 
     pub fn tick(self: *PaintContext) ?Frame {

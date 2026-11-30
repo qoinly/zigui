@@ -119,5 +119,5 @@ Mobile-navigation widgets - `nav_page`, `push_slide`, `carousel`, `handle_back`
 (over a `NavStack`) - drive push/pop screens; their bars are per design language
 (`cupertino.nav_bar`, `material.app_bar`, `adaptive.page`, see
 [Design languages](../design-languages.md)). The iOS example (`examples/ios-app`)
-exercises them. Settings-style lists (`list_section`, `list_tile`, `toggle`) are per design
+exercises `push_slide`. Settings-style lists (`list_section`, `list_tile`, `toggle`) are per design
 language too, in the same page.

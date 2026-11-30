@@ -614,6 +614,7 @@ pub const bottom_bar_height = kit.bottom_bar.height;
 pub fn handle_back(stack: *NavStack) void {
     const fc = frame_ctx.get();
     fc.paint.nav_depth = @intCast(stack.depth);
+    stack.back_ok = true; // no overlay holds Back this frame: nav_page may offer the swipe
     if (fc.paint.take_back()) stack.pop();
 }
 
@@ -623,7 +624,9 @@ pub fn handle_back(stack: *NavStack) void {
 // normally (the stack flips which entry is "current" while it builds the leaving
 // page). A drop-in for "dispatch the current route to a page node". Allocation-free
 // beyond the per-frame arena; the loop idles again once the slide settles. `dispatch`
-// must be a pure view builder - it runs twice (both pages) mid-slide.
+// must be a pure view builder - it runs twice (both pages) mid-slide, the other page
+// first; `stack.current_depth()` tells it which depth it is building. On iOS a swipe from
+// anywhere on a pushed page pops it interactively (see handle_back).
 pub fn nav_page(
     f: *Frame,
     comptime State: type,
@@ -632,12 +635,108 @@ pub fn nav_page(
     comptime dispatch: fn (*Frame, *State, []const u8) *node.Node,
 ) *node.Node {
     const fc = frame_ctx.get();
+    std.debug.assert(stack.depth <= kit.navigator.DEPTH_MAX);
+    std.debug.assert(f.size.width >= 0);
+    if (comptime builtin.os.tag == .ios) {
+        // iOS pops by a swipe from anywhere on the page; Android has the system Back gesture.
+        if (stack.back_ok and stack.depth > 1 and !stack.trans_active) {
+            const nav = kit.navigator;
+            fc.paint.offer_back_swipe(stack, nav.swipe_point, nav.swipe_end);
+        }
+        stack.back_ok = false;
+        if (!stack.trans_active) if (swipe_page(f, State, stack, state, dispatch)) |n| return n;
+    }
     if (!stack.trans_active) return dispatch(f, state, stack.current());
+    return nav_transition(f, State, stack, state, dispatch);
+}
 
+// The pages under an interactive back swipe, or null when none is under way. A release past
+// half the width or a flick pops (the slide carries on from the finger); a shorter one
+// springs the page back.
+fn swipe_page(
+    f: *Frame,
+    comptime State: type,
+    stack: *NavStack,
+    state: *State,
+    comptime dispatch: fn (*Frame, *State, []const u8) *node.Node,
+) ?*node.Node {
+    const fc = frame_ctx.get();
+    const sw = &stack.swipe;
+    std.debug.assert(sw.dx >= 0);
+    std.debug.assert(f.size.width >= 0);
+    const w = @max(f.size.width, 1);
+    const now = fc.paint.now_s;
+    if (sw.on) track_swipe(sw, now);
+    if (sw.released) {
+        sw.released = false;
+        // A finger held still sends no moves, so an old speed is no flick.
+        if (sw.last_t < 0 or now - sw.last_t > 0.1) sw.vel = 0;
+        // Past half way pops unless flicked back; a flick forward pops from anywhere.
+        const flick = sw.vel > 500 and sw.dx > 0;
+        if ((sw.dx > w / 2 and sw.vel > -500) or flick) {
+            const done = std.math.clamp(sw.dx / w, 0, 1);
+            stack.pop();
+            stack.trans_from = done;
+            return null;
+        }
+        const from = std.math.clamp(1 - sw.dx / w, 0, 1);
+        sw.* = .{ .settling = true, .settle_from = from, .settle_t0 = now };
+    }
+    var shown: f32 = 1;
+    if (sw.on) {
+        shown = std.math.clamp(1 - sw.dx / w, 0, 1);
+    } else if (sw.settling) {
+        const k: f32 = @floatCast(std.math.clamp((now - sw.settle_t0) / 0.25, 0, 1));
+        const inv = 1 - k;
+        shown = sw.settle_from + (1 - sw.settle_from) * (1 - inv * inv * inv);
+        if (k >= 1) {
+            sw.* = .{};
+            return null;
+        }
+        fc.paint.animating = true;
+    } else return null;
+    std.debug.assert(shown >= 0);
+    std.debug.assert(shown <= 1);
+    sw.shown = shown; // a re-grab while springing back carries on from here
+    sw.width = w;
+    // The page under first, so whatever the app notes while building ends on the top's.
+    stack.build_parent = true;
+    const under = dispatch(f, state, stack.current());
+    stack.build_parent = false;
+    const top = dispatch(f, state, stack.current());
+    return node.parallax(fc.arena, w, shown, under, top);
+}
+
+// The drag's speed, smoothed over the frames it spans, for the flick on release.
+fn track_swipe(sw: *kit.navigator.Swipe, now: f64) void {
+    std.debug.assert(sw.on);
+    std.debug.assert(sw.dx >= 0);
+    if (sw.last_t >= 0 and now - sw.last_t > 0.001) {
+        const v = (sw.dx - sw.last_dx) / @as(f32, @floatCast(now - sw.last_t));
+        sw.vel = sw.vel * 0.4 + v * 0.6;
+    }
+    sw.last_dx = sw.dx;
+    sw.last_t = now;
+}
+
+// A push or pop under way: iOS slides the new page over a parallaxing, dimming parent (a
+// pop handed over from a swipe starts where the finger let go); elsewhere the two pages
+// slide side by side.
+fn nav_transition(
+    f: *Frame,
+    comptime State: type,
+    stack: *NavStack,
+    state: *State,
+    comptime dispatch: fn (*Frame, *State, []const u8) *node.Node,
+) *node.Node {
+    const fc = frame_ctx.get();
     if (stack.trans_start < 0) stack.trans_start = fc.paint.now_s; // stamp on frame one
     std.debug.assert(stack.trans_start <= fc.paint.now_s); // the start is never in the future
-    const SLIDE_S: f64 = 0.22;
-    const t = @min((fc.paint.now_s - stack.trans_start) / SLIDE_S, 1.0);
+    std.debug.assert(stack.trans_from >= 0);
+    const ios = comptime builtin.os.tag == .ios;
+    const left = 1 - stack.trans_from;
+    const dur: f64 = if (ios) 0.34 * @max(left, 0.3) else 0.22;
+    const t = @min((fc.paint.now_s - stack.trans_start) / dur, 1.0);
     if (t >= 1) {
         stack.trans_active = false;
         return dispatch(f, state, stack.current());
@@ -648,13 +747,19 @@ pub fn nav_page(
     const inv: f32 = 1 - @as(f32, @floatCast(t));
     const eased = 1 - inv * inv * inv;
 
-    const to_node = dispatch(f, state, stack.current()); // build_from false: the destination
+    // The leaving page first, so whatever the app notes while building ends on the
+    // destination's.
     stack.build_from = true;
-    const from_node = dispatch(f, state, stack.current()); // the leaving page
+    const from_node = dispatch(f, state, stack.current());
     stack.build_from = false;
+    const to_node = dispatch(f, state, stack.current());
 
-    std.debug.assert(f.size.width >= 0); // the slide offset scales by the page width
     const w = f.size.width;
+    if (ios) {
+        const a = fc.arena;
+        if (stack.trans_pop) return node.parallax(a, w, left * (1 - eased), to_node, from_node);
+        return node.parallax(a, w, eased, from_node, to_node);
+    }
     if (stack.trans_pop) {
         // pop: [destination, leaving]; the leaving page slides off to the right.
         const kids = [_]*node.Node{ to_node, from_node };
@@ -1243,6 +1348,7 @@ test {
     _ = @import("cupertino/list.zig");
     _ = @import("material/list.zig");
     _ = @import("kit/kids.zig");
+    _ = @import("kit/navigator.zig");
     _ = @import("render/layers.zig");
     _ = @import("kit/bottom_sheet.zig");
     _ = @import("kit/floating_tab_bar.zig");

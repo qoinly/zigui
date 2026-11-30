@@ -27,7 +27,7 @@ fn inbox(f: *zigui.Frame, app: *App) *zigui.Node {
         .title = "Inbox",
         .large = true,
         .scroll = &app.inbox_scroll,
-        .show_back = app.nav.depth > 1,
+        .show_back = app.nav.current_depth() > 1,
         .trailing = compose_button(app),
     }, zigui.scroll(&app.inbox_scroll, .{ .grow = 1 }, rows));
 }
@@ -43,9 +43,19 @@ fn inbox(f: *zigui.Frame, app: *App) *zigui.Node {
   material has one size); `scroll`; `show_back`; `trailing` (a control at the bar's end,
   centered in its row, 16pt from the edge on iOS).
 - `show_back` raises the back request on either platform: `zigui.handle_back(&nav)` pops on
-  it, as it does on the iOS edge swipe, the Android Back button and desktop Esc.
+  it, as it does on the Android Back button and desktop Esc.
   A custom control raises the same request with `zigui.kit.navigator.request_back` as its
   click callback, the frame's `PaintContext` as its ctx.
+- The iOS back swipe (iOS 27: from anywhere on the page, not only the edge): while
+  `handle_back` ran this frame, `nav_page` lets a touch that leaves its slop going right,
+  more across than down, drag the top page over its parallaxing parent. A release past half
+  the width or a flick pops, carrying on from the finger; a shorter one springs back. Call
+  `handle_back` before `nav_page`, and only while no overlay holds Back (the swipe is off
+  then too).
+- `nav_page` builds whole pages: put each page's bar inside the dispatch, so a push, a pop
+  and the swipe move each page with its own bar. A page that differs at the root (a large
+  title, the tab bar) asks `nav.current_depth()` (1 = the root) instead of `nav.depth`, since
+  mid-transition the dispatch also builds the page under or leaving the top one (first).
 
 ### cupertino.nav_bar
 
