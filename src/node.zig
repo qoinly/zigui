@@ -711,7 +711,7 @@ fn draw_tree(
     }
     if (n.parallax_t) |t| {
         const view = [4]f32{ x, y, r.size.width, r.size.height };
-        try draw_parallax(b, eng, theme, n, depth, ox, oy, view, t);
+        try draw_parallax(b, eng, theme, n, depth, .{ ox, oy }, view, t, pc);
         if (n.backdrop_mask) mask_backdrop(b, mask_from, view);
         return;
     }
@@ -818,11 +818,13 @@ fn draw_parallax(
     theme: *const Theme,
     n: *Node,
     depth: u32,
-    ox: f32,
-    oy: f32,
+    origin: [2]f32,
     view: [4]f32,
     t: f32,
+    pc: ?*paint.PaintContext,
 ) RenderError!void {
+    const ox = origin[0];
+    const oy = origin[1];
     std.debug.assert(depth <= MAX_DEPTH);
     std.debug.assert(n.children.len == 2); // [base, pushed]
     std.debug.assert(view[2] >= 0 and view[3] >= 0);
@@ -835,10 +837,12 @@ fn draw_parallax(
     try draw_tree(b, eng, theme, n.children[0], depth + 1, ox - 0.3 * tt * w, oy, null);
     if (tt > 0.001) {
         var dim = Quad.init(view[0], view[1], w, view[3]);
-        _ = dim.set_background(.{ .r = 0, .g = 0, .b = 0, .a = 0.28 * tt });
+        _ = dim.set_background(.{ .r = 0, .g = 0, .b = 0, .a = 0.1 * tt }); // iOS 27: ~7% at 0.7
         try b.append_quad(dim);
     }
     clip_since(b, view, p0, s0, c0);
+    // The arriving page covers the leaving one's text too, not only its shapes.
+    if (pc) |p| p.mark_layer(b);
     // The arriving page on an opaque backing (covers the page behind in the overlap),
     // both sliding in from the right.
     const p1 = b.prims.items.len;
