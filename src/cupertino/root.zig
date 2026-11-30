@@ -228,6 +228,23 @@ pub fn sheet_room(f: anytype) f32 {
 // Starts a sheet's close; its `on_dismiss` runs once it is gone.
 pub const sheet_dismiss = sheet_kit.dismiss;
 
+const pull_down_kit = @import("pull_down.zig");
+pub const PullDown = pull_down_kit.Options;
+pub const PullDownItem = pull_down_kit.Item;
+pub const PullDownState = pull_down_kit.State;
+pub const pull_down_max = pull_down_kit.MAX_ITEMS; // rows a pull-down holds
+
+// The pull-down menu a button opens, as a full-size layer for `layers`: it grows out of the
+// button at `anchor` and reports the picked row through `on_close` once it has gone.
+pub fn pull_down(f: anytype, o: PullDown) *node.Node {
+    std.debug.assert(o.items.len > 0);
+    std.debug.assert(o.anchor[2] >= 0);
+    return pull_down_kit.overlay(f, o);
+}
+
+// Closes a pull-down without a pick; its `on_close` runs once it is gone.
+pub const pull_down_dismiss = pull_down_kit.dismiss;
+
 // How far a sheet's panel stands above the screen's bottom edge, as last drawn.
 pub fn sheet_cover(st: *const SheetState) f32 {
     const c = sheet_kit.cover(st, sheet_metrics);

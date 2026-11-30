@@ -250,3 +250,38 @@ return zigui.adaptive.sheet(f, .{ .state = &sheet, .content = rows, .on_dismiss 
   grabber 5pt from the top, a light dim.
 - material (the M3 modal bottom sheet): a solid panel flush to the sides and bottom, 28dp
   top corners, a 32x4 drag handle 22dp from the top, a 32% scrim, at most 640dp wide.
+
+## Pull-down menus
+
+`zigui.cupertino.pull_down(f, .{ ... })` is the menu an iOS button opens: a frosted panel
+that grows out of the button and covers it, keeping the button's edges (its top and
+trailing edge for a button high on the screen, its bottom for one low on it), inside the
+safe area. A tap on a row closes it and then reports the row; a tap anywhere else closes it
+with none. The page is not dimmed. It is a full-size layer for `layers` and starts a
+z-order layer. Material has no counterpart yet: show the same rows as a sheet there.
+
+```zig
+var menu: zigui.cupertino.PullDownState = .{}; // reset to .{} each time it opens
+var button_rect: [4]f32 = .{ 0, 0, 0, 0 }; // the button's rect_out
+fn closed(ctx: ?*anyopaque, picked: ?usize) void { ... } // null: closed from outside
+return zigui.cupertino.pull_down(f, .{
+    .state = &menu,
+    .anchor = button_rect,
+    .items = &.{
+        .{ .label = "Rename", .icon = .pencil },
+        .{ .label = "Delete", .icon = .trash, .destructive = true, .group_start = true },
+    },
+    .on_close = closed,
+});
+```
+
+- `PullDown`: `state` (kept across frames), `anchor` (the button's rect as drawn: give the
+  button `rect_out`), `items` (at most `pull_down_max`), `on_close` + `ctx` (default: the
+  run state). `on_close` runs once, in the frame after the panel has gone, with the picked
+  row's index.
+- `PullDownItem`: `label` (one line), `icon`, `checked` (a check in a leading column, for a
+  choice), `destructive` (red), `disabled` (dimmed, inert), `group_start` (a rule above it).
+- `pull_down_dismiss(state)` closes it without a pick.
+- Measured on iOS 27's Files and Safari menus: 250pt wide, 32pt corners, 42pt rows, 17pt
+  labels, groups 21pt apart with a 1pt rule inset 24pt; it springs open in about 420ms
+  and the rows fade in once the panel has mostly grown.
