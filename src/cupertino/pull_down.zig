@@ -298,8 +298,9 @@ fn row(o: Options, i: usize, any_check: bool, alpha: f32) *Node {
         .shrink = 0,
         .cross = .center,
         .hover_bg = if (it.disabled) null else press,
-        .on_click = pick,
-        .click_ctx = p,
+        // A disabled row is inert: its tap stays in the panel.
+        .on_click = if (it.disabled) swallow else pick,
+        .click_ctx = if (it.disabled) @as(*anyopaque, o.state) else @as(*anyopaque, p),
     }, line.kids.slice());
 }
 
@@ -409,6 +410,7 @@ test "pull-down: grows from its button, reports the picked row once it has gone"
     const items = [_]Item{
         .{ .label = "Rename", .icon = .pencil },
         .{ .label = "Delete", .icon = .trash, .destructive = true, .group_start = true },
+        .{ .label = "Move", .disabled = true },
     };
     var st = State{};
     const o = Options{
@@ -433,6 +435,9 @@ test "pull-down: grows from its button, reports the picked row once it has gone"
     try std.testing.expect(low.up and !low.right);
     try std.testing.expect(low.rect[0] == EDGE);
     try std.testing.expect(low.rect[1] >= 62 + SAFE_GAP);
+    // A disabled row is inert: its tap never reaches pick.
+    try std.testing.expect(row(o, 2, false, 1).on_click.? == swallow);
+    try std.testing.expect(row(o, 1, false, 1).on_click.? == pick);
     var pk = Pick{ .st = &st, .index = 1 };
     pick(&pk);
     outside(&st); // a second tap while it leaves changes nothing
