@@ -82,11 +82,17 @@ runtime permissions) is covered in [docs/android.md](android.md) and
 
 | Call | What it does |
 |---|---|
-| `napi.haptics.vibrate(ms)` | vibrate for `ms` milliseconds |
+| `napi.haptics.feedback(kind)` | the system's own haptic for what happened (see below) |
+| `napi.haptics.vibrate(ms)` | vibrate for `ms` milliseconds (iOS: one medium impact) |
 | `napi.links.open_url(url)` | open a URL in the browser / handler app |
 | `napi.links.share_text(text)` | raise the system share sheet |
 | `napi.notifications.post(title, body)` | post a system notification |
 | `napi.notifications.toast(text)` | a transient overlay message (no permission) |
+
+`haptics.feedback` takes a meaning, not a duration: `.selection` (a value changed),
+`.light`, `.medium` and `.heavy` (physical actions of that weight), and `.success`,
+`.warning` and `.failure` (a task's outcome). iOS plays its feedback generators, Android
+its view haptic constants; both stay quiet when the user turned system haptics off.
 
 ### Permissions (A, i)
 

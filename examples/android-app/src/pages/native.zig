@@ -16,6 +16,10 @@ fn do_vibrate(app: *App) void {
     _ = app;
     zigui.napi.haptics.vibrate(40);
 }
+fn do_feedback(app: *App) void {
+    _ = app;
+    zigui.napi.haptics.feedback(.success); // the system's own pattern, honoring its setting
+}
 fn do_open_url(app: *App) void {
     _ = app;
     zigui.napi.links.open_url("https://ziglang.org");
@@ -82,6 +86,7 @@ pub fn view(f: *Frame, app: *App) *Node {
     return page.screen(&.{
         page.header("Native APIs."),
         zigui.button("Vibrate", .{ .on_click = zigui.on(App, do_vibrate) }),
+        zigui.button("Haptic feedback", .{ .on_click = zigui.on(App, do_feedback) }),
         zigui.button("Open URL", .{ .on_click = zigui.on(App, do_open_url) }),
         zigui.button("Share text", .{ .on_click = zigui.on(App, do_share) }),
         zigui.button("Notify", .{ .on_click = zigui.on(App, do_notify) }),

@@ -141,7 +141,7 @@ call is never a crash:
 |---|---|
 | `napi.notifications` | post a local notification, show a toast |
 | `napi.clipboard` | read / write the clipboard |
-| `napi.haptics` | vibrate |
+| `napi.haptics` | the feedback generators (selection, impact, notification), vibrate |
 | `napi.device` | battery level, charging, connectivity, app version |
 | `napi.display` | keep-awake, status-bar style, immersive mode, orientation lock, brightness |
 | `napi.links` | open a URL, share text |

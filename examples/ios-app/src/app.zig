@@ -437,7 +437,6 @@ fn detail_body(f: *Frame, app: *App, safe_top: f32) *Node {
 }
 
 fn select_tab(app: *App, i: usize) void {
-    zigui.napi.haptics.vibrate(8); // a light tap on each tab switch
     app.detail = false; // a tab tap leaves any pushed detail page
     app.tab = i;
 }
@@ -451,7 +450,7 @@ fn go_back(app: *App) void {
 }
 fn copy_text(app: *App) void {
     zigui.napi.clipboard.write("zigui");
-    zigui.napi.haptics.vibrate(10);
+    zigui.napi.haptics.feedback(.success);
     app.clip_len = zigui.napi.clipboard.read(&app.clip).len; // read back our own write
 }
 fn share(app: *App) void {
@@ -472,7 +471,7 @@ fn pick_file(app: *App) void {
 }
 fn buzz(app: *App) void {
     _ = app;
-    zigui.napi.haptics.vibrate(20);
+    zigui.napi.haptics.feedback(.medium);
 }
 fn set_awake(app: *App) void {
     app.awake = !app.awake;
