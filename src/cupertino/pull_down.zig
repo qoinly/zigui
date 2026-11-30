@@ -24,7 +24,10 @@ const RADIUS: f32 = 32;
 const EDGE: f32 = 16; // the least gap to the screen's sides
 const SAFE_GAP: f32 = 8; // the least gap to the safe area's top and bottom
 const LABEL: f32 = 17;
+const LABEL_PAD: f32 = 10; // above and below a label: a wrapped one's row grows by its lines
 const ICON: f32 = 20;
+const SHADOW_BLUR: f32 = 28;
+const SHADOW_Y: f32 = 10;
 const OPEN_S: f64 = 0.42;
 const CLOSE_S: f64 = 0.22;
 const OVERSHOOT: f32 = 0.6; // the open's spring: about 2% past full, then back
@@ -192,6 +195,8 @@ fn panel(o: Options, r: [4]f32, end: Place, s: f32) *Node {
     fill.a = @as(f32, if (light) 0.9 else 0.86) * solid;
     var rim = t.foreground;
     rim.a = 0.12 * solid;
+    // A wide soft shadow lifts it off a light page; on a dark one it only deepens the edge.
+    const shade = Rgba{ .r = 0, .g = 0, .b = 0, .a = @as(f32, if (light) 0.12 else 0.3) * solid };
     const body = node.col(fc.arena, .{ .width = end.rect[2], .shrink = 0 }, &.{
         node.scroll(fc.arena, &o.state.scroll, .{ .height = end.rect[3] }, rows(o)),
     });
@@ -205,6 +210,7 @@ fn panel(o: Options, r: [4]f32, end: Place, s: f32) *Node {
         .bg = fill,
         .border = rim,
         .radius = @min(RADIUS, @min(r[2], r[3]) / 2),
+        .shadow = .{ .color = shade, .blur = SHADOW_BLUR, .y = SHADOW_Y },
         .frost = true,
         .clip = true,
         .on_click = swallow,
@@ -251,7 +257,8 @@ const Pick = struct { st: *State, index: usize };
 
 // Columns measured on Files (a check column, then icons) and Safari (icons only): the
 // check centered 27pt in, the icon 55pt (39pt without checks), the label 80pt (64pt), or
-// 44pt (20pt) on a row with no icon.
+// 44pt (20pt) on a row with no icon. A long label wraps and the row grows; the glyphs
+// stay centered on it.
 fn row(o: Options, i: usize, any_check: bool, alpha: f32) *Node {
     const fc = frame_ctx.get();
     const t = fc.theme;
@@ -261,44 +268,60 @@ fn row(o: Options, i: usize, any_check: bool, alpha: f32) *Node {
     var ink = if (it.destructive) t.destructive else t.foreground;
     ink.a *= alpha * @as(f32, if (it.disabled) 0.3 else 1);
     const shift: f32 = if (any_check) 16 else 0;
-    var kids: Kids(4) = .{};
-    const check = kit_nodes.icon(fc.arena, .check, .{ .size = 16, .color = ink });
-    if (it.checked) kids.add(at(27 - 8, check));
-    if (it.icon) |ic| kids.add(at(39 + shift - ICON / 2, kit_nodes.icon(fc.arena, ic, .{
+    var line = Line{};
+    line.add(0, 0, node.col(fc.arena, .{ .height = ROW_H, .shrink = 0 }, &.{}));
+    if (it.checked) line.add(27 - 8, 16, kit_nodes.icon(fc.arena, .check, .{
+        .size = 16,
+        .color = ink,
+    }));
+    if (it.icon) |ic| line.add(39 + shift - ICON / 2, ICON, kit_nodes.icon(fc.arena, ic, .{
         .size = ICON,
         .color = ink,
-    })));
-    const text_x = @as(f32, if (it.icon != null) 64 else 20) + shift;
-    kids.add(node.row(fc.arena, .{ .grow = 1, .cross = .center }, &.{
-        node.col(fc.arena, .{ .width = text_x, .shrink = 0 }, &.{}),
-        node.col(fc.arena, .{ .grow = 1, .min_width = 0 }, &.{
-            node.text(fc.arena, it.label, .{ .size = LABEL, .color = ink, .truncate = true }),
-        }),
-        node.col(fc.arena, .{ .width = 20, .shrink = 0 }, &.{}),
     }));
+    const text_x = @as(f32, if (it.icon != null) 64 else 20) + shift;
+    line.gap_to(text_x);
+    line.kids.add(node.col(fc.arena, .{ .grow = 1, .min_width = 0 }, &.{
+        node.col(fc.arena, .{ .height = LABEL_PAD, .shrink = 0 }, &.{}),
+        node.text(fc.arena, it.label, .{ .size = LABEL, .color = ink }),
+        node.col(fc.arena, .{ .height = LABEL_PAD, .shrink = 0 }, &.{}),
+    }));
+    line.kids.add(node.col(fc.arena, .{ .width = 20, .shrink = 0 }, &.{}));
     const p = fc.arena.create(Pick) catch @panic("node arena oom");
     p.* = .{ .st = o.state, .index = i };
     var press = t.foreground;
     press.a = 0.1;
-    return node.col(fc.arena, .{
-        .height = ROW_H,
+    return node.row(fc.arena, .{
         .shrink = 0,
+        .cross = .center,
         .hover_bg = if (it.disabled) null else press,
         .on_click = pick,
         .click_ctx = p,
-    }, &.{node.layers(fc.arena, kids.slice())});
+    }, line.kids.slice());
 }
 
-// A glyph whose box starts `x` in from the row's leading edge, centered down the row.
-fn at(x: f32, glyph: *Node) *Node {
-    const fc = frame_ctx.get();
-    std.debug.assert(x >= 0);
-    std.debug.assert(x < W);
-    return node.row(fc.arena, .{ .grow = 1, .cross = .center }, &.{
-        node.col(fc.arena, .{ .width = x, .shrink = 0 }, &.{}),
-        glyph,
-    });
-}
+// A row's children laid left to right at fixed offsets from its leading edge.
+const Line = struct {
+    kids: Kids(8) = .{},
+    x: f32 = 0,
+
+    fn gap_to(self: *Line, x: f32) void {
+        std.debug.assert(x >= self.x);
+        std.debug.assert(x < W);
+        if (x > self.x) self.kids.add(node.col(frame_ctx.get().arena, .{
+            .width = x - self.x,
+            .shrink = 0,
+        }, &.{}));
+        self.x = x;
+    }
+
+    fn add(self: *Line, x: f32, w: f32, glyph: *Node) void {
+        std.debug.assert(w >= 0);
+        std.debug.assert(x >= self.x);
+        self.gap_to(x);
+        self.kids.add(glyph);
+        self.x = x + w;
+    }
+};
 
 // Steps the animation for this frame. The frame after the close ends runs on_close, before
 // anything is built on the state, and returns true: the menu is gone.

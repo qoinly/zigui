@@ -279,8 +279,9 @@ return zigui.cupertino.pull_down(f, .{
   button `rect_out`), `items` (at most `pull_down_max`), `on_close` + `ctx` (default: the
   run state). `on_close` runs once, in the frame after the panel has gone, with the picked
   row's index.
-- `PullDownItem`: `label` (one line), `icon`, `checked` (a check in a leading column, for a
-  choice), `destructive` (red), `disabled` (dimmed, inert), `group_start` (a rule above it).
+- `PullDownItem`: `label` (a long one wraps and its row grows), `icon`, `checked` (a check
+  in a leading column, for a choice), `destructive` (red), `disabled` (dimmed, inert),
+  `group_start` (a rule above it).
 - `pull_down_dismiss(state)` closes it without a pick.
 - Measured on iOS 27's Files and Safari menus: 250pt wide, 32pt corners, 42pt rows, 17pt
   labels, groups 21pt apart with a 1pt rule inset 24pt; it springs open in about 420ms
