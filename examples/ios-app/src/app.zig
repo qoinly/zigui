@@ -8,7 +8,7 @@ const Config = zigui.Config;
 // card feed (collapsing large title), a navigation demo (parallax push + edge-swipe
 // back), the native device APIs, the widget kit, and an about page. Edge-to-edge per
 // Apple's HIG: content scrolls under the bars. Icons are builtin Lucide.
-const tabs = [_]zigui.BottomBarItem{
+const tabs = [_]zigui.adaptive.TabBarItem{
     .{ .icon = .doc, .label = "Home" },
     .{ .icon = .layout_grid, .label = "Nav" },
     .{ .icon = .cpu, .label = "Native" },
@@ -92,7 +92,7 @@ pub const App = struct {
     detail: bool = false,
     detail_idx: usize = 0,
     push: zigui.PushState = .{},
-    bottom_nav: zigui.BottomBarState = .{},
+    bottom_nav: zigui.adaptive.TabBarState = .{},
     scrolls: [tabs.len]zigui.ScrollState = @splat(.{}),
     detail_list: zigui.ScrollState = .{},
     item_ctx: [articles.len]ItemCtx = undefined,
@@ -122,11 +122,13 @@ pub const App = struct {
         const safe_top = f.body.origin.y;
         const base = page_body(f, app, safe_top);
         const pushed = detail_body(f, app, safe_top);
-        return zigui.col(.{}, &.{
+        // The tab bar floats over the page, so the page scrolls under its frost.
+        return zigui.layers(&.{
             zigui.push_slide(f, &app.push, &app.detail, base, pushed),
-            zigui.bottom_bar(&tabs, &app.bottom_nav, .{
+            zigui.adaptive.tab_bar(f, .{
+                .items = &tabs,
                 .active = app.tab,
-                .style = .floating,
+                .state = &app.bottom_nav,
                 .on_select = zigui.on_index(App, select_tab),
             }),
         });

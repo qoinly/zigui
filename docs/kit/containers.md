@@ -233,11 +233,13 @@ Re-exported: `TabItem`, `TabBarState`.
 
 A bottom navigation bar: a persistent row of 3-5 top-level destinations (icon +
 label) pinned to the screen bottom. A tap fires `on_select` with the index; the
-active destination is highlighted. It is platform-agnostic - you describe the
-destinations and the engine renders the host platform's bottom-nav idiom (a
-Material-style bar on Android, the tab bar on iOS), so one definition feels
-native on each. You own the selected index and a `BottomBarState` (it must keep
-a stable address - hitboxes back-point into it). Two layouts:
+active destination is highlighted. This is the Material and desktop bar. iOS has
+one tab bar, the floating capsule measured on iOS 27: use `zigui.adaptive.tab_bar`
+there (see [Design languages](../design-languages.md#tab-bars)), which also picks
+Material's compact capsule on Android; `bottom_bar` is a compile error on iOS so
+an app cannot ship a second, unmeasured one. You own the selected index and a
+`BottomBarState` (it must keep a stable address - hitboxes back-point into it).
+Two layouts:
 
 - `.standard` - a full-width bar flush at the bottom edge.
 - `.floating` - a detached, rounded bar inset from the edges, lifted on a shadow.
@@ -276,9 +278,9 @@ frame; keep it static), `state` is a `*BottomBarState`, `o` is:
 |---|---|---|---|
 | `active` | `usize` | `0` | active destination index |
 | `style` | `BottomBarStyle` | `.standard` | `.standard` full-width bar or `.floating` detached bar |
-| `indicator` | `bool` | `true` | highlight the active destination (the platform picks the treatment) |
+| `indicator` | `bool` | `true` | highlight the active destination (a pill behind the icon) |
 | `safe_bottom` | `f32` | `0` | system nav inset; extends the standard surface down to the screen edge |
-| `surface` | `?Rgba` | `null` | band / capsule fill (`null` = `theme.secondary`) |
+| `surface` | `?Rgba` | `null` | band / card fill (`null` = `theme.secondary`) |
 | `active_color` | `?Rgba` | `null` | active icon + label (`null` = `theme.foreground`) |
 | `inactive_color` | `?Rgba` | `null` | inactive icon + label (`null` = `theme.muted_foreground`) |
 | `indicator_color` | `?Rgba` | `null` | the pill fill (`null` = a translucent `foreground`) |

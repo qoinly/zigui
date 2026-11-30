@@ -467,6 +467,10 @@ pub fn bottom_bar(
     state: *kit.bottom_bar.State,
     o: kit_nodes.BottomBar,
 ) *node.Node {
+    // One tab bar on iOS: the measured floating capsule, which overlays the page as a layer.
+    // Not under test: refAllDecls compiles every body, and this one is plain kit code.
+    const ios_app = builtin.os.tag == .ios and !builtin.is_test;
+    if (comptime ios_app) @compileError("on iOS use zigui.adaptive.tab_bar");
     const fc = frame_ctx.get();
     var oo = o;
     oo.paint = fc.paint;
@@ -605,8 +609,8 @@ pub const TabBarState = kit.tabbar.TabBarState;
 // popping).
 pub const NavStack = kit.navigator.NavStack;
 
-// The height a bottom bar reserves: style-dependent on desktop/Android, the floating
-// capsule + its bottom gap on iOS. Consumers subtract it to size the body above it.
+// The height bottom_bar reserves (desktop and Android; on iOS the tab bar is
+// adaptive.tab_bar, whose content clearance is adaptive.tab_bar_clearance).
 pub const bottom_bar_height = kit.bottom_bar.height;
 
 // Call once a frame from the body that hosts the navigator: pops the stack on a
