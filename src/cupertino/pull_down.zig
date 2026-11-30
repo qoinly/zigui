@@ -26,6 +26,8 @@ const SAFE_GAP: f32 = 8; // the least gap to the safe area's top and bottom
 const LABEL: f32 = 17;
 const LABEL_PAD: f32 = 10; // above and below a label: a wrapped one's row grows by its lines
 const ICON: f32 = 20;
+const GLASS: f32 = 0.5; // the wash over the frost
+const HAIRLINE: f32 = 0.5;
 const SHADOW_BLUR: f32 = 28;
 const SHADOW_Y: f32 = 10;
 const OPEN_S: f64 = 0.42;
@@ -189,12 +191,13 @@ fn panel(o: Options, r: [4]f32, end: Place, s: f32) *Node {
     std.debug.assert(end.rect[3] > 0);
     const light = t.background.is_light();
     const solid = std.math.clamp(s * 2, 0, 1);
-    // A light menu reads whiter than its page, a dark one lighter than it (as measured).
+    // Glass: the blurred page shows through a thin wash, whiter than a light page and
+    // lighter than a dark one, inside a hairline rim (as measured on Files).
     const white = Rgba{ .r = 1, .g = 1, .b = 1, .a = 1 };
-    var fill = if (light) mix(t.background, white, 0.7) else mix(t.background, t.foreground, 0.14);
-    fill.a = @as(f32, if (light) 0.9 else 0.86) * solid;
+    var fill = if (light) white else mix(t.background, t.foreground, 0.24);
+    fill.a = GLASS * solid;
     var rim = t.foreground;
-    rim.a = 0.12 * solid;
+    rim.a = @as(f32, if (light) 0.22 else 0.16) * solid;
     // A wide soft shadow lifts it off a light page; on a dark one it only deepens the edge.
     const shade = Rgba{ .r = 0, .g = 0, .b = 0, .a = @as(f32, if (light) 0.12 else 0.3) * solid };
     const body = node.col(fc.arena, .{ .width = end.rect[2], .shrink = 0 }, &.{
@@ -209,6 +212,7 @@ fn panel(o: Options, r: [4]f32, end: Place, s: f32) *Node {
         .cross = if (end.right) .flex_end else .flex_start,
         .bg = fill,
         .border = rim,
+        .border_width = HAIRLINE,
         .radius = @min(RADIUS, @min(r[2], r[3]) / 2),
         .shadow = .{ .color = shade, .blur = SHADOW_BLUR, .y = SHADOW_Y },
         .frost = true,

@@ -285,4 +285,5 @@ return zigui.cupertino.pull_down(f, .{
 - `pull_down_dismiss(state)` closes it without a pick.
 - Measured on iOS 27's Files and Safari menus: 250pt wide, 32pt corners, 42pt rows, 17pt
   labels, groups 21pt apart with a 1pt rule inset 24pt; it springs open in about 420ms
-  and the rows fade in once the panel has mostly grown.
+  and the rows fade in once the panel has mostly grown. The panel is glass: the blurred
+  page shows through a thin wash inside a hairline rim, over a wide soft shadow.
