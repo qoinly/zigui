@@ -758,7 +758,7 @@ fn draw_shadow(b: *RenderBuilder, n: *const Node, sh: Shadow, rect: [4]f32) Rend
     std.debug.assert(rect[2] >= 0);
     const e = sh.blur;
     var q = Quad.init(rect[0] - e, rect[1] + sh.y - e, rect[2] + 2 * e, rect[3] + 2 * e);
-    _ = q.set_background(sh.color).set_softness(sh.blur);
+    _ = q.set_background(sh.color).set_shadow(sh.blur, sh.y);
     if (n.corner_radii) |cr| {
         _ = q.set_corner_radii(cr[0], cr[1], cr[2], cr[3]);
     } else {

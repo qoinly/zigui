@@ -67,11 +67,14 @@ pub const Quad = extern struct {
     }
 
     // A soft quad, for a shadow: the shape sits `soft` inside the bounds and its edge fades
-    // out across 2 * soft, so the falloff never leaves the rect. Borders are not drawn.
-    pub fn set_softness(self: *Self, soft: f32) *Self {
-        std.debug.assert(soft >= 0);
-        std.debug.assert(!std.math.isNan(soft));
+    // out across 2 * soft, so the falloff never leaves the rect. The box casting it sits
+    // `lift` above the shape and is cut out of it, as a CSS box-shadow never draws under its
+    // box. Borders are not drawn.
+    pub fn set_shadow(self: *Self, soft: f32, lift: f32) *Self {
+        std.debug.assert(soft > 0);
+        std.debug.assert(!std.math.isNan(lift));
         self.border_dash[2] = soft;
+        self.border_dash[3] = lift;
         return self;
     }
 

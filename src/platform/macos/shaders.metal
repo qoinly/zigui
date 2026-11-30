@@ -37,7 +37,7 @@ struct Quad {
     float4 border_widths;
     float4 transform;
     float4 clip_bounds;
-    float4 border_dash; // .x dash px, .y gap px (both 0 = solid), .z softness px
+    float4 border_dash; // .x dash px, .y gap px (both 0 = solid), .z softness, .w lift px
 };
 
 struct QuadFragmentIn {
@@ -48,7 +48,7 @@ struct QuadFragmentIn {
     float4 corner_radii;
     float4 border_widths;
     float2 quad_size;
-    float3 border_dash;
+    float4 border_dash;
 };
 
 struct QuadVertexOut {
@@ -92,7 +92,7 @@ vertex QuadVertexOut quad_vertex(
     out.frag.corner_radii = quad.corner_radii;
     out.frag.border_widths = quad.border_widths;
     out.frag.quad_size = quad.bounds.zw;
-    out.frag.border_dash = quad.border_dash.xyz;
+    out.frag.border_dash = quad.border_dash;
 
     float4 clip = compute_clip_distance(pixel_pos, quad.clip_bounds);
     out.clip_distance[0] = clip.x;
@@ -117,11 +117,15 @@ fragment float4 quad_fragment(QuadFragmentIn in [[stage_in]]) {
 
     float radius = pick_corner_radius(in.quad_pos, in.corner_radii);
     // A soft quad (a shadow): its shape sits `soft` inside the bounds and fades out across
-    // 2 * soft, so the whole falloff stays inside the drawn rect.
+    // 2 * soft, so the whole falloff stays inside the drawn rect. The box that casts it,
+    // `lift` above the shape, cuts it out: a see-through box never shows its own shadow.
     float soft = in.border_dash.z;
     if (soft > 0.0) {
-        float d = rounded_rect_sdf(center_pos, max(half_size - soft, float2(0.0)), radius);
-        return float4(in.background.rgb, in.background.a * (1.0 - smoothstep(-soft, soft, d)));
+        float2 shape = max(half_size - soft, float2(0.0));
+        float d = rounded_rect_sdf(center_pos, shape, radius);
+        float cut = rounded_rect_sdf(center_pos + float2(0.0, in.border_dash.w), shape, radius);
+        float fade = (1.0 - smoothstep(-soft, soft, d)) * smoothstep(-0.5, 0.5, cut);
+        return float4(in.background.rgb, in.background.a * fade);
     }
     float border_width = pick_border_width(center_pos, in.border_widths);
 

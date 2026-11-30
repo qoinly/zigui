@@ -8,7 +8,7 @@ layout(location = 2) in vec2 v_quad_pos;
 layout(location = 3) in vec4 v_corner_radii;
 layout(location = 4) in vec4 v_border_widths;
 layout(location = 5) in vec2 v_quad_size;
-layout(location = 6) in vec3 v_border_dash;
+layout(location = 6) in vec4 v_border_dash;
 
 layout(location = 0) out vec4 out_color;
 
@@ -37,11 +37,15 @@ void main() {
 
     float radius = pick_corner_radius(v_quad_pos, v_corner_radii);
     // A soft quad (a shadow): its shape sits `soft` inside the bounds and fades out across
-    // 2 * soft, so the whole falloff stays inside the drawn rect.
+    // 2 * soft, so the whole falloff stays inside the drawn rect. The box that casts it,
+    // `lift` above the shape, cuts it out: a see-through box never shows its own shadow.
     float soft = v_border_dash.z;
     if (soft > 0.0) {
-        float d = rounded_rect_sdf(center_pos, max(half_size - soft, vec2(0.0)), radius);
-        out_color = vec4(v_background.rgb, v_background.a * (1.0 - smoothstep(-soft, soft, d)));
+        vec2 shape = max(half_size - soft, vec2(0.0));
+        float d = rounded_rect_sdf(center_pos, shape, radius);
+        float cut = rounded_rect_sdf(center_pos + vec2(0.0, v_border_dash.w), shape, radius);
+        float fade = (1.0 - smoothstep(-soft, soft, d)) * smoothstep(-0.5, 0.5, cut);
+        out_color = vec4(v_background.rgb, v_background.a * fade);
         return;
     }
     float border_width = pick_border_width(center_pos, v_border_widths);
