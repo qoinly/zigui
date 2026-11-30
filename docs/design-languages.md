@@ -56,6 +56,9 @@ fn inbox(f: *zigui.Frame, app: *App) *zigui.Node {
   and the swipe move each page with its own bar. A page that differs at the root (a large
   title, the tab bar) asks `nav.current_depth()` (1 = the root) instead of `nav.depth`, since
   mid-transition the dispatch also builds the page under or leaving the top one (first).
+- While the dispatch builds the page underneath, `nav.above()` gives the page over it
+  (`route`) and how much of it shows (`shown`, 0..1); null for the top page. The row that
+  opened that page passes `shown` as its `highlight`.
 
 ### cupertino.nav_bar
 
@@ -134,7 +137,9 @@ zigui.col(.{ .grow = 1, .bg = list.list_background() }, &.{
   `icon_color` (cupertino: a white glyph on a colored rounded tile; material: the glyph
   tinted); `leading` (a custom view instead); `value` (a muted trailing value);
   `trailing` (a control); `navigates` (the row opens a detail screen: cupertino adds the
-  chevron); `on_click` + `ctx` (default: the run state).
+  chevron); `highlight` (cupertino, 0..1: the row stays selected while the page it opened
+  slides back over or off it, as an iOS list's does; pass `NavStack.above()`'s `shown` when
+  that page is this row's; material ignores it); `on_click` + `ctx` (default: the run state).
 - `toggle(on)`: the platform switch, visual only. Put it in a tile's `trailing` and let the
   tile take the tap, so the whole row toggles.
 - `list_background()`: the page color behind the sections.

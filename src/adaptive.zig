@@ -92,6 +92,9 @@ pub const ListTile = struct {
     value: []const u8 = "",
     trailing: ?*node.Node = null,
     navigates: bool = false, // opens a detail screen: cupertino adds the chevron
+    // cupertino: 0..1, the row stays selected while the page it opened covers it (pass
+    // NavStack.above's `shown` for this row's page). Material rows ignore it.
+    highlight: f32 = 0,
     on_click: ?@import("callbacks.zig").ClickFn = null,
     ctx: ?*anyopaque = null,
 };
@@ -120,6 +123,7 @@ pub fn list_tile(o: ListTile) *node.Node {
         .value = o.value,
         .trailing = o.trailing,
         .chevron = o.navigates,
+        .highlight = o.highlight,
         .on_click = o.on_click,
         .ctx = o.ctx,
     });

@@ -700,9 +700,13 @@ fn swipe_page(
     sw.shown = shown; // a re-grab while springing back carries on from here
     sw.width = w;
     // The page under first, so whatever the app notes while building ends on the top's.
+    stack.above_route = stack.current();
+    stack.above_shown = shown;
+    stack.above_on = true;
     stack.build_parent = true;
     const under = dispatch(f, state, stack.current());
     stack.build_parent = false;
+    stack.above_on = false;
     const top = dispatch(f, state, stack.current());
     return node.parallax(fc.arena, w, shown, under, top);
 }
@@ -749,15 +753,23 @@ fn nav_transition(
 
     // The leaving page first, so whatever the app notes while building ends on the
     // destination's.
+    // The page underneath learns which page covers it, and how much (NavStack.above).
+    const top_shown = if (stack.trans_pop) left * (1 - eased) else eased;
+    stack.above_shown = std.math.clamp(top_shown, 0, 1);
+    const popped = stack.trans_route[0..stack.trans_route_len];
+    stack.above_route = if (stack.trans_pop) popped else stack.current();
+    stack.above_on = !stack.trans_pop; // a push builds the parent (underneath) first
     stack.build_from = true;
     const from_node = dispatch(f, state, stack.current());
     stack.build_from = false;
+    stack.above_on = stack.trans_pop; // a pop's destination is the page underneath
     const to_node = dispatch(f, state, stack.current());
+    stack.above_on = false;
 
     const w = f.size.width;
     if (ios) {
         const a = fc.arena;
-        if (stack.trans_pop) return node.parallax(a, w, left * (1 - eased), to_node, from_node);
+        if (stack.trans_pop) return node.parallax(a, w, top_shown, to_node, from_node);
         return node.parallax(a, w, eased, from_node, to_node);
     }
     if (stack.trans_pop) {

@@ -55,6 +55,9 @@ pub const Tile = struct {
     value: []const u8 = "", // a muted trailing value
     trailing: ?*Node = null, // a trailing control (a switch, a stepper)
     chevron: bool = false, // the disclosure chevron of a row that drills in
+    // 0..1: the row stays selected while the page it opened slides back over or off it,
+    // fading as that page leaves (pass NavStack.above's `shown` when it is this row's page).
+    highlight: f32 = 0,
     on_click: ?callbacks.ClickFn = null,
     ctx: ?*anyopaque = null,
 };
@@ -91,10 +94,20 @@ pub fn tile(a: A, t: *const Theme, o: Tile) *Node {
     return node.row(a, .{
         .height = if (o.subtitle.len > 0) ROW_H_TWO_LINE else ROW_H,
         .cross = .center,
+        .bg = if (o.highlight > 0) selected(t, o.highlight) else null,
         .hover_bg = if (o.on_click != null) mix(card_color(t), t.foreground, 0.08) else null,
         .on_click = o.on_click,
         .click_ctx = o.ctx,
     }, kids.slice());
+}
+
+// The pressed row's color at `amount` strength over the card.
+fn selected(t: *const Theme, amount: f32) Rgba {
+    std.debug.assert(amount > 0);
+    std.debug.assert(!std.math.isNan(amount));
+    var c = mix(card_color(t), t.foreground, 0.08);
+    c.a = std.math.clamp(amount, 0, 1);
+    return c;
 }
 
 fn labels(a: A, t: *const Theme, title: []const u8, subtitle: []const u8) *Node {

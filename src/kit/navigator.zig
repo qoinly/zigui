@@ -68,6 +68,10 @@ pub const NavStack = struct {
     // While true, current()/current_title()/current_args() return the parent of the top
     // page; the navigator flips it around building the page under the swipe.
     build_parent: bool = false,
+    // Set while the navigator builds a page under another (see above()).
+    above_on: bool = false,
+    above_route: []const u8 = "",
+    above_shown: f32 = 0,
 
     // Flat replace (reset to a single root entry), the showcase's go(section). A
     // reseeded root has no parent to receive a result, so any pending one is dropped.
@@ -189,6 +193,16 @@ pub const NavStack = struct {
         return self.depth;
     }
 
+    // While the dispatch builds the page under another (a back swipe, a push or a pop):
+    // the page above it and how much of it shows (0..1). The row that opened that page
+    // stays selected, fading with it, as an iOS list's does. Null for the top page.
+    pub fn above(self: *const NavStack) ?Above {
+        std.debug.assert(self.above_shown >= 0);
+        std.debug.assert(self.above_shown <= 1);
+        if (!self.above_on) return null;
+        return .{ .route = self.above_route, .shown = self.above_shown };
+    }
+
     // The entry the current_* accessors read: the top, or its parent while the page under
     // a back swipe is being built.
     fn shown_index(self: *const NavStack) usize {
@@ -215,6 +229,11 @@ pub const NavStack = struct {
         set_str(&self.trans_title, &self.trans_title_len, self.titles[i][0..self.title_lens[i]]);
         store_bytes(&self.trans_args, &self.trans_arg_len, self.args[i][0..self.arg_lens[i]]);
     }
+};
+
+pub const Above = struct {
+    route: []const u8,
+    shown: f32,
 };
 
 pub const Swipe = struct {
@@ -301,6 +320,12 @@ test "navigator: a back swipe tracks the finger and the depth each page is built
     swipe_point(&nav, 2000, 305); // never past the page
     try std.testing.expect(nav.swipe.dx == 390);
     swipe_point(&nav, 240, 305);
+    try std.testing.expect(nav.above() == null);
+    nav.above_on = true;
+    nav.above_route = "detail";
+    nav.above_shown = 0.5;
+    try std.testing.expect(std.mem.eql(u8, nav.above().?.route, "detail"));
+    nav.above_on = false;
     nav.build_parent = true;
     try std.testing.expect(std.mem.eql(u8, nav.current(), "root"));
     try std.testing.expect(nav.current_depth() == 1);
