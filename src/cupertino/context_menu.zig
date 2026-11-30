@@ -71,15 +71,15 @@ fn layout(f: anytype, src: [4]f32, want: f32) Layout {
     const top = f.body.origin.y + pd.SAFE_GAP;
     const bottom = f.body.origin.y + f.body.size.height - pd.SAFE_GAP;
     const pw = f.size.width - 2 * pd.EDGE;
-    const ph = @min(src[3] + 2 * LIFT_PAD, bottom - top);
+    const ph = @max(@min(src[3] + 2 * LIFT_PAD, bottom - top), 1);
     var py = std.math.clamp(src[1] - LIFT_PAD, top, @max(bottom - ph, top));
     const below = bottom - (py + ph + GAP);
     const above = py - GAP - top;
     const up = want > below and want <= above;
     if (!up and want > below) py = @max(top, bottom - want - GAP - ph);
-    const least = pd.ROW_H + 2 * pd.PAD_V;
     const room = if (up) above else bottom - (py + ph + GAP);
-    const mh = @max(@min(want, room), least);
+    // A body too short for the menu still gets a sliver of it, scrolling, inside the room.
+    const mh = @max(@min(want, room), 1);
     const my = if (up) py - GAP - mh else py + ph + GAP;
     return .{
         .preview = .{ pd.EDGE, py, pw, ph },
