@@ -61,7 +61,17 @@ pub const Quad = extern struct {
 
     // Dash the border: `dash` px painted, `gap` px skipped, repeating. (0,0) = solid.
     pub fn set_border_dash(self: *Self, dash: f32, gap: f32) *Self {
-        self.border_dash = .{ dash, gap, 0, 0 };
+        self.border_dash[0] = dash;
+        self.border_dash[1] = gap;
+        return self;
+    }
+
+    // A soft quad, for a shadow: the shape sits `soft` inside the bounds and its edge fades
+    // out across 2 * soft, so the falloff never leaves the rect. Borders are not drawn.
+    pub fn set_softness(self: *Self, soft: f32) *Self {
+        std.debug.assert(soft >= 0);
+        std.debug.assert(!std.math.isNan(soft));
+        self.border_dash[2] = soft;
         return self;
     }
 

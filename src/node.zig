@@ -78,6 +78,7 @@ pub const Node = struct {
     corner_radii: ?[4]f32 = null, // per-corner tl,tr,bl,br; overrides `radius` when set
     border_width: f32 = 1,
     border_dash: [2]f32 = .{ 0, 0 }, // dash px, gap px; (0,0) = solid
+    shadow: ?Shadow = null, // drawn under the box, in its shape
     // text (colour resolved at draw: explicit override, else muted/foreground)
     text: []const u8 = "",
     color: ?Rgba = null,
@@ -187,6 +188,7 @@ pub const Cfg = struct {
     radii: ?[4]f32 = null,
     border_width: f32 = 1,
     border_dash: [2]f32 = .{ 0, 0 }, // dash px, gap px; (0,0) = solid border
+    shadow: ?Shadow = null, // a soft drop shadow in the box's shape
     on_click: ?callbacks.ClickFn = null,
     click_ctx: ?*anyopaque = null,
     on_drag: ?*const fn (ctx: ?*anyopaque, x: f32, y: f32) void = null,
@@ -204,6 +206,14 @@ pub const Cfg = struct {
     clip: bool = false,
     // Shows up in the debug layout dump and overlay; see docs/debugging.md.
     name: []const u8 = "",
+};
+
+// A soft drop shadow in the box's shape: `blur` is how far its edge fades each way, `y`
+// how far down it falls.
+pub const Shadow = struct {
+    color: Rgba,
+    blur: f32,
+    y: f32 = 0,
 };
 
 pub const Txt = struct {
@@ -283,6 +293,7 @@ fn box(a: A, dir: FlexDirection, cfg: Cfg, kids: []const *Node) *Node {
         .corner_radii = cfg.radii,
         .border_width = cfg.border_width,
         .border_dash = cfg.border_dash,
+        .shadow = cfg.shadow,
         .on_click = cfg.on_click,
         .click_ctx = cfg.click_ctx,
         .on_drag = cfg.on_drag,
@@ -662,6 +673,7 @@ fn draw_tree(
     } else null;
     switch (n.kind) {
         .box => {
+            if (n.shadow) |sh| try draw_shadow(b, n, sh, .{ x, y, r.size.width, r.size.height });
             const fill = hover_fill orelse n.bg;
             if (fill != null or n.border != null) {
                 var q = Quad.init(x, y, r.size.width, r.size.height);
@@ -738,6 +750,21 @@ fn draw_tree(
     }
     for (n.children) |child| try draw_tree(b, eng, theme, child, depth + 1, ox, oy, pc);
     if (n.backdrop_mask) mask_backdrop(b, mask_from, .{ x, y, r.size.width, r.size.height });
+}
+
+// After the frost has taken its backdrop, so a frosted box does not blur its own shadow.
+fn draw_shadow(b: *RenderBuilder, n: *const Node, sh: Shadow, rect: [4]f32) RenderError!void {
+    std.debug.assert(sh.blur > 0);
+    std.debug.assert(rect[2] >= 0);
+    const e = sh.blur;
+    var q = Quad.init(rect[0] - e, rect[1] + sh.y - e, rect[2] + 2 * e, rect[3] + 2 * e);
+    _ = q.set_background(sh.color).set_softness(sh.blur);
+    if (n.corner_radii) |cr| {
+        _ = q.set_corner_radii(cr[0], cr[1], cr[2], cr[3]);
+    } else {
+        _ = q.set_corner_radius(n.radius);
+    }
+    try b.append_quad(q);
 }
 
 // Hide (clip to nothing) the text-sprites in b.sprites[0..count] that fall under
@@ -1158,7 +1185,7 @@ fn dump_layout(recs: []const DbgRec, region: BoundsF) void {
 }
 
 fn kind_name(k: u8) []const u8 {
-    return switch (@as(Kind, @enumFromInt(k))) {
+    return switch (@as(Kind, @fromBackingInt(@intCast(k)))) {
         .box => "box",
         .text => "text",
         .leaf => "leaf",

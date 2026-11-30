@@ -60,7 +60,7 @@ struct Quad {
     float4 border_widths;
     float4 transform;
     float4 clip_bounds;
-    float4 border_dash; // .x dash px, .y gap px (both 0 = solid)
+    float4 border_dash; // .x dash px, .y gap px (both 0 = solid), .z softness px
 };
 
 StructuredBuffer<Quad> quads : register(t0);
@@ -73,7 +73,7 @@ struct QuadOut {
     float4 corner_radii : TEXCOORD1;
     float4 border_widths : TEXCOORD2;
     float2 quad_size : TEXCOORD3;
-    float2 border_dash : TEXCOORD4;
+    float3 border_dash : TEXCOORD4;
     float4 clip : SV_ClipDistance0;
 };
 
@@ -104,7 +104,7 @@ QuadOut quad_vertex(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     o.corner_radii = q.corner_radii;
     o.border_widths = q.border_widths;
     o.quad_size = q.bounds.zw;
-    o.border_dash = q.border_dash.xy;
+    o.border_dash = q.border_dash.xyz;
     o.clip = compute_clip_distance(pixel_pos, q.clip_bounds);
     return o;
 }
@@ -114,6 +114,14 @@ float4 quad_fragment(QuadOut input) : SV_Target {
     float2 center_pos = (input.quad_pos - 0.5) * input.quad_size;
 
     float radius = pick_corner_radius(input.quad_pos, input.corner_radii);
+    // A soft quad (a shadow): its shape sits `soft` inside the bounds and fades out across
+    // 2 * soft, so the whole falloff stays inside the drawn rect.
+    float soft = input.border_dash.z;
+    if (soft > 0.0) {
+        float d = rounded_rect_sdf(center_pos, max(half_size - soft, float2(0.0, 0.0)), radius);
+        float fade = 1.0 - smoothstep(-soft, soft, d);
+        return float4(input.background.rgb, input.background.a * fade);
+    }
     float border_width = pick_border_width(center_pos, input.border_widths);
 
     float outer_dist = rounded_rect_sdf(center_pos, half_size, radius);

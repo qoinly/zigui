@@ -32,6 +32,7 @@ const callbacks = @import("callbacks.zig");
 pub const Node = node.Node;
 pub const Config = node.Cfg;
 pub const TextOpts = node.Txt;
+pub const Shadow = node.Shadow;
 // A clickable container without an explicit ctx gets the run state, same as
 // button - so on_click = on(State, f) just works. An explicit click_ctx (a
 // per-item record) still wins.
