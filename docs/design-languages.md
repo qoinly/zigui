@@ -118,7 +118,8 @@ zigui.col(.{ .grow = 1, .bg = list.list_background() }, &.{
             .summary = "Reject invalid certificates.",
             .icon = .lock,
             .icon_color = green,
-            .trailing = list.toggle(state.ssl_verify),
+            .switch_state = &ssl_switch, // a SwitchState kept across frames
+            .switch_on = state.ssl_verify,
             .on_click = zigui.on(State, toggle_ssl),
         }),
         list.list_tile(.{ .title = "Theme", .value = "Dark", .navigates = true, ... }),
@@ -142,7 +143,8 @@ zigui.col(.{ .grow = 1, .bg = list.list_background() }, &.{
   slides back over or off it, as an iOS list's does; pass `NavStack.above()`'s `shown` when
   that page is this row's; material ignores it); `on_click` + `ctx` (default: the run state).
 - A setting row: give the tile `switch_state` (a `zigui.adaptive.SwitchState` kept across
-  frames, one per row) and `switch_on`; `on_click` flips the value. cupertino: the switch
+  frames, one per row) and `switch_on`; `on_click` flips the value; leave `trailing` unset,
+  the switch is the trailing. cupertino: the switch
   is interactive and takes the taps while the row stays inert, as in Settings; material:
   the whole row toggles and the switch shows the value.
 - `toggle(on)`: the platform switch, visual only, for a `trailing` of your own.
@@ -157,9 +159,12 @@ before the card's right edge; 17pt titles and values; a 17pt semibold muted head
 below the previous card and 6pt above its own; 35pt between headerless sections; a 63x28
 switch with a capsule thumb (`cupertino.switch_control`, interactive: a press turns the
 thumb into a 59x39 glass lens over the track, a tap slides it across in 250ms as the track
-takes the accent, a drag carries it and the release keeps the nearer side). On a dark theme
-the cards lift off a plain page; on a light one they sit white on a dimmed page. `chevron` is
-the `navigates` disclosure.
+takes the accent, a drag carries it and the release keeps the nearer side; a touch that
+moves down rather than across scrolls the list instead and leaves the value as it was).
+`switch_control(.{ on, state, on_toggle, ctx })` places one on its own: `on` is the value,
+`state` a `SwitchState` kept across frames, `on_toggle` flips the app's value and `ctx`
+reaches it. On a dark theme the cards lift off a plain page; on a light one they sit white on
+a dimmed page. `chevron` is the `navigates` disclosure.
 
 `icon_tile` (and a tile's `icon`) keeps its white glyph legible on any theme: a fill too light
 for it, such as a pastel accent, is darkened in OKLCH lightness with its hue kept and its

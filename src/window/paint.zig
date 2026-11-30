@@ -175,6 +175,8 @@ pub const PaintContext = struct {
     // A captured drag's handler for a touch the system took away (an alert, a system
     // gesture), when it should undo rather than finish; null finishes it as a release.
     drag_cancel_cb: ?*const fn (ctx: ?*anyopaque) void = null,
+    // The captured control hands a vertical touch back to the scroll until it moves across.
+    drag_yields: bool = false,
     // The platforms report a cancelled touch as an exit before its up (a release is the up
     // first), so an exit while a touch drags marks the up that follows as a cancel.
     touch_cancelled: bool = false,
@@ -313,6 +315,7 @@ pub const PaintContext = struct {
         // The runtimes build the context undefined, so the defaults never apply: the gesture
         // state a first touch or release reads (a callback among it) must be set here.
         self.drag_cancel_cb = null;
+        self.drag_yields = false;
         self.touch_cancelled = false;
         self.touch_pending = false;
         self.touch_long_checked = false;
@@ -732,6 +735,8 @@ pub const PaintContext = struct {
         self.touch_cancelled = false;
         if (self.top_hitbox(x, y)) |hb| if (hb.on_point != null) {
             self.touch_pending = false;
+            self.touch_x0 = x; // a yielding control measures its slop from here
+            self.touch_y0 = y;
             return self.press_at(x, y);
         };
         self.touch_pending = true;
@@ -791,7 +796,8 @@ pub const PaintContext = struct {
                     self.drag_cb = cb;
                     self.drag_ctx = hb.ctx;
                     self.drag_end_cb = hb.on_drag_end;
-                    self.drag_cancel_cb = null; // a cancelled control drag finishes as a release
+                    self.drag_cancel_cb = hb.on_drag_cancel; // null: a cancel finishes it
+                    self.drag_yields = touch_input and hb.yield_vertical;
                 } else if (hb.on_click) |cb| {
                     cb(hb.ctx);
                 }
@@ -865,6 +871,7 @@ pub const PaintContext = struct {
         self.drag_ctx = null;
         self.drag_end_cb = null;
         self.drag_cancel_cb = null;
+        self.drag_yields = false;
         self.renderer.request_redraw();
     }
 
@@ -882,6 +889,7 @@ pub const PaintContext = struct {
             self.touch_pending = false;
             self.claim_back_swipe(x, y);
         }
+        if (self.drag_yields) self.yield_drag(x, y);
         if (!self.touch_pending and self.drag_cb == null) self.hover_suppressed = true; // no press highlight while scrolling
         if (self.drag_cb) |cb| {
             cb(self.drag_ctx, x, y);
@@ -889,6 +897,26 @@ pub const PaintContext = struct {
             self.on_scroll(0, dy); // feeds wheel_dy; the hovered scroll region consumes it
         }
         self.renderer.request_redraw();
+    }
+
+    // A yielding control keeps the touch once it moves across; a touch that leaves the slop
+    // more down than across is a scroll after all: the control undoes and lets go.
+    fn yield_drag(self: *PaintContext, x: f32, y: f32) void {
+        std.debug.assert(self.drag_yields);
+        std.debug.assert(touch_input);
+        const dx = @abs(x - self.touch_x0);
+        const dy = @abs(y - self.touch_y0);
+        if (dx > TOUCH_SLOP and dx >= dy) {
+            self.drag_yields = false;
+            return;
+        }
+        if (dy <= TOUCH_SLOP or dy < dx) return;
+        if (self.drag_cancel_cb) |cb| cb(self.drag_ctx); // never the release: nothing to commit
+        self.drag_cb = null;
+        self.drag_ctx = null;
+        self.drag_end_cb = null;
+        self.drag_cancel_cb = null;
+        self.drag_yields = false;
     }
 
     // A press that left its slop going right, more across than down, becomes the back

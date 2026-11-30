@@ -41,11 +41,12 @@ pub const State = struct {
     lens: f32 = 0, // 0 the white thumb .. 1 the glass lens
     lens_from: f32 = 0,
     lens_t0: f64 = 0,
+    lens_want: f32 = 0, // where the lens last headed, so a turn mid-way eases from there
     pressed: bool = false,
     dragged: bool = false,
     press_x: f32 = 0,
     press_pos: f32 = 0,
-    restamp: bool = false, // a callback began a move; the next frame stamps its start
+    restamp: bool = false, // a callback began a slide; the next frame stamps its start
     // The app's handler, refreshed each frame so the input callbacks can reach it.
     on_toggle: ?callbacks.ClickFn = null,
     ctx: ?*anyopaque = null,
@@ -85,6 +86,8 @@ pub const Spec = struct {
             .h = H + 2 * TOUCH_PAD,
             .on_point = press,
             .on_drag_end = release,
+            .on_drag_cancel = cancel,
+            .yield_vertical = true, // a thumb landing on it to scroll the list still scrolls
             .ctx = st,
         });
         try paint_switch(b, self.theme, x, y, st);
@@ -160,7 +163,6 @@ pub fn advance(st: *State, p: *custom_paint.PaintContext, on: bool) void {
     if (st.pos < 0) st.* = .{ .pos = target, .from = target, .to = target };
     if (st.restamp) {
         st.t0 = now;
-        st.lens_t0 = now;
         st.restamp = false;
     }
     if (!st.dragged and target != st.to) {
@@ -177,17 +179,19 @@ pub fn advance(st: *State, p: *custom_paint.PaintContext, on: bool) void {
     }
     const want: f32 = if (st.pressed or st.pos != st.to) 1 else 0;
     step_lens(st, now, want);
-    if (st.pos != st.to or st.lens != want) p.animating = true;
+    // A finger holding the thumb part way redraws on its own moves, not every frame.
+    if ((!st.dragged and st.pos != st.to) or st.lens != want) p.animating = true;
 }
 
 fn step_lens(st: *State, now: f64, want: f32) void {
     std.debug.assert(want >= 0);
     std.debug.assert(want <= 1);
-    if (st.lens == want) {
-        st.lens_from = want;
+    if (want != st.lens_want) {
+        st.lens_want = want;
+        st.lens_from = st.lens;
         st.lens_t0 = now;
-        return;
     }
+    if (st.lens == want) return;
     const k: f32 = @floatCast(std.math.clamp((now - st.lens_t0) / LENS_S, 0, 1));
     st.lens = if (k >= 1) want else st.lens_from + (want - st.lens_from) * k;
 }
@@ -204,7 +208,9 @@ fn press(ctx: ?*anyopaque, x: f32, y: f32) void {
             .from = st.pos,
             .to = st.to,
             .lens = st.lens,
-            .lens_from = st.lens,
+            .lens_from = st.lens_from, // the lens keeps easing where it was headed
+            .lens_t0 = st.lens_t0,
+            .lens_want = st.lens_want,
             .pressed = true,
             .press_x = x,
             .press_pos = st.pos,
@@ -236,6 +242,18 @@ fn release(ctx: ?*anyopaque) void {
     if (st.on_toggle) |cb| cb(st.ctx);
 }
 
+// The touch was not the switch's after all (the system took it, or it became a scroll):
+// it settles back where the value is, without a flip.
+fn cancel(ctx: ?*anyopaque) void {
+    const st: *State = @ptrCast(@alignCast(ctx orelse return));
+    std.debug.assert(st.pos >= 0);
+    std.debug.assert(st.pos <= 1);
+    st.pressed = false;
+    st.dragged = false;
+    st.from = st.pos;
+    st.restamp = true;
+}
+
 test "switch: a tap flips once, a drag keeps the nearer side" {
     var flips: u32 = 0;
     const Counter = struct {
@@ -258,6 +276,14 @@ test "switch: a tap flips once, a drag keeps the nearer side" {
     press(&st, 100, 10);
     press(&st, 130, 10);
     try std.testing.expect(st.pos == 1);
+    release(&st);
+    try std.testing.expect(flips == 2);
+    // A cancelled touch (a scroll took it, or the system) never flips, even dragged across.
+    st = State{ .pos = 0, .to = 0, .on_toggle = Counter.flip, .ctx = &flips };
+    press(&st, 100, 10);
+    press(&st, 130, 10);
+    cancel(&st);
+    try std.testing.expect(!st.pressed);
     release(&st);
     try std.testing.expect(flips == 2);
 }

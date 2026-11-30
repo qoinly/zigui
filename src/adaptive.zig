@@ -122,6 +122,7 @@ pub fn list_section(o: ListSection, tiles: []const *node.Node) *node.Node {
 pub fn list_tile(o: ListTile) *node.Node {
     std.debug.assert(o.title.len > 0);
     std.debug.assert(o.icon == null or o.leading == null);
+    std.debug.assert(o.switch_state == null or o.trailing == null); // the switch is the trailing
     if (comptime is_cupertino) return cupertino.list_tile(.{
         .title = o.title,
         .subtitle = o.subtitle,
