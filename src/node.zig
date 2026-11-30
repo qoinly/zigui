@@ -673,7 +673,9 @@ fn draw_tree(
     } else null;
     switch (n.kind) {
         .box => {
-            if (n.shadow) |sh| try draw_shadow(b, n, sh, .{ x, y, r.size.width, r.size.height });
+            if (n.shadow) |sh| {
+                if (sh.blur > 0) try draw_shadow(b, n, sh, .{ x, y, r.size.width, r.size.height });
+            }
             const fill = hover_fill orelse n.bg;
             if (fill != null or n.border != null) {
                 var q = Quad.init(x, y, r.size.width, r.size.height);
