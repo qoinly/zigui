@@ -29,6 +29,11 @@ pub fn leave() void {
     current = null;
 }
 
+// The frame being built, or null between frames (an input callback runs there).
+pub fn active() ?*FrameCtx {
+    return current;
+}
+
 pub fn get() *FrameCtx {
     return current orelse @panic("zigui: a builder was called outside render()");
 }

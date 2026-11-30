@@ -54,6 +54,12 @@ pub fn cupertino_glass() bool {
     return true;
 }
 
+// The system's light/dark mode where the platform reports one (iOS so far), else null.
+pub fn system_dark() ?bool {
+    if (comptime builtin.os.tag == .ios) return impl.system_dark();
+    return null;
+}
+
 // Raise the soft keyboard for a multi-line editor that keeps its own text; edits come back as
 // key events. Only touch platforms have a soft keyboard to raise.
 pub fn show_text_delta() bool {

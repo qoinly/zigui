@@ -119,6 +119,24 @@ fn toggle_theme(app: *App) void {
 }
 ```
 
+### Following the system's light or dark mode
+
+`zigui.system_dark()` reads the system's mode (true = dark) where the platform reports it:
+iOS so far, null elsewhere and before iOS reports one. Call it from a view (it asks UIKit,
+on the main thread). It is cheap to read each frame, and
+iOS repaints when the mode changes (Control Center, a schedule), so an app with an
+automatic theme can compare it with what it applied and swap on a change:
+
+```zig
+if (app.auto_theme) if (zigui.system_dark()) |dark| if (dark != app.applied_dark) {
+    app.applied_dark = dark;
+    zigui.set_theme(if (dark) zigui.Theme.default_dark() else zigui.Theme.default_light());
+};
+```
+
+Offer the automatic choice only where `system_dark()` is not null. A `set_theme` made while
+a frame builds asks for the next frame, the one that applies it, when the theme differs.
+
 ### Theming one part of a frame
 
 To give one subtree different colors (an accent for a set of dialogs, a lighter

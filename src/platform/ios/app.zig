@@ -314,9 +314,36 @@ fn ensure_metal_view_class() ?objc.Class {
     const meta = objc.object_getClass(@ptrCast(cls)) orelse return null;
     _ = objc.class_addMethod(meta, objc.sel("layerClass"), @ptrCast(&metal_layer_class), "#@:");
     add_touch_methods(cls);
+    // Light/dark switched (Control Center, a schedule): repaint so the app can follow.
+    _ = objc.class_addMethod(
+        cls,
+        objc.sel("traitCollectionDidChange:"),
+        @ptrCast(&trait_changed),
+        "v@:@",
+    );
     objc.objc_registerClassPair(cls);
     g_metal_view_class = cls;
     return cls;
+}
+
+fn trait_changed(_: Id, _: objc.Sel, _: ?Id) callconv(.c) void {
+    custom_shell.request_redraw();
+}
+
+// The system's light/dark mode, or null before UIKit reports one.
+pub fn system_dark() ?bool {
+    // The root view controller's traits are current; the thread's currentTraitCollection is
+    // only kept up to date inside UIKit's trait callbacks.
+    const traits = blk: {
+        if (g_root_vc) |vc| break :blk objc.msg_send(?Id, vc, "traitCollection", .{});
+        const cls = objc.get_class("UITraitCollection") orelse return null;
+        break :blk objc.msg_send(?Id, cls, "currentTraitCollection", .{});
+    } orelse return null;
+    // UIUserInterfaceStyle: 0 unspecified, 1 light, 2 dark.
+    const style = objc.msg_send(isize, traits, "userInterfaceStyle", .{});
+    std.debug.assert(style >= 0);
+    if (style == 0) return null;
+    return style == 2;
 }
 
 fn metal_layer_class(_: objc.Class, _: objc.Sel) callconv(.c) objc.Class {

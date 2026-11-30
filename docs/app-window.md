@@ -216,6 +216,7 @@ Act on the window drawing the current frame:
 | `hide()` | hide the app (macOS); elsewhere minimizes |
 | `window_occluded()` | whether the window is fully hidden (covered, minimized, or on another Space) |
 | `set_theme(t)` | swap the window's theme - content and chrome - at runtime; see [Theming](theming.md) |
+| `system_dark()` | the system's light/dark mode where reported (iOS), else null; see [Theming](theming.md) |
 
 Fullscreen and display enumeration live in [System](system.md).
 `window_occluded()` pairs with `zigui.request_redraw_after`: a periodic view parks

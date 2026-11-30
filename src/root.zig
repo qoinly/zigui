@@ -1329,11 +1329,24 @@ pub fn set_idle_poll(enabled: bool, interval_ms: u32) void {
     }
 }
 
+// The system's light/dark mode (true = dark) where the platform reports it, so an app can
+// offer an automatic theme: iOS so far; null elsewhere, and before iOS reports one. Cheap
+// to read each frame; iOS repaints when the mode changes, so a reader sees it next frame.
+pub fn system_dark() ?bool {
+    return custom_shell.system_dark();
+}
+
 // Swap the window theme at runtime (e.g. a light/dark toggle). Safe to call from
 // a click handler; the runtime applies it at the top of the next frame and the
 // window repaints (the input that triggered the handler already drives a redraw).
 pub fn set_theme(t: Theme) void {
     app_runtime.pending_theme = t;
+    // Called while a frame builds (an app following the system's mode), nothing else asks
+    // for the next frame that applies it. Only on a change: a view that sets the same theme
+    // each frame must not keep the loop awake.
+    if (frame_ctx.active()) |fc| {
+        if (!std.meta.eql(fc.theme.*, t)) fc.paint.animating = true;
+    }
 }
 
 // Build part of one frame against another theme: the kit controls created until the

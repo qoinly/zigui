@@ -65,6 +65,10 @@ pub fn touch_move() ?TouchMove {
 
 extern "c" fn UIAccessibilityIsReduceTransparencyEnabled() bool;
 
+pub fn system_dark() ?bool {
+    return ios_app.system_dark();
+}
+
 // Reduce Transparency (Settings > Accessibility > Display & Text Size) asks for solid bars.
 pub fn cupertino_glass() bool {
     return !UIAccessibilityIsReduceTransparencyEnabled();
