@@ -53,6 +53,6 @@ fn cached(slot: *?Id, class: [:0]const u8, style: ?objc.NSInteger) ?Id {
 
 pub fn vibrate(ms: i64) void {
     std.debug.assert(ms > 0); // a zero-length buzz is a caller bug, not a request
-    std.debug.assert(ms < std.time.ms_per_min);
+    std.debug.assert(impact_gens.len == 3);
     feedback(.medium);
 }

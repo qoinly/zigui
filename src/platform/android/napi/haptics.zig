@@ -34,37 +34,56 @@ pub fn feedback(kind: Feedback) void {
     perform(c.env, c.activity, constant);
 }
 
+// The method ids, looked up once: they stay valid for the process (framework classes).
+const Ids = struct { window: jni.jmethodID, decor: jni.jmethodID, perform: jni.jmethodID };
+var ids: ?Ids = null;
+
 fn perform(env: util.JNIEnv, activity: jni.jobject, constant: i32) void {
     std.debug.assert(constant >= 0);
     std.debug.assert(activity != null);
     const t = env.*;
-    const act_cls = t.GetObjectClass(env, activity) orelse return;
-    defer t.DeleteLocalRef(env, act_cls);
-    const get_window =
-        t.GetMethodID(env, act_cls, "getWindow", "()Landroid/view/Window;") orelse return;
-    const window = t.CallObjectMethodA(env, activity, get_window, null) orelse return;
+    const m = ids orelse lookup(env) orelse return;
+    const window = t.CallObjectMethodA(env, activity, m.window, null) orelse return;
     defer t.DeleteLocalRef(env, window);
-    const win_cls = t.GetObjectClass(env, window) orelse return;
-    defer t.DeleteLocalRef(env, win_cls);
-    const get_decor =
-        t.GetMethodID(env, win_cls, "getDecorView", "()Landroid/view/View;") orelse return;
-    const decor = t.CallObjectMethodA(env, window, get_decor, null) orelse return;
+    const decor = t.CallObjectMethodA(env, window, m.decor, null) orelse return;
     defer t.DeleteLocalRef(env, decor);
-    const view_cls = t.GetObjectClass(env, decor) orelse return;
-    defer t.DeleteLocalRef(env, view_cls);
-    const m = t.GetMethodID(env, view_cls, "performHapticFeedback", "(I)Z") orelse return;
     var a = [_]jni.jvalue{.{ .i = constant }};
-    _ = t.CallBooleanMethodA(env, decor, m, &a);
+    _ = t.CallBooleanMethodA(env, decor, m.perform, &a);
+}
+
+fn lookup(env: util.JNIEnv) ?Ids {
+    std.debug.assert(ids == null);
+    const t = env.*;
+    defer t.ExceptionClear(env); // a failed lookup leaves its error pending
+    const window = method(env, "android/app/Activity", "getWindow", "()Landroid/view/Window;");
+    const decor = method(env, "android/view/Window", "getDecorView", "()Landroid/view/View;");
+    const perform_m = method(env, "android/view/View", "performHapticFeedback", "(I)Z");
+    if (window == null or decor == null or perform_m == null) return null;
+    ids = .{ .window = window, .decor = decor, .perform = perform_m };
+    std.debug.assert(ids != null);
+    return ids;
+}
+
+fn method(
+    env: util.JNIEnv,
+    class: [*:0]const u8,
+    name: [*:0]const u8,
+    sig: [*:0]const u8,
+) jni.jmethodID {
+    std.debug.assert(class[0] != 0);
+    std.debug.assert(name[0] != 0);
+    const t = env.*;
+    const cls = t.FindClass(env, class) orelse return null;
+    defer t.DeleteLocalRef(env, cls);
+    return t.GetMethodID(env, cls, name, sig);
 }
 
 fn sdk(env: util.JNIEnv) i32 {
     std.debug.assert(sdk_int >= 0);
     if (sdk_int > 0) return sdk_int;
     const t = env.*;
-    const cls = t.FindClass(env, "android/os/Build$VERSION") orelse {
-        t.ExceptionClear(env);
-        return 0;
-    };
+    defer t.ExceptionClear(env); // a failed lookup leaves its error pending
+    const cls = t.FindClass(env, "android/os/Build$VERSION") orelse return 0;
     defer t.DeleteLocalRef(env, cls);
     const f = t.GetStaticFieldID(env, cls, "SDK_INT", "I") orelse return 0;
     sdk_int = t.GetStaticIntField(env, cls, f);
