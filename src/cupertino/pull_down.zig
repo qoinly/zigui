@@ -15,14 +15,14 @@ const Kids = @import("../kit/kids.zig").Kids;
 
 const Node = node.Node;
 pub const MAX_ITEMS = 32;
-const W: f32 = 250;
-const ROW_H: f32 = 42;
-const PAD_V: f32 = 10; // above the first row and below the last
+pub const W: f32 = 250;
+pub const ROW_H: f32 = 42;
+pub const PAD_V: f32 = 10; // above the first row and below the last
 const GROUP_H: f32 = 21; // a group break: 10pt, the 1pt rule, 10pt
 const RULE_INSET: f32 = 24;
 const RADIUS: f32 = 32;
-const EDGE: f32 = 16; // the least gap to the screen's sides
-const SAFE_GAP: f32 = 8; // the least gap to the safe area's top and bottom
+pub const EDGE: f32 = 16; // the least gap to the screen's sides
+pub const SAFE_GAP: f32 = 8; // the least gap to the safe area's top and bottom
 const LABEL: f32 = 17;
 const LABEL_PAD: f32 = 10; // above and below a label: a wrapped one's row grows by its lines
 const ICON: f32 = 20;
@@ -106,7 +106,7 @@ pub fn overlay(f: anytype, o: Options) *Node {
     return node.layers(fc.arena, &.{ page, block });
 }
 
-const Place = struct {
+pub const Place = struct {
     rect: [4]f32,
     up: bool, // the bottom edge is kept: the panel grows upward
     right: bool, // the trailing edge is kept
@@ -132,7 +132,7 @@ fn place(f: anytype, a: [4]f32, want: f32) Place {
 }
 
 // The rows' height before they have been laid out once (labels on one line).
-fn estimate(items: []const Item) f32 {
+pub fn estimate(items: []const Item) f32 {
     std.debug.assert(items.len > 0);
     std.debug.assert(items.len <= MAX_ITEMS);
     var h: f32 = 2 * PAD_V;
@@ -140,7 +140,7 @@ fn estimate(items: []const Item) f32 {
     return h;
 }
 
-fn lerp_rect(a: [4]f32, b: [4]f32, s: f32) [4]f32 {
+pub fn lerp_rect(a: [4]f32, b: [4]f32, s: f32) [4]f32 {
     std.debug.assert(!std.math.isNan(s));
     std.debug.assert(b[2] > 0);
     var r: [4]f32 = undefined;
@@ -151,7 +151,7 @@ fn lerp_rect(a: [4]f32, b: [4]f32, s: f32) [4]f32 {
 }
 
 // How far from the button to the open panel the shape is (past 1 in the open's spring).
-fn shape(st: *const State) f32 {
+pub fn shape(st: *const State) f32 {
     std.debug.assert(st.k >= 0);
     std.debug.assert(st.k <= 1);
     return switch (st.phase) {
@@ -184,7 +184,7 @@ fn content_alpha(st: *const State) f32 {
     };
 }
 
-fn panel(o: Options, r: [4]f32, end: Place, s: f32) *Node {
+pub fn panel(o: Options, r: [4]f32, end: Place, s: f32) *Node {
     const fc = frame_ctx.get();
     const t = fc.theme;
     std.debug.assert(r[2] > 0);
@@ -329,7 +329,7 @@ const Line = struct {
 
 // Steps the animation for this frame. The frame after the close ends runs on_close, before
 // anything is built on the state, and returns true: the menu is gone.
-fn advance(st: *State, now: f64, o: Options) bool {
+pub fn advance(st: *State, now: f64, o: Options) bool {
     std.debug.assert(now >= 0);
     std.debug.assert(st.k >= 0);
     if (st.phase == .closed) {
@@ -367,7 +367,7 @@ fn pick(ctx: ?*anyopaque) void {
     dismiss(p.st);
 }
 
-fn outside(ctx: ?*anyopaque) void {
+pub fn outside(ctx: ?*anyopaque) void {
     const st: *State = @ptrCast(@alignCast(ctx orelse return));
     std.debug.assert(st.k >= 0);
     std.debug.assert(st.k <= 1);
@@ -375,7 +375,7 @@ fn outside(ctx: ?*anyopaque) void {
 }
 
 // The panel eats its own taps, so a tap between rows does not reach the page.
-fn swallow(ctx: ?*anyopaque) void {
+pub fn swallow(ctx: ?*anyopaque) void {
     std.debug.assert(ctx != null);
     const st: *const State = @ptrCast(@alignCast(ctx.?));
     std.debug.assert(st.k >= 0);

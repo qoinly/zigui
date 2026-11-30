@@ -1381,6 +1381,7 @@ test {
     _ = @import("kit/navigator.zig");
     _ = @import("cupertino/switch.zig");
     _ = @import("cupertino/pull_down.zig");
+    _ = @import("cupertino/context_menu.zig");
     _ = @import("render/layers.zig");
     _ = @import("kit/bottom_sheet.zig");
     _ = @import("kit/floating_tab_bar.zig");

@@ -245,6 +245,18 @@ pub fn pull_down(f: anytype, o: PullDown) *node.Node {
 // Closes a pull-down without a pick; its `on_close` runs once it is gone.
 pub const pull_down_dismiss = pull_down_kit.dismiss;
 
+const context_menu_kit = @import("context_menu.zig");
+pub const ContextMenu = context_menu_kit.Options;
+
+// The menu a long press opens, as a full-size layer for `layers`: the held row lifts out of
+// the dimmed page into a preview and the menu grows out of it; it shares the pull-down's
+// items and state, and `pull_down_dismiss` closes it.
+pub fn context_menu(f: anytype, o: ContextMenu) *node.Node {
+    std.debug.assert(o.items.len > 0);
+    std.debug.assert(o.source[2] > 0);
+    return context_menu_kit.overlay(f, o);
+}
+
 // How far a sheet's panel stands above the screen's bottom edge, as last drawn.
 pub fn sheet_cover(st: *const SheetState) f32 {
     const c = sheet_kit.cover(st, sheet_metrics);

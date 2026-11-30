@@ -287,3 +287,33 @@ return zigui.cupertino.pull_down(f, .{
   labels, groups 21pt apart with a 1pt rule inset 24pt; it springs open in about 420ms
   and the rows fade in once the panel has mostly grown. The panel is glass: the blurred
   page shows through a thin wash inside a hairline rim, over a wide soft shadow.
+
+## Context menus
+
+`zigui.cupertino.context_menu(f, .{ ... })` is the menu a long press opens: the held row
+lifts out of the dimmed page into a rounded preview, and the menu grows out of the preview's
+edge, below it, or above it when only that side has the room (a menu too tall for either
+side raises the preview to make room below). It takes the pull-down's items and state, so a
+tap on a row closes it and then reports the row, a tap anywhere else closes it with none,
+and `pull_down_dismiss` closes it. It is a full-size layer for `layers` and starts a z-order
+layer. Material has no counterpart yet: show the same rows as a sheet there.
+
+```zig
+var menu: zigui.cupertino.PullDownState = .{}; // reset to .{} each time it opens
+var row_rect: [4]f32 = .{ 0, 0, 0, 0 }; // the held row's rect_out
+return zigui.cupertino.context_menu(f, .{
+    .state = &menu,
+    .source = row_rect,
+    .preview = row_content(f), // built again each frame, without the row's controls
+    .items = &.{ .{ .label = "Open", .icon = .arrow_right } },
+    .on_close = closed,
+});
+```
+
+- `ContextMenu`: `state`, `source` (the held row's rect as drawn), `source_radius` (its
+  corners, default 10), `preview` (the row's content at its own size), `items`, `on_close`
+  + `ctx`, as for `PullDown`. The long press itself, and its haptic, are the caller's.
+- Measured on iOS 27's Contacts: the preview spans the screen 16pt in from each side with
+  28pt corners, opaque (white on a light theme, a step off black on a dark one); the 250pt
+  menu sits 16pt from it on its leading edge; the page dims by about 20% black on a light
+  theme and 50% on a dark one.
