@@ -131,10 +131,46 @@ const CHROMA_FLOOR: f32 = 0.15;
 const NEUTRAL: f32 = 0.02; // below this chroma a color reads as gray
 const L_MIN: f32 = 0.2;
 
+// Tiles redraw every frame with the same few theme colors, so each fill is solved once and
+// kept: a small direct-mapped table keyed by the color's 8-bit RGB. A miss only re-solves.
+const CACHE_SLOTS = 32;
+const Slot = struct {
+    key: u32 = 0,
+    used: bool = false,
+    kept: bool = false, // already legible: the caller's exact color is used
+    fill: [3]f32 = .{ 0, 0, 0 },
+};
+threadlocal var fill_cache: [CACHE_SLOTS]Slot = @splat(.{});
+
 fn legible_fill(c: Rgba) Rgba {
     std.debug.assert(!std.math.isNan(c.r));
     std.debug.assert(!std.math.isNan(c.g));
-    if (contrast_with_white(c) >= MIN_CONTRAST) return c;
+    const key = rgb8(c);
+    const slot = &fill_cache[(key *% 0x9E3779B1) >> (32 - 5)];
+    if (!slot.used or slot.key != key) {
+        // Solve from the key's color, so a hit and a miss give the same fill.
+        const q = Rgba.from_hex(key);
+        const kept = contrast_with_white(q) >= MIN_CONTRAST;
+        slot.* = .{ .key = key, .used = true, .kept = kept, .fill = solve_fill(q) };
+    }
+    if (slot.kept) return c;
+    return .{ .r = slot.fill[0], .g = slot.fill[1], .b = slot.fill[2], .a = c.a };
+}
+
+fn rgb8(c: Rgba) u32 {
+    std.debug.assert(!std.math.isNan(c.b));
+    comptime std.debug.assert(CACHE_SLOTS == 1 << 5);
+    std.debug.assert(c.a >= 0);
+    const r: u32 = @intFromFloat(@round(std.math.clamp(c.r, 0, 1) * 255));
+    const g: u32 = @intFromFloat(@round(std.math.clamp(c.g, 0, 1) * 255));
+    const b: u32 = @intFromFloat(@round(std.math.clamp(c.b, 0, 1) * 255));
+    return r << 16 | g << 8 | b;
+}
+
+fn solve_fill(c: Rgba) [3]f32 {
+    std.debug.assert(c.r >= 0);
+    std.debug.assert(c.r <= 1);
+    if (contrast_with_white(c) >= MIN_CONTRAST) return .{ c.r, c.g, c.b };
     const lab = to_oklab(c);
     const hue = std.math.atan2(lab[2], lab[1]);
     const own = std.math.hypot(lab[1], lab[2]);
@@ -152,7 +188,7 @@ fn legible_fill(c: Rgba) Rgba {
             out = cand;
         } else hi = mid;
     }
-    return .{ .r = out.r, .g = out.g, .b = out.b, .a = c.a };
+    return .{ out.r, out.g, out.b };
 }
 
 // The most chroma up to `chroma` that the sRGB gamut holds at this lightness and hue.
@@ -338,6 +374,11 @@ test "icon tiles keep a white glyph legible on any hue" {
     const vivid = Rgba.from_hex(0x155dfc); // already legible: left as is
     const kept = legible_fill(vivid);
     try std.testing.expectApproxEqAbs(vivid.r, kept.r, 0.0001);
+    // A second call is served from the cache and gives the same fill.
+    const first = legible_fill(Rgba.from_hex(0x89b4fa));
+    const again = legible_fill(Rgba.from_hex(0x89b4fa));
+    try std.testing.expect(again.r == first.r);
+    try std.testing.expect(again.b == first.b);
     const grays = [_]u24{ 0xffffff, 0xf2f2f7, 0xe5e5ea, 0xd1d1d6, 0xc7c7cc, 0xaeaeb2 };
     for (grays) |h| {
         const g = legible_fill(Rgba.from_hex(h));
