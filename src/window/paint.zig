@@ -8,6 +8,7 @@ const icon_system = @import("../icon.zig");
 const app_icon = @import("../app_icon.zig");
 const primitives = @import("../primitives.zig");
 const render = @import("../render/root.zig");
+const layers = @import("../render/layers.zig");
 const display_link = @import("../display_link.zig");
 const geometry = @import("../geometry.zig");
 const color = @import("../color.zig");
@@ -229,6 +230,10 @@ pub const PaintContext = struct {
     // a nav bar + a tab bar in one frame.
     frost_rects: [6][6]f32 = undefined,
     frost_count: u32 = 0,
+    // Z-order cuts this frame (see render/layers.zig): an overlay that must cover the text
+    // drawn before it marks one. Past the cap a mark is dropped and text may show through.
+    layer_marks: [layers.MAX]layers.Mark = undefined,
+    layer_count: u32 = 0,
     // Set while drawing a modal's backdrop so is_hovered reports false there: the
     // frosted layer behind a modal must be inert (no hover), not just blurred.
     block_hover: bool = false,
@@ -307,6 +312,7 @@ pub const PaintContext = struct {
         self.backdrop_sprites = 0;
         self.backdrop_color = 0;
         self.frost_count = 0;
+        self.layer_count = 0;
         self.block_hover = false;
         self.block_keys = false;
         self.text_field_active = false;
@@ -483,6 +489,19 @@ pub const PaintContext = struct {
             self.frost_rects[self.frost_count] = rect;
             self.frost_count += 1;
         }
+    }
+
+    // Starts a z-order layer: what is drawn from here on covers everything before it.
+    pub fn mark_layer(self: *PaintContext, b: *const RenderBuilder) void {
+        std.debug.assert(self.layer_count <= self.layer_marks.len);
+        std.debug.assert(b.prims.items.len < std.math.maxInt(u32));
+        if (self.layer_count == self.layer_marks.len) return;
+        self.layer_marks[self.layer_count] = .{
+            @intCast(b.prims.items.len),
+            @intCast(b.sprites.items.len),
+            @intCast(b.color_sprites.items.len),
+        };
+        self.layer_count += 1;
     }
 
     pub fn take_back(self: *PaintContext) bool {
@@ -960,6 +979,7 @@ pub const PaintContext = struct {
             break :blk renderer.ClearColor.init(bg.r, bg.g, bg.b, 1);
         };
         const color_atlas_tex: ?*anyopaque = self.color_atlas.get_texture();
+        self.renderer.layer_marks = self.layer_marks[0..self.layer_count];
         // An open modal wins: the whole page behind it blurs, frosted bars included, and its
         // marker has already moved the backdrop split past them.
         if (self.blur_modal) {

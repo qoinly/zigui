@@ -122,6 +122,9 @@ pub const Node = struct {
     // Blur what was drawn behind this box, inside its (rounded) rect: a translucent fill
     // then reads as frosted glass. Renderers without a blur draw it as a plain box.
     frost: bool = false,
+    // This box and everything drawn after it cover all drawn before, text included: for an
+    // overlay's scrim, which the text under it would otherwise show through.
+    layer: bool = false,
     // Clip children to this node's box at draw time, WITHOUT the scroll viewport's layout override
     // (min-size 0 / natural-height child). Layout (incl. flex_grow) is unchanged, so a grow child
     // still fills the box; only what overflows the box is clipped. Use for a fixed/flex region whose
@@ -195,6 +198,8 @@ pub const Cfg = struct {
     backdrop_mask: bool = false,
     // Frosted glass behind this box; see Node.frost.
     frost: bool = false,
+    // Starts a z-order layer here; see Node.layer.
+    layer: bool = false,
     // Clip children to this box at draw time (layout/grow unchanged); see Node.clip.
     clip: bool = false,
     // Shows up in the debug layout dump and overlay; see docs/debugging.md.
@@ -287,6 +292,7 @@ fn box(a: A, dir: FlexDirection, cfg: Cfg, kids: []const *Node) *Node {
         .rect_out = cfg.rect_out,
         .backdrop_mask = cfg.backdrop_mask,
         .frost = cfg.frost,
+        .layer = cfg.layer,
         .clip = cfg.clip,
         .name = cfg.name,
         .children = own_kids(a, kids),
@@ -623,6 +629,7 @@ fn draw_tree(
     // For a backdrop-masking box: everything in the sprite buffer now is "behind"
     // (the body); after this node's subtree draws, hide those sprites under its rect.
     const mask_from: usize = if (n.backdrop_mask) b.sprites.items.len else 0;
+    if (n.layer) if (pc) |p| p.mark_layer(b);
     // Register the click target before recursing so a clickable child (added
     // later) wins over a clickable parent in the newest-first hit walk.
     if (pc) |p| if (n.on_click != null or n.on_drag != null or n.on_long_press != null or n.hover_id.len > 0) {

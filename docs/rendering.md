@@ -159,9 +159,13 @@ separate GPU passes. Within a region this is invisible. Across the body/overlay
 split it has one consequence worth knowing - a region's quads do not occlude an
 earlier region's text per-node. That is exactly why a modal overlay scrims and
 frosts the whole backdrop (one covering layer) instead of relying on its own
-boxes to hide the body's glyphs underneath. If you compose your own floating
-panel, cover the area you sit over rather than assuming a box hides text behind
-it.
+boxes to hide the body's glyphs underneath.
+
+A floating panel of your own can start a z-order layer instead: give its outermost
+box (the scrim, or the panel when it has none) `.layer = true`. The renderer cuts
+the batches there, so that box and everything drawn after it cover all the text
+drawn before it. Each layer costs one more batch, and a frame holds up to 8; past
+that a mark is dropped and earlier text may show through again.
 
 ## See also
 

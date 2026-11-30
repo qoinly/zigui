@@ -12,6 +12,7 @@ const d3d11 = @import("d3d11.zig");
 const dcomp = @import("dcomp.zig");
 const loop = @import("loop.zig");
 const primitives = @import("../../primitives.zig");
+const layers = @import("../../render/layers.zig");
 
 const Quad = primitives.Quad;
 const MonochromeSprite = primitives.MonochromeSprite;
@@ -279,6 +280,8 @@ const Offscreen = struct {
 };
 
 pub const Renderer = struct {
+    // This frame's z-order cuts (see render/layers.zig), set by the paint loop.
+    layer_marks: []const layers.Mark = &.{},
     device: *d3d11.ID3D11Device,
     context: *d3d11.ID3D11DeviceContext,
     swapchain: *dxgi.IDXGISwapChain,
@@ -1433,7 +1436,13 @@ pub const Renderer = struct {
             var rtvs = [_]?*anyopaque{rtv};
             self.context.om_set_render_targets(1, &rtvs, null);
             self.context.clear_render_target_view(rtv, &clear.rgba);
-            self.encode_scene(prims, sprites, mono_atlas, color_sprites, color_atlas);
+            self.encode_range(
+                .{ prims, sprites, color_sprites },
+                .{ 0, 0, 0 },
+                .{ prims.len, sprites.len, color_sprites.len },
+                mono_atlas,
+                color_atlas,
+            );
         }
 
         if (drew_modal) {
@@ -1497,11 +1506,11 @@ pub const Renderer = struct {
         var a_rtvs = [_]?*anyopaque{scene_rtv};
         self.context.om_set_render_targets(1, &a_rtvs, null);
         self.context.clear_render_target_view(scene_rtv, &clear.rgba);
-        self.encode_scene(
-            prims[0..m.split_prims],
-            sprites[0..m.split_sprites],
+        self.encode_range(
+            .{ prims, sprites, color_sprites },
+            .{ 0, 0, 0 },
+            .{ m.split_prims, m.split_sprites, m.split_color },
             mono_atlas,
-            color_sprites[0..m.split_color],
             color_atlas,
         );
 
@@ -1558,11 +1567,11 @@ pub const Renderer = struct {
 
         // Crisp modal content on top.
         self.context.ps_set_shader_resources(0, 1, &null_srv);
-        self.encode_scene(
-            prims[m.split_prims..],
-            sprites[m.split_sprites..],
+        self.encode_range(
+            .{ prims, sprites, color_sprites },
+            .{ m.split_prims, m.split_sprites, m.split_color },
+            .{ prims.len, sprites.len, color_sprites.len },
             mono_atlas,
-            color_sprites[m.split_color..],
             color_atlas,
         );
         return true;
@@ -1664,6 +1673,30 @@ pub const Renderer = struct {
         }
         ot.srv = srv;
         return ot;
+    }
+
+    const Scene = struct { []const Primitive, []const MonochromeSprite, []const PolychromeSprite };
+
+    // The scene's [lo, hi) run, one batch per z-order layer inside it.
+    fn encode_range(
+        self: *Renderer,
+        all: Scene,
+        lo: [3]usize,
+        hi: [3]usize,
+        mono_atlas: ?*anyopaque,
+        color_atlas: ?*anyopaque,
+    ) void {
+        std.debug.assert(hi[0] <= all[0].len);
+        std.debug.assert(hi[1] <= all[1].len);
+        var cuts: [layers.MAX + 1]layers.Range = undefined;
+        const n = layers.split(self.layer_marks, lo, hi, &cuts);
+        for (cuts[0..n]) |c| self.encode_scene(
+            all[0][c.lo[0]..c.hi[0]],
+            all[1][c.lo[1]..c.hi[1]],
+            mono_atlas,
+            all[2][c.lo[2]..c.hi[2]],
+            color_atlas,
+        );
     }
 
     fn encode_scene(

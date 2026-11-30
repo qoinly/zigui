@@ -178,6 +178,7 @@ pub fn WindowRunner(comptime State: type, comptime views: Views(State)) type {
             _ = w.arena.reset(.retain_capacity);
             pc.blur_modal = false; // an overlay re-arms it each frame while open
             pc.frost_count = 0; // the bars append their frost rects each frame
+            pc.layer_count = 0; // so do the overlays their layer marks
             pc.text_field_active = false; // a focused input re-arms it below
             pc.text_focus_ctx = null; // the focused editor re-arms it during its render
             pc.text_focus_blur = null;

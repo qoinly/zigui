@@ -17,6 +17,7 @@ const backend = if (builtin.abi.isAndroid())
 else
     @import("backend.zig");
 const primitives = @import("../../primitives.zig");
+const layers = @import("../../render/layers.zig");
 
 const Primitive = primitives.Primitive;
 const Quad = primitives.Quad;
@@ -342,6 +343,8 @@ fn clear_icd_filter() void {
 
 pub const Renderer = struct {
     win: *anyopaque,
+    // This frame's z-order cuts (see render/layers.zig), set by the paint loop.
+    layer_marks: []const layers.Mark = &.{},
     instance: ?*vk.Instance = null,
     ifns: vk.InstanceFns = undefined,
     physical_device: ?*vk.PhysicalDevice = null,
@@ -2041,11 +2044,11 @@ pub const Renderer = struct {
 
         // Pass A: backdrop into the scene target.
         self.begin_pass(cmd, self.offscreen_pass, self.scene_target.framebuffer, clear);
-        self.encode_layers(
+        self.encode_range(
             cmd,
-            prims[0..m.split_prims],
-            sprites[0..m.split_sprites],
-            color_sprites[0..m.split_color],
+            .{ prims, sprites, color_sprites },
+            .{ 0, 0, 0 },
+            .{ m.split_prims, m.split_sprites, m.split_color },
             &offsets,
         );
         self.dfns.vkCmdEndRenderPass(cmd);
@@ -2077,11 +2080,11 @@ pub const Renderer = struct {
             const full = vk.Rect2D{ .extent = self.extent };
             self.dfns.vkCmdSetScissor(cmd, 0, 1, @ptrCast(&full));
         }
-        self.encode_layers(
+        self.encode_range(
             cmd,
-            prims[m.split_prims..],
-            sprites[m.split_sprites..],
-            color_sprites[m.split_color..],
+            .{ prims, sprites, color_sprites },
+            .{ m.split_prims, m.split_sprites, m.split_color },
+            .{ prims.len, sprites.len, color_sprites.len },
             &offsets,
         );
         self.dfns.vkCmdEndRenderPass(cmd);
@@ -2310,10 +2313,40 @@ pub const Renderer = struct {
         self.begin_pass(cmd, self.render_pass, self.framebuffers[image_index], clear);
 
         var offsets = EncodeOffsets{};
-        self.encode_layers(cmd, prims, sprites, color_sprites, &offsets);
+        self.encode_range(
+            cmd,
+            .{ prims, sprites, color_sprites },
+            .{ 0, 0, 0 },
+            .{ prims.len, sprites.len, color_sprites.len },
+            &offsets,
+        );
 
         self.dfns.vkCmdEndRenderPass(cmd);
         _ = self.dfns.vkEndCommandBuffer(cmd);
+    }
+
+    const Scene = struct { []const Primitive, []const MonochromeSprite, []const PolychromeSprite };
+
+    // The scene's [lo, hi) run, one batch per z-order layer inside it.
+    fn encode_range(
+        self: *Renderer,
+        cmd: *vk.CommandBuffer,
+        all: Scene,
+        lo: [3]usize,
+        hi: [3]usize,
+        offsets: *EncodeOffsets,
+    ) void {
+        std.debug.assert(hi[0] <= all[0].len);
+        std.debug.assert(hi[1] <= all[1].len);
+        var cuts: [layers.MAX + 1]layers.Range = undefined;
+        const n = layers.split(self.layer_marks, lo, hi, &cuts);
+        for (cuts[0..n]) |c| self.encode_layers(
+            cmd,
+            all[0][c.lo[0]..c.hi[0]],
+            all[1][c.lo[1]..c.hi[1]],
+            all[2][c.lo[2]..c.hi[2]],
+            offsets,
+        );
     }
 
     // One scene layer (a prim list + its sprite overlays). The offsets carry

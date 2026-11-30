@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const objc = @import("objc.zig");
 const primitives = @import("../../primitives.zig");
+const layers = @import("../../render/layers.zig");
 
 const Id = objc.Id;
 const NSUInteger = objc.NSUInteger;
@@ -196,6 +197,8 @@ pub const Renderer = struct {
     frost_tint: [3]f32 = .{ 0.09, 0.09, 0.09 },
     // How much of the tint covers the blur: glass shows the backdrop, 1 paints it solid.
     frost_mix: f32 = 0.6,
+    // This frame's z-order cuts (see render/layers.zig), set by the paint loop.
+    layer_marks: []const layers.Mark = &.{},
     frame_pipeline_state: ?Id = null,
     frame_nv12_pipeline_state: ?Id = null,
     metal_texture_cache: ?*anyopaque = null,
@@ -719,11 +722,11 @@ pub const Renderer = struct {
         if (do_blur) {
             const off = self.offscreen_tex.?;
             const enc1 = self.begin_pass(command_buffer, off, clear_color) orelse return;
-            self.encode_scene(
+            self.encode_range(
                 enc1,
-                prims[0..split_prims],
-                sprites[0..split_sprites],
-                color_sprites[0..split_color],
+                .{ prims, sprites, color_sprites },
+                .{ 0, 0, 0 },
+                .{ split_prims, split_sprites, split_color },
                 mono_atlas_id,
                 color_atlas_id,
             );
@@ -745,11 +748,11 @@ pub const Renderer = struct {
                 self.encode_blit(enc2, off);
                 objc.msg_send(void, enc2, "setScissorRect:", .{full});
             }
-            self.encode_scene(
+            self.encode_range(
                 enc2,
-                prims[split_prims..],
-                sprites[split_sprites..],
-                color_sprites[split_color..],
+                .{ prims, sprites, color_sprites },
+                .{ split_prims, split_sprites, split_color },
+                .{ prims.len, sprites.len, color_sprites.len },
                 mono_atlas_id,
                 color_atlas_id,
             );
@@ -759,11 +762,11 @@ pub const Renderer = struct {
             // bar's capsule samples a blurred copy, so the content frosts under it.
             const off = self.offscreen_tex.?;
             const enc1 = self.begin_pass(command_buffer, off, clear_color) orelse return;
-            self.encode_scene(
+            self.encode_range(
                 enc1,
-                prims[0..split_prims],
-                sprites[0..split_sprites],
-                color_sprites[0..split_color],
+                .{ prims, sprites, color_sprites },
+                .{ 0, 0, 0 },
+                .{ split_prims, split_sprites, split_color },
                 mono_atlas_id,
                 color_atlas_id,
             );
@@ -776,18 +779,25 @@ pub const Renderer = struct {
             const vw: f32 = @floatCast(new_width);
             const vh: f32 = @floatCast(new_height);
             self.encode_frosts(enc2, blurred, frosts, sf, vw, vh);
-            self.encode_scene(
+            self.encode_range(
                 enc2,
-                prims[split_prims..],
-                sprites[split_sprites..],
-                color_sprites[split_color..],
+                .{ prims, sprites, color_sprites },
+                .{ split_prims, split_sprites, split_color },
+                .{ prims.len, sprites.len, color_sprites.len },
                 mono_atlas_id,
                 color_atlas_id,
             );
             objc.msg_send(void, enc2, "endEncoding", .{});
         } else {
             const enc = self.begin_pass(command_buffer, texture, clear_color) orelse return;
-            self.encode_scene(enc, prims, sprites, color_sprites, mono_atlas_id, color_atlas_id);
+            self.encode_range(
+                enc,
+                .{ prims, sprites, color_sprites },
+                .{ 0, 0, 0 },
+                .{ prims.len, sprites.len, color_sprites.len },
+                mono_atlas_id,
+                color_atlas_id,
+            );
             objc.msg_send(void, enc, "endEncoding", .{});
         }
 
@@ -850,6 +860,32 @@ pub const Renderer = struct {
         objc.msg_send(void, a0, "setStoreAction:", .{MTLStoreAction.Store});
         objc.msg_send(void, a0, "setClearColor:", .{clear});
         return objc.msg_send(Id, cmd, "renderCommandEncoderWithDescriptor:", .{desc});
+    }
+
+    const Scene = struct { []const Primitive, []const MonochromeSprite, []const PolychromeSprite };
+
+    // The scene's [lo, hi) run, one batch per z-order layer inside it.
+    fn encode_range(
+        self: *Renderer,
+        encoder: Id,
+        all: Scene,
+        lo: [3]usize,
+        hi: [3]usize,
+        mono_atlas_id: ?Id,
+        color_atlas_id: ?Id,
+    ) void {
+        std.debug.assert(hi[0] <= all[0].len);
+        std.debug.assert(hi[1] <= all[1].len);
+        var cuts: [layers.MAX + 1]layers.Range = undefined;
+        const n = layers.split(self.layer_marks, lo, hi, &cuts);
+        for (cuts[0..n]) |c| self.encode_scene(
+            encoder,
+            all[0][c.lo[0]..c.hi[0]],
+            all[1][c.lo[1]..c.hi[1]],
+            all[2][c.lo[2]..c.hi[2]],
+            mono_atlas_id,
+            color_atlas_id,
+        );
     }
 
     fn encode_scene(
