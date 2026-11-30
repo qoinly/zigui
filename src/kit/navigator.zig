@@ -250,6 +250,7 @@ pub const Swipe = struct {
     shown: f32 = 1, // the top page's shown fraction as last drawn
     width: f32 = 0, // the page width as last drawn
     ignore: bool = false, // a push or pop cut the swipe short: drop moves until the lift
+    cancelled: bool = false, // the system took the touch away: spring back, never pop
 };
 
 // The back swipe's press and drags, from the paint loop's claim: the top page follows the
@@ -269,6 +270,19 @@ pub fn swipe_point(ctx: ?*anyopaque, x: f32, y: f32) void {
     // A re-grab starts part way, so the finger could carry the page past the screen.
     const most = if (st.swipe.width > 0) st.swipe.width else std.math.inf(f32);
     st.swipe.dx = std.math.clamp(x - st.swipe.x0, 0, most);
+}
+
+// The system took the touch away mid-swipe (an alert, a system gesture): UIKit springs the
+// page back rather than finishing the pop, whatever the distance or speed.
+pub fn swipe_cancel(ctx: ?*anyopaque) void {
+    const st: *NavStack = @ptrCast(@alignCast(ctx orelse return));
+    std.debug.assert(st.depth <= DEPTH_MAX);
+    std.debug.assert(st.swipe.dx >= 0);
+    st.swipe.ignore = false;
+    if (!st.swipe.on) return;
+    st.swipe.on = false;
+    st.swipe.released = true;
+    st.swipe.cancelled = true;
 }
 
 pub fn swipe_end(ctx: ?*anyopaque) void {
@@ -330,8 +344,14 @@ test "navigator: a back swipe tracks the finger and the depth each page is built
     try std.testing.expect(std.mem.eql(u8, nav.current(), "root"));
     try std.testing.expect(nav.current_depth() == 1);
     nav.build_parent = false;
+    swipe_cancel(&nav);
+    try std.testing.expect(nav.swipe.cancelled); // springs back: swipe_page never pops it
+    nav.swipe = .{};
+    swipe_point(&nav, 40, 300);
+    swipe_point(&nav, 300, 300);
     swipe_end(&nav);
     try std.testing.expect(nav.swipe.released);
+    try std.testing.expect(!nav.swipe.cancelled);
     nav.pop();
     try std.testing.expect(!nav.swipe.released); // the pop took the swipe over
     nav.build_from = true;

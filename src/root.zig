@@ -641,7 +641,7 @@ pub fn nav_page(
         // iOS pops by a swipe from anywhere on the page; Android has the system Back gesture.
         if (stack.back_ok and stack.depth > 1 and !stack.trans_active) {
             const nav = kit.navigator;
-            fc.paint.offer_back_swipe(stack, nav.swipe_point, nav.swipe_end);
+            fc.paint.offer_back_swipe(stack, nav.swipe_point, nav.swipe_end, nav.swipe_cancel);
         }
         stack.back_ok = false;
         if (!stack.trans_active) if (swipe_page(f, State, stack, state, dispatch)) |n| return n;
@@ -673,7 +673,7 @@ fn swipe_page(
         if (sw.last_t < 0 or now - sw.last_t > 0.1) sw.vel = 0;
         // Past half way pops unless flicked back; a flick forward pops from anywhere.
         const flick = sw.vel > 500 and sw.dx > 0;
-        if ((sw.dx > w / 2 and sw.vel > -500) or flick) {
+        if (!sw.cancelled and ((sw.dx > w / 2 and sw.vel > -500) or flick)) {
             const done = std.math.clamp(sw.dx / w, 0, 1);
             stack.pop();
             stack.trans_from = done;

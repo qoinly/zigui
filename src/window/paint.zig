@@ -171,6 +171,13 @@ pub const PaintContext = struct {
     back_swipe_cb: ?*const fn (ctx: ?*anyopaque, x: f32, y: f32) void = null,
     back_swipe_end: ?*const fn (ctx: ?*anyopaque) void = null,
     back_swipe_ctx: ?*anyopaque = null,
+    back_swipe_cancel: ?*const fn (ctx: ?*anyopaque) void = null,
+    // A captured drag's handler for a touch the system took away (an alert, a system
+    // gesture), when it should undo rather than finish; null finishes it as a release.
+    drag_cancel_cb: ?*const fn (ctx: ?*anyopaque) void = null,
+    // The platforms report a cancelled touch as an exit before its up (a release is the up
+    // first), so an exit while a touch drags marks the up that follows as a cancel.
+    touch_cancelled: bool = false,
     // Vertical scroll offset (points). The consumer sets max_scroll_y each
     // frame from its content height; onScroll accumulates + clamps here.
     scroll_y: f32 = 0,
@@ -303,6 +310,19 @@ pub const PaintContext = struct {
         self.drag_cb = null;
         self.drag_ctx = null;
         self.drag_end_cb = null;
+        // The runtimes build the context undefined, so the defaults never apply: the gesture
+        // state a first touch or release reads (a callback among it) must be set here.
+        self.drag_cancel_cb = null;
+        self.touch_cancelled = false;
+        self.touch_pending = false;
+        self.touch_long_checked = false;
+        self.touch_long_fired = false;
+        self.hover_suppressed = false;
+        self.back_pressed = false;
+        self.back_swipe_cb = null;
+        self.back_swipe_end = null;
+        self.back_swipe_cancel = null;
+        self.back_swipe_ctx = null;
         self.scroll_y = 0;
         self.max_scroll_y = 0;
         self.wheel_dy = 0;
@@ -450,10 +470,15 @@ pub const PaintContext = struct {
     }
 
     pub fn on_mouse_exited(self: *PaintContext) void {
+        std.debug.assert(!self.touch_cancelled or touch_input);
+        std.debug.assert(self.drag_cancel_cb == null or self.drag_cb != null);
         self.mouse_inside = false;
         // A touch cancelled by the system (an alert, a system gesture) exits before its
         // up, so the pending tap drops instead of firing on a row the finger never left.
-        if (touch_input) self.touch_pending = false;
+        if (touch_input) {
+            self.touch_pending = false;
+            if (self.drag_cb != null) self.touch_cancelled = true;
+        }
         self.renderer.request_redraw();
     }
 
@@ -704,6 +729,7 @@ pub const PaintContext = struct {
         self.mouse_y = y;
         self.mouse_inside = true; // the press highlight (hover_bg) shows under the finger
         self.hover_suppressed = false;
+        self.touch_cancelled = false;
         if (self.top_hitbox(x, y)) |hb| if (hb.on_point != null) {
             self.touch_pending = false;
             return self.press_at(x, y);
@@ -765,6 +791,7 @@ pub const PaintContext = struct {
                     self.drag_cb = cb;
                     self.drag_ctx = hb.ctx;
                     self.drag_end_cb = hb.on_drag_end;
+                    self.drag_cancel_cb = null; // a cancelled control drag finishes as a release
                 } else if (hb.on_click) |cb| {
                     cb(hb.ctx);
                 }
@@ -828,11 +855,16 @@ pub const PaintContext = struct {
     }
 
     pub fn on_mouse_up(self: *PaintContext) void {
+        std.debug.assert(!self.touch_cancelled or touch_input);
+        std.debug.assert(self.drag_cancel_cb == null or self.drag_cb != null);
         if (touch_input) self.touch_up();
-        if (self.drag_end_cb) |cb| cb(self.drag_ctx);
+        const cancel = if (touch_input and self.touch_cancelled) self.drag_cancel_cb else null;
+        if (cancel) |cb| cb(self.drag_ctx) else if (self.drag_end_cb) |cb| cb(self.drag_ctx);
+        self.touch_cancelled = false;
         self.drag_cb = null;
         self.drag_ctx = null;
         self.drag_end_cb = null;
+        self.drag_cancel_cb = null;
         self.renderer.request_redraw();
     }
 
@@ -871,6 +903,7 @@ pub const PaintContext = struct {
         self.drag_cb = cb;
         self.drag_ctx = self.back_swipe_ctx;
         self.drag_end_cb = self.back_swipe_end;
+        self.drag_cancel_cb = self.back_swipe_cancel;
         self.hover_suppressed = true;
         // The page starts following from here, as a native pan does once it is recognized.
         cb(self.back_swipe_ctx, x, y);
@@ -882,11 +915,13 @@ pub const PaintContext = struct {
         ctx: ?*anyopaque,
         cb: *const fn (ctx: ?*anyopaque, x: f32, y: f32) void,
         end: *const fn (ctx: ?*anyopaque) void,
+        cancel: *const fn (ctx: ?*anyopaque) void,
     ) void {
         std.debug.assert(ctx != null);
         std.debug.assert(touch_input);
         self.back_swipe_cb = cb;
         self.back_swipe_end = end;
+        self.back_swipe_cancel = cancel;
         self.back_swipe_ctx = ctx;
     }
 

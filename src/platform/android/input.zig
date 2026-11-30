@@ -5,10 +5,11 @@
 //
 // A single touch maps onto the pointer dispatch the paint loop already registered
 // (custom_shell.mouse_dispatch): down -> on_down (which hit-tests and fires the
-// click, the desktop press semantics), up/cancel -> on_up then on_exit (touch has
-// no hover, so clear the inside state the down set). A move routes through the
-// separate touch-move handler instead, which scrolls the region under the finger
-// or drags a press-captured control. Event coordinates are surface pixels; divide
+// click, the desktop press semantics), up -> on_up then on_exit (touch has no
+// hover, so clear the inside state the down set), cancel -> on_exit then on_up (the
+// order that tells the paint loop the touch was taken away, not released). A move
+// routes through the separate touch-move handler instead, which scrolls the region
+// under the finger or drags a press-captured control. Event coordinates are surface pixels; divide
 // by the surface scale to reach points. Multi-touch, hover, right-click, and the
 // wheel have no touch analogue.
 

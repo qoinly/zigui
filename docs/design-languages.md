@@ -49,7 +49,8 @@ fn inbox(f: *zigui.Frame, app: *App) *zigui.Node {
 - The iOS back swipe (iOS 27: from anywhere on the page, not only the edge): while
   `handle_back` ran this frame, `nav_page` lets a touch that leaves its slop going right,
   more across than down, drag the top page over its parallaxing parent. A release past half
-  the width or a flick pops, carrying on from the finger; a shorter one springs back. Call
+  the width or a flick pops, carrying on from the finger; a shorter one springs back, and so
+  does a touch the system takes away (an alert, a system gesture), as UIKit's does. Call
   `handle_back` before `nav_page`, and only while no overlay holds Back (the swipe is off
   then too).
 - `nav_page` builds whole pages: put each page's bar inside the dispatch, so a push, a pop
