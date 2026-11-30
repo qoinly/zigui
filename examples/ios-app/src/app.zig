@@ -171,11 +171,14 @@ fn safe_h_inset(f: *Frame, content: *Node) *Node {
     });
 }
 
+// The status bar plus the nav row and the large title's own row the content starts under.
 fn top_gap(safe_top: f32) *Node {
-    return zigui.col(.{ .height = safe_top + 56 }, &.{}); // status bar + large title
+    const inset = zigui.cupertino.nav_bar_inset(.large, false);
+    return zigui.col(.{ .height = safe_top + inset }, &.{});
 }
+// Lets the last row scroll clear of the floating tab bar.
 fn bottom_gap() *Node {
-    return zigui.col(.{ .height = 86 }, &.{}); // clears the floating tab bar
+    return zigui.col(.{ .height = zigui.adaptive.tab_bar_clearance() }, &.{});
 }
 fn section(title: []const u8) *Node {
     return zigui.text(title, .{ .size = 13, .weight = .semi_bold, .color = muted });
@@ -413,7 +416,8 @@ fn about_page(f: *Frame, app: *App, safe_top: f32) *Node {
 fn detail_body(f: *Frame, app: *App, safe_top: f32) *Node {
     const art = articles[@min(app.detail_idx, articles.len - 1)];
     const content = zigui.col(.{}, &.{
-        zigui.col(.{ .height = safe_top + 58 }, &.{}), // under the circle buttons
+        // Under the bar's row of circle buttons, with a short gap below it.
+        zigui.col(.{ .height = safe_top + zigui.cupertino.nav_bar_inset(.none, false) + 14 }, &.{}),
         zigui.col(.{ .pad = .lg, .gap = .md }, &.{
             zigui.text(art.title, .{ .size = 30, .weight = .bold }),
             zigui.text(art.body, .{ .size = 16, .color = ios_title }),
