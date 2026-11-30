@@ -97,6 +97,17 @@ pub fn list_tile(o: ListTile) *node.Node {
     std.debug.assert(o.icon == null or o.leading == null);
     var oo = o;
     oo.ctx = oo.ctx orelse fc.state;
+    if (oo.switch_state) |st| {
+        // The switch takes the taps; the row itself is inert, as in Settings.
+        const flip = oo.on_click orelse @panic("a switch row needs on_click to flip its value");
+        oo.trailing = switch_control(.{
+            .on = oo.switch_on,
+            .state = st,
+            .on_toggle = flip,
+            .ctx = oo.ctx,
+        });
+        oo.on_click = null;
+    }
     return list_kit.tile(fc.arena, fc.theme, oo);
 }
 
@@ -112,6 +123,26 @@ pub fn icon_tile(ic: Icon, color: Rgba) *node.Node {
     std.debug.assert(color.a >= 0);
     std.debug.assert(color.a <= 1);
     return list_kit.icon_tile(frame_ctx.get().arena, ic, color);
+}
+
+const switch_kit = @import("switch.zig");
+pub const SwitchState = switch_kit.State;
+pub const Switch = switch_kit.Options;
+
+// The interactive switch: a press shows the glass lens, a tap or a drag flips it through
+// `on_toggle`, and it animates to the app's value. Keep its state across frames.
+pub fn switch_control(o: Switch) *node.Node {
+    const fc = frame_ctx.get();
+    std.debug.assert(o.state.lens >= 0);
+    std.debug.assert(o.state.lens <= 1);
+    const spec = fc.arena.create(switch_kit.Spec) catch @panic("node arena oom");
+    var oo = o;
+    oo.ctx = oo.ctx orelse fc.state;
+    oo.state.on_toggle = oo.on_toggle; // the input callbacks reach the handler through it
+    oo.state.ctx = oo.ctx;
+    switch_kit.advance(oo.state, fc.paint, oo.on);
+    spec.* = .{ .theme = fc.theme, .paint = fc.paint, .o = oo };
+    return node.leaf(fc.arena, switch_kit.Spec.measure, switch_kit.Spec.draw, spec);
 }
 
 // The capsule switch, visual only: put it in a tile's `trailing` and let the tile take the tap.

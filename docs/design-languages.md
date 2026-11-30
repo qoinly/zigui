@@ -141,8 +141,11 @@ zigui.col(.{ .grow = 1, .bg = list.list_background() }, &.{
   chevron); `highlight` (cupertino, 0..1: the row stays selected while the page it opened
   slides back over or off it, as an iOS list's does; pass `NavStack.above()`'s `shown` when
   that page is this row's; material ignores it); `on_click` + `ctx` (default: the run state).
-- `toggle(on)`: the platform switch, visual only. Put it in a tile's `trailing` and let the
-  tile take the tap, so the whole row toggles.
+- A setting row: give the tile `switch_state` (a `zigui.adaptive.SwitchState` kept across
+  frames, one per row) and `switch_on`; `on_click` flips the value. cupertino: the switch
+  is interactive and takes the taps while the row stays inert, as in Settings; material:
+  the whole row toggles and the switch shows the value.
+- `toggle(on)`: the platform switch, visual only, for a `trailing` of your own.
 - `list_background()`: the page color behind the sections.
 
 ### cupertino lists
@@ -152,8 +155,11 @@ Settings, iOS 27): cards 16pt from the screen edge with a 26pt radius; 52pt rows
 subtitle); a 28pt icon tile 18pt in, the label at 60pt; dividers 1pt from the label to 20pt
 before the card's right edge; 17pt titles and values; a 17pt semibold muted header, 29pt
 below the previous card and 6pt above its own; 35pt between headerless sections; a 63x28
-switch with a capsule thumb. On a dark theme the cards lift off a plain page; on a light
-one they sit white on a dimmed page. `chevron` is the `navigates` disclosure.
+switch with a capsule thumb (`cupertino.switch_control`, interactive: a press turns the
+thumb into a 59x39 glass lens over the track, a tap slides it across in 250ms as the track
+takes the accent, a drag carries it and the release keeps the nearer side). On a dark theme
+the cards lift off a plain page; on a light one they sit white on a dimmed page. `chevron` is
+the `navigates` disclosure.
 
 `icon_tile` (and a tile's `icon`) keeps its white glyph legible on any theme: a fill too light
 for it, such as a pastel accent, is darkened in OKLCH lightness with its hue kept and its

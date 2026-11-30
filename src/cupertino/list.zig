@@ -40,7 +40,7 @@ pub fn grouped_background(t: *const Theme) Rgba {
     return if (t.background.is_light()) mix(t.background, t.muted, 0.5) else t.background;
 }
 
-fn card_color(t: *const Theme) Rgba {
+pub fn card_color(t: *const Theme) Rgba {
     std.debug.assert(t.foreground.a >= 0);
     std.debug.assert(t.background.a >= 0);
     return if (t.background.is_light()) t.background else mix(t.background, t.foreground, 0.08);
@@ -55,6 +55,10 @@ pub const Tile = struct {
     value: []const u8 = "", // a muted trailing value
     trailing: ?*Node = null, // a trailing control (a switch, a stepper)
     chevron: bool = false, // the disclosure chevron of a row that drills in
+    // A row that is a setting: the interactive switch at its end (it takes the taps, the
+    // row does not, as in Settings), calling on_click to flip the value.
+    switch_state: ?*@import("switch.zig").State = null,
+    switch_on: bool = false,
     // 0..1: the row stays selected while the page it opened slides back over or off it,
     // fading as that page leaves (pass NavStack.above's `shown` when it is this row's page).
     highlight: f32 = 0,

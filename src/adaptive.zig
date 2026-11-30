@@ -82,6 +82,9 @@ pub const ListSection = struct {
     divider_inset: ?f32 = null,
 };
 
+// The interactive switch's state (cupertino's; material keeps none, its row takes the tap).
+pub const SwitchState = @import("cupertino/switch.zig").State;
+
 pub const ListTile = struct {
     title: []const u8,
     subtitle: []const u8 = "", // a second line on either platform
@@ -92,6 +95,11 @@ pub const ListTile = struct {
     value: []const u8 = "",
     trailing: ?*node.Node = null,
     navigates: bool = false, // opens a detail screen: cupertino adds the chevron
+    // A row that is a setting: set switch_state (kept across frames) and switch_on; on_click
+    // flips the value. cupertino: an interactive switch takes the taps and the row is inert,
+    // as in Settings; material: the whole row toggles and the switch only shows the value.
+    switch_state: ?*SwitchState = null,
+    switch_on: bool = false,
     // cupertino: 0..1, the row stays selected while the page it opened covers it (pass
     // NavStack.above's `shown` for this row's page). Material rows ignore it.
     highlight: f32 = 0,
@@ -124,9 +132,12 @@ pub fn list_tile(o: ListTile) *node.Node {
         .trailing = o.trailing,
         .chevron = o.navigates,
         .highlight = o.highlight,
+        .switch_state = o.switch_state,
+        .switch_on = o.switch_on,
         .on_click = o.on_click,
         .ctx = o.ctx,
     });
+    const shown = if (o.switch_state != null) material.toggle(o.switch_on) else o.trailing;
     return material.list_tile(.{
         .title = o.title,
         .subtitle = if (o.subtitle.len > 0) o.subtitle else o.summary,
@@ -134,7 +145,7 @@ pub fn list_tile(o: ListTile) *node.Node {
         .icon_color = o.icon_color,
         .leading = o.leading,
         .value = o.value,
-        .trailing = o.trailing,
+        .trailing = shown,
         .on_click = o.on_click,
         .ctx = o.ctx,
     });
