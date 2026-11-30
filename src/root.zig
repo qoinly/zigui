@@ -1244,5 +1244,6 @@ test {
     _ = @import("material/list.zig");
     _ = @import("kit/kids.zig");
     _ = @import("render/layers.zig");
+    _ = @import("kit/bottom_sheet.zig");
     _ = @import("kit/floating_tab_bar.zig");
 }

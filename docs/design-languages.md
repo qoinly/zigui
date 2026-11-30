@@ -190,3 +190,36 @@ zigui.layers(&.{ page, zigui.adaptive.tab_bar(f, .{
   handle), tabs at least 64dp, a pill inset 3dp, 22dp icons over 12dp labels (medium,
   semibold when active), 10dp from the sides at the least.
 
+
+## Sheets
+
+A modal bottom sheet: a panel that rises from the bottom edge over a dimmed page, sized to
+its content. A tap on the page, or a drag down on the grabber strip past 30% of the panel
+(or a flick), dismisses it; a shorter, slower drag springs back. It is a full-size layer for
+`layers` and starts a z-order layer (`.layer`), so the page's text stays under its scrim.
+
+```zig
+var sheet: zigui.adaptive.SheetState = .{}; // reset to .{} each time it opens
+fn picked(ctx: ?*anyopaque) void { ... } // the sheet has gone: close the menu, act
+// A row's tap records what to do, then starts the close:
+zigui.adaptive.sheet_dismiss(&sheet);
+// In the overlay view, while the menu is open:
+return zigui.adaptive.sheet(f, .{ .state = &sheet, .content = rows, .on_dismiss = picked });
+```
+
+- `Sheet`: `state` (the animation and drag, kept across frames), `content` (the rows, under
+  the grabber; the panel pads it above the home indicator or the keyboard), `on_dismiss` +
+  `ctx` (default: the run state). `on_dismiss` runs once, in the frame after the panel has
+  gone and before anything is built on the state; a row that acts on a tap should act
+  there, the way a native sheet acts after it leaves. The state must live as long as any
+  frame that draws the sheet (a global or the page's own state, not the frame arena).
+- `sheet_room(f)`: the tallest content a sheet holds on this screen; give a longer list a
+  scroll view of at most that height.
+- `sheet_cover(state)`: how far the panel stands above the screen's bottom edge, as last
+  drawn. A frosted control in that band (a tab bar) is behind the panel and can stop
+  drawing: the panel's frost only blurs what was drawn before the frame's first frost.
+- cupertino (measured on iOS 27's share sheet): a frosted panel 9pt off the sides and
+  bottom, 30pt top corners and 52pt bottom ones (concentric with the screen's), a 36x5
+  grabber 5pt from the top, a light dim.
+- material (the M3 modal bottom sheet): a solid panel flush to the sides and bottom, 28dp
+  top corners, a 32x4 drag handle 22dp from the top, a 32% scrim, at most 640dp wide.

@@ -182,3 +182,36 @@ pub fn tab_bar_clearance() f32 {
     std.debug.assert(c < 200);
     return c;
 }
+
+const sheet_kit = @import("kit/bottom_sheet.zig");
+pub const Sheet = sheet_kit.Options;
+pub const SheetState = sheet_kit.State;
+
+// The platform's modal bottom sheet, as a full-size layer for `layers`. Reset its state
+// (`.{}`) each time it opens; it rises on its first frame.
+pub fn sheet(f: anytype, o: Sheet) *node.Node {
+    std.debug.assert(o.state.t >= 0);
+    std.debug.assert(o.state.t <= 1);
+    if (comptime is_cupertino) return cupertino.sheet(f, o);
+    return material.sheet(f, o);
+}
+
+// The tallest content a sheet holds on this screen; taller content should scroll.
+pub fn sheet_room(f: anytype) f32 {
+    const h = if (comptime is_cupertino) cupertino.sheet_room(f) else material.sheet_room(f);
+    std.debug.assert(h > 0);
+    std.debug.assert(h <= @max(f.size.height, 1));
+    return h;
+}
+
+// Starts a sheet's close; its `on_dismiss` runs once it is gone. Act on a row's tap there.
+pub const sheet_dismiss = sheet_kit.dismiss;
+
+// How far a sheet's panel stands above the screen's bottom edge, as last drawn: a tab bar in
+// that band is behind the panel and can stop drawing.
+pub fn sheet_cover(st: *const SheetState) f32 {
+    const c = if (comptime is_cupertino) cupertino.sheet_cover(st) else material.sheet_cover(st);
+    std.debug.assert(c >= 0);
+    std.debug.assert(!std.math.isNan(c));
+    return c;
+}

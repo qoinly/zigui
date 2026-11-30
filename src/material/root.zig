@@ -132,3 +132,50 @@ pub fn tab_bar_clearance() f32 {
     std.debug.assert(c < 200);
     return c;
 }
+
+const sheet_kit = @import("../kit/bottom_sheet.zig");
+pub const Sheet = sheet_kit.Options;
+pub const SheetState = sheet_kit.State;
+
+// The M3 modal bottom sheet: flush to the bottom and sides, 28dp top corners, a 32x4 drag
+// handle 22dp from the top, a 32% scrim.
+const sheet_metrics = sheet_kit.Metrics{
+    .inset = 0,
+    .radius_top = 28,
+    .radius_bottom = 0,
+    .max_w = 640,
+    .top_gap = 72,
+    .grabber_w = 32,
+    .grabber_h = 4,
+    .grabber_top = 22,
+    .header = 48,
+    .scrim = 0.32,
+    .glass = false,
+    .open_s = 0.3,
+};
+
+// The modal bottom sheet, as a full-size layer for `layers`.
+pub fn sheet(f: anytype, o: Sheet) *node.Node {
+    std.debug.assert(o.state.t >= 0);
+    std.debug.assert(o.state.t <= 1);
+    return sheet_kit.overlay(f, sheet_metrics, o);
+}
+
+// The tallest content a sheet holds on this screen; taller content should scroll.
+pub fn sheet_room(f: anytype) f32 {
+    const h = sheet_kit.room(f, sheet_metrics);
+    std.debug.assert(h > 0);
+    std.debug.assert(h <= @max(f.size.height, 1));
+    return h;
+}
+
+// Starts a sheet's close; its `on_dismiss` runs once it is gone.
+pub const sheet_dismiss = sheet_kit.dismiss;
+
+// How far a sheet's panel stands above the screen's bottom edge, as last drawn.
+pub fn sheet_cover(st: *const SheetState) f32 {
+    const c = sheet_kit.cover(st, sheet_metrics);
+    std.debug.assert(c >= 0);
+    std.debug.assert(!std.math.isNan(c));
+    return c;
+}
