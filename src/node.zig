@@ -1185,7 +1185,7 @@ fn dump_layout(recs: []const DbgRec, region: BoundsF) void {
 }
 
 fn kind_name(k: u8) []const u8 {
-    return switch (@as(Kind, @fromBackingInt(@intCast(k)))) {
+    return switch (@as(Kind, @enumFromInt(k))) {
         .box => "box",
         .text => "text",
         .leaf => "leaf",
