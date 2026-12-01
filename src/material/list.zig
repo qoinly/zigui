@@ -127,13 +127,27 @@ fn glyph(a: A, ic: Icon, color: Rgba) *Node {
 pub const Section = struct {
     header: ?[]const u8 = null,
     first: bool = false, // the page's first section, which also clears the page edge
+    // The section sits on a screen's plain background, not list_background: its card is
+    // raised_color.
+    raised: bool = false,
 };
+
+// A card on a screen's plain background: lifted toward white on a light theme (a light
+// theme's card can be its background), a tone up on a dark one, as Material's surface
+// containers.
+pub fn raised_color(t: *const Theme) Rgba {
+    std.debug.assert(t.foreground.a >= 0);
+    std.debug.assert(t.background.a >= 0);
+    if (t.background.is_light()) return mix(t.background, Rgba.white, 0.8);
+    return mix(t.background, t.foreground, 0.08);
+}
 
 pub fn section(a: A, t: *const Theme, o: Section, tiles: []const *Node) *Node {
     std.debug.assert(tiles.len > 0);
     std.debug.assert(tiles.len <= MAX_TILES);
     std.debug.assert(o.header == null or o.header.?.len > 0);
-    const card_cfg = node.Cfg{ .bg = card_color(t), .radius = RADIUS, .clip = true };
+    const fill = if (o.raised) raised_color(t) else card_color(t);
+    const card_cfg = node.Cfg{ .bg = fill, .radius = RADIUS, .clip = true };
     const card = node.col(a, card_cfg, tiles);
     var kids: Kids(4) = .{};
     // The first section also clears the page edge above it.

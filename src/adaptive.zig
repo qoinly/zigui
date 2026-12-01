@@ -108,6 +108,9 @@ pub const ListSection = struct {
     // cupertino: where the dividers start from the card's left edge, at the label. Null
     // keeps the icon rows' 60; rows with no icon pass 20, a custom leading view its own.
     divider_inset: ?f32 = null,
+    // The section sits on a screen's plain background instead of list_background() (a form
+    // under the screen's own controls): its card is raised_surface(), so it still reads.
+    raised: bool = false,
 };
 
 // The interactive switch's state (cupertino's; material keeps none, its row takes the tap).
@@ -142,11 +145,29 @@ pub fn list_section(o: ListSection, tiles: []const *node.Node) *node.Node {
     std.debug.assert(tiles.len > 0);
     std.debug.assert(o.header == null or o.header.?.len > 0);
     if (comptime is_cupertino) {
-        var c: cupertino.ListSection = .{ .header = o.header, .first = o.first };
+        var c: cupertino.ListSection = .{
+            .header = o.header,
+            .first = o.first,
+            .raised = o.raised,
+        };
         if (o.divider_inset) |d| c.divider_inset = d;
         return cupertino.list_section(c, tiles);
     }
-    return material.list_section(.{ .header = o.header, .first = o.first }, tiles);
+    const m: material.ListSection = .{ .header = o.header, .first = o.first, .raised = o.raised };
+    return material.list_section(m, tiles);
+}
+
+// The fill of a raised section's card, for a surface of the app's own beside one (a picker
+// card on the same plain background).
+pub fn raised_surface() @import("color.zig").Rgba {
+    const fc = frame_ctx.get();
+    const c = if (comptime is_cupertino)
+        @import("cupertino/list.zig").raised_color(fc.theme)
+    else
+        @import("material/list.zig").raised_color(fc.theme);
+    std.debug.assert(c.a >= 0);
+    std.debug.assert(c.a <= 1);
+    return c;
 }
 
 pub fn list_tile(o: ListTile) *node.Node {

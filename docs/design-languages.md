@@ -147,7 +147,10 @@ zigui.col(.{ .grow = 1, .bg = list.list_background() }, &.{
   page's first section (cupertino starts it right at the content edge). `divider_inset`
   (cupertino) is where the dividers start from the card's left edge, at the label: null
   keeps the icon rows' 60pt; rows with no icon pass 20, rows with a custom leading view
-  their own label start. A section holds at most 32 tiles.
+  their own label start. `raised` is for a section on a screen's plain background rather
+  than `list_background()` (a form under the screen's own controls): its card takes
+  `raised_surface()`, lifted toward white on a light theme, where a plain card can be the
+  page's own color. A section holds at most 32 tiles.
 - `list_tile(.{ ... })`: `title`; `subtitle` (a second line on both); `summary` (material
   only: Android Settings explains a row under its title, iOS Settings does not); `icon` +
   `icon_color` (cupertino: a white glyph on a colored rounded tile; material: the glyph
@@ -165,6 +168,7 @@ zigui.col(.{ .grow = 1, .bg = list.list_background() }, &.{
   the value.
 - `toggle(on)`: the platform switch, visual only, for a `trailing` of your own.
 - `list_background()`: the page color behind the sections.
+- `raised_surface()`: a raised section's card color, for a surface of your own beside one.
 
 ### cupertino lists
 

@@ -41,6 +41,15 @@ pub fn grouped_background(t: *const Theme) Rgba {
     return if (t.background.is_light()) mix(t.background, t.muted, 0.5) else t.background;
 }
 
+// A card on the plain page rather than the dimmed grouped one (a form under a screen's own
+// controls): lifted toward white on a light theme, where the plain card would vanish into
+// the page; on a dark theme the plain card already lifts.
+pub fn raised_color(t: *const Theme) Rgba {
+    std.debug.assert(t.foreground.a >= 0);
+    std.debug.assert(t.background.a >= 0);
+    return if (t.background.is_light()) mix(t.background, WHITE, 0.8) else card_color(t);
+}
+
 pub fn card_color(t: *const Theme) Rgba {
     std.debug.assert(t.foreground.a >= 0);
     std.debug.assert(t.background.a >= 0);
@@ -307,18 +316,21 @@ pub const Section = struct {
     // fits icon-tile rows; rows with no leading view pass 20 (EDGE), and rows with a
     // custom leading view pass their own label start.
     divider_inset: f32 = ICON_X + ICON + ICON_GAP,
+    // The section sits on the plain page, not list_background: its card is raised_color.
+    raised: bool = false,
 };
 
 pub fn section(a: A, t: *const Theme, o: Section, tiles: []const *Node) *Node {
     std.debug.assert(tiles.len > 0);
     std.debug.assert(tiles.len <= MAX_TILES);
     std.debug.assert(o.divider_inset >= 0);
+    const fill = if (o.raised) raised_color(t) else card_color(t);
     var rows: Kids(2 * MAX_TILES - 1) = .{};
     for (tiles, 0..) |r, i| {
-        if (i > 0) rows.add(divider(a, t, o.divider_inset));
+        if (i > 0) rows.add(divider(a, t, fill, o.divider_inset));
         rows.add(r);
     }
-    const card_cfg = node.Cfg{ .bg = card_color(t), .radius = RADIUS, .clip = true };
+    const card_cfg = node.Cfg{ .bg = fill, .radius = RADIUS, .clip = true };
     const card = node.col(a, card_cfg, rows.slice());
     var kids: Kids(4) = .{};
     if (o.header) |h| {
@@ -336,10 +348,10 @@ pub fn section(a: A, t: *const Theme, o: Section, tiles: []const *Node) *Node {
     return node.col(a, .{}, kids.slice());
 }
 
-fn divider(a: A, t: *const Theme, inset: f32) *Node {
+fn divider(a: A, t: *const Theme, fill: Rgba, inset: f32) *Node {
     std.debug.assert(inset >= 0);
     std.debug.assert(t.foreground.a >= 0);
-    const c = mix(card_color(t), t.foreground, 0.12);
+    const c = mix(fill, t.foreground, 0.12);
     const line = node.col(a, .{ .grow = 1, .height = 1, .bg = c }, &.{});
     return node.row(a, .{}, &.{ gap(a, inset), line, gap(a, EDGE) });
 }
