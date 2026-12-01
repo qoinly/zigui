@@ -257,6 +257,19 @@ pub fn context_menu(f: anytype, o: ContextMenu) *node.Node {
     return context_menu_kit.overlay(f, o);
 }
 
+const alert_kit = @import("alert.zig");
+pub const Alert = alert_kit.Options;
+pub const AlertAction = alert_kit.Action;
+pub const alert_max = alert_kit.MAX_ACTIONS; // actions an alert holds
+
+// The iOS alert (see alert.zig): a full-size layer for `layers`. It takes a PullDownState
+// (reset to .{} each time it opens); only an action closes it.
+pub fn alert(f: anytype, o: Alert) *node.Node {
+    std.debug.assert(o.actions.len > 0);
+    std.debug.assert(o.actions.len <= alert_max);
+    return alert_kit.overlay(f, o);
+}
+
 // How far a sheet's panel stands above the screen's bottom edge, as last drawn.
 pub fn sheet_cover(st: *const SheetState) f32 {
     const c = sheet_kit.cover(st, sheet_metrics);

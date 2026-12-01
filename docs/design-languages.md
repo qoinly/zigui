@@ -317,3 +317,38 @@ return zigui.cupertino.context_menu(f, .{
   28pt corners, opaque (white on a light theme, a step off black on a dark one); the 250pt
   menu sits 16pt from it on its leading edge; the page dims by about 20% black on a light
   theme and 50% on a dark one.
+
+## Alerts
+
+`zigui.cupertino.alert(f, .{ ... })` is the iOS alert: a glass card centered in the safe
+area over a dimmed page, the title and message on its leading edge and the actions as
+capsules below them. Two actions that fit sit side by side with Cancel leading; one, or
+three and more, stack full width with Cancel last. Only an action closes it: a tap on the
+page does nothing. It opens shrinking from about 107% as it fades in and closes by fading
+out, then `on_close` reports the index into `actions` of the one tapped. It takes a
+`PullDownState`, is a full-size layer for `layers` and starts a z-order layer. Material has
+no counterpart yet: show the kit dialog there.
+
+```zig
+var confirm: zigui.cupertino.PullDownState = .{}; // reset to .{} each time it opens
+return zigui.cupertino.alert(f, .{
+    .state = &confirm,
+    .title = "Delete this item?",
+    .message = "This can't be undone.",
+    .actions = &.{
+        .{ .label = "Cancel", .style = .cancel },
+        .{ .label = "Delete", .style = .destructive },
+    },
+    .on_close = closed, // fn (ctx, picked: ?usize); picked indexes `actions`
+});
+```
+
+- `Alert`: `state`, `title`, `message` (optional; each line its own paragraph, a blank line
+  a gap), `actions` (`AlertAction`: `label`, `style` `.default` / `.cancel` /
+  `.destructive`; at most `alert_max`, at most one `.cancel`), `on_close` + `ctx`.
+- `on_close` runs while the overlay builds: an action that changes what the body builds on
+  belongs to the next tick, not to the callback.
+- Measured on iOS 27's UIAlertController: 320pt wide, 32pt corners, text 30pt in (title
+  17pt semibold, message 15pt), capsules 48pt tall and 17pt in, 10pt apart side by side and
+  8pt stacked, 16pt under the last; the page dims by about 20% black on a light theme and
+  50% on a dark one.
