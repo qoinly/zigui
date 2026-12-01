@@ -2389,6 +2389,9 @@ pub const ToastSlot = struct {
     action: []const u8 = "",
     on_action: ?callbacks.ClickFn = null,
     action_ctx: ?*anyopaque = null,
+    // The post order: a later post carries a higher number. The iOS banner shows one message
+    // at a time and picks the latest by it; 0 leaves it to the start order.
+    seq: u32 = 0,
 };
 
 const TOAST_W: f32 = 280;

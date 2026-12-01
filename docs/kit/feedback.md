@@ -67,6 +67,7 @@ card's inner width and ellipsized.
 | `action` | `[]const u8` | `""` | A text button at the right edge, such as `"Undo"`; borrowed like `text` |
 | `on_action` | `?ClickFn` | `null` | Fires when the action is tapped; the toast then dismisses itself |
 | `action_ctx` | `?*anyopaque` | `null` | Handed to `on_action` |
+| `seq` | `u32` | `0` | Post order, a later post higher; the iOS banner shows the latest by it (0: by start order) |
 
 `ToastVariant` = `{ default, success, destructive }`.
 
