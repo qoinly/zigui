@@ -1686,6 +1686,20 @@ pub const TextField = struct {
 // Native editor height (the NSTextField overlaid on a focused input).
 const EDITOR_H: f32 = 18;
 
+// Where a focused field's editor line sits: the box's text inset, centered.
+const EditLine = struct { x: f32, y: f32, w: f32, h: f32 };
+
+fn edit_line(r: BoundsF, h: f32) EditLine {
+    std.debug.assert(h > 0);
+    std.debug.assert(r.size.height >= 0);
+    return .{
+        .x = r.origin.x + input_kit.PAD, // editor text aligns with the box text
+        .y = r.origin.y + (r.size.height - h) / 2,
+        .w = @max(0, r.size.width - input_kit.PAD * 2),
+        .h = h,
+    };
+}
+
 // Drive the shared native editor over a focused field's rect and poll the value.
 fn edit_native(
     b: *RenderBuilder,
@@ -1702,16 +1716,32 @@ fn edit_native(
     caret_index_out: ?*usize,
 ) RenderError!void {
     std.debug.assert(id != 0); // 0 is the native editor's inactive sentinel
-    const ex = r.origin.x + input_kit.PAD; // editor text aligns with the box text
-    // A larger font needs a taller line; the theme's own size keeps the usual one.
-    const eh = @max(EDITOR_H, @round(theme.font_size * 1.3));
-    const ey = r.origin.y + (r.size.height - eh) / 2;
-    const ew = @max(0, r.size.width - input_kit.PAD * 2);
+    std.debug.assert(r.size.width >= 0);
+    const line = edit_line(r, EDITOR_H);
+    if (!edit_begin(pc, r, line, field, theme, id, secure, numeric)) return;
+    try edit_finish(b, pc, line, field, theme, spans, font, secure, caret_out, caret_index_out);
+}
+
+// Shows the editor and pulls its value into `field`; false when this window does not own
+// it. A caller that draws the box after this draws this frame's value, so a first
+// keystroke never shows the placeholder under it.
+fn edit_begin(
+    pc: *custom_paint.PaintContext,
+    r: BoundsF,
+    line: EditLine,
+    field: *TextField,
+    theme: *const Theme,
+    id: u32,
+    secure: bool,
+    numeric: bool,
+) bool {
+    std.debug.assert(id != 0); // 0 is the native editor's inactive sentinel
+    std.debug.assert(line.h > 0);
     const shown = pc.show_text_field(
-        ex,
-        ey,
-        ew,
-        eh,
+        line.x,
+        line.y,
+        line.w,
+        line.h,
         field.slice(),
         theme.font_size,
         theme.foreground,
@@ -1721,7 +1751,7 @@ fn edit_native(
     );
     // A background window does not own the editor, so it neither animates a caret
     // nor reads the value (that would pull the other window's text into this one).
-    if (!shown) return;
+    if (!shown) return false;
     // Keep the whole box above a soft keyboard, not just the text line inside it.
     pc.focused_field_rect = .{ r.origin.x, r.origin.y, r.size.width, r.size.height };
     // Android pushes every keyboard edit and wakes the loop, so only the caret's blink needs a
@@ -1731,29 +1761,61 @@ fn edit_native(
     } else pc.animating = true;
     var tmp: [256]u8 = undefined;
     field.set(pc.text_field_value(&tmp));
+    return true;
+}
+
+// Draws what the editor shows over the box: the overlay's text and caret, or on a
+// native-painted backend the caret's place and the token colors.
+fn edit_finish(
+    b: *RenderBuilder,
+    pc: *custom_paint.PaintContext,
+    line: EditLine,
+    field: *TextField,
+    theme: *const Theme,
+    spans: []const textarea_kit.TextSpan,
+    font: ?[]const u8,
+    secure: bool,
+    caret_out: ?*[4]f32,
+    caret_index_out: ?*usize,
+) RenderError!void {
+    std.debug.assert(line.h > 0);
+    std.debug.assert(line.w >= 0);
     if (!custom_shell.text_field_native_paint) {
-        try draw_field_overlay(b, pc, ex, ey, ew, eh, field.slice(), theme, spans, font, caret_out, caret_index_out);
-    } else {
-        // draw_field_overlay never runs on a native-painted backend, so publish the
-        // caret (byte offset + window-abs rect) from the native field itself for
-        // anchoring a completion popup at the caret.
-        if (caret_index_out) |ci| ci.* = custom_shell.text_field_caret();
-        if (caret_out) |co| {
-            if (custom_shell.text_field_caret_rect()) |cr| co.* = cr;
+        const l = line;
+        return draw_field_overlay(
+            b,
+            pc,
+            l.x,
+            l.y,
+            l.w,
+            l.h,
+            field.slice(),
+            theme,
+            spans,
+            font,
+            caret_out,
+            caret_index_out,
+        );
+    }
+    // draw_field_overlay never runs on a native-painted backend, so publish the
+    // caret (byte offset + window-abs rect) from the native field itself for
+    // anchoring a completion popup at the caret.
+    if (caret_index_out) |ci| ci.* = custom_shell.text_field_caret();
+    if (caret_out) |co| {
+        if (custom_shell.text_field_caret_rect()) |cr| co.* = cr;
+    }
+    if (spans.len > 0 and !secure) {
+        // Native-painted backends (macOS) draw the text themselves, so the overlay
+        // path can't reach it; hand the token colors to the native editor instead.
+        // Flatten to the platform span type (no weight; native coloring is fg-only).
+        var fs: [64]types.FieldSpan = undefined;
+        var n: usize = 0;
+        for (spans) |sp| {
+            if (n >= fs.len) break;
+            fs[n] = .{ .start = sp.start, .end = sp.end, .color = sp.color };
+            n += 1;
         }
-        if (spans.len > 0 and !secure) {
-            // Native-painted backends (macOS) draw the text themselves, so the overlay
-            // path can't reach it; hand the token colors to the native editor instead.
-            // Flatten to the platform span type (no weight; native coloring is fg-only).
-            var fs: [64]types.FieldSpan = undefined;
-            var n: usize = 0;
-            for (spans) |s| {
-                if (n >= fs.len) break;
-                fs[n] = .{ .start = s.start, .end = s.end, .color = s.color };
-                n += 1;
-            }
-            pc.color_text_field(field.slice(), fs[0..n], theme.foreground, font, theme.font_size);
-        }
+        pc.color_text_field(field.slice(), fs[0..n], theme.foreground, font, theme.font_size);
     }
 }
 
@@ -1933,11 +1995,24 @@ const TextInputSpec = struct {
     }
     fn draw(b: *RenderBuilder, ctx: *anyopaque, r: BoundsF) RenderError!void {
         const self: *TextInputSpec = @ptrCast(@alignCast(ctx));
+        std.debug.assert(self.o.id != 0);
+        std.debug.assert(r.size.height >= 0);
         if (r.size.width <= 0) return;
         // A size of its own rides on a copy of the theme, so every text path takes it.
         var sized = self.theme.*;
         if (self.o.font_size) |fs| sized.font_size = fs;
         const theme: *const Theme = &sized;
+        // A field at its own size gets a line to fit; the theme's own keeps the usual one.
+        const line_h = if (self.o.font_size) |fs| @max(EDITOR_H, @round(fs * 1.3)) else EDITOR_H;
+        const line = edit_line(r, line_h);
+        // A revealed password shows plaintext, so its focused editor is not secure.
+        const secure = self.o.kind == .password and !self.o.reveal;
+        // The editor's value comes in before the box is drawn, so the box draws it.
+        var editing = false;
+        if (self.o.focused) if (self.o.paint) |pc| {
+            const numeric = self.o.kind == .number;
+            editing = edit_begin(pc, r, line, self.field, theme, self.o.id, secure, numeric);
+        };
         _ = try input_kit.render(b, r.origin.x, r.origin.y, r.size.width, .{
             .value = self.field.slice(),
             .placeholder = self.o.placeholder,
@@ -1955,15 +2030,29 @@ const TextInputSpec = struct {
             .on_decrement = self.o.on_decrement,
             .ctx = self.o.ctx,
         });
-        if (self.o.focused) if (self.o.paint) |pc| {
-            // A revealed password shows plaintext, so its focused editor is not secure.
-            const secure = self.o.kind == .password and !self.o.reveal;
-            try edit_native(b, pc, r, self.field, theme, self.o.id, self.o.spans, self.o.font_family, secure, self.o.kind == .number, self.o.caret_out, self.o.caret_index_out);
-        };
+        if (!editing) return;
+        const pc = self.o.paint.?;
+        const o = self.o;
+        try edit_finish(
+            b,
+            pc,
+            line,
+            self.field,
+            theme,
+            o.spans,
+            o.font_family,
+            secure,
+            o.caret_out,
+            o.caret_index_out,
+        );
     }
 };
 
 pub fn text_input(a: A, theme: *const Theme, field: *TextField, o: TextInputOpts) *Node {
+    if (o.font_size) |fs| {
+        std.debug.assert(fs > 0);
+        std.debug.assert(std.math.isFinite(fs));
+    }
     const spec = a.create(TextInputSpec) catch @panic("node arena oom");
     spec.* = .{ .theme = theme, .field = field, .o = o };
     return node.leaf(a, TextInputSpec.measure, TextInputSpec.draw, spec);
