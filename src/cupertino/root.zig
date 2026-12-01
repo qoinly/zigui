@@ -270,6 +270,17 @@ pub fn alert(f: anytype, o: Alert) *node.Node {
     return alert_kit.overlay(f, o);
 }
 
+const stepper_kit = @import("stepper.zig");
+pub const Stepper = stepper_kit.Options;
+pub const StepperState = stepper_kit.State;
+
+// The iOS stepper (see stepper.zig): minus and plus in one capsule, a held side repeating.
+pub fn stepper(f: anytype, o: Stepper) *node.Node {
+    std.debug.assert(f.time >= 0);
+    std.debug.assert(o.can_dec or o.can_inc);
+    return stepper_kit.view(f, o);
+}
+
 // How far a sheet's panel stands above the screen's bottom edge, as last drawn.
 pub fn sheet_cover(st: *const SheetState) f32 {
     const c = sheet_kit.cover(st, sheet_metrics);

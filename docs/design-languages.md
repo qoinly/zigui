@@ -352,3 +352,31 @@ return zigui.cupertino.alert(f, .{
   17pt semibold, message 15pt), capsules 48pt tall and 17pt in, 10pt apart side by side and
   8pt stacked, 16pt under the last; the page dims by about 20% black on a light theme and
   50% on a dark one.
+
+## Steppers
+
+`zigui.cupertino.stepper(f, .{ ... })` is the iOS stepper: minus and plus in one capsule,
+split by a hairline. A press steps once at once; held, the side steps again after half a
+second and then every tenth of one until the finger lifts or slides off. A side at its
+limit dims and ignores presses. Show the value beside it (iOS puts it on the leading side,
+10pt away, in the secondary color). Material has no counterpart yet.
+
+```zig
+var timeout_step: zigui.cupertino.StepperState = .{}; // lives as long as the screen
+return zigui.cupertino.stepper(f, .{
+    .state = &timeout_step,
+    .can_dec = timeout_ms > 0,
+    .can_inc = timeout_ms < max_ms,
+    .on_dec = less,
+    .on_inc = more,
+});
+```
+
+- `Stepper`: `state`, `can_dec` / `can_inc` (default true; at least one), `on_dec` /
+  `on_inc` + `ctx`.
+- A press reaches the state after the frame that drew the stepper is gone, so the state
+  must outlive frames (a global or a field), and `ctx` too.
+- A held side's repeats run while the tree builds: keep `on_dec` / `on_inc` to changing the
+  value.
+- Measured on iOS 27's UIStepper: 93 x 31pt, a 0.67pt divider 24pt tall, 12.67pt glyphs
+  1.67pt thick, the fill the foreground at 7%, a pressed side at about 15%.

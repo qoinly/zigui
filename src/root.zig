@@ -1383,6 +1383,7 @@ test {
     _ = @import("cupertino/pull_down.zig");
     _ = @import("cupertino/context_menu.zig");
     _ = @import("cupertino/alert.zig");
+    _ = @import("cupertino/stepper.zig");
     _ = @import("render/layers.zig");
     _ = @import("kit/bottom_sheet.zig");
     _ = @import("kit/floating_tab_bar.zig");

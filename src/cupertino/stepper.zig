@@ -1,0 +1,236 @@
+// The iOS stepper: a capsule split into minus and plus by a hairline. A press steps once at
+// once; held, it steps again after a pause and then keeps stepping until the finger lifts or
+// slides off. A side at its limit dims and ignores presses. Measured on iOS 27's UIStepper:
+// 93 x 31pt, a 0.67pt divider 24pt tall, 12.67pt glyphs drawn 1.67pt thick.
+
+const std = @import("std");
+const node = @import("../node.zig");
+const frame_ctx = @import("../frame_ctx.zig");
+const callbacks = @import("../callbacks.zig");
+const Rgba = @import("../color.zig").Rgba;
+
+const Node = node.Node;
+const W: f32 = 93;
+const H: f32 = 31;
+const RULE_W: f32 = 0.67;
+const RULE_H: f32 = 24;
+const GLYPH: f32 = 12.67;
+const STROKE: f32 = 1.67;
+const SLOP: f32 = 24; // how far a held finger may slide off before the repeat stops
+const DELAY_S: f64 = 0.5; // the first repeat after the press
+const REPEAT_S: f64 = 0.1;
+
+pub const Side = enum { none, dec, inc };
+
+// Lives as long as the stepper is on screen: a press reaches it after the frame that drew
+// the stepper is gone, so nothing here points into a frame's arena.
+pub const State = struct {
+    down: bool = false, // a finger is on the capsule
+    held: Side = .none, // the side it steps; none once it slid off or hit the limit
+    armed: bool = false, // a press stepped; the next frame stamps when it began
+    next: f64 = 0, // when the held side steps again
+    rect: [4]f32 = .{ 0, 0, 0, 0 }, // the capsule as last drawn
+    can_dec: bool = false,
+    can_inc: bool = false,
+    on_dec: ?callbacks.ClickFn = null,
+    on_inc: ?callbacks.ClickFn = null,
+    ctx: ?*anyopaque = null,
+};
+
+pub const Options = struct {
+    state: *State,
+    can_dec: bool = true, // false at the lower limit: minus dims and ignores presses
+    can_inc: bool = true,
+    // A held side's repeats run while the tree builds: keep these to changing the value.
+    on_dec: callbacks.ClickFn,
+    on_inc: callbacks.ClickFn,
+    ctx: ?*anyopaque = null, // default: the run state
+};
+
+pub fn view(f: anytype, o: Options) *Node {
+    const fc = frame_ctx.get();
+    const t = fc.theme;
+    const st = o.state;
+    std.debug.assert(f.time >= 0);
+    std.debug.assert(st.next >= 0);
+    st.can_dec = o.can_dec;
+    st.can_inc = o.can_inc;
+    st.on_dec = o.on_dec;
+    st.on_inc = o.on_inc;
+    st.ctx = o.ctx orelse fc.state;
+    repeat(st, f.time);
+    const light = t.background.is_light();
+    var fill = t.foreground;
+    fill.a = 0.07;
+    var faint = t.foreground;
+    faint.a = if (light) 0.22 else 0.27;
+    return node.row(fc.arena, .{
+        .width = W,
+        .height = H,
+        .shrink = 0,
+        .cross = .center,
+        .bg = fill,
+        .radius = H / 2,
+        .rect_out = &st.rect,
+        .on_drag = press,
+        .on_drag_end = release,
+        .click_ctx = st,
+        .name = "stepper",
+    }, &.{
+        half(st, .dec, faint),
+        node.col(fc.arena, .{ .width = RULE_W, .height = RULE_H, .shrink = 0, .bg = faint }, &.{}),
+        half(st, .inc, faint),
+    });
+}
+
+// Steps the held side when its time comes, and asks for the frame that steps it next.
+fn repeat(st: *State, now: f64) void {
+    std.debug.assert(now >= 0);
+    std.debug.assert(REPEAT_S > 0);
+    if (st.held == .none) return;
+    if (st.armed) {
+        st.armed = false;
+        st.next = now + DELAY_S;
+    }
+    if (now >= st.next) {
+        if (!fire(st, st.held)) return;
+        st.next = now + REPEAT_S;
+    }
+    frame_ctx.get().paint.request_redraw_after(st.next - now);
+}
+
+// Runs the side's step if it is live; false (and the hold ends) when it is at its limit.
+fn fire(st: *State, side: Side) bool {
+    std.debug.assert(side != .none);
+    std.debug.assert(st.down);
+    const live = if (side == .dec) st.can_dec else st.can_inc;
+    const run = (if (side == .dec) st.on_dec else st.on_inc) orelse return false;
+    if (!live) {
+        st.held = .none;
+        return false;
+    }
+    run(st.ctx);
+    return true;
+}
+
+fn half(st: *const State, side: Side, faint: Rgba) *Node {
+    const fc = frame_ctx.get();
+    const t = fc.theme;
+    std.debug.assert(side != .none);
+    std.debug.assert(faint.a > 0);
+    const live = if (side == .dec) st.can_dec else st.can_inc;
+    const ink = if (live) t.foreground else faint;
+    var pressed = t.foreground;
+    pressed.a = 0.08;
+    const bar = node.col(fc.arena, .{
+        .width = GLYPH,
+        .height = STROKE,
+        .shrink = 0,
+        .bg = ink,
+        .radius = STROKE / 2,
+    }, &.{});
+    const glyph = if (side == .dec) bar else node.layers(fc.arena, &.{
+        node.col(fc.arena, .{ .grow = 1, .justify = .center, .cross = .center }, &.{bar}),
+        node.col(fc.arena, .{ .grow = 1, .justify = .center, .cross = .center }, &.{
+            node.col(fc.arena, .{
+                .width = STROKE,
+                .height = GLYPH,
+                .shrink = 0,
+                .bg = ink,
+                .radius = STROKE / 2,
+            }, &.{}),
+        }),
+    });
+    return node.col(fc.arena, .{
+        .grow = 1,
+        .height = H,
+        .justify = .center,
+        .cross = .center,
+        .bg = if (st.held == side and live) pressed else null,
+        // The press fills the half out to the capsule's round end (tl, tr, bl, br).
+        .radii = if (side == .dec) .{ H / 2, 0, H / 2, 0 } else .{ 0, H / 2, 0, H / 2 },
+    }, &.{node.col(fc.arena, .{
+        .width = GLYPH,
+        .height = GLYPH,
+        .shrink = 0,
+        .justify = .center,
+        .cross = .center,
+    }, &.{glyph})});
+}
+
+// The press, then each move of the held finger: the press steps the side under it at once,
+// and a finger slid well off the capsule ends the hold.
+fn press(ctx: ?*anyopaque, x: f32, y: f32) void {
+    const st: *State = @ptrCast(@alignCast(ctx orelse return));
+    const r = st.rect;
+    std.debug.assert(r[2] >= 0);
+    std.debug.assert(!std.math.isNan(x));
+    if (st.down) {
+        const off = x < r[0] - SLOP or x > r[0] + r[2] + SLOP or
+            y < r[1] - SLOP or y > r[1] + r[3] + SLOP;
+        if (off) st.held = .none;
+        return;
+    }
+    const side: Side = if (x < r[0] + r[2] / 2) .dec else .inc;
+    st.down = true;
+    st.held = side;
+    st.armed = fire(st, side);
+}
+
+fn release(ctx: ?*anyopaque) void {
+    const st: *State = @ptrCast(@alignCast(ctx orelse return));
+    std.debug.assert(st.next >= 0);
+    std.debug.assert(st.rect[2] >= 0);
+    st.down = false;
+    st.held = .none;
+    st.armed = false;
+}
+
+const TestFrame = struct { time: f64 = 0 };
+
+var test_steps: i32 = 0;
+fn test_dec(ctx: ?*anyopaque) void {
+    _ = ctx;
+    test_steps -= 1;
+}
+fn test_inc(ctx: ?*anyopaque) void {
+    _ = ctx;
+    test_steps += 1;
+}
+
+test "stepper: a press steps once, a hold repeats after the pause, the limit and a lift stop it" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const theme = @import("../window/types.zig").Theme.default_dark();
+    var pc: @import("../window/paint.zig").PaintContext = undefined; // only the redraw time
+    pc.now_s = 0;
+    pc.redraw_at = null;
+    var fc = frame_ctx.FrameCtx{ .arena = arena_state.allocator(), .theme = &theme, .paint = &pc };
+    frame_ctx.enter(&fc);
+    defer frame_ctx.leave();
+    var st = State{};
+    var o = Options{ .state = &st, .on_dec = test_dec, .on_inc = test_inc };
+    test_steps = 0;
+    _ = view(TestFrame{}, o);
+    st.rect = .{ 0, 0, W, H }; // as layout would have written it
+    press(&st, W - 10, H / 2);
+    try std.testing.expect(test_steps == 1);
+    _ = view(TestFrame{ .time = 1 }, o); // stamps the hold
+    _ = view(TestFrame{ .time = 1.2 }, o); // inside the pause
+    try std.testing.expect(test_steps == 1);
+    _ = view(TestFrame{ .time = 1.6 }, o);
+    _ = view(TestFrame{ .time = 1.75 }, o);
+    try std.testing.expect(test_steps == 3);
+    o.can_inc = false; // at the limit: the hold ends
+    _ = view(TestFrame{ .time = 2 }, o);
+    try std.testing.expect(test_steps == 3);
+    try std.testing.expect(st.held == .none);
+    press(&st, W - 10, H / 2); // a move of the same finger is not a new press
+    try std.testing.expect(test_steps == 3);
+    release(&st);
+    press(&st, 10, H / 2);
+    try std.testing.expect(test_steps == 2);
+    press(&st, 10, H + SLOP + 1); // slid off
+    try std.testing.expect(st.held == .none);
+    release(&st);
+}
