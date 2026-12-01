@@ -247,6 +247,9 @@ pub const PaintContext = struct {
     // backdrop (up to the backdrop_* split) blurs under them, items crisp on top. Holds
     // a nav bar + a tab bar in one frame.
     frost_rects: [6][6]f32 = undefined,
+    // Where each frost falls in the frame's draw order: it covers what was drawn before it
+    // (a bar under an open menu), not only the backdrop.
+    frost_marks: [6]layers.Mark = undefined,
     frost_count: u32 = 0,
     // Z-order cuts this frame (see render/layers.zig): an overlay that must cover the text
     // drawn before it marks one. Past the cap a mark is dropped and text may show through.
@@ -517,6 +520,8 @@ pub const PaintContext = struct {
     // sets the backdrop split: everything drawn so far blurs under every region, and what
     // draws after stays crisp on top.
     pub fn add_frost(self: *PaintContext, b: *const RenderBuilder, rect: [6]f32) void {
+        std.debug.assert(self.frost_count <= self.frost_rects.len);
+        std.debug.assert(rect[2] >= 0);
         if (self.frost_count == 0) {
             self.backdrop_prims = @intCast(b.prims.items.len);
             self.backdrop_sprites = @intCast(b.sprites.items.len);
@@ -524,6 +529,11 @@ pub const PaintContext = struct {
         }
         if (self.frost_count < self.frost_rects.len) {
             self.frost_rects[self.frost_count] = rect;
+            self.frost_marks[self.frost_count] = .{
+                @intCast(b.prims.items.len),
+                @intCast(b.sprites.items.len),
+                @intCast(b.color_sprites.items.len),
+            };
             self.frost_count += 1;
         }
     }
@@ -1115,6 +1125,9 @@ pub const PaintContext = struct {
                 else
                     .{ 0.09, 0.09, 0.09 };
                 self.renderer.frost_mix = if (custom_shell.cupertino_glass()) 0.6 else 1;
+            }
+            if (@hasField(renderer.Renderer, "frost_marks")) {
+                self.renderer.frost_marks = self.frost_marks[0..self.frost_count];
             }
             self.renderer.draw_frame_frost(
                 clear,

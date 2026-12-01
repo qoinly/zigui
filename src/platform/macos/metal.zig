@@ -99,8 +99,8 @@ comptime {
     std.debug.assert(@sizeOf(FrostUniform) == 48);
 }
 
-// The frosted regions drawn in one instanced pass: a nav bg + its circle buttons + a
-// tab bar, with slack.
+// The frosted regions a frame holds: a nav bg + its circle buttons + a tab bar, and an
+// overlay's glass over them, each group drawn where it falls in the draw order.
 const MAX_FROST = 6;
 
 pub const MTLClearColor = extern struct {
@@ -192,13 +192,18 @@ pub const Renderer = struct {
     dirty: bool = true,
     blit_pipeline_state: ?Id = null,
     frost_pipeline_state: ?Id = null,
-    frost_buffer: Id,
+    // This frame's frost uniforms, copied into each draw's command (setVertexBytes): no
+    // buffer offsets or base instances, which some GPUs (the simulator's) do not take.
+    frost_uniforms: [MAX_FROST]FrostUniform = undefined,
     // What the frost mixes toward: set from the theme, so the glass reads dark or light.
     frost_tint: [3]f32 = .{ 0.09, 0.09, 0.09 },
     // How much of the tint covers the blur: glass shows the backdrop, 1 paints it solid.
     frost_mix: f32 = 0.6,
     // This frame's z-order cuts (see render/layers.zig), set by the paint loop.
     layer_marks: []const layers.Mark = &.{},
+    // Where each frost falls in the draw order, set by the paint loop: a frost draws there,
+    // over what came before it. Missing marks fall back to the backdrop split.
+    frost_marks: []const layers.Mark = &.{},
     frame_pipeline_state: ?Id = null,
     frame_nv12_pipeline_state: ?Id = null,
     metal_texture_cache: ?*anyopaque = null,
@@ -281,11 +286,6 @@ pub const Renderer = struct {
             MTLResourceOptions.StorageModeShared,
         });
 
-        const frost_buffer = objc.msg_send(Id, device, "newBufferWithLength:options:", .{
-            @as(NSUInteger, MAX_FROST * @sizeOf(FrostUniform)),
-            MTLResourceOptions.StorageModeShared,
-        });
-
         var renderer = Renderer{
             .device = device,
             .command_queue = command_queue,
@@ -306,7 +306,6 @@ pub const Renderer = struct {
             .ring_buffer = ring_buffer,
             .viewport_buffer = viewport_buffer,
             .frame_buffer = frame_buffer,
-            .frost_buffer = frost_buffer,
             .sampler_state = null,
         };
 
@@ -778,15 +777,11 @@ pub const Renderer = struct {
             const sf: f32 = @floatCast(scale);
             const vw: f32 = @floatCast(new_width);
             const vh: f32 = @floatCast(new_height);
-            self.encode_frosts(enc2, blurred, frosts, sf, vw, vh);
-            self.encode_range(
-                enc2,
-                .{ prims, sprites, color_sprites },
-                .{ split_prims, split_sprites, split_color },
-                .{ prims.len, sprites.len, color_sprites.len },
-                mono_atlas_id,
-                color_atlas_id,
-            );
+            self.fill_frosts(frosts, sf, vw, vh);
+            const all = Scene{ prims, sprites, color_sprites };
+            const split = [3]usize{ split_prims, split_sprites, split_color };
+            const atlases = [2]?Id{ mono_atlas_id, color_atlas_id };
+            self.encode_with_frosts(enc2, blurred, frosts.len, all, split, atlases);
             objc.msg_send(void, enc2, "endEncoding", .{});
         } else {
             const enc = self.begin_pass(command_buffer, texture, clear_color) orelse return;
@@ -943,26 +938,12 @@ pub const Renderer = struct {
         });
     }
 
-    // Draw the frosted bars: one instanced quad per rect (x, y, w, h, corner in points),
-    // each sampling the pre-blurred backdrop via ../ios/shaders.metal, masked to its own
-    // rounded rect. The shader indexes the per-instance uniform by instance_id.
-    fn encode_frosts(
-        self: *Renderer,
-        enc: Id,
-        blurred: Id,
-        frosts: []const [6]f32,
-        scale: f32,
-        vw: f32,
-        vh: f32,
-    ) void {
-        const pipeline = self.frost_pipeline_state orelse return;
+    // Works out every frost's uniform for this frame, in draw order.
+    fn fill_frosts(self: *Renderer, frosts: []const [6]f32, scale: f32, vw: f32, vh: f32) void {
         std.debug.assert(frosts.len <= MAX_FROST);
-        const n = frosts.len;
-        if (n == 0) return;
-        const ptr = objc.msg_send(*anyopaque, self.frost_buffer, "contents", .{});
-        const slots: [*]FrostUniform = @ptrCast(@alignCast(ptr));
-        for (frosts[0..n], 0..) |fr, i| {
-            slots[i] = .{
+        std.debug.assert(scale > 0);
+        for (frosts, 0..) |fr, i| {
+            self.frost_uniforms[i] = .{
                 .rect = .{ fr[0] * scale, fr[1] * scale, fr[2] * scale, fr[3] * scale },
                 .viewport = .{ vw, vh },
                 .corner = fr[4] * scale,
@@ -971,13 +952,66 @@ pub const Renderer = struct {
                 .tint_rgb = self.frost_tint,
             };
         }
-        objc.msg_send(void, enc, "setRenderPipelineState:", .{pipeline});
+    }
+
+    // The scene past the backdrop split, each frost drawn where it fell in the draw order:
+    // a menu's glass covers a bar drawn before it, where drawing every frost up front let
+    // the bar's items show through.
+    fn encode_with_frosts(
+        self: *Renderer,
+        enc: Id,
+        blurred: Id,
+        n: usize,
+        all: Scene,
+        split: [3]usize,
+        atlases: [2]?Id,
+    ) void {
+        std.debug.assert(n <= MAX_FROST);
+        std.debug.assert(split[0] <= all[0].len);
+        const end = [3]usize{ all[0].len, all[1].len, all[2].len };
+        var cur = split;
+        var i: usize = 0;
+        while (i < n) {
+            const at = self.frost_at(i, cur, end);
+            var j = i + 1;
+            while (j < n and std.mem.eql(usize, &self.frost_at(j, cur, end), &at)) j += 1;
+            self.encode_range(enc, all, cur, at, atlases[0], atlases[1]);
+            self.draw_frosts(enc, blurred, i, j - i);
+            cur = at;
+            i = j;
+        }
+        self.encode_range(enc, all, cur, end, atlases[0], atlases[1]);
+    }
+
+    // Frost i's place in the draw order, kept between what is drawn so far and the end.
+    fn frost_at(self: *const Renderer, i: usize, lo: [3]usize, hi: [3]usize) [3]usize {
+        std.debug.assert(i < MAX_FROST);
+        std.debug.assert(lo[0] <= hi[0]);
+        if (i >= self.frost_marks.len) return lo;
+        const m = self.frost_marks[i];
+        var at: [3]usize = undefined;
+        for (0..3) |k| at[k] = std.math.clamp(@as(usize, m[k]), lo[k], hi[k]);
+        return at;
+    }
+
+    // Draws frosts [first, first + count): one instanced quad per rect (x, y, w, h, corner
+    // in points), each sampling the pre-blurred backdrop via ../ios/shaders.metal, masked to
+    // its own rounded rect. The shader indexes the uniforms by instance_id from 0, so the
+    // group's own uniforms go in as the command's bytes (setVertexBytes copies them, so a
+    // later group cannot overwrite an earlier one before the GPU reads it).
+    fn draw_frosts(self: *Renderer, enc: Id, blurred: Id, first: usize, count: usize) void {
+        const pipeline = self.frost_pipeline_state orelse return;
+        std.debug.assert(first + count <= MAX_FROST);
+        std.debug.assert(count > 0);
         const z: NSUInteger = 0;
-        objc.msg_send(void, enc, "setVertexBuffer:offset:atIndex:", .{ self.frost_buffer, z, z });
-        objc.msg_send(void, enc, "setFragmentBuffer:offset:atIndex:", .{ self.frost_buffer, z, z });
+        const bytes: *const anyopaque = @ptrCast(&self.frost_uniforms[first]);
+        const len: NSUInteger = @intCast(count * @sizeOf(FrostUniform));
+        objc.msg_send(void, enc, "setRenderPipelineState:", .{pipeline});
+        objc.msg_send(void, enc, "setVertexBytes:length:atIndex:", .{ bytes, len, z });
+        objc.msg_send(void, enc, "setFragmentBytes:length:atIndex:", .{ bytes, len, z });
         objc.msg_send(void, enc, "setFragmentTexture:atIndex:", .{ blurred, z });
         objc.msg_send(void, enc, "drawPrimitives:vertexStart:vertexCount:instanceCount:", .{
-            MTLPrimitiveType.Triangle, z, @as(NSUInteger, 6), @as(NSUInteger, n),
+            MTLPrimitiveType.Triangle, z, @as(NSUInteger, 6), @as(NSUInteger, count),
         });
     }
 
