@@ -95,8 +95,9 @@ fn labels(a: A, t: *const Theme, title: []const u8, subtitle: []const u8) *Node 
     std.debug.assert(t.foreground.a >= 0);
     const head = node.text(a, title, .{ .size = 13, .color = t.foreground });
     if (subtitle.len == 0) return node.col(a, .{ .grow = 1 }, &.{head});
-    const sub = node.text(a, subtitle, .{ .size = 11, .color = t.muted_foreground });
-    return node.col(a, .{ .grow = 1, .gap = .{ .px = 1 } }, &.{ head, sub });
+    const ss = node.Txt{ .size = 11, .color = t.muted_foreground, .truncate = true };
+    const sub = node.text(a, subtitle, ss);
+    return node.col(a, .{ .grow = 1, .min_width = 0, .gap = .{ .px = 1 } }, &.{ head, sub });
 }
 
 // Modern Android Settings drops the backing shape for a plain tinted glyph; the fixed box

@@ -126,8 +126,10 @@ fn labels(a: A, t: *const Theme, title: []const u8, subtitle: []const u8) *Node 
     const hs = node.Txt{ .size = TITLE_SIZE, .color = t.foreground, .truncate = true };
     const head = node.text(a, title, hs);
     if (subtitle.len == 0) return node.col(a, .{ .grow = 1 }, &.{head});
-    const sub = node.text(a, subtitle, .{ .size = SUBTITLE_SIZE, .color = t.muted_foreground });
-    return node.col(a, .{ .grow = 1, .gap = .{ .px = 2 } }, &.{ head, sub });
+    // One line, as a list's detail line (a URL or a path) would otherwise wrap out of the row.
+    const ss = node.Txt{ .size = SUBTITLE_SIZE, .color = t.muted_foreground, .truncate = true };
+    const sub = node.text(a, subtitle, ss);
+    return node.col(a, .{ .grow = 1, .min_width = 0, .gap = .{ .px = 2 } }, &.{ head, sub });
 }
 
 // Settings' signature icon: a white glyph on a colored rounded square.
