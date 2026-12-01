@@ -31,6 +31,9 @@ const TRAVEL_S: f64 = 0.25;
 const LENS_S: f64 = 0.1;
 const DRAG_SLOP: f32 = 4; // points the finger may wander and still tap
 const TOUCH_PAD: f32 = 8; // the hit area reaches past the track toward a 44pt target
+// How far up or down a tap's finger may be at the lift and still count: one let go this far
+// off was not tapping the switch (UIKit's touch up outside).
+const AWAY: f32 = 44;
 const OFF_MIX: f32 = 0.27; // the off track's gray: (90,90,94) on the dark card's (28,28,30)
 
 pub const State = struct {
@@ -45,6 +48,8 @@ pub const State = struct {
     pressed: bool = false,
     dragged: bool = false,
     press_x: f32 = 0,
+    press_y: f32 = 0,
+    away: bool = false, // the tap's finger is off up or down: lifted there, it is no tap
     press_pos: f32 = 0,
     restamp: bool = false, // a callback began a slide; the next frame stamps its start
     // The app's handler, refreshed each frame so the input callbacks can reach it.
@@ -198,7 +203,6 @@ fn step_lens(st: *State, now: f64, want: f32) void {
 
 // The press and the drag (the paint loop captures the pointer on the press).
 fn press(ctx: ?*anyopaque, x: f32, y: f32) void {
-    _ = y;
     const st: *State = @ptrCast(@alignCast(ctx orelse return));
     std.debug.assert(!std.math.isNan(x));
     std.debug.assert(st.pos >= 0);
@@ -213,6 +217,7 @@ fn press(ctx: ?*anyopaque, x: f32, y: f32) void {
             .lens_want = st.lens_want,
             .pressed = true,
             .press_x = x,
+            .press_y = y,
             .press_pos = st.pos,
             .restamp = true,
             .on_toggle = st.on_toggle,
@@ -222,16 +227,21 @@ fn press(ctx: ?*anyopaque, x: f32, y: f32) void {
     }
     const dx = x - st.press_x;
     if (@abs(dx) > DRAG_SLOP) st.dragged = true;
+    // Judged where the finger is now: one that comes back counts again, and a drag across
+    // keeps the side it is let go nearer to however far it wandered.
+    st.away = !st.dragged and @abs(y - st.press_y) > AWAY;
     if (st.dragged) st.pos = std.math.clamp(st.press_pos + dx / (W - 2 * INSET - THUMB_W), 0, 1);
 }
 
-// A tap flips the value; a drag keeps the side the thumb was let go nearer to. The app's
-// handler flips its value and the next frames slide the thumb there.
+// A tap flips the value; a drag keeps the side the thumb was let go nearer to; a tap whose
+// finger slid off lifts as a cancel, as UIKit's touch up outside. The app's handler flips
+// its value and the next frames slide the thumb there.
 fn release(ctx: ?*anyopaque) void {
     const st: *State = @ptrCast(@alignCast(ctx orelse return));
     std.debug.assert(st.pos >= 0);
     std.debug.assert(st.pos <= 1);
     if (!st.pressed) return;
+    if (st.away) return cancel(ctx);
     const was_on = st.to >= 0.5;
     const want_on = if (st.dragged) st.pos >= 0.5 else !was_on;
     st.pressed = false;
@@ -250,6 +260,7 @@ fn cancel(ctx: ?*anyopaque) void {
     std.debug.assert(st.pos <= 1);
     st.pressed = false;
     st.dragged = false;
+    st.away = false;
     st.from = st.pos;
     st.restamp = true;
 }
@@ -286,4 +297,25 @@ test "switch: a tap flips once, a drag keeps the nearer side" {
     try std.testing.expect(!st.pressed);
     release(&st);
     try std.testing.expect(flips == 2);
+    // A tap let go well off up or down lifts without a flip.
+    st = State{ .pos = 0, .to = 0, .on_toggle = Counter.flip, .ctx = &flips };
+    press(&st, 100, 10);
+    press(&st, 101, 10 + AWAY + 1);
+    release(&st);
+    try std.testing.expect(!st.pressed);
+    try std.testing.expect(flips == 2);
+    // Off and back onto the switch before the lift: a tap again.
+    st = State{ .pos = 0, .to = 0, .on_toggle = Counter.flip, .ctx = &flips };
+    press(&st, 100, 10);
+    press(&st, 101, 10 + AWAY + 1);
+    press(&st, 101, 12);
+    release(&st);
+    try std.testing.expect(flips == 3);
+    // Off, then across: a drag, and its side is kept.
+    st = State{ .pos = 0, .to = 0, .on_toggle = Counter.flip, .ctx = &flips };
+    press(&st, 100, 10);
+    press(&st, 101, 10 + AWAY + 1);
+    press(&st, 130, 10 + AWAY + 1);
+    release(&st);
+    try std.testing.expect(flips == 4);
 }

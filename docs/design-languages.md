@@ -160,7 +160,8 @@ below the previous card and 6pt above its own; 35pt between headerless sections;
 switch with a capsule thumb (`cupertino.switch_control`, interactive: a press turns the
 thumb into a 59x39 glass lens over the track, a tap slides it across in 250ms as the track
 takes the accent, a drag carries it and the release keeps the nearer side; a touch that
-moves down rather than across scrolls the list instead and leaves the value as it was).
+moves down rather than across scrolls the list instead and leaves the value as it was, and
+a tap let go 44pt off up or down does not flip it).
 `switch_control(.{ on, state, on_toggle, ctx })` places one on its own: `on` is the value,
 `state` a `SwitchState` kept across frames, `on_toggle` flips the app's value and `ctx`
 reaches it. On a dark theme the cards lift off a plain page; on a light one they sit white on
