@@ -149,6 +149,11 @@ call is never a crash:
 | `napi.picker` | the system document picker |
 | `napi.biometric` | the Face ID / Touch ID prompt |
 | `napi.sms` | open the system composer (the inbox is private, so no read) |
+| `napi.secure` | a stable per-alias key in the keychain, this device only |
+
+`napi.secure` needs the keychain, and the keychain needs the app's identifier among its
+entitlements. `iosApp` passes the bundle id to zigui, which embeds those entitlements in the
+binary the way Xcode does for a simulator build; a device build gets them from its signing.
 
 The status bar's glyphs follow the theme on their own: dark on a light `background`, light
 on a dark one, set whenever a theme is applied. `display.status_bar_dark_icons` still

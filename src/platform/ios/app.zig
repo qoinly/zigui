@@ -85,6 +85,7 @@ extern "c" fn UIApplicationMain(
 // instantiates it and drives the lifecycle; this never returns.
 pub fn run_main() void {
     ensure_delegate_class();
+    @import("entitlements.zig").keep();
     std.debug.assert(g_delegate != null); // run() registers it before this call
     std.debug.assert(g_delegate_class != null);
     const name = ns_string("ZiguiAppDelegate");

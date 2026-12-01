@@ -24,6 +24,12 @@ pub fn build(b: *std.Build) void {
     android_cap(b, android_caps, "biometric", "android_biometric");
     zigui.addOptions("android_caps", android_caps);
 
+    // The iOS app's bundle id, for the simulator's embedded entitlements (iosApp passes it).
+    const ios_app = b.addOptions();
+    const bundle_id = b.option([]const u8, "ios_bundle_id", "iOS bundle id (iosApp sets it)");
+    ios_app.addOption([]const u8, "bundle_id", bundle_id orelse "");
+    zigui.addOptions("ios_app", ios_app);
+
     const zigui_tests = b.addTest(.{ .root_module = zigui });
     const run_zigui_tests = b.addRunArtifact(zigui_tests);
 
@@ -107,6 +113,7 @@ fn link_ios(b: *std.Build, zigui: *std.Build.Module) void {
     zigui.linkFramework("Network", .{}); // network reachability (NWPathMonitor)
     zigui.linkFramework("CoreLocation", .{}); // location permission (CLLocationManager)
     zigui.linkFramework("MessageUI", .{}); // sms compose (MFMessageComposeViewController)
+    zigui.linkFramework("Security", .{}); // the keychain behind napi.secure
     zigui.link_libc = true;
     ios_sim_paths(b, zigui);
 }
@@ -552,7 +559,11 @@ pub fn iosApp(b: *std.Build, opts: IOSAppOptions) ?*std.Build.Step {
         .os_tag = .ios,
         .abi = .simulator,
     });
-    const zigui_dep = b.dependency("zigui", .{ .target = target, .optimize = opts.optimize });
+    const zigui_dep = b.dependency("zigui", .{
+        .target = target,
+        .optimize = opts.optimize,
+        .ios_bundle_id = opts.bundle_id,
+    });
     const zigui = zigui_dep.module("zigui");
     const exe = b.addExecutable(.{
         .name = opts.name,

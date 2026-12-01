@@ -147,6 +147,17 @@ or read OS drag-and-drop with `zigui.dropped_files()` ([Input](input.md#file-dro
 | `napi.sms.send(address, body)` | send an SMS (needs the SMS permission) |
 | `napi.sms.read(buf)` | read the inbox into `buf` (needs the read-SMS permission) |
 
+### Secret store (A, i)
+
+| Call | What it does |
+|---|---|
+| `napi.secure.get_or_create_key(alias, out)` | a stable 32-byte key for `alias`, made on first use; `false` when the platform can not provide one (keep secrets off then, never fall back to an unstable key) |
+
+The key never leaves the device: Android seals it with an AndroidKeyStore key (enable
+`include_secure_store`, see [docs/android.md](android.md)); iOS keeps it in the keychain,
+this device only and readable after the first unlock, so it is not in backups and does not
+move to a new phone. Use it as the master key of the app's own encrypted storage.
+
 ### Android-only services
 
 Background integrations that only Android exposes:

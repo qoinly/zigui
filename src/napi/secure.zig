@@ -1,6 +1,7 @@
-// Local secret store: a stable per-alias key, hardware-sealed where the platform
-// offers it (Android Keystore). An app uses it to hold the master key for its own
-// encrypted storage without ever persisting that key in the clear.
+// Local secret store: a stable per-alias key that never leaves the device (Android:
+// sealed by the Keystore; iOS: the keychain, this device only). An app uses it to hold
+// the master key for its own encrypted storage without ever persisting that key in the
+// clear.
 const p = @import("platform.zig");
 const impl = p.domain("secure");
 
