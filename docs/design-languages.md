@@ -409,7 +409,7 @@ return zigui.cupertino.segmented(f, .{
 ```
 
 - `Segmented`: `state`, `items` (`Segment`: `label`, `detail` a short note in the
-  secondary color such as a count, `dot` a small accent dot; 2 to `segmented_max`),
+  secondary color such as a count, or `dot` a small accent dot; 2 to `segmented_max`),
   `selected`, `on_select` + `ctx`.
 - The state must outlive frames (a global or a field), and `ctx` too: the lift reaches
   them after the frame that drew the control is gone.

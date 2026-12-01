@@ -12,6 +12,9 @@ const frame_ctx = @import("../frame_ctx.zig");
 const mix = @import("../kit/theme_resolve.zig").mix;
 const Rgba = @import("../color.zig").Rgba;
 const Kids = @import("../kit/kids.zig").Kids;
+const geometry = @import("../geometry.zig");
+const builder = @import("../render/builder.zig");
+const Quad = @import("../primitives.zig").Quad;
 
 const Node = node.Node;
 pub const MAX_SEGMENTS = 8;
@@ -31,7 +34,7 @@ const LENS_S: f64 = 0.1;
 pub const Segment = struct {
     label: []const u8,
     detail: []const u8 = "", // a short trailing note in the secondary color (a count)
-    dot: bool = false, // a small accent dot after the label (the segment holds something)
+    dot: bool = false, // an accent dot after the label (it holds something); not with a detail
 };
 
 pub const SelectFn = *const fn (ctx: ?*anyopaque, index: usize) void;
@@ -85,7 +88,7 @@ pub fn view(f: anytype, o: Options) *Node {
     track.a = if (light) 0.067 else 0.11;
     // Until the track has been laid out once the thumb sits in its segment, unmoving.
     var kids: Kids(2) = .{};
-    if (seg_w > 0) kids.add(thumb_layer(st, seg_w, light));
+    if (seg_w > 0) kids.add(thumb_layer(st, light));
     kids.add(labels(o, if (seg_w > 0) null else thumb_fill(light)));
     return node.col(fc.arena, .{
         .height = H,
@@ -180,36 +183,73 @@ fn thumb_fill(light: bool) Rgba {
 }
 
 // The thumb, or as it is held the lens: a clear wash with a hairline rim and a soft shadow,
-// reaching past the track.
-fn thumb_layer(st: *const State, seg_w: f32, light: bool) *Node {
+// reaching past the track. It paints itself from the track's rect, since a lens over the
+// first segment starts left of the track, where no layout box can place it.
+const Thumb = struct {
+    shown: f32,
+    lens: f32,
+    count: usize,
+    fill: Rgba,
+    rim: Rgba,
+    shade: Rgba,
+
+    fn measure(b: *builder.RenderBuilder, ctx: *anyopaque) geometry.SizeF {
+        _ = b;
+        const self: *const Thumb = @ptrCast(@alignCast(ctx));
+        std.debug.assert(self.count >= 2);
+        std.debug.assert(self.shown >= 0);
+        return geometry.SizeF.init(0, H);
+    }
+
+    fn draw(
+        b: *builder.RenderBuilder,
+        ctx: *anyopaque,
+        r: geometry.BoundsF,
+    ) builder.RenderError!void {
+        const self: *const Thumb = @ptrCast(@alignCast(ctx));
+        std.debug.assert(self.lens >= 0);
+        std.debug.assert(self.lens <= 1);
+        const n: f32 = @floatFromInt(self.count);
+        const seg_w = (r.size.width - 2 * INSET - GAP * (n - 1)) / n;
+        if (seg_w <= 0) return;
+        const l = self.lens;
+        const w = seg_w + 2 * LENS_X * l;
+        const h = THUMB_H + 2 * LENS_Y * l;
+        const x = r.origin.x + INSET + self.shown * (seg_w + GAP) - LENS_X * l;
+        const y = r.origin.y + (H - h) / 2;
+        if (l > 0) {
+            const blur: f32 = 10;
+            var sh = Quad.init(x - blur, y + 3 - blur, w + 2 * blur, h + 2 * blur);
+            _ = sh.set_background(self.shade).set_shadow(blur, 3).set_corner_radius(h / 2);
+            try b.append_quad(sh);
+        }
+        var q = Quad.init(x, y, w, h);
+        _ = q.set_background(self.fill).set_corner_radius(h / 2);
+        if (l > 0) _ = q.set_border_color(self.rim).set_border_width(0.5);
+        try b.append_quad(q);
+    }
+};
+
+fn thumb_layer(st: *const State, light: bool) *Node {
     const fc = frame_ctx.get();
-    std.debug.assert(seg_w > 0);
     std.debug.assert(st.shown >= 0);
+    std.debug.assert(st.count >= 2);
     const l = st.lens;
     var glass = if (light) Rgba{ .r = 1, .g = 1, .b = 1, .a = 1 } else fc.theme.foreground;
     glass.a = if (light) 0.55 else 0.12;
-    const fill = lerp(thumb_fill(light), glass, l);
     var rim = fc.theme.foreground;
     rim.a = 0.18 * l;
-    const shade = Rgba{ .r = 0, .g = 0, .b = 0, .a = 0.12 * l };
-    const w = seg_w + 2 * LENS_X * l;
-    const h = THUMB_H + 2 * LENS_Y * l;
-    return node.row(fc.arena, .{ .grow = 1, .cross = .center }, &.{
-        node.col(fc.arena, .{
-            .width = INSET + st.shown * (seg_w + GAP) - LENS_X * l,
-            .shrink = 0,
-        }, &.{}),
-        node.col(fc.arena, .{
-            .width = w,
-            .height = h,
-            .shrink = 0,
-            .bg = fill,
-            .border = if (l > 0) rim else null,
-            .border_width = if (l > 0) 0.5 else 0,
-            .radius = h / 2,
-            .shadow = if (l > 0) .{ .color = shade, .blur = 10, .y = 3 } else null,
-        }, &.{}),
-    });
+    const spec = fc.arena.create(Thumb) catch @panic("node arena oom");
+    spec.* = .{
+        .shown = st.shown,
+        .lens = l,
+        .count = st.count,
+        .fill = lerp(thumb_fill(light), glass, l),
+        .rim = rim,
+        .shade = .{ .r = 0, .g = 0, .b = 0, .a = 0.12 * l },
+    };
+    const thumb = node.leaf(fc.arena, Thumb.measure, Thumb.draw, spec);
+    return node.col(fc.arena, .{ .grow = 1 }, &.{thumb});
 }
 
 fn lerp(a: Rgba, b: Rgba, k: f32) Rgba {
@@ -254,7 +294,8 @@ fn segment(it: Segment, on: bool) []const *Node {
     const fc = frame_ctx.get();
     const t = fc.theme;
     std.debug.assert(it.label.len > 0);
-    std.debug.assert(DOT > 0);
+    // A segment carries a note or a dot, not both.
+    std.debug.assert(@intFromBool(it.dot) + @intFromBool(it.detail.len > 0) <= 1);
     var kids: Kids(3) = .{};
     kids.add(node.text(fc.arena, it.label, .{
         .size = LABEL,
