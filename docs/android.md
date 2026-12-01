@@ -126,7 +126,7 @@ meta-data at your `name`:
         <activity
             android:name="io.qoinly.zigui.ZiguiActivity"
             android:exported="true"
-            android:configChanges="orientation|keyboardHidden|screenSize">
+            android:configChanges="orientation|keyboardHidden|screenSize|uiMode">
             <meta-data android:name="android.app.lib_name" android:value="my_app" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -136,6 +136,10 @@ meta-data at your `name`:
     </application>
 </manifest>
 ```
+
+`configChanges` keeps the activity alive across rotation and a dark-mode switch (`uiMode`):
+a relaunch would hand the focused field a new, empty editor while the app still thinks it
+has the keyboard. Add `smallestScreenSize|screenLayout` for foldables.
 
 Declare a `<uses-permission>` for each native API you call (`VIBRATE`,
 `POST_NOTIFICATIONS`, `USE_BIOMETRIC`, the SMS permissions, and so on).

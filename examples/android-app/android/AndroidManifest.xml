@@ -32,7 +32,7 @@
         <activity
             android:name="io.qoinly.zigui.ZiguiActivity"
             android:exported="true"
-            android:configChanges="orientation|keyboardHidden|screenSize">
+            android:configChanges="orientation|keyboardHidden|screenSize|uiMode">
             <meta-data android:name="android.app.lib_name" android:value="zigui_android_app" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

@@ -90,7 +90,9 @@ public class ZiguiActivity extends NativeActivity {
         plainInputType = edit.getInputType();
         // One hidden editor serves every field, so a filled-in password would be offered to
         // whichever field comes next; autofill stays off.
-        if (Build.VERSION.SDK_INT >= 26) edit.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        if (Build.VERSION.SDK_INT >= 26) {
+            edit.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        }
         edit.setOnEditorActionListener(new TextView.OnEditorActionListener() {
             public boolean onEditorAction(TextView v, int action, KeyEvent ev) {
                 if (delta) return false;
