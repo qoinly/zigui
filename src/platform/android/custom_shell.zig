@@ -342,6 +342,14 @@ pub fn show_text_delta() bool {
     return true;
 }
 
+// Back closes the soft keyboard without the kit knowing; a tap on the editor shows it again.
+pub fn retake_text_delta() void {
+    if (g_field_id != DELTA_FIELD_ID) return;
+    std.debug.assert(g_field_special == null); // a multi-line editor takes Return as text
+    std.debug.assert(DELTA_FIELD_ID != 0);
+    ime.show_keyboard_delta();
+}
+
 pub fn hide_text_field(handle: CustomShellHandle) void {
     _ = handle;
     std.debug.assert(g_field_special == null or g_field_id != 0); // a Return needs a field

@@ -385,6 +385,14 @@ pub fn show_text_delta() bool {
     return g_delta;
 }
 
+// The keyboard's own hide key resigns the view without the kit knowing; a tap brings it back.
+pub fn retake_text_delta() void {
+    if (!g_delta) return;
+    std.debug.assert(!g_visible); // the delta view, not a field, holds the keyboard
+    std.debug.assert(g_window != null);
+    key_input.retake();
+}
+
 pub fn show_text_field(
     handle: CustomShellHandle,
     x: f32,

@@ -22,6 +22,15 @@ pub fn show(parent: objc.Id) bool {
     return objc.msg_send(bool, v, "becomeFirstResponder", .{});
 }
 
+// Becomes first responder again if it was resigned (the keyboard dismissed by the user).
+pub fn retake() void {
+    const v = g_view orelse return;
+    std.debug.assert(@intFromPtr(v) != 0);
+    std.debug.assert(objc.msg_send(?objc.Id, v, "superview", .{}) != null);
+    if (objc.msg_send(bool, v, "isFirstResponder", .{})) return;
+    _ = objc.msg_send(bool, v, "becomeFirstResponder", .{});
+}
+
 pub fn hide() void {
     const v = g_view orelse return;
     std.debug.assert(@intFromPtr(v) != 0);

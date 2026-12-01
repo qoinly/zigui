@@ -189,7 +189,7 @@ in two modes:
   inserted, delivered as ordinary key events. Its size is not limited by the
   bridge, and its caret, selection, undo and code edits behave as on desktop. The
   keyboard opens without suggestions, since they would rewrite text the field
-  cannot see.
+  cannot see. If Back puts the keyboard away, a tap on the editor brings it back.
 
 Backspace, Enter, Tab, the arrows, Home/End and Page Up/Down from a hardware
 keyboard reach a focused `textarea` directly.

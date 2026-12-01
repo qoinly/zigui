@@ -140,8 +140,8 @@ view instead: each insertion and deletion reaches the editor as a key event, as 
 delta mode does. Typing aids (autocorrect, capitals, smart quotes and dashes) are off in
 both: they would rewrite names, URLs and code. A hardware keyboard types characters, Return
 and Delete into a `textarea` through the same view; its arrows and Cmd shortcuts (copy,
-paste, undo) do not reach it on iOS yet. If the user dismisses the keyboard, it comes back
-when focus leaves the editor and returns (Android behaves the same).
+paste, undo) do not reach it on iOS yet. If the user puts the keyboard away, a tap on the
+editor brings it back.
 
 ## Native APIs
 

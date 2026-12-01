@@ -67,6 +67,13 @@ pub fn show_text_delta() bool {
     return impl.show_text_delta();
 }
 
+// The focused multi-line editor was tapped: raise its keyboard again if the user dismissed it.
+// A no-op when no multi-line editor holds the keyboard.
+pub fn retake_text_delta() void {
+    if (comptime !builtin.abi.isAndroid() and builtin.os.tag != .ios) return;
+    impl.retake_text_delta();
+}
+
 // Recolor a native-painted single-line editor's text per `spans` and set `font`,
 // live while editing. Only meaningful where the native control draws the text
 // (macOS today); the overlay backends (Linux) already colorize via the kit, so

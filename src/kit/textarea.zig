@@ -733,6 +733,8 @@ fn click_thunk(ctx: ?*anyopaque, px: f32, py: f32) void {
             st.caret = off;
         }
         st.goal_col = col;
+        // A tap on the editor that already has focus: the user may have put the keyboard away.
+        if (touch_input and st.focused) custom_shell.retake_text_delta();
         st.focused = true;
         st.blink_phase_t0 = st.now_cached; // solid caret on click
         st.drag_autoscroll_dy = 0;
