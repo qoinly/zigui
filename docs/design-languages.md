@@ -145,7 +145,8 @@ zigui.col(.{ .grow = 1, .bg = list.list_background() }, &.{
 
 - `list_section(.{ header, first, divider_inset }, tiles)`: one section. `first` marks the
   page's first section (cupertino starts it right at the content edge, material 16pt below
-  it, as Android lists sit under the app bar). `divider_inset`
+  it, as Android lists sit under the app bar). `flush` (with `first`) leaves the space above
+  it to the caller, for a section under the caller's own padded controls: material adds none. `divider_inset`
   (cupertino) is where the dividers start from the card's left edge, at the label: null
   keeps the icon rows' 60pt; rows with no icon pass 20, rows with a custom leading view
   their own label start. `raised` is for a section on a screen's plain background rather

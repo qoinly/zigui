@@ -105,6 +105,9 @@ fn trailing_row(top: f32, height: f32, edge: f32, control: *node.Node) *node.Nod
 pub const ListSection = struct {
     header: ?[]const u8 = null,
     first: bool = false, // the page's first section
+    // A first section whose space above it the caller sets (it sits under the caller's own
+    // padded controls): material then adds none, as cupertino never does.
+    flush: bool = false,
     // cupertino: where the dividers start from the card's left edge, at the label. Null
     // keeps the icon rows' 60; rows with no icon pass 20, a custom leading view its own.
     divider_inset: ?f32 = null,
@@ -153,7 +156,12 @@ pub fn list_section(o: ListSection, tiles: []const *node.Node) *node.Node {
         if (o.divider_inset) |d| c.divider_inset = d;
         return cupertino.list_section(c, tiles);
     }
-    const m: material.ListSection = .{ .header = o.header, .first = o.first, .raised = o.raised };
+    const m: material.ListSection = .{
+        .header = o.header,
+        .first = o.first,
+        .flush = o.flush,
+        .raised = o.raised,
+    };
     return material.list_section(m, tiles);
 }
 

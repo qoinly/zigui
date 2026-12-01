@@ -127,6 +127,7 @@ fn glyph(a: A, ic: Icon, color: Rgba) *Node {
 pub const Section = struct {
     header: ?[]const u8 = null,
     first: bool = false, // the page's first section, 16dp below the page's top edge
+    flush: bool = false, // with first: the caller sets the space above it, so none is added
     // The section sits on a screen's plain background, not list_background: its card is
     // raised_color.
     raised: bool = false,
@@ -152,7 +153,7 @@ pub fn section(a: A, t: *const Theme, o: Section, tiles: []const *Node) *Node {
     var kids: Kids(4) = .{};
     // The first section sits the M3 list's 16dp below the page's top edge; the 20dp
     // section gap above it as well left 36dp under the app bar, over twice what Android uses.
-    kids.add(vgap(a, if (o.first) EDGE else LABEL_ABOVE));
+    kids.add(vgap(a, if (o.first and o.flush) 0 else if (o.first) EDGE else LABEL_ABOVE));
     if (o.header) |h| {
         const sty = node.Txt{ .size = HEADER_SIZE, .weight = .medium, .color = t.primary };
         kids.add(node.row(a, .{}, &.{ gap(a, EDGE + 4), node.text(a, h, sty) }));
@@ -247,6 +248,8 @@ test "material list: tiles, a section and both switches build" {
         try std.testing.expect(sec.children[0].style.height.px == LABEL_ABOVE);
         const top = section(a, t, .{ .first = true }, &.{plain});
         try std.testing.expect(top.children[0].style.height.px == EDGE);
+        const flush = section(a, t, .{ .first = true, .flush = true }, &.{plain});
+        try std.testing.expect(flush.children[0].style.height.px == 0);
         try std.testing.expect(grouped_background(t).a > 0);
     }
 }
