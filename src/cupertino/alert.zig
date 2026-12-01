@@ -16,6 +16,7 @@ const Rgba = @import("../color.zig").Rgba;
 const Kids = @import("../kit/kids.zig").Kids;
 const kit_nodes = @import("../kit_nodes.zig");
 const pd = @import("pull_down.zig");
+const FieldKey = @import("../custom_shell.zig").FieldKey;
 
 const Node = node.Node;
 pub const MAX_ACTIONS = 6;
@@ -132,7 +133,13 @@ fn keys(o: Options) void {
     const fc = frame_ctx.get();
     std.debug.assert(o.field != null);
     std.debug.assert(o.actions.len > 0);
-    const k = fc.paint.text_field_special() orelse return;
+    if (fc.paint.text_field_special()) |k| on_key(o, k);
+}
+
+fn on_key(o: Options, k: FieldKey) void {
+    const fc = frame_ctx.get();
+    std.debug.assert(o.actions.len > 0);
+    std.debug.assert(o.actions.len <= MAX_ACTIONS);
     for (o.actions, 0..) |a, i| {
         const hit = switch (k) {
             .enter => a.preferred,
@@ -584,8 +591,18 @@ test "alert: a field sits between text and actions, clear empties it, Return's a
     clear(&c);
     try std.testing.expect(name.len == 0);
     try std.testing.expect(st.alt);
+    // Return runs the preferred action; a disabled one is ignored; Escape runs Cancel.
     test_pick_at = null;
-    act(&st, 1, test_pick, null); // what Return runs
+    const off = [_]Action{ acts[0], .{ .label = "Rename", .preferred = true, .disabled = true } };
+    var o_off = o;
+    o_off.actions = &off;
+    on_key(o_off, .enter);
+    try std.testing.expect(test_pick_at == null);
+    on_key(o, .escape);
+    try std.testing.expect(test_pick_at.? == 0);
+    st = .{};
+    _ = overlay(f, o);
+    on_key(o, .enter);
     try std.testing.expect(test_pick_at.? == 1);
     try std.testing.expect(st.phase == .closing);
 }

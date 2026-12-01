@@ -353,7 +353,8 @@ return zigui.cupertino.alert(f, .{
   `id + 1` also used; `placeholder`): a text field between the text and the actions, the
   iOS way to ask for one short value (a new name). It is focused while the alert is up,
   holds 17pt text and a clear button, and the alert sits above the keyboard. Return runs
-  the preferred action and Escape (a hardware keyboard) the cancel one; their `on_pick`
+  the preferred action and Escape the cancel one (iOS reports only Return; Escape comes from
+  macOS and Linux keyboards); their `on_pick`
   then runs while the overlay builds, so defer what changes the body's data.
 - `on_pick` (optional) runs as an action is tapped, between frames, with its index: do the
   action's work there (it may change what the body builds on). `on_close` runs later, while
