@@ -519,23 +519,38 @@ fragment float4 blit_fragment(BlitOut in [[stage_in]], texture2d<float> tex [[te
     return tex.sample(s, in.uv);
 }
 
-// Separable gaussian for the modal/frost backdrop, run at quarter res: a blit
-// downsamples the scene, H then V blur the small pair, and the final composite
-// blit upsamples. sigma is the full-res 12px divided by the downsample factor.
-constant float blur_sigma = 3.0;
+// Separable gaussian for the modal/frost backdrop, run at quarter res: the downsample
+// averages each 4x4 block of the scene, H then V blur the small pair, and the final
+// composite blit upsamples. sigma is the full-res 12px divided by the downsample factor.
 constant int blur_radius = 8;
+// exp(-i*i / (2 * 3^2)) for i = 0..8, normalized over the 17 taps: fixed, so no pixel pays
+// for an exp() per tap.
+constant float blur_w[9] = {
+    0.133571, 0.126353, 0.106955, 0.081015, 0.054913, 0.033306, 0.018077, 0.008779, 0.003816,
+};
 
 static float4 blur_1d(BlitOut in, texture2d<float> tex, float2 dir) {
     constexpr sampler s(mag_filter::linear, min_filter::linear);
     float2 step = dir / float2(tex.get_width(), tex.get_height());
-    float4 acc = float4(0.0);
-    float wsum = 0.0;
-    for (int i = -blur_radius; i <= blur_radius; i++) {
-        float w = exp(float(-i * i) / (2.0 * blur_sigma * blur_sigma));
-        acc += w * tex.sample(s, in.uv + float(i) * step);
-        wsum += w;
+    float4 acc = blur_w[0] * tex.sample(s, in.uv);
+    for (int i = 1; i <= blur_radius; i++) {
+        float2 o = float(i) * step;
+        acc += blur_w[i] * (tex.sample(s, in.uv + o) + tex.sample(s, in.uv - o));
     }
-    return acc / wsum;
+    return acc;
+}
+
+// Quarter-res downsample that averages the whole 4x4 block under each output pixel: four
+// bilinear taps at (+-1, +-1) source texels each average a 2x2 quad. A single bilinear tap
+// would read only the middle 2x2 and skip the rest, so a 1px line would flicker in and
+// out of the frost as it scrolled.
+fragment float4 downsample_fragment(BlitOut in [[stage_in]], texture2d<float> tex [[texture(0)]]) {
+    constexpr sampler s(mag_filter::linear, min_filter::linear);
+    float2 px = 1.0 / float2(tex.get_width(), tex.get_height());
+    return 0.25 * (tex.sample(s, in.uv + float2(-px.x, -px.y)) +
+                   tex.sample(s, in.uv + float2(px.x, -px.y)) +
+                   tex.sample(s, in.uv + float2(-px.x, px.y)) +
+                   tex.sample(s, in.uv + float2(px.x, px.y)));
 }
 
 fragment float4 blur_h_fragment(BlitOut in [[stage_in]], texture2d<float> tex [[texture(0)]]) {

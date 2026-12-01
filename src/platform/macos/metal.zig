@@ -208,6 +208,12 @@ pub const Renderer = struct {
     frame_nv12_pipeline_state: ?Id = null,
     metal_texture_cache: ?*anyopaque = null,
     blur_h_pipeline_state: ?Id = null,
+    downsample_pipeline_state: ?Id = null,
+    // The backdrop the offscreen and its blur hold, by a key over what drew it: a frame that
+    // redraws only what sits on the glass (a button press, a banner, the tab bar's selection)
+    // reuses both instead of rendering and blurring the backdrop again.
+    backdrop_key: u64 = 0,
+    backdrop_cached: bool = false,
     blur_v_pipeline_state: ?Id = null,
     offscreen_tex: ?Id = null,
     // Quarter-res ping-pong pair for the separable blur; blur_a ends up blurred.
@@ -341,6 +347,10 @@ pub const Renderer = struct {
         renderer.blur_h_pipeline_state = renderer.create_pipeline_state(
             "blit_vertex",
             "blur_h_fragment",
+        );
+        renderer.downsample_pipeline_state = renderer.create_pipeline_state(
+            "blit_vertex",
+            "downsample_fragment",
         );
         renderer.blur_v_pipeline_state = renderer.create_pipeline_state(
             "blit_vertex",
@@ -718,20 +728,22 @@ pub const Renderer = struct {
         const do_blur = want_blur and blur_ok;
         const do_frost = want_frost and blur_ok;
 
+        const scene = Scene{ prims, sprites, color_sprites };
+        const split3 = [3]usize{ split_prims, split_sprites, split_color };
+        const atlas2 = [2]?Id{ mono_atlas_id, color_atlas_id };
+        const dims = [3]f64{ new_width, new_height, scale };
+        const key: ?u64 = if (do_blur or do_frost)
+            backdrop_key_of(scene, split3, clear_color, dims, atlas2)
+        else
+            null;
+        var drawn_key: ?u64 = null;
+
         if (do_blur) {
             const off = self.offscreen_tex.?;
-            const enc1 = self.begin_pass(command_buffer, off, clear_color) orelse return;
-            self.encode_range(
-                enc1,
-                .{ prims, sprites, color_sprites },
-                .{ 0, 0, 0 },
-                .{ split_prims, split_sprites, split_color },
-                mono_atlas_id,
-                color_atlas_id,
-            );
-            objc.msg_send(void, enc1, "endEncoding", .{});
-            const blurred = self.encode_blur_chain(command_buffer, off, clear_color) orelse
+            const blurred =
+                self.backdrop(command_buffer, off, scene, split3, atlas2, clear_color, key) orelse
                 return;
+            drawn_key = key;
             // Top strip re-blits the UNBLURRED backdrop so the title bar stays
             // crisp above the modal (scissor is pixels, top-left origin).
             const enc2 = self.begin_pass(command_buffer, texture, clear_color) orelse return;
@@ -760,18 +772,10 @@ pub const Renderer = struct {
             // Inverse of the modal blur: the backdrop stays crisp everywhere; only the
             // bar's capsule samples a blurred copy, so the content frosts under it.
             const off = self.offscreen_tex.?;
-            const enc1 = self.begin_pass(command_buffer, off, clear_color) orelse return;
-            self.encode_range(
-                enc1,
-                .{ prims, sprites, color_sprites },
-                .{ 0, 0, 0 },
-                .{ split_prims, split_sprites, split_color },
-                mono_atlas_id,
-                color_atlas_id,
-            );
-            objc.msg_send(void, enc1, "endEncoding", .{});
-            const blurred = self.encode_blur_chain(command_buffer, off, clear_color) orelse
+            const blurred =
+                self.backdrop(command_buffer, off, scene, split3, atlas2, clear_color, key) orelse
                 return;
+            drawn_key = key;
             const enc2 = self.begin_pass(command_buffer, texture, clear_color) orelse return;
             self.encode_blit(enc2, off); // the crisp backdrop, fullscreen
             const sf: f32 = @floatCast(scale);
@@ -807,6 +811,31 @@ pub const Renderer = struct {
         objc.msg_send(void, command_buffer, "presentDrawable:", .{drawable});
         objc.msg_send(void, command_buffer, "commit", .{});
         self.dirty = false;
+        // Only a committed frame's backdrop is in the textures: an abandoned one leaves no cache.
+        self.backdrop_cached = drawn_key != null;
+        self.backdrop_key = drawn_key orelse 0;
+    }
+
+    // The blurred backdrop (blur_a) for this frame, with the crisp one in `off`: last frame's
+    // when nothing under the glass changed, else rendered and blurred again.
+    fn backdrop(
+        self: *Renderer,
+        cmd: Id,
+        off: Id,
+        scene: Scene,
+        split: [3]usize,
+        atlases: [2]?Id,
+        clear: MTLClearColor,
+        key: ?u64,
+    ) ?Id {
+        std.debug.assert(split[0] <= scene[0].len);
+        std.debug.assert(split[1] <= scene[1].len);
+        if (key) |k| if (self.backdrop_cached and k == self.backdrop_key) return self.blur_a_tex;
+        self.backdrop_cached = false; // the textures are being rewritten
+        const enc1 = self.begin_pass(cmd, off, clear) orelse return null;
+        self.encode_range(enc1, scene, .{ 0, 0, 0 }, split, atlases[0], atlases[1]);
+        objc.msg_send(void, enc1, "endEncoding", .{});
+        return self.encode_blur_chain(cmd, off, clear);
     }
 
     // In-flight command buffers retain what they reference, so releasing here at
@@ -823,6 +852,7 @@ pub const Renderer = struct {
         self.offscreen_w = 0;
         self.offscreen_h = 0;
         self.offscreen_idle_frames = 0;
+        self.backdrop_cached = false;
     }
 
     // Downsample the scene into the quarter pair, blur H then V, and hand back
@@ -833,7 +863,9 @@ pub const Renderer = struct {
         const a = self.blur_a_tex orelse return null;
         const b = self.blur_b_tex orelse return null;
         const down = self.begin_pass(cmd, a, clear) orelse return null;
-        self.encode_blit(down, off);
+        if (self.downsample_pipeline_state) |ds| {
+            self.encode_fullscreen(down, ds, off);
+        } else self.encode_blit(down, off);
         objc.msg_send(void, down, "endEncoding", .{});
         const horiz = self.begin_pass(cmd, b, clear) orelse return null;
         self.encode_fullscreen(horiz, self.blur_h_pipeline_state, a);
@@ -858,6 +890,37 @@ pub const Renderer = struct {
     }
 
     const Scene = struct { []const Primitive, []const MonochromeSprite, []const PolychromeSprite };
+
+    // A key over everything that draws the backdrop (the scene before the split, the clear
+    // color, the drawable's size and scale, the atlases). The sprite atlases are append-only
+    // and never evict (mono_atlas.zig), so a sprite's bytes pin its pixels; an evicting atlas
+    // would have to join the key. A video frame's bytes do not, and leave it uncached (null).
+    fn backdrop_key_of(
+        scene: Scene,
+        split: [3]usize,
+        clear: MTLClearColor,
+        dims: [3]f64,
+        atlases: [2]?Id,
+    ) ?u64 {
+        std.debug.assert(split[0] <= scene[0].len);
+        std.debug.assert(split[2] <= scene[2].len);
+        var h = std.hash.Wyhash.init(0);
+        h.update(std.mem.asBytes(&split)); // where each slice ends: no two splits share bytes
+        for (scene[0][0..split[0]]) |*p| switch (p.*) {
+            .frame => return null,
+            inline else => |*v, tag| {
+                h.update(&[_]u8{@intFromEnum(tag)});
+                h.update(std.mem.asBytes(v)); // extern payloads: no stray padding bytes
+            },
+        };
+        h.update(std.mem.sliceAsBytes(scene[1][0..split[1]]));
+        h.update(std.mem.sliceAsBytes(scene[2][0..split[2]]));
+        h.update(std.mem.asBytes(&clear));
+        h.update(std.mem.asBytes(&dims));
+        const ids = [2]usize{ @intFromPtr(atlases[0]), @intFromPtr(atlases[1]) };
+        h.update(std.mem.asBytes(&ids));
+        return h.final();
+    }
 
     // The scene's [lo, hi) run, one batch per z-order layer inside it.
     fn encode_range(
@@ -1092,6 +1155,7 @@ pub const Renderer = struct {
         if (self.offscreen_tex) |old| objc.msg_send(void, old, "release", .{});
         if (self.blur_a_tex) |old| objc.msg_send(void, old, "release", .{});
         if (self.blur_b_tex) |old| objc.msg_send(void, old, "release", .{});
+        self.backdrop_cached = false; // new textures hold nothing yet
         self.offscreen_tex = t1;
         self.blur_a_tex = t2;
         self.blur_b_tex = t3;

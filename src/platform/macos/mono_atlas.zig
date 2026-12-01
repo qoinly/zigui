@@ -53,7 +53,8 @@ pub fn MetalAtlas(comptime fmt: NSUInteger, comptime bpp: u32) type {
         // A persistent shelf-packed cache with no eviction, so it must hold every
         // distinct (glyph, size, weight) and icon the app ever shows; once full,
         // get_or_insert drops tiles and they render blank. 2048 gives a busy multi-page
-        // UI real headroom (a growing/evicting atlas is the proper long-term fix).
+        // UI real headroom (a growing/evicting atlas is the proper long-term fix; metal.zig's
+        // backdrop cache keys on sprite bytes and would then need the atlas's generation).
         pub const INITIAL_SIZE: u32 = 2048;
         pub const PIXEL_FORMAT: NSUInteger = fmt;
         pub const BYTES_PER_PIXEL: u32 = bpp;
