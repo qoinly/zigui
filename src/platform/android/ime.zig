@@ -38,7 +38,7 @@ pub fn on_native_text(env_ptr: *anyopaque, text: ?*anyopaque, caret_index: i32) 
 }
 
 // Seeds the editor with the field's current value and raises the soft keyboard.
-pub fn show_keyboard(initial: []const u8) void {
+pub fn show_keyboard(initial: []const u8, password: bool, masked: bool) void {
     std.debug.assert(initial.len <= FIELD_BUF_MAX); // a field value never exceeds the buffer
     std.debug.assert(g_len <= g_buf.len); // the editor state the kit polls stays consistent
     const env = jni.thread_env() orelse return;
@@ -50,11 +50,15 @@ pub fn show_keyboard(initial: []const u8) void {
         env,
         class,
         "showKeyboard",
-        "(Ljava/lang/String;)V",
+        "(Ljava/lang/String;ZZ)V",
     ) orelse return;
     const java_string = jstring(env, initial) orelse return;
     defer table.DeleteLocalRef(env, java_string);
-    var args = [_]jni.jvalue{.{ .l = java_string }};
+    var args = [_]jni.jvalue{
+        .{ .l = java_string },
+        .{ .z = @intFromBool(password) },
+        .{ .z = @intFromBool(masked) },
+    };
     table.CallVoidMethodA(env, activity, method, &args);
 }
 
@@ -95,6 +99,21 @@ pub fn on_native_delta(env_ptr: *anyopaque, deleted: i32, text: ?*anyopaque) voi
         }
     }
     custom_shell.request_redraw();
+}
+
+// The focused field's secret was revealed or hidden again: the keyboard switches between a
+// masked and a visible password without dropping the field.
+pub fn set_secure(password: bool, masked: bool) void {
+    std.debug.assert(g_len <= g_buf.len);
+    std.debug.assert(g_caret <= g_len);
+    const env = jni.thread_env() orelse return;
+    const activity = jni.thread_activity() orelse return;
+    const table = env.*;
+    const class = table.GetObjectClass(env, activity) orelse return;
+    defer table.DeleteLocalRef(env, class);
+    const method = table.GetMethodID(env, class, "setSecureField", "(ZZ)V") orelse return;
+    var args = [_]jni.jvalue{ .{ .z = @intFromBool(password) }, .{ .z = @intFromBool(masked) } };
+    table.CallVoidMethodA(env, activity, method, &args);
 }
 
 pub fn hide_keyboard() void {

@@ -1267,10 +1267,12 @@ pub fn show_text_field(
     initial: []const u8,
     font_size: f32,
     color: types.Rgba,
+    password: bool, // the field holds a secret, shown or not
     secure: bool,
     numeric: bool,
     id: u32,
 ) bool {
+    _ = password; // a masked field is already secure here; a revealed one is plain
     std.debug.assert(id != 0);
     _ = numeric;
     const edit = ensure_edit(handle.window) orelse return false;

@@ -256,6 +256,7 @@ pub fn show_text_field(
     initial: []const u8,
     font_size: f32,
     color: types.Rgba,
+    password: bool, // the field holds a secret, shown or not
     secure: bool,
     numeric: bool,
     id: u32,
@@ -270,6 +271,7 @@ pub fn show_text_field(
             initial,
             font_size,
             color,
+            password,
             secure,
             numeric,
             id,
@@ -283,6 +285,7 @@ pub fn show_text_field(
             initial,
             font_size,
             color,
+            password,
             secure,
             numeric,
             id,

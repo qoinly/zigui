@@ -1333,6 +1333,7 @@ const SelectOverlaySpec = struct {
                 theme.foreground,
                 false,
                 false,
+                false,
                 SELECT_SEARCH_ID,
             );
             if (shown) {
@@ -1718,7 +1719,7 @@ fn edit_native(
     std.debug.assert(id != 0); // 0 is the native editor's inactive sentinel
     std.debug.assert(r.size.width >= 0);
     const line = edit_line(r, EDITOR_H);
-    if (!edit_begin(pc, r, line, field, theme, id, secure, numeric)) return;
+    if (!edit_begin(pc, r, line, field, theme, id, secure, secure, numeric)) return;
     try edit_finish(b, pc, line, field, theme, spans, font, secure, caret_out, caret_index_out);
 }
 
@@ -1732,11 +1733,13 @@ fn edit_begin(
     field: *TextField,
     theme: *const Theme,
     id: u32,
+    password: bool,
     secure: bool,
     numeric: bool,
 ) bool {
     std.debug.assert(id != 0); // 0 is the native editor's inactive sentinel
     std.debug.assert(line.h > 0);
+    std.debug.assert(password or !secure); // only a password is ever masked
     const shown = pc.show_text_field(
         line.x,
         line.y,
@@ -1745,6 +1748,7 @@ fn edit_begin(
         field.slice(),
         theme.font_size,
         theme.foreground,
+        password,
         secure,
         numeric,
         id,
@@ -2012,7 +2016,8 @@ const TextInputSpec = struct {
         var editing = false;
         if (self.o.focused) if (self.o.paint) |pc| {
             const numeric = self.o.kind == .number;
-            editing = edit_begin(pc, r, line, self.field, theme, self.o.id, secure, numeric);
+            const password = self.o.kind == .password;
+            editing = edit_begin(pc, r, line, self.field, theme, self.o.id, password, secure, numeric);
         };
         _ = try input_kit.render(b, r.origin.x, r.origin.y, r.size.width, .{
             .value = self.field.slice(),

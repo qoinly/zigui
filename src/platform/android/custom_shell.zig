@@ -274,6 +274,10 @@ pub fn current_shift_down() bool {
 // reseeds the editor and raises the keyboard exactly once (show_text_field is
 // called every frame while a field is focused).
 var g_field_id: u32 = 0;
+// The focused field holds a secret (g_field_password), and the kit must mask it (a password
+// not revealed, g_field_secure).
+var g_field_password: bool = false;
+var g_field_secure: bool = false;
 
 // The Java EditText owns the editing; the kit draws the value/caret it pushes back
 // (text_field_native_paint is false here). On a newly focused field, seed the
@@ -287,6 +291,7 @@ pub fn show_text_field(
     initial: []const u8,
     font_size: f32,
     color: types.Rgba,
+    password: bool, // the field holds a secret, shown or not
     secure: bool,
     numeric: bool,
     id: u32,
@@ -298,14 +303,20 @@ pub fn show_text_field(
     _ = h;
     _ = font_size;
     _ = color;
-    _ = secure;
     _ = numeric;
     std.debug.assert(id != 0);
     std.debug.assert(id != DELTA_FIELD_ID); // that id is the multi-line editor's
     if (id != g_field_id) {
         g_field_id = id;
         g_field_special = null; // a Return nobody read belonged to the field before
-        ime.show_keyboard(initial);
+        g_field_password = password;
+        g_field_secure = secure;
+        ime.show_keyboard(initial, password, secure);
+    } else if (secure != g_field_secure or password != g_field_password) {
+        // A reveal toggled while the field keeps the keyboard.
+        g_field_password = password;
+        g_field_secure = secure;
+        ime.set_secure(password, secure);
     }
     return true;
 }
@@ -334,11 +345,15 @@ pub fn text_delta_active() bool {
 }
 
 pub fn show_text_delta() bool {
+    std.debug.assert(DELTA_FIELD_ID != 0); // 0 means no field holds the keyboard
     if (g_field_id != DELTA_FIELD_ID) {
         g_field_id = DELTA_FIELD_ID;
         g_field_special = null; // a multi-line editor takes Return as text
+        g_field_password = false;
+        g_field_secure = false;
         ime.show_keyboard_delta();
     }
+    std.debug.assert(g_field_id == DELTA_FIELD_ID and !g_field_password);
     return true;
 }
 
@@ -356,6 +371,8 @@ pub fn hide_text_field(handle: CustomShellHandle) void {
     if (g_field_id != 0) {
         g_field_id = 0;
         g_field_special = null;
+        g_field_password = false;
+        g_field_secure = false;
         ime.hide_keyboard();
     }
     std.debug.assert(g_field_id == 0);
@@ -374,8 +391,11 @@ pub fn text_field_selection() [2]usize {
     return .{ c, c };
 }
 
+// Whether the focused field is a secret: the kit then paints bullets, never the plaintext.
 pub fn text_field_secure() bool {
-    return false;
+    std.debug.assert(g_field_id != 0 or !g_field_secure); // only a focused field is secret
+    std.debug.assert(g_field_password or !g_field_secure); // only a password is masked
+    return g_field_secure;
 }
 
 // The keyboard's Return in a single-line field, held until the kit asks: the app decides

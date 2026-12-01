@@ -52,6 +52,8 @@ import java.util.ArrayList;
 public class ZiguiActivity extends NativeActivity {
     private EditText edit;
     private int plainInputType;
+    // The focused field holds a secret, masked or revealed (see applySecure).
+    private boolean secretField;
     // Delta mode (a multi-line editor has focus): the editor holds only FILLER, each edit is
     // reported as deletions before the caret plus inserted text, then the filler is put back.
     private static final String FILLER = "                ";
@@ -86,6 +88,9 @@ public class ZiguiActivity extends NativeActivity {
         edit.setInputType(InputType.TYPE_CLASS_TEXT);
         edit.setImeOptions(EditorInfo.IME_ACTION_DONE);
         plainInputType = edit.getInputType();
+        // One hidden editor serves every field, so a filled-in password would be offered to
+        // whichever field comes next; autofill stays off.
+        if (Build.VERSION.SDK_INT >= 26) edit.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         edit.setOnEditorActionListener(new TextView.OnEditorActionListener() {
             public boolean onEditorAction(TextView v, int action, KeyEvent ev) {
                 if (delta) return false;
@@ -104,6 +109,7 @@ public class ZiguiActivity extends NativeActivity {
             }
             public void afterTextChanged(Editable s) {
                 if (!delta) {
+                    if (refilling) return; // the editor clearing a secret, not the user typing
                     nativeOnText(s.toString(), edit.getSelectionStart());
                     return;
                 }
@@ -162,10 +168,16 @@ public class ZiguiActivity extends NativeActivity {
 
     // Called from native when a text field gains focus: seed the editor with the
     // field's current value and raise the keyboard.
-    public void showKeyboard(final String initial) {
+    public void showKeyboard(final String initial, final boolean password, final boolean masked) {
         runOnUiThread(new Runnable() {
             public void run() {
                 setDelta(false);
+                // The previous field's secret goes while the editor is still a password: a
+                // plain session started over it would hand it to the keyboard.
+                forgetSecret();
+                // The type before the text: a password value never sits in a plain session.
+                secretField = password;
+                applySecure(masked);
                 edit.setText(initial);
                 edit.setSelection(initial.length());
                 // setText reported the caret at the start; the kit draws it where typing goes.
@@ -185,6 +197,7 @@ public class ZiguiActivity extends NativeActivity {
     public void showKeyboardDelta() {
         runOnUiThread(new Runnable() {
             public void run() {
+                forgetSecret();
                 setDelta(true);
                 refilling = true;
                 edit.setText(FILLER);
@@ -198,19 +211,63 @@ public class ZiguiActivity extends NativeActivity {
         });
     }
 
+    // Called from native when a focused field's secret is hidden or revealed.
+    public void setSecureField(final boolean password, final boolean masked) {
+        runOnUiThread(new Runnable() {
+            public void run() {
+                if (delta) return;
+                if (secretField && !password) forgetSecret(); // no longer a secret: drop it first
+                secretField = password;
+                applySecure(masked);
+            }
+        });
+    }
+
+    // A secret field tells the keyboard it holds a password: no suggestions and nothing
+    // learned (personalized learning off too), masked or, revealed, a visible password. The
+    // options go first: setInputType restarts the keyboard's session with whatever it has.
+    private void applySecure(boolean masked) {
+        int want = !secretField
+            ? plainInputType
+            : masked
+                ? InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
+                : InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
+        int options = EditorInfo.IME_ACTION_DONE
+            | (secretField ? EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING : 0);
+        if (edit.getInputType() == want && edit.getImeOptions() == options) return;
+        int end = edit.getSelectionEnd();
+        edit.setImeOptions(options);
+        edit.setInputType(want);
+        // A new input type puts the caret at the start; keep it where typing goes.
+        if (end < 0) end = edit.length();
+        edit.setSelection(end);
+        nativeOnText(edit.getText().toString(), end);
+    }
+
+    // Clear a secret out of the editor while it is still a password, unreported: the field
+    // it belonged to has its value already, and no less secure session may ever see it.
+    private void forgetSecret() {
+        if (!secretField) return;
+        refilling = true;
+        edit.getText().clear();
+        refilling = false;
+        secretField = false;
+    }
+
     private void setDelta(boolean on) {
         if (delta == on) return;
         delta = on;
         editDeleted = 0;
         editInserted = "";
+        edit.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        // setInputType re-sets the text it holds; that is no edit to report as a delta.
+        refilling = true;
         edit.setInputType(on
             ? InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
                 | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
             : plainInputType);
-        InputMethodManager imm =
-            (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-        imm.restartInput(edit);
+        refilling = false;
     }
 
     // Dark status and navigation bar icons over a light app, light icons over a dark one.
@@ -240,6 +297,7 @@ public class ZiguiActivity extends NativeActivity {
                     (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
                 imm.hideSoftInputFromWindow(edit.getWindowToken(), 0);
                 edit.clearFocus();
+                forgetSecret(); // no password sits in the editor once its field is done
             }
         });
     }

@@ -183,7 +183,12 @@ nothing to wire. Both go through one hidden `EditText` in the shipped activity,
 in two modes:
 
 - A `text_input` mirrors the field's value into it (up to 256 bytes) and reads it
-  back as the user types, so the keyboard's suggestions and autocorrect work.
+  back as the user types, so the keyboard's suggestions and autocorrect work. A
+  password field (`.kind = .password`) is a password to the keyboard whether masked or
+  revealed: no suggestions, nothing learned, a masked type while it shows bullets and a
+  visible one when revealed (the switch happens in place, keeping the caret, for ASCII).
+  Moving to another field clears the secret out of the editor before the keyboard's next
+  session starts, and the editor opts out of autofill.
 - A `textarea` keeps its text native and uses the hidden field only as a source of
   edits: each change arrives as characters deleted before the caret plus the text
   inserted, delivered as ordinary key events. Its size is not limited by the
