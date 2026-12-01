@@ -1,6 +1,10 @@
 #include <metal_stdlib>
 using namespace metal;
 
+// The per-instance arrays live in the device address space: each batch binds its slice of
+// a shared buffer at n * sizeof(T), and constant-space offsets must be 256-byte aligned
+// on Intel/AMD Macs and the iOS simulator, where device-space ones need only T's alignment.
+
 float4 to_device_position(float2 pixel_pos, float2 viewport_size) {
     float2 ndc = (pixel_pos / viewport_size) * 2.0 - 1.0;
     ndc.y = -ndc.y;
@@ -60,7 +64,7 @@ vertex QuadVertexOut quad_vertex(
     uint vertex_id [[vertex_id]],
     uint instance_id [[instance_id]],
     constant float2 *unit_vertices [[buffer(0)]],
-    constant Quad *quads [[buffer(1)]],
+    device const Quad *quads [[buffer(1)]],
     constant float2 *viewport_size [[buffer(2)]]
 ) {
     float2 unit_vertex = unit_vertices[vertex_id];
@@ -202,7 +206,7 @@ vertex TextVertexOut text_vertex(
     uint vertex_id [[vertex_id]],
     uint instance_id [[instance_id]],
     constant float2 *unit_vertices [[buffer(0)]],
-    constant GlyphInstance *glyphs [[buffer(1)]],
+    device const GlyphInstance *glyphs [[buffer(1)]],
     constant float2 *viewport_size [[buffer(2)]]
 ) {
     float2 unit_pos = unit_vertices[vertex_id];
@@ -258,7 +262,7 @@ vertex PolylineVertexOut polyline_vertex(
     uint vertex_id [[vertex_id]],
     uint instance_id [[instance_id]],
     constant float2 *unit_vertices [[buffer(0)]],
-    constant Polyline *segs [[buffer(1)]],
+    device const Polyline *segs [[buffer(1)]],
     constant float2 *viewport_size [[buffer(2)]]
 ) {
     float2 unit_pos = unit_vertices[vertex_id];
@@ -313,7 +317,7 @@ vertex LineVertexOut line_segment_vertex(
     uint vertex_id [[vertex_id]],
     uint instance_id [[instance_id]],
     constant float2 *unit_vertices [[buffer(0)]],
-    constant LineSegment *segs [[buffer(1)]],
+    device const LineSegment *segs [[buffer(1)]],
     constant float2 *viewport_size [[buffer(2)]]
 ) {
     float2 unit_pos = unit_vertices[vertex_id];
@@ -378,7 +382,7 @@ vertex RingVertexOut ring_chart_vertex(
     uint vertex_id [[vertex_id]],
     uint instance_id [[instance_id]],
     constant float2 *unit_vertices [[buffer(0)]],
-    constant RingChart *charts [[buffer(1)]],
+    device const RingChart *charts [[buffer(1)]],
     constant float2 *viewport_size [[buffer(2)]]
 ) {
     float2 unit = unit_vertices[vertex_id];
@@ -464,7 +468,7 @@ vertex ColorSpriteVertexOut color_sprite_vertex(
     uint vertex_id [[vertex_id]],
     uint instance_id [[instance_id]],
     constant float2 *unit_vertices [[buffer(0)]],
-    constant ColorSpriteInstance *sprites [[buffer(1)]],
+    device const ColorSpriteInstance *sprites [[buffer(1)]],
     constant float2 *viewport_size [[buffer(2)]]
 ) {
     float2 unit_pos = unit_vertices[vertex_id];
@@ -574,7 +578,7 @@ struct FrameVertexOut {
 vertex FrameVertexOut frame_vertex(
     uint vertex_id [[vertex_id]],
     constant float2 *unit_vertices [[buffer(0)]],
-    constant FrameUniform *frames [[buffer(1)]],
+    device const FrameUniform *frames [[buffer(1)]],
     constant float2 *viewport_size [[buffer(2)]]
 ) {
     float2 unit_vertex = unit_vertices[vertex_id];
@@ -607,7 +611,7 @@ fragment float4 frame_fragment(
 // sampler upsamples chroma for free. csc carries the colorspace + range.
 fragment float4 frame_nv12_fragment(
     FrameFragmentIn in [[stage_in]],
-    constant FrameUniform *frames [[buffer(0)]],
+    device const FrameUniform *frames [[buffer(0)]],
     texture2d<float> luma [[texture(0)]],
     texture2d<float> chroma [[texture(1)]],
     sampler frame_sampler [[sampler(0)]]
