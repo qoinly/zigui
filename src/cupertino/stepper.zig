@@ -88,7 +88,8 @@ pub fn view(f: anytype, o: Options) *Node {
     });
 }
 
-// Steps the held side when its time comes, and asks for the frame that steps it next.
+// Steps the held side when its time comes, and asks for the frame that steps it next (or,
+// after a step, for one right away).
 fn repeat(st: *State, now: f64) void {
     std.debug.assert(now >= 0);
     std.debug.assert(REPEAT_S > 0);
@@ -97,12 +98,15 @@ fn repeat(st: *State, now: f64) void {
         st.armed = false;
         st.next = now + DELAY_S;
     }
+    var wait = st.next - now;
     if (now >= st.next) {
         if (!fire(st, st.held)) return;
         st.stepped = true;
         st.next = now + REPEAT_S;
+        // The value beside the stepper was built before this step: draw it again now.
+        wait = 0;
     }
-    frame_ctx.get().paint.request_redraw_after(st.next - now);
+    frame_ctx.get().paint.request_redraw_after(wait);
 }
 
 // Runs the side's step if it is live; false (and the hold ends) when it is at its limit.
