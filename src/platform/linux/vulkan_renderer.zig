@@ -45,6 +45,12 @@ const ACQUIRE_ATTEMPTS_MAX: u32 = 2;
 // Modal-backdrop blur radius in points; scaled to pixels at draw time so the
 // frost reads the same at every output scale (the d3d11 constant).
 const BLUR_SIGMA_PT: f32 = 6.0;
+// The backdrop blur runs at quarter size on each axis, as on Metal: a blur this wide
+// loses nothing there, at a sixteenth of the fill and memory.
+const BLUR_DOWNSAMPLE: u32 = 4;
+// Frames drawn without a modal before the offscreen targets are released; the next
+// modal recreates them in its first frame.
+const OFFSCREEN_IDLE_FRAMES: u32 = 8;
 
 pub const ClearColor = extern struct {
     rgba: [4]f32,
@@ -260,12 +266,13 @@ const EncodeOffsets = struct {
 };
 
 // An offscreen color target usable as both a render target and a sampled
-// texture: the modal blur ping-pongs between two of these (the d3d11 shape).
+// texture: the modal blur ping-pongs between these (the d3d11 shape).
 const Offscreen = struct {
     image: vk.Image = vk.NULL_HANDLE,
     memory: vk.DeviceMemory = vk.NULL_HANDLE,
     view: vk.ImageView = vk.NULL_HANDLE,
     framebuffer: vk.Framebuffer = vk.NULL_HANDLE,
+    extent: vk.Extent2D = .{ .width = 0, .height = 0 },
 };
 
 // --- Vulkan ICD filter (Linux desktop) -----------------------------------
@@ -404,6 +411,11 @@ pub const Renderer = struct {
     offscreen_pass: vk.RenderPass = vk.NULL_HANDLE,
     scene_target: Offscreen = .{},
     blur_target: Offscreen = .{},
+    // The finished backdrop blur, kept across frames: a caret blink or a fade in the
+    // modal layer reuses it instead of blurring the whole screen again.
+    blurred_target: Offscreen = .{},
+    backdrop_key: ?u64 = null,
+    offscreen_idle_frames: u32 = 0,
     blit_layout: vk.PipelineLayout = vk.NULL_HANDLE,
     blit_dsl: vk.DescriptorSetLayout = vk.NULL_HANDLE,
     blit_pipeline: vk.Pipeline = vk.NULL_HANDLE,
@@ -411,6 +423,7 @@ pub const Renderer = struct {
     blur_v_pipeline: vk.Pipeline = vk.NULL_HANDLE,
     scene_dset: vk.DescriptorSet = vk.NULL_HANDLE,
     aux_dset: vk.DescriptorSet = vk.NULL_HANDLE,
+    blurred_dset: vk.DescriptorSet = vk.NULL_HANDLE,
 
     frame_pipeline_layout: vk.PipelineLayout = vk.NULL_HANDLE,
     frame_pipeline: vk.Pipeline = vk.NULL_HANDLE,
@@ -567,6 +580,7 @@ pub const Renderer = struct {
             self.dfns.vkDestroyDescriptorSetLayout(device, self.text_dsl, null);
         self.destroy_offscreen(&self.scene_target);
         self.destroy_offscreen(&self.blur_target);
+        self.destroy_offscreen(&self.blurred_target);
         if (self.offscreen_pass != vk.NULL_HANDLE)
             self.dfns.vkDestroyRenderPass(device, self.offscreen_pass, null);
         if (self.blit_pipeline != vk.NULL_HANDLE)
@@ -636,6 +650,7 @@ pub const Renderer = struct {
         // The blur targets are extent-sized; the next modal frame recreates them.
         self.destroy_offscreen(&self.scene_target);
         self.destroy_offscreen(&self.blur_target);
+        self.destroy_offscreen(&self.blurred_target);
         std.debug.assert(self.image_count <= MAX_SWAPCHAIN_IMAGES);
         var index: u32 = 0;
         while (index < self.image_count) : (index += 1) {
@@ -1073,6 +1088,10 @@ pub const Renderer = struct {
     // signaled by the acquire but never waited on. Reusing either would hang the next frame
     // or break the next acquire, so swap in fresh ones (the fence starts signaled).
     fn reset_frame_sync(self: *Renderer) void {
+        std.debug.assert(self.in_flight != vk.NULL_HANDLE);
+        std.debug.assert(self.image_available != vk.NULL_HANDLE);
+        // The dropped submission may have held the only write of the cached blur.
+        self.backdrop_key = null;
         const device = self.device orelse return;
         _ = self.dfns.vkDeviceWaitIdle(device);
         var sem: vk.Semaphore = vk.NULL_HANDLE;
@@ -1171,6 +1190,7 @@ pub const Renderer = struct {
 
     fn build_quad_descriptors(self: *Renderer) Error!void {
         std.debug.assert(self.quad_buffer != vk.NULL_HANDLE);
+        std.debug.assert(self.descriptor_pool == vk.NULL_HANDLE);
         const binding = vk.DescriptorSetLayoutBinding{
             .binding = 0,
             .descriptor_type = vk.DESCRIPTOR_TYPE_STORAGE_BUFFER,
@@ -1183,7 +1203,7 @@ pub const Renderer = struct {
         if (self.dfns.vkCreateDescriptorSetLayout(self.device.?, &dsl_info, null, &self.quad_dsl) !=
             vk.SUCCESS) return error.PipelineCreateFailed;
         // Storage buffers: quad + text + the four PrimPipe classes. Samplers:
-        // the mono and color atlases, the two blur sources, two (luma + chroma)
+        // the mono and color atlases, the three blur sources, two (luma + chroma)
         // per frame set, plus the ycbcr (dmabuf) frame sets. The ycbcr binding is
         // an immutable-sampler combined-image-sampler over a multi-planar (NV12)
         // format, so on strict drivers it draws combinedImageSamplerDescriptorCount
@@ -1194,7 +1214,7 @@ pub const Renderer = struct {
             .{ .descriptor_type = vk.DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptor_count = 6 },
             .{
                 .descriptor_type = vk.DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                .descriptor_count = 4 + 4 * MAX_FRAMES,
+                .descriptor_count = 5 + 4 * MAX_FRAMES,
             },
         };
         const pool_info = vk.DescriptorPoolCreateInfo{
@@ -1678,17 +1698,18 @@ pub const Renderer = struct {
         };
         if (self.dfns.vkCreateDescriptorSetLayout(self.device.?, &dsl_info, null, &self.blit_dsl) !=
             vk.SUCCESS) return error.PipelineCreateFailed;
-        const layouts = [_]vk.DescriptorSetLayout{ self.blit_dsl, self.blit_dsl };
+        const layouts = [_]vk.DescriptorSetLayout{ self.blit_dsl, self.blit_dsl, self.blit_dsl };
         const set_info = vk.DescriptorSetAllocateInfo{
             .descriptor_pool = self.descriptor_pool,
-            .descriptor_set_count = 2,
+            .descriptor_set_count = layouts.len,
             .set_layouts = &layouts,
         };
-        var sets: [2]vk.DescriptorSet = undefined;
+        var sets: [layouts.len]vk.DescriptorSet = undefined;
         if (self.dfns.vkAllocateDescriptorSets(self.device.?, &set_info, &sets) != vk.SUCCESS)
             return error.PipelineCreateFailed;
         self.scene_dset = sets[0];
         self.aux_dset = sets[1];
+        self.blurred_dset = sets[2];
 
         const push_range = vk.PushConstantRange{
             .stage_flags = vk.SHADER_STAGE_FRAGMENT_BIT,
@@ -1722,6 +1743,8 @@ pub const Renderer = struct {
     }
 
     fn destroy_offscreen(self: *Renderer, target: *Offscreen) void {
+        std.debug.assert(target.framebuffer == vk.NULL_HANDLE or target.view != vk.NULL_HANDLE);
+        std.debug.assert(target.view == vk.NULL_HANDLE or target.image != vk.NULL_HANDLE);
         const device = self.device orelse return;
         if (target.framebuffer != vk.NULL_HANDLE)
             self.dfns.vkDestroyFramebuffer(device, target.framebuffer, null);
@@ -1732,15 +1755,17 @@ pub const Renderer = struct {
         if (target.memory != vk.NULL_HANDLE)
             self.dfns.vkFreeMemory(device, target.memory, null);
         target.* = .{};
+        self.backdrop_key = null; // the cached blur lived in one of these
     }
 
-    fn create_offscreen(self: *Renderer, target: *Offscreen) bool {
+    fn create_offscreen(self: *Renderer, target: *Offscreen, extent: vk.Extent2D) bool {
         std.debug.assert(target.image == vk.NULL_HANDLE);
-        std.debug.assert(self.extent.width > 0);
+        std.debug.assert(extent.width > 0 and extent.height > 0);
         const device = self.device orelse return false;
+        target.extent = extent;
         const info = vk.ImageCreateInfo{
             .format = self.format,
-            .extent = .{ .width = self.extent.width, .height = self.extent.height, .depth = 1 },
+            .extent = .{ .width = extent.width, .height = extent.height, .depth = 1 },
             .usage = vk.IMAGE_USAGE_COLOR_ATTACHMENT_BIT | vk.IMAGE_USAGE_SAMPLED_BIT,
         };
         if (self.dfns.vkCreateImage(device, &info, null, &target.image) != vk.SUCCESS)
@@ -1765,28 +1790,48 @@ pub const Renderer = struct {
         const fb_info = vk.FramebufferCreateInfo{
             .render_pass = self.offscreen_pass,
             .attachments = @ptrCast(&target.view),
-            .width = self.extent.width,
-            .height = self.extent.height,
+            .width = extent.width,
+            .height = extent.height,
         };
         return self.dfns.vkCreateFramebuffer(device, &fb_info, null, &target.framebuffer) ==
             vk.SUCCESS;
     }
 
+    // A closed modal hands its targets' memory back; the next one rebuilds them.
+    fn release_offscreen(self: *Renderer) void {
+        std.debug.assert(self.scene_target.framebuffer != vk.NULL_HANDLE);
+        std.debug.assert(self.offscreen_idle_frames >= OFFSCREEN_IDLE_FRAMES);
+        self.destroy_offscreen(&self.scene_target);
+        self.destroy_offscreen(&self.blur_target);
+        self.destroy_offscreen(&self.blurred_target);
+        self.offscreen_idle_frames = 0;
+    }
+
     // Extent-sized lazily: a window that never opens a modal never pays for
-    // the two full-screen targets. Commits nothing on failure so the modal
-    // path can fall back to crisp and retry next frame.
+    // them. The crisp backdrop is full size; the two blur targets are
+    // BLUR_DOWNSAMPLE smaller on each axis. Commits nothing on failure so the
+    // modal path can fall back to crisp and retry next frame.
     fn ensure_offscreen(self: *Renderer) bool {
+        std.debug.assert(self.extent.width > 0 and self.extent.height > 0);
         if (self.scene_target.framebuffer != vk.NULL_HANDLE) return true;
-        if (!self.create_offscreen(&self.scene_target) or
-            !self.create_offscreen(&self.blur_target))
+        const small = vk.Extent2D{
+            .width = @max(1, self.extent.width / BLUR_DOWNSAMPLE),
+            .height = @max(1, self.extent.height / BLUR_DOWNSAMPLE),
+        };
+        if (!self.create_offscreen(&self.scene_target, self.extent) or
+            !self.create_offscreen(&self.blur_target, small) or
+            !self.create_offscreen(&self.blurred_target, small))
         {
             self.destroy_offscreen(&self.scene_target);
             self.destroy_offscreen(&self.blur_target);
+            self.destroy_offscreen(&self.blurred_target);
             return false;
         }
+        std.debug.assert(self.backdrop_key == null);
         const infos = [_]vk.DescriptorImageInfo{
             .{ .sampler = self.sampler, .image_view = self.scene_target.view },
             .{ .sampler = self.sampler, .image_view = self.blur_target.view },
+            .{ .sampler = self.sampler, .image_view = self.blurred_target.view },
         };
         const writes = [_]vk.WriteDescriptorSet{
             .{
@@ -1800,6 +1845,12 @@ pub const Renderer = struct {
                 .dst_binding = 0,
                 .descriptor_type = vk.DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                 .image_info = infos[1..2].ptr,
+            },
+            .{
+                .dst_set = self.blurred_dset,
+                .dst_binding = 0,
+                .descriptor_type = vk.DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                .image_info = infos[2..3].ptr,
             },
         };
         self.dfns.vkUpdateDescriptorSets(self.device.?, writes.len, &writes, 0, null);
@@ -2000,16 +2051,24 @@ pub const Renderer = struct {
         if (modal) |m| {
             drew_modal =
                 self.record_modal_scene(image_index, clear, prims, sprites, color_sprites, m);
+            self.offscreen_idle_frames = 0;
+        } else if (self.scene_target.framebuffer != vk.NULL_HANDLE) {
+            // The previous frame's commands may still sample the targets; the fence
+            // waited above, so they are idle by now.
+            self.offscreen_idle_frames += 1;
+            if (self.offscreen_idle_frames >= OFFSCREEN_IDLE_FRAMES) self.release_offscreen();
         }
+        std.debug.assert(self.offscreen_idle_frames < OFFSCREEN_IDLE_FRAMES);
         if (!drew_modal) self.record_scene(image_index, clear, prims, sprites, color_sprites);
         self.submit_and_present(image_index);
         self.dirty = false;
     }
 
-    // Backdrop -> offscreen, separable blur via the aux target, composite to
-    // the backbuffer, re-blit the crisp top strip, then the modal crisp on
-    // top. Returns false (the caller falls back to a plain crisp frame) when
-    // the splits are stale or the offscreen targets cannot be built.
+    // The blurred backdrop composited under the modal layer, drawn crisp on top. The blur
+    // itself is redone only when the backdrop changed (blur_backdrop), so a caret blink or
+    // a fade inside the modal costs a copy, not a full-screen blur. Returns false (the
+    // caller falls back to a plain crisp frame) when the splits are stale or the offscreen
+    // targets cannot be built.
     fn record_modal_scene(
         self: *Renderer,
         image_index: u32,
@@ -2025,71 +2084,128 @@ pub const Renderer = struct {
             m.split_color > color_sprites.len) return false;
         if (self.blit_pipeline == vk.NULL_HANDLE) return false;
         if (!self.ensure_offscreen()) return false;
-        const scale = self.applied_scale;
-        // Frosted glass blurs harder than a modal backdrop. The shader's tap radius is fixed,
-        // so the taps spread wider apart instead (linear filtering fills between them).
-        const spread: f32 = if (m.frosts.len > 0) FROST_SPREAD else 1;
-        const push = BlurPush{
-            .texel = .{
-                spread / @as(f32, @floatFromInt(self.extent.width)),
-                spread / @as(f32, @floatFromInt(self.extent.height)),
-            },
-            .sigma = @max(BLUR_SIGMA_PT * scale, 0.5),
-        };
+        const all: Scene = .{ prims, sprites, color_sprites };
+        const split = [3]usize{ m.split_prims, m.split_sprites, m.split_color };
         var offsets = EncodeOffsets{};
-
         const cmd = self.cmd_buf.?;
         const begin = vk.CommandBufferBeginInfo{};
         _ = self.dfns.vkBeginCommandBuffer(cmd, &begin);
 
-        // Pass A: backdrop into the scene target.
-        self.begin_pass(cmd, self.offscreen_pass, self.scene_target.framebuffer, clear);
-        self.encode_range(
-            cmd,
-            .{ prims, sprites, color_sprites },
-            .{ 0, 0, 0 },
-            .{ m.split_prims, m.split_sprites, m.split_color },
-            &offsets,
-        );
-        self.dfns.vkCmdEndRenderPass(cmd);
-        self.offscreen_read_barrier(cmd, self.scene_target.image);
+        const key = self.backdrop_fingerprint(clear, all, split, m);
+        if (key == null or key != self.backdrop_key) {
+            self.blur_backdrop(cmd, clear, all, split, m, &offsets);
+            self.backdrop_key = key;
+        }
 
-        // Pass H: horizontal blur scene -> aux.
-        self.begin_pass(cmd, self.offscreen_pass, self.blur_target.framebuffer, clear);
-        self.fullscreen_pass(cmd, self.blur_h_pipeline, self.scene_dset, push);
-        self.dfns.vkCmdEndRenderPass(cmd);
-        self.offscreen_read_barrier(cmd, self.blur_target.image);
-
-        // Backbuffer: vertical blur aux -> full frame, the crisp strip re-blit,
-        // then the modal layer crisp on top.
-        self.begin_pass(cmd, self.render_pass, self.framebuffers[image_index], clear);
+        // Backbuffer: the blur (or, for frosted regions, the crisp backdrop with the blur
+        // inside each region), the crisp strip re-blit, then the modal layer on top.
+        const copy = BlurPush{ .texel = .{ 0, 0 }, .sigma = 1 };
+        self.begin_pass(cmd, self.render_pass, self.framebuffers[image_index], self.extent, clear);
         if (m.frosts.len > 0) {
-            self.fullscreen_pass(cmd, self.blit_pipeline, self.scene_dset, push);
-            for (m.frosts) |fr| self.frost_region(cmd, fr, push);
+            self.fullscreen_pass(cmd, self.blit_pipeline, self.scene_dset, copy);
+            for (m.frosts) |fr| self.frost_region(cmd, fr, copy);
             const full = vk.Rect2D{ .extent = self.extent };
             self.dfns.vkCmdSetScissor(cmd, 0, 1, @ptrCast(&full));
-        } else self.fullscreen_pass(cmd, self.blur_v_pipeline, self.aux_dset, push);
-        const top_px = m.crisp_top * scale;
+        } else self.fullscreen_pass(cmd, self.blit_pipeline, self.blurred_dset, copy);
+        const top_px = m.crisp_top * self.applied_scale;
         if (top_px >= 1) {
             const strip = vk.Rect2D{ .extent = .{
                 .width = self.extent.width,
                 .height = @intFromFloat(@min(top_px, @as(f32, @floatFromInt(self.extent.height)))),
             } };
             self.dfns.vkCmdSetScissor(cmd, 0, 1, @ptrCast(&strip));
-            self.fullscreen_pass(cmd, self.blit_pipeline, self.scene_dset, push);
+            self.fullscreen_pass(cmd, self.blit_pipeline, self.scene_dset, copy);
             const full = vk.Rect2D{ .extent = self.extent };
             self.dfns.vkCmdSetScissor(cmd, 0, 1, @ptrCast(&full));
         }
-        self.encode_range(
-            cmd,
-            .{ prims, sprites, color_sprites },
-            .{ m.split_prims, m.split_sprites, m.split_color },
-            .{ prims.len, sprites.len, color_sprites.len },
-            &offsets,
-        );
+        const ends = [3]usize{ prims.len, sprites.len, color_sprites.len };
+        self.encode_range(cmd, all, split, ends, &offsets);
         self.dfns.vkCmdEndRenderPass(cmd);
         _ = self.dfns.vkEndCommandBuffer(cmd);
         return true;
+    }
+
+    // Everything the blurred backdrop depends on, hashed; null when it cannot be trusted
+    // across frames: a frame primitive (video, or an image node) can change its pixels
+    // without changing its bytes, so such a backdrop is blurred again each frame.
+    // Atlas tiles are never rewritten once placed, so a sprite's bytes pin its pixels.
+    fn backdrop_fingerprint(
+        self: *const Renderer,
+        clear: ClearColor,
+        all: Scene,
+        split: [3]usize,
+        m: Modal,
+    ) ?u64 {
+        std.debug.assert(split[0] <= all[0].len);
+        std.debug.assert(split[1] <= all[1].len and split[2] <= all[2].len);
+        var h = std.hash.Wyhash.init(0);
+        for (all[0][0..split[0]]) |p| switch (p) {
+            .frame => return null,
+            inline else => |v, tag| {
+                h.update(std.mem.asBytes(&tag));
+                h.update(std.mem.asBytes(&v));
+            },
+        };
+        h.update(std.mem.sliceAsBytes(all[1][0..split[1]]));
+        h.update(std.mem.sliceAsBytes(all[2][0..split[2]]));
+        h.update(std.mem.sliceAsBytes(self.layer_marks)); // they set the draw order
+        const frosted = m.frosts.len > 0;
+        const views = [2]vk.ImageView{ self.bound_atlas_view, self.bound_color_view };
+        h.update(std.mem.asBytes(&clear));
+        h.update(std.mem.asBytes(&self.extent));
+        h.update(std.mem.asBytes(&self.applied_scale));
+        h.update(std.mem.asBytes(&frosted));
+        h.update(std.mem.asBytes(&views));
+        return h.final();
+    }
+
+    // The backdrop crisp into the scene target, then a separable blur at reduced size
+    // into the blurred target. Both passes space their taps one reduced pixel apart with
+    // sigma in reduced pixels, as Metal does, so the two axes blur alike at every scale.
+    fn blur_backdrop(
+        self: *Renderer,
+        cmd: *vk.CommandBuffer,
+        clear: ClearColor,
+        all: Scene,
+        split: [3]usize,
+        m: Modal,
+        offsets: *EncodeOffsets,
+    ) void {
+        std.debug.assert(self.blur_target.extent.width > 0);
+        std.debug.assert(self.blurred_target.framebuffer != vk.NULL_HANDLE);
+        // Frosted glass blurs harder than a modal backdrop. The shader's tap radius is fixed,
+        // so the taps spread wider apart instead (linear filtering fills between them).
+        const spread: f32 = if (m.frosts.len > 0) FROST_SPREAD else 1;
+        const down: f32 = @floatFromInt(BLUR_DOWNSAMPLE);
+        const sigma = @max(BLUR_SIGMA_PT * self.applied_scale / down, 0.5);
+        const small = self.blur_target.extent;
+        const full_w: f32 = @floatFromInt(self.extent.width);
+        const small_h: f32 = @floatFromInt(small.height);
+
+        const scene_fb = self.scene_target.framebuffer;
+        self.begin_pass(cmd, self.offscreen_pass, scene_fb, self.extent, clear);
+        self.encode_range(cmd, all, .{ 0, 0, 0 }, split, offsets);
+        self.dfns.vkCmdEndRenderPass(cmd);
+        self.offscreen_read_barrier(cmd, self.scene_target.image);
+
+        self.begin_pass(cmd, self.offscreen_pass, self.blur_target.framebuffer, small, clear);
+        const full_h: f32 = @floatFromInt(self.extent.height);
+        const h_push = BlurPush{
+            .texel = .{ spread * down / full_w, 0 },
+            .sigma = sigma,
+            // One full pixel either side of the output row's center: each bilinear sample
+            // then averages two source rows, and the pair covers all four.
+            .prefilter = down / 4 / full_h,
+        };
+        self.fullscreen_pass(cmd, self.blur_h_pipeline, self.scene_dset, h_push);
+        self.dfns.vkCmdEndRenderPass(cmd);
+        self.offscreen_read_barrier(cmd, self.blur_target.image);
+
+        self.begin_pass(cmd, self.offscreen_pass, self.blurred_target.framebuffer, small, clear);
+        const v_push = BlurPush{ .texel = .{ 0, spread / small_h }, .sigma = sigma };
+        self.fullscreen_pass(cmd, self.blur_v_pipeline, self.aux_dset, v_push);
+        self.dfns.vkCmdEndRenderPass(cmd);
+        self.offscreen_read_barrier(cmd, self.blurred_target.image);
     }
 
     // Scissors are rectangles, so a rounded region is covered by horizontal bands, each
@@ -2120,7 +2236,17 @@ pub const Renderer = struct {
 
     // One blurred band, given in logical pixels: mapped through the same display rotation
     // the scene shaders apply, since the scissor works in the native framebuffer.
-    fn frost_band(self: *Renderer, cmd: *vk.CommandBuffer, x: f32, y: f32, w: f32, h: f32, push: BlurPush) void {
+    fn frost_band(
+        self: *Renderer,
+        cmd: *vk.CommandBuffer,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        push: BlurPush,
+    ) void {
+        std.debug.assert(self.blurred_dset != vk.NULL_HANDLE);
+        std.debug.assert(self.extent.width > 0);
         if (w <= 0 or h <= 0) return;
         const lw: f32 = @floatFromInt(self.logical_extent.width);
         const lh: f32 = @floatFromInt(self.logical_extent.height);
@@ -2147,13 +2273,14 @@ pub const Renderer = struct {
             .extent = .{ .width = @intFromFloat(x1 - x0), .height = @intFromFloat(y1 - y0) },
         };
         self.dfns.vkCmdSetScissor(cmd, 0, 1, @ptrCast(&rect));
-        self.fullscreen_pass(cmd, self.blur_v_pipeline, self.aux_dset, push);
+        self.fullscreen_pass(cmd, self.blit_pipeline, self.blurred_dset, push);
     }
 
     const BlurPush = extern struct {
         texel: [2]f32,
         sigma: f32,
-        _pad: f32 = 0,
+        // blur_h only: the vertical offset of its block samples from each tap, in uv.
+        prefilter: f32 = 0,
     };
 
     fn begin_pass(
@@ -2161,27 +2288,29 @@ pub const Renderer = struct {
         cmd: *vk.CommandBuffer,
         pass: vk.RenderPass,
         framebuffer: vk.Framebuffer,
+        extent: vk.Extent2D,
         clear: ClearColor,
     ) void {
         std.debug.assert(framebuffer != vk.NULL_HANDLE);
+        std.debug.assert(extent.width > 0 and extent.height > 0);
         const clear_value = vk.ClearValue{ .color = .{ .float32 = clear.rgba } };
         const pass_begin = vk.RenderPassBeginInfo{
             .render_pass = pass,
             .framebuffer = framebuffer,
-            .render_area = .{ .extent = self.extent },
+            .render_area = .{ .extent = extent },
             .clear_values = @ptrCast(&clear_value),
         };
         self.dfns.vkCmdBeginRenderPass(cmd, &pass_begin, vk.SUBPASS_CONTENTS_INLINE);
         const viewport = vk.Viewport{
             .x = 0,
             .y = 0,
-            .width = @floatFromInt(self.extent.width),
-            .height = @floatFromInt(self.extent.height),
+            .width = @floatFromInt(extent.width),
+            .height = @floatFromInt(extent.height),
             .min_depth = 0,
             .max_depth = 1,
         };
         self.dfns.vkCmdSetViewport(cmd, 0, 1, @ptrCast(&viewport));
-        const scissor = vk.Rect2D{ .extent = self.extent };
+        const scissor = vk.Rect2D{ .extent = extent };
         self.dfns.vkCmdSetScissor(cmd, 0, 1, @ptrCast(&scissor));
     }
 
@@ -2307,10 +2436,12 @@ pub const Renderer = struct {
         sprites: []const MonochromeSprite,
         color_sprites: []const PolychromeSprite,
     ) void {
+        std.debug.assert(image_index < self.image_count);
+        std.debug.assert(self.extent.width > 0);
         const cmd = self.cmd_buf.?;
         const begin = vk.CommandBufferBeginInfo{};
         _ = self.dfns.vkBeginCommandBuffer(cmd, &begin);
-        self.begin_pass(cmd, self.render_pass, self.framebuffers[image_index], clear);
+        self.begin_pass(cmd, self.render_pass, self.framebuffers[image_index], self.extent, clear);
 
         var offsets = EncodeOffsets{};
         self.encode_range(

@@ -1,11 +1,15 @@
 // Separable Gaussian, horizontal pass (see shaders.hlsl blur_axis): static
 // radius so the loop unrolls; texel is 1/size in pixels, sigma in pixels.
+// It also shrinks the image: each output pixel covers a block of source pixels,
+// so every tap averages four samples, prefilter apart vertically and a quarter
+// tap apart horizontally, or the pixels between them would drop out and thin
+// lines would blur unevenly.
 #version 450
 
 layout(push_constant) uniform BlurParams {
     vec2 texel;
     float sigma;
-    float pad;
+    float prefilter;
 } pc;
 
 layout(set = 0, binding = 0) uniform sampler2D blit_tex;
@@ -22,7 +26,12 @@ void main() {
     float weight_sum = 0.0;
     for (int i = -BLUR_RADIUS; i <= BLUR_RADIUS; i++) {
         float w = exp(-float(i * i) / two_sigma_sq);
-        sum += texture(blit_tex, v_uv + vec2(1.0, 0.0) * pc.texel * float(i)) * w;
+        vec2 uv = v_uv + vec2(1.0, 0.0) * pc.texel * float(i);
+        vec2 dy = vec2(0.0, pc.prefilter);
+        vec2 dx = vec2(pc.texel.x * 0.25, 0.0);
+        vec4 block = texture(blit_tex, uv - dx - dy) + texture(blit_tex, uv + dx - dy)
+            + texture(blit_tex, uv - dx + dy) + texture(blit_tex, uv + dx + dy);
+        sum += block * (0.25 * w);
         weight_sum += w;
     }
     out_color = sum / weight_sum;
