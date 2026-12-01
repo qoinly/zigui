@@ -16,6 +16,9 @@ pub const BarAction = cupertino.NavBarAction;
 
 pub const Bar = struct {
     title: []const u8,
+    // A line under the title: cupertino draws it as iOS's navigationItem.subtitle; material
+    // does not show it yet.
+    subtitle: []const u8 = "",
     large: bool = false, // cupertino's large title, collapsing with `scroll`; material has one
     scroll: ?*node.ScrollState = null,
     show_back: bool = false, // raises the back request handle_back pops, on either bar
@@ -31,6 +34,7 @@ pub fn page(f: anytype, bar: Bar, body: *node.Node) *node.Node {
     if (bar.actions.len > 0) std.debug.assert(bar.trailing == null); // one trailing control set
     if (comptime is_cupertino) {
         const nav = cupertino.nav_bar(bar.title, .{
+            .subtitle = bar.subtitle,
             .style = if (bar.large) .large else .inline_,
             .scroll = bar.scroll,
             .show_back = bar.show_back,

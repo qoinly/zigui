@@ -23,6 +23,7 @@ pub const NavBarAction = nav_bar_kit.Action;
 pub const nav_bar_max_actions = nav_bar_kit.MAX_ACTIONS;
 
 pub const NavBar = struct {
+    subtitle: []const u8 = "", // a second line under the inline title (navigationItem.subtitle)
     style: NavBarStyle = .inline_,
     scroll: ?*nav_bar_kit.ScrollState = null, // the body under it: collapse + scroll edge
     frost: bool = true,
@@ -55,6 +56,7 @@ const NavBarSpec = struct {
         if (r.size.width <= 0) return;
         _ = try nav_bar_kit.render(b, r.origin.x, r.origin.y, r.size.width, .{
             .title = self.title,
+            .subtitle = self.o.subtitle,
             .style = self.o.style,
             .scroll = self.o.scroll,
             .frost = self.o.frost,

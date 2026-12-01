@@ -80,6 +80,11 @@ search)` and stacks the bar on top with `layers`.
   small centered 17pt title and the scroll edge band. `.inline_` shows only the small title;
   `.large_sticky` keeps the large title in place and fades the band in; `.large_hide` fades
   the whole bar away; `.none` draws only its buttons.
+- `subtitle` puts a second line under the small title, as iOS 26's
+  `navigationItem.subtitle` (measured on iOS 27): the title steps down to 16pt semibold on a
+  baseline 20.3pt below the nav row's top, the subtitle 12pt in `muted_foreground` on one
+  35.3pt below it, both centered. `adaptive.page` passes `Bar.subtitle` here; material does
+  not show it yet.
 - `show_back` adds a 44pt glass back button raising the back request; `on_back` instead calls
   the app's own handler (an app without a `NavStack`). `on_action` + `action_icon` add a glass
   button at the right. `ctx` reaches `on_back` / `on_action` (default: the run state).

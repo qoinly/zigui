@@ -69,6 +69,9 @@ pub const MAX_ACTIONS = 3;
 
 pub const Options = struct {
     title: []const u8,
+    // A second line under the inline title (iOS 26's navigationItem.subtitle): the title
+    // steps down to 16pt and the subtitle sits under it at 12pt. Empty: the one-line title.
+    subtitle: []const u8 = "",
     style: Style = .inline_,
     scroll: ?*ScrollState = null, // the scrolled body; drives the collapse
     frost: bool = true, // a full-width frosted nav background (the scroll edge effect)
@@ -89,6 +92,12 @@ const CIRCLE_D: f32 = 44; // the glass circle buttons' diameter (the iOS nav tou
 const GROUP_END: f32 = 23;
 const GROUP_PITCH: f32 = 54;
 const TITLE_GAP: f32 = 12; // an inline title's text box to a button beside it
+// Measured on iOS 27 (navigationItem.subtitle): a 16pt semibold title on a baseline 20.33pt
+// below the nav row's top, and a 12pt secondary subtitle on one 35.33pt below it.
+const SUB_TITLE_SIZE: f32 = 16;
+const SUB_TITLE_BASELINE: f32 = 61.0 / 3.0;
+const SUB_SIZE: f32 = 12;
+const SUB_BASELINE: f32 = 106.0 / 3.0;
 
 // iOS floats the bar (no flow space); other platforms reserve the nav row.
 pub fn height() f32 {
@@ -151,7 +160,7 @@ pub fn render(b: *RenderBuilder, x: f32, y: f32, w: f32, opts: Options) RenderEr
     }
     const large_y = top + IOS_NAV_H - lift;
     const room = title_room(x, w, opts);
-    try render_titles(b, x, w, top, large_y, opts.title, small_a, large_a, room, opts.theme);
+    try render_titles(b, x, w, top, large_y, opts, small_a, large_a, room);
     if (opts.search) |hint| {
         if (search_a > 0.01) try render_search(b, x, w, search_y, hint, search_a, opts.theme);
     }
@@ -231,26 +240,33 @@ fn render_titles(
     w: f32,
     top: f32,
     large_y: f32, // the large-title row's top
-    title: []const u8,
+    opts: Options,
     small_a: f32,
     large_a: f32,
     room: [2]f32, // the inline title's span, clear of the buttons
-    theme: *const Theme,
 ) RenderError!void {
     std.debug.assert(top >= 0);
     std.debug.assert(small_a >= 0);
     std.debug.assert(large_a >= 0);
+    const theme = opts.theme;
+    const title = opts.title;
     if (small_a > 0.01) {
         const c = fade(theme.foreground, small_a);
-        const sty = label.Style{ .font_size = 17, .weight = .semi_bold, .color = c };
-        const lm = label.measure(b, title, sty);
-        const ty = top + (IOS_NAV_H - (lm.ascent + lm.descent)) / 2;
-        // Centered on the bar while that clears the buttons; else it starts after the back
-        // button and truncates before the trailing ones, as UIKit's does.
-        const centered = x + w / 2 - lm.width / 2;
-        const fits = centered >= room[0] and centered + lm.width <= room[1];
-        const tx = if (fits) centered else room[0];
-        _ = try label.render_clamped(b, tx, ty, title, room[1] - tx, sty);
+        if (opts.subtitle.len == 0) {
+            const sty = label.Style{ .font_size = 17, .weight = .semi_bold, .color = c };
+            const lm = label.measure(b, title, sty);
+            const ty = top + (IOS_NAV_H - (lm.ascent + lm.descent)) / 2;
+            try inline_line(b, x, w, ty, title, sty, room);
+        } else {
+            const sz = SUB_TITLE_SIZE;
+            const sty = label.Style{ .font_size = sz, .weight = .semi_bold, .color = c };
+            const lm = label.measure(b, title, sty);
+            try inline_line(b, x, w, top + SUB_TITLE_BASELINE - lm.ascent, title, sty, room);
+            const sc = fade(theme.muted_foreground, small_a);
+            const ssty = label.Style{ .font_size = SUB_SIZE, .color = sc };
+            const sm = label.measure(b, opts.subtitle, ssty);
+            try inline_line(b, x, w, top + SUB_BASELINE - sm.ascent, opts.subtitle, ssty, room);
+        }
     }
     if (large_a > 0.01) {
         const c = fade(theme.foreground, large_a);
@@ -258,6 +274,26 @@ fn render_titles(
         const lm = label.measure(b, title, sty);
         _ = try label.render(b, x + IOS_EDGE, large_y + IOS_LARGE_BASELINE - lm.ascent, title, sty);
     }
+}
+
+// One centered line of the inline title: centered on the bar while that clears the buttons;
+// else it starts after the back button and truncates before the trailing ones, as UIKit's.
+fn inline_line(
+    b: *RenderBuilder,
+    x: f32,
+    w: f32,
+    ty: f32,
+    s: []const u8,
+    sty: label.Style,
+    room: [2]f32,
+) RenderError!void {
+    std.debug.assert(w > 0);
+    std.debug.assert(room[1] >= room[0]);
+    const lm = label.measure(b, s, sty);
+    const centered = x + w / 2 - lm.width / 2;
+    const fits = centered >= room[0] and centered + lm.width <= room[1];
+    const tx = if (fits) centered else room[0];
+    _ = try label.render_clamped(b, tx, ty, s, room[1] - tx, sty);
 }
 
 // A sticky search field below the nav row (over the frost): the search-tab idiom. Its
