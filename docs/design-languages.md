@@ -356,10 +356,12 @@ return zigui.cupertino.alert(f, .{
 ## Steppers
 
 `zigui.cupertino.stepper(f, .{ ... })` is the iOS stepper: minus and plus in one capsule,
-split by a hairline. A press steps once at once; held, the side steps again after half a
-second and then every tenth of one until the finger lifts or slides off. A side at its
-limit dims and ignores presses. Show the value beside it (iOS puts it on the leading side,
-10pt away, in the secondary color). Material has no counterpart yet.
+split by a hairline. A tap steps once as the finger lifts; held, the side starts stepping
+after half a second and then every tenth of one until the finger lifts or slides off. A
+flick up or down that starts on it scrolls the list under it instead, as UIKit's scroll
+views hold a touch back. A side at its limit dims and ignores presses. Show the value
+beside it (iOS puts it on the leading side, 10pt away, in the secondary color). Material
+has no counterpart yet.
 
 ```zig
 var timeout_step: zigui.cupertino.StepperState = .{}; // lives as long as the screen
