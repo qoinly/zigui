@@ -672,7 +672,7 @@ fn draw_tree(
         });
     };
     if (n.rect_out) |ro| ro.* = .{ x, y, r.size.width, r.size.height };
-    if (n.frost) if (pc) |p| p.add_frost(b, .{ x, y, r.size.width, r.size.height, n.radius, 1 });
+    if (n.frost) if (pc) |p| frost(p, b, n, .{ x, y, r.size.width, r.size.height });
     if (comptime builtin.mode == .debug) {
         if (debug.any_on() and dbg_n < dbg_buf.len) {
             dbg_buf[dbg_n] = .{ .x = x, .y = y, .w = r.size.width, .h = r.size.height, .depth = @intCast(@min(depth, 65535)), .kind = @intFromEnum(n.kind), .text = n.text, .name = n.name };
@@ -764,6 +764,28 @@ fn draw_tree(
     }
     for (n.children) |child| try draw_tree(b, eng, theme, child, depth + 1, ox, oy, pc);
     if (n.backdrop_mask) mask_backdrop(b, mask_from, .{ x, y, r.size.width, r.size.height });
+}
+
+// A frost takes one corner radius. A box whose top and bottom corners differ (a sheet: its
+// top rounded less than the screen's corners it follows) gets two frosts, the top part with
+// the top radius and the bottom part with the bottom one, overlapping in the middle: both
+// sample the same backdrop, so the overlap reads as one. One frost with the larger radius
+// left the smaller corners' edges unfrosted. The bottom part goes first: the top part then
+// covers the glass highlight a frost draws along its top edge, which would otherwise show as
+// a line across the box where the bottom part starts.
+fn frost(p: *paint.PaintContext, b: *const RenderBuilder, n: *const Node, rect: [4]f32) void {
+    std.debug.assert(rect[2] >= 0);
+    std.debug.assert(rect[3] >= 0);
+    const one = [6]f32{ rect[0], rect[1], rect[2], rect[3], n.radius, 1 };
+    const cr = n.corner_radii orelse return p.add_frost(b, one);
+    const top = @max(cr[0], cr[1]);
+    const bottom = @max(cr[2], cr[3]);
+    // Too short for two to cover its sides between the corners: the larger radius, as before.
+    if (top == bottom or rect[3] <= 2 * (top + bottom)) {
+        return p.add_frost(b, .{ rect[0], rect[1], rect[2], rect[3], @max(top, bottom), 1 });
+    }
+    p.add_frost(b, .{ rect[0], rect[1] + top, rect[2], rect[3] - top, bottom, 1 });
+    p.add_frost(b, .{ rect[0], rect[1], rect[2], rect[3] - bottom, top, 1 });
 }
 
 // After the frost has taken its backdrop, so a frosted box does not blur its own shadow.

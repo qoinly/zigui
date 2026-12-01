@@ -172,7 +172,8 @@ fn panel(f: anytype, m: Metrics, o: Options) *Node {
         .shrink = 0,
         .bg = fill,
         .border = if (m.glass) rim else null,
-        // The frost takes one radius; the larger keeps it inside the panel's corners.
+        // The radii shape the frost too: node.zig frosts the top and bottom parts each with
+        // its own radius. `radius` is the larger, for whatever reads one radius.
         .radius = @max(r, rb),
         .radii = .{ r, r, rb, rb },
         .frost = m.glass,
