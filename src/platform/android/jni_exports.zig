@@ -42,6 +42,16 @@ export fn Java_io_qoinly_zigui_ZiguiActivity_nativeOnDelta(
     ime.on_native_delta(env, deleted, text);
 }
 
+// The keyboard's Return in a single-line field, reported to the kit as Enter.
+export fn Java_io_qoinly_zigui_ZiguiActivity_nativeOnReturn(
+    env: *anyopaque,
+    this: *anyopaque,
+) callconv(.c) void {
+    _ = env;
+    _ = this;
+    custom_shell.report_return();
+}
+
 // The back funnel: pop the route stack; the jboolean is whether the press was
 // consumed (the Java side backgrounds the app when it was not).
 export fn Java_io_qoinly_zigui_ZiguiActivity_nativeOnBack(

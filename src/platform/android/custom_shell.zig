@@ -301,8 +301,10 @@ pub fn show_text_field(
     _ = secure;
     _ = numeric;
     std.debug.assert(id != 0);
+    std.debug.assert(id != DELTA_FIELD_ID); // that id is the multi-line editor's
     if (id != g_field_id) {
         g_field_id = id;
+        g_field_special = null; // a Return nobody read belonged to the field before
         ime.show_keyboard(initial);
     }
     return true;
@@ -334,6 +336,7 @@ pub fn text_delta_active() bool {
 pub fn show_text_delta() bool {
     if (g_field_id != DELTA_FIELD_ID) {
         g_field_id = DELTA_FIELD_ID;
+        g_field_special = null; // a multi-line editor takes Return as text
         ime.show_keyboard_delta();
     }
     return true;
@@ -341,10 +344,13 @@ pub fn show_text_delta() bool {
 
 pub fn hide_text_field(handle: CustomShellHandle) void {
     _ = handle;
+    std.debug.assert(g_field_special == null or g_field_id != 0); // a Return needs a field
     if (g_field_id != 0) {
         g_field_id = 0;
+        g_field_special = null;
         ime.hide_keyboard();
     }
+    std.debug.assert(g_field_id == 0);
 }
 
 pub fn text_field_value(buf: []u8) []const u8 {
@@ -364,12 +370,27 @@ pub fn text_field_secure() bool {
     return false;
 }
 
-// Text input runs through the IME; the native field forwards no app-level specials and
-// drives no completion-popup interception yet. Stubs so the shared shell facade's
-// os.tag == .linux branches resolve on Android (see custom_shell.zig).
-pub fn text_field_special() ?shell_types.FieldKey {
-    return null;
+// The keyboard's Return in a single-line field, held until the kit asks: the app decides
+// what Return does (a dialog runs its preferred action), as on iOS. The keyboard stays up.
+var g_field_special: ?shell_types.FieldKey = null;
+
+pub fn report_return() void {
+    std.debug.assert(g_field_special == null or g_field_special.? == .enter);
+    std.debug.assert(g_field_id != DELTA_FIELD_ID); // a multi-line editor takes Return as text
+    if (g_field_id == 0) return; // the field closed before the keyboard's Return arrived
+    g_field_special = .enter;
+    request_redraw();
 }
+
+pub fn text_field_special() ?shell_types.FieldKey {
+    defer g_field_special = null;
+    if (g_field_special) |k| std.debug.assert(k == .enter); // Android reports only Return
+    std.debug.assert(g_field_special == null or g_field_id != DELTA_FIELD_ID);
+    return g_field_special;
+}
+
+// No completion-popup interception yet. Stubs so the shared shell facade's
+// os.tag == .linux branches resolve on Android (see custom_shell.zig).
 pub fn set_field_intercept(on: bool) void {
     _ = on;
 }

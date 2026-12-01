@@ -139,9 +139,10 @@ editor supports.
 | `set_field_intercept(active)` | while active, the field forwards Up/Down/Tab as `text_field_special` so a popup drives its selection |
 | `text_field_replace(a, b, bytes)` | replace bytes `[a, b)` of the field (accept a completion); the caret lands after |
 
-`FieldKey` is `enum { enter, shift_enter, escape, up, down, tab }`. On iOS the field
-reports the keyboard's Return as `.enter` (the keyboard stays up; the app decides what
-Return does) and nothing else. Open the popup
+`FieldKey` is `enum { enter, shift_enter, escape, up, down, tab }`. On iOS and Android the
+field reports the keyboard's Return as `.enter` (the keyboard stays up; the app decides what
+Return does) and nothing else; Android's field is single-line, so Return never types a line
+break. Open the popup
 when the text before the caret matches a trigger, call `set_field_intercept(true)`,
 route `text_field_special()` to its selection, commit with `text_field_replace`,
 and turn intercept off when it closes. The multiline `textarea` has its own

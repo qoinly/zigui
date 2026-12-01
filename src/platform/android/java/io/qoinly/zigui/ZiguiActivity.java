@@ -26,9 +26,12 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.KeyEvent;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
+import android.widget.TextView;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 import java.io.File;
@@ -78,7 +81,20 @@ public class ZiguiActivity extends NativeActivity {
         // 1x1 so it never visibly paints over the native surface, but still has a
         // real size + a place in the hierarchy so it can take focus and raise the IME.
         addContentView(edit, new ViewGroup.LayoutParams(1, 1));
+        // A field holds one line, so the keyboard's Return is an action, not a line break.
+        // It is reported to the kit, which leaves what it does to the app, as on iOS.
+        edit.setInputType(InputType.TYPE_CLASS_TEXT);
+        edit.setImeOptions(EditorInfo.IME_ACTION_DONE);
         plainInputType = edit.getInputType();
+        edit.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            public boolean onEditorAction(TextView v, int action, KeyEvent ev) {
+                if (delta) return false;
+                // A hardware Enter arrives twice, down and up; report it once.
+                if (ev != null && ev.getAction() != KeyEvent.ACTION_DOWN) return true;
+                nativeOnReturn();
+                return true; // keep the keyboard up
+            }
+        });
         edit.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             public void onTextChanged(CharSequence s, int start, int before, int count) {
@@ -623,6 +639,8 @@ public class ZiguiActivity extends NativeActivity {
     private native void nativeOnText(String text, int caret);
 
     private native void nativeOnDelta(int deleted, String inserted);
+
+    private native void nativeOnReturn();
 
     private native boolean nativeOnBack();
 
