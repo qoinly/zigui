@@ -112,6 +112,7 @@ pub fn keyboard_inset() f32 {
 
 fn ensure_keyboard_observer() void {
     if (g_kbd_observer != null) return;
+    std.debug.assert(g_kbd_pt == 0); // nothing was observed before the observer existed
     const NSObject = objc.get_class("NSObject") orelse return;
     const Center = objc.get_class("NSNotificationCenter") orelse return;
     const cls = objc.objc_allocateClassPair(NSObject, "ZiguiKeyboardObserver", 0) orelse return;
@@ -123,6 +124,7 @@ fn ensure_keyboard_observer() void {
     const name = ns_string_stack(&buf, "UIKeyboardWillChangeFrameNotification");
     const nothing: ?objc.Id = null;
     const sel = "addObserver:selector:name:object:";
+    std.debug.assert(@intFromPtr(obs) != 0);
     objc.msg_send(void, center, sel, .{ obs, objc.sel("keyboardFrame:"), name, nothing });
     g_kbd_observer = obs;
 }
@@ -341,11 +343,13 @@ var g_field_delegate: ?objc.Id = null;
 pub fn text_field_special() ?FieldKey {
     defer g_field_special = null;
     std.debug.assert(g_field_delegate != null or g_field_special == null);
+    if (g_field_special) |k| std.debug.assert(k == .enter); // iOS reports only Return
     return g_field_special;
 }
 
 fn ensure_field_delegate() ?objc.Id {
     if (g_field_delegate) |d| return d;
+    std.debug.assert(g_field_special == null); // no Return before the delegate existed
     const NSObject = objc.get_class("NSObject") orelse return null;
     const cls = objc.objc_allocateClassPair(NSObject, "ZiguiFieldDelegate", 0) orelse return null;
     const sel = objc.sel("textFieldShouldReturn:");
