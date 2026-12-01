@@ -76,7 +76,7 @@ pub fn retake_text_delta() void {
 
 // Recolor a native-painted single-line editor's text per `spans` and set `font`,
 // live while editing. Only meaningful where the native control draws the text
-// (macOS today); the overlay backends (Linux) already colorize via the kit, so
+// (macOS and iOS); the overlay backends (Linux) already colorize via the kit, so
 // this is a no-op there. `value` is the field's current UTF-8 text (spans index
 // its bytes); `base` is the default color; `font` null keeps the system font.
 pub fn color_text_field(
@@ -86,7 +86,8 @@ pub fn color_text_field(
     font: ?[]const u8,
     font_size: f32,
 ) void {
-    if (builtin.os.tag == .macos) impl.color_text_field(value, spans, base, font, font_size);
+    const native_text = builtin.os.tag == .macos or builtin.os.tag == .ios;
+    if (native_text) impl.color_text_field(value, spans, base, font, font_size);
 }
 
 // Whether the platform's text-field overlay paints itself (a real native

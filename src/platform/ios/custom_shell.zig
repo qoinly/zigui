@@ -420,6 +420,8 @@ pub fn show_text_field(
             g_delta = false;
         }
         seed_field(f, initial, font_size, color, secure, numeric);
+        g_active_secure = secure;
+        g_recolor_hash = 0; // setText reset the styling: the next color_text_field restyles
         objc.msg_send(void, f, "setHidden:", .{objc.NO});
         _ = objc.msg_send(bool, f, "becomeFirstResponder", .{});
         g_visible = true;
@@ -501,6 +503,169 @@ pub fn text_field_value(buf: []u8) []const u8 {
     while (i < buf.len and cstr[i] != 0) : (i += 1) buf[i] = cstr[i];
     std.debug.assert(i <= buf.len); // the copy never ran past the caller's buffer
     return buf[0..i];
+}
+
+// Hash of the text, colors and face color_text_field last applied: its dirty gate, so an
+// unchanged field is not restyled each frame. Zeroed when a field is (re)seeded.
+var g_recolor_hash: u64 = 0;
+var g_active_secure: bool = false;
+
+// Styles the focused field's text while it is edited: the kit's face (a mono URL) over the
+// whole text and each span's color over its run, so typing reads like the idle field.
+// UITextField draws the text itself, so this is the only way the tokens show while typing.
+pub fn color_text_field(
+    value: []const u8,
+    spans: []const types.FieldSpan,
+    base: types.Rgba,
+    font: ?[]const u8,
+    font_size: f32,
+) void {
+    std.debug.assert(font_size > 0);
+    std.debug.assert(base.a >= 0);
+    if (g_active_secure or !g_visible) return; // never restyle masked text
+    const f = g_field orelse return;
+    const h = recolor_hash(value, spans, base, font, font_size);
+    if (h == g_recolor_hash) return;
+    // Mid-composition the field holds marked text the byte spans don't describe.
+    if (objc.msg_send(?objc.Id, f, "markedTextRange", .{}) != null) return;
+    const pool = objc.autorelease_pool_push();
+    defer objc.autorelease_pool_pop(pool);
+    const styled = styled_text(f, value, spans, base, font, font_size) orelse return;
+    // Replacing the text moves the caret to the end: put the user's selection back.
+    const sel = selection_offsets(f);
+    objc.msg_send(void, f, "setAttributedText:", .{styled});
+    if (sel) |r| select_offsets(f, r[0], r[1]);
+    g_recolor_hash = h;
+}
+
+fn recolor_hash(
+    value: []const u8,
+    spans: []const types.FieldSpan,
+    base: types.Rgba,
+    font: ?[]const u8,
+    font_size: f32,
+) u64 {
+    std.debug.assert(font_size > 0);
+    std.debug.assert(value.len <= field_buf_max);
+    var hasher = std.hash.Wyhash.init(0);
+    hasher.update(value);
+    hasher.update(std.mem.sliceAsBytes(spans));
+    hasher.update(std.mem.asBytes(&base));
+    hasher.update(font orelse "");
+    hasher.update(std.mem.asBytes(&font_size));
+    return hasher.final();
+}
+
+// The field's own text (what UIKit holds right now) with the face over all of it and each
+// span's color over its run. Spans index UTF-8 bytes of `value`; NSString ranges count
+// UTF-16 units, so each is mapped, and one past the live text is dropped (an out-of-range
+// attribute raises, which would abort).
+fn styled_text(
+    f: objc.Id,
+    value: []const u8,
+    spans: []const types.FieldSpan,
+    base: types.Rgba,
+    font: ?[]const u8,
+    size: f32,
+) ?objc.Id {
+    std.debug.assert(@intFromPtr(f) != 0);
+    std.debug.assert(size > 0);
+    const text = objc.msg_send(?objc.Id, f, "text", .{}) orelse return null;
+    const len = objc.msg_send(objc.NSUInteger, text, "length", .{});
+    if (len == 0) return null;
+    const cls = objc.get_class("NSMutableAttributedString") orelse return null;
+    const s = objc.msg_send(objc.Id, objc.alloc(cls), "initWithString:", .{text});
+    _ = objc.msg_send(objc.Id, s, "autorelease", .{});
+    // The attribute keys' string values (NSForegroundColorAttributeName, NSFontAttributeName).
+    var ck: [8]u8 = undefined;
+    const key_color = ns_string_stack(&ck, "NSColor");
+    var fk: [8]u8 = undefined;
+    const key_font = ns_string_stack(&fk, "NSFont");
+    const full = NSRange{ .location = 0, .length = len };
+    const add = "addAttribute:value:range:";
+    objc.msg_send(void, s, add, .{ key_color, ui_color(base), full });
+    if (face(font, size)) |fc| objc.msg_send(void, s, add, .{ key_font, fc, full });
+    for (spans) |sp| {
+        const b0 = @min(@as(usize, sp.start), value.len);
+        const b1 = @min(@as(usize, sp.end), value.len);
+        if (b1 <= b0) continue;
+        const lo = utf16_units(value[0..b0]);
+        const hi = utf16_units(value[0..b1]);
+        if (lo >= len or hi <= lo) continue;
+        const rng = NSRange{ .location = lo, .length = @min(hi, len) - lo };
+        objc.msg_send(void, s, add, .{ key_color, ui_color(sp.color), rng });
+    }
+    return s;
+}
+
+const NSRange = extern struct { location: objc.NSUInteger, length: objc.NSUInteger };
+
+fn ui_color(c: types.Rgba) objc.Id {
+    std.debug.assert(c.a >= 0);
+    std.debug.assert(c.a <= 1);
+    const UIColor = objc.get_class("UIColor") orelse unreachable;
+    return objc.msg_send(objc.Id, UIColor, "colorWithRed:green:blue:alpha:", .{
+        @as(objc.CGFloat, c.r),
+        @as(objc.CGFloat, c.g),
+        @as(objc.CGFloat, c.b),
+        @as(objc.CGFloat, c.a),
+    });
+}
+
+// The kit's family when UIKit knows it, else the system mono face for a named family (the
+// kit only names one for code), else the system face. Autoreleased.
+fn face(font: ?[]const u8, size: f32) ?objc.Id {
+    std.debug.assert(size > 0);
+    std.debug.assert(font == null or font.?.len > 0);
+    const UIFont = objc.get_class("UIFont") orelse return null;
+    const fs = @as(objc.CGFloat, size);
+    const fam = font orelse return objc.msg_send(?objc.Id, UIFont, "systemFontOfSize:", .{fs});
+    var buf: [64]u8 = undefined;
+    const name = ns_string_stack(&buf, fam);
+    if (objc.msg_send(?objc.Id, UIFont, "fontWithName:size:", .{ name, fs })) |named| return named;
+    const regular: objc.CGFloat = 0;
+    return objc.msg_send(?objc.Id, UIFont, "monospacedSystemFontOfSize:weight:", .{ fs, regular });
+}
+
+// UTF-16 code units in a UTF-8 slice: an astral code point is a surrogate pair.
+fn utf16_units(s: []const u8) objc.NSUInteger {
+    std.debug.assert(s.len <= field_buf_max);
+    var n: objc.NSUInteger = 0;
+    for (s, 0..) |b, i| {
+        if (b & 0xC0 != 0x80) n += 1; // a lead byte starts a code point
+        // A complete 4-byte sequence is two units; the field value can end mid-sequence
+        // (it is cut at the buffer), and that cut lead counts once.
+        if (b >= 0xF0 and i + 3 < s.len) n += 1;
+    }
+    std.debug.assert(n <= s.len);
+    return n;
+}
+
+// The selection as UTF-16 offsets from the start, so it survives the text being replaced.
+fn selection_offsets(f: objc.Id) ?[2]objc.NSInteger {
+    std.debug.assert(@intFromPtr(f) != 0);
+    std.debug.assert(g_visible);
+    const range = objc.msg_send(?objc.Id, f, "selectedTextRange", .{}) orelse return null;
+    const doc = objc.msg_send(objc.Id, f, "beginningOfDocument", .{});
+    const start = objc.msg_send(objc.Id, range, "start", .{});
+    const end = objc.msg_send(objc.Id, range, "end", .{});
+    const pos = "offsetFromPosition:toPosition:";
+    return .{
+        objc.msg_send(objc.NSInteger, f, pos, .{ doc, start }),
+        objc.msg_send(objc.NSInteger, f, pos, .{ doc, end }),
+    };
+}
+
+fn select_offsets(f: objc.Id, lo: objc.NSInteger, hi: objc.NSInteger) void {
+    std.debug.assert(lo >= 0);
+    std.debug.assert(hi >= lo);
+    const doc = objc.msg_send(objc.Id, f, "beginningOfDocument", .{});
+    const at = "positionFromPosition:offset:";
+    const a = objc.msg_send(?objc.Id, f, at, .{ doc, lo }) orelse return;
+    const b = objc.msg_send(?objc.Id, f, at, .{ doc, hi }) orelse return;
+    const span = "textRangeFromPosition:toPosition:";
+    const r = objc.msg_send(?objc.Id, f, span, .{ a, b }) orelse return;
+    objc.msg_send(void, f, "setSelectedTextRange:", .{r});
 }
 
 fn ns_string_stack(buf: []u8, s: []const u8) objc.Id {

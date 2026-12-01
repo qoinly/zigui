@@ -1804,7 +1804,8 @@ fn edit_finish(
     if (caret_out) |co| {
         if (custom_shell.text_field_caret_rect()) |cr| co.* = cr;
     }
-    if (spans.len > 0 and !secure) {
+    // A face of its own (a mono URL) needs the native editor too, colored tokens or not.
+    if ((spans.len > 0 or font != null) and !secure) {
         // Native-painted backends (macOS) draw the text themselves, so the overlay
         // path can't reach it; hand the token colors to the native editor instead.
         // Flatten to the platform span type (no weight; native coloring is fg-only).
