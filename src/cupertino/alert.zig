@@ -136,7 +136,7 @@ fn keys(o: Options) void {
     if (fc.paint.text_field_special()) |k| on_key(o, k);
 }
 
-fn on_key(o: Options, k: FieldKey) void {
+pub fn on_key(o: Options, k: FieldKey) void {
     const fc = frame_ctx.get();
     std.debug.assert(o.actions.len > 0);
     std.debug.assert(o.actions.len <= MAX_ACTIONS);
@@ -458,7 +458,7 @@ fn pick(ctx: ?*anyopaque) void {
 }
 
 // An action taken (a tap, or the field's Return or Escape): the alert closes on it.
-fn act(
+pub fn act(
     st: *pd.State,
     index: usize,
     on_pick: ?*const fn (ctx: ?*anyopaque, index: usize) void,

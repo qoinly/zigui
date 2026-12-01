@@ -231,3 +231,16 @@ pub fn sheet_cover(st: *const SheetState) f32 {
     std.debug.assert(!std.math.isNan(c));
     return c;
 }
+
+pub const Alert = cupertino.Alert;
+pub const AlertAction = cupertino.AlertAction;
+pub const AlertField = cupertino.AlertField;
+
+// The platform's alert as a full-size layer for `layers`: the iOS alert, or Android's alert
+// dialog, from the same options (title, message, actions, an optional text field).
+pub fn alert(f: anytype, o: Alert) *node.Node {
+    std.debug.assert(o.actions.len > 0);
+    std.debug.assert(o.title.len > 0);
+    if (comptime is_cupertino) return cupertino.alert(f, o);
+    return material.alert(f, o);
+}

@@ -179,3 +179,12 @@ pub fn sheet_cover(st: *const SheetState) f32 {
     std.debug.assert(!std.math.isNan(c));
     return c;
 }
+
+const alert_kit = @import("alert.zig");
+
+// The Android alert dialog (see alert.zig), taking the iOS alert's options.
+pub fn alert(f: anytype, o: alert_kit.Options) *node.Node {
+    std.debug.assert(o.actions.len > 0);
+    std.debug.assert(o.title.len > 0);
+    return alert_kit.overlay(f, o);
+}

@@ -453,3 +453,19 @@ if (zigui.cupertino.banners(f, .{
   tinted circle (a check for success, a cross for destructive, a bell otherwise).
 - Measured on iOS 27's notification banner: 6pt in from the screen's sides, at least 66pt
   tall, 24pt corners, 15pt text.
+
+## Adaptive alerts
+
+`zigui.adaptive.alert(f, .{ ... })` takes the iOS alert's options (`Alert`: title, message,
+actions, an optional text field) and shows the platform's own: the iOS alert above on iOS,
+Android's alert dialog elsewhere (`zigui.material.alert`). A screen that asks for a name
+writes it once.
+
+- Android's dialog, measured on Android 15's AlertDialog (Settings, Device name): the card
+  26.5dp in from the screen's sides (at most 560dp wide), 28dp corners, 24dp padding, a 20sp
+  title, a 14sp message, an 18sp field over an underline (2dp primary while typing), text
+  buttons on the trailing edge (14sp medium, at least 64dp wide, primary; destructive in
+  the destructive color; disabled at 38%), the page dimmed 60%. It fades in growing from
+  90% and fades out. `preferred` changes nothing there (Android has no filled action in a
+  dialog); the field has no clear button, as Android's has none.
+- Like the iOS alert, a tap on the page does nothing, and it sits above the keyboard.
