@@ -91,13 +91,10 @@ fn editing_key(event: *native.AInputEvent) bool {
 
 fn dispatch(event: *native.AInputEvent) bool {
     const etype = native.AInputEvent_getType(event);
-    if (etype == native.AINPUT_EVENT_TYPE_KEY) {
-        // The only key we own is Back, and only when a route is pushed (the
-        // handler returns false at the root so the OS backgrounds the app).
-        const is_back = native.AKeyEvent_getKeyCode(event) == native.AKEYCODE_BACK and
-            native.AKeyEvent_getAction(event) == native.AKEY_EVENT_ACTION_DOWN;
-        return is_back and custom_shell.dispatch_back();
-    }
+    std.debug.assert(etype > 0);
+    // Keys stay unhandled so Back reaches the activity's back callback exactly once, on its
+    // key up. Taking the key down here as well popped two routes for one press whenever
+    // this queue saw it.
     if (etype != native.AINPUT_EVENT_TYPE_MOTION) return false;
     const d = custom_shell.mouse_dispatch() orelse return false;
     const scale = custom_shell.surface_scale();

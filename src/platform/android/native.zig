@@ -102,7 +102,6 @@ pub const AMOTION_EVENT_ACTION_MOVE: i32 = 2;
 pub const AMOTION_EVENT_ACTION_CANCEL: i32 = 3;
 pub const AKEY_EVENT_ACTION_DOWN: i32 = 0;
 pub const AKEY_EVENT_ACTION_UP: i32 = 1;
-pub const AKEYCODE_BACK: i32 = 4;
 pub const AKEYCODE_DPAD_UP: i32 = 19;
 pub const AKEYCODE_DPAD_DOWN: i32 = 20;
 pub const AKEYCODE_DPAD_LEFT: i32 = 21;

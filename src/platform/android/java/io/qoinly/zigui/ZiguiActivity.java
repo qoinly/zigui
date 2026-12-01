@@ -122,9 +122,9 @@ public class ZiguiActivity extends NativeActivity {
                 refilling = false;
             }
         });
-        // Predictive back (the default for targetSdk 35+) retires onBackPressed: the
-        // legacy key no longer reaches the Activity, so back must come from the
-        // OnBackInvokedDispatcher instead. native pops the route stack; if it does
+        // Predictive back (the default at targetSdk 36 on Android 16) retires
+        // onBackPressed: the legacy key no longer reaches the Activity, so back must
+        // come from the OnBackInvokedDispatcher instead. native pops the route stack; if it does
         // not consume the press (the root), background the app like the system would.
         // When the soft keyboard is up it owns a higher-priority callback and hides
         // first, so this only fires once the keyboard is down. onBackPressed below
@@ -244,11 +244,11 @@ public class ZiguiActivity extends NativeActivity {
         });
     }
 
-    // The legacy back path, for API < 33 where the OnBackInvokedDispatcher above
-    // does not exist. native pops the route stack; an unconsumed press falls through
-    // to the default (background the app). A focused EditText makes the framework
-    // pre-dispatch the Back key to the IME, so a pure NativeActivity input queue
-    // never sees it - the Activity's own back handling is the reliable source.
+    // The legacy back path, below Android 16 where the OnBackInvokedDispatcher above
+    // is not used without the manifest opt-in. native pops the route stack; an
+    // unconsumed press falls through to the default (background the app). The native
+    // input queue leaves Back unhandled on purpose, so this and the callback above are
+    // the only ways a press reaches the route stack, once each.
     @Override
     public void onBackPressed() {
         if (!nativeOnBack()) {
