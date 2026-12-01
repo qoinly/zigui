@@ -20,7 +20,8 @@ pub const Rgba = color.Rgba;
 // Linux/Windows) and `mods.alt` as Option/Alt. So caret jumps split by OS: macOS uses Cmd+arrow for
 // line/doc and Option+arrow for word; elsewhere Ctrl(=cmd)+arrow jumps by word and Ctrl+Home/End by doc.
 const is_mac = builtin.os.tag == .macos;
-const touch_input = builtin.abi.isAndroid(); // typing arrives from the soft keyboard, raised while focused
+// Typing arrives from the soft keyboard, raised while focused.
+const touch_input = builtin.abi.isAndroid() or builtin.os.tag == .ios;
 pub const Quad = primitives.Quad;
 pub const SizeF = @import("../geometry.zig").SizeF;
 pub const FontWeight = text_system.FontWeight;

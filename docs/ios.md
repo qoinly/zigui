@@ -131,6 +131,18 @@ The iOS nav bar is `zigui.cupertino.nav_bar`, or `zigui.adaptive.page` for a scr
 with Android and desktop. Both float the bar over the body, which scrolls under it. See
 [Design languages](design-languages.md).
 
+## Typing
+
+A focused `text_input` or `textarea` raises the soft keyboard on its own. A `text_input` is
+edited by a native `UITextField` placed over the kit's box, so the system owns its caret,
+selection and dictation. A `textarea` keeps its own text, so the keyboard talks to an empty
+view instead: each insertion and deletion reaches the editor as a key event, as Android's
+delta mode does. Typing aids (autocorrect, capitals, smart quotes and dashes) are off in
+both: they would rewrite names, URLs and code. A hardware keyboard types characters, Return
+and Delete into a `textarea` through the same view; its arrows and Cmd shortcuts (copy,
+paste, undo) do not reach it on iOS yet. If the user dismisses the keyboard, it comes back
+when focus leaves the editor and returns (Android behaves the same).
+
 ## Native APIs
 
 Platform integration lives under `zigui.napi.*`, one struct per domain. Every call

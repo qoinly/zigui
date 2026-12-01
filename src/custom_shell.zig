@@ -63,7 +63,7 @@ pub fn system_dark() ?bool {
 // Raise the soft keyboard for a multi-line editor that keeps its own text; edits come back as
 // key events. Only touch platforms have a soft keyboard to raise.
 pub fn show_text_delta() bool {
-    if (comptime !builtin.abi.isAndroid()) return false;
+    if (comptime !builtin.abi.isAndroid() and builtin.os.tag != .ios) return false;
     return impl.show_text_delta();
 }
 

@@ -11,6 +11,7 @@
 const std = @import("std");
 const objc = @import("../macos/objc.zig");
 const native = @import("native.zig");
+const key_input = @import("key_input.zig");
 const shell_types = @import("../linux/shell_types.zig");
 const types = @import("../../window/types.zig");
 const geometry = @import("../../geometry.zig");
@@ -370,6 +371,20 @@ fn field_should_return(_: objc.Id, _: objc.Sel, _: objc.Id) callconv(.c) bool {
     return false;
 }
 
+// A multi-line editor holds the keyboard (key_input): its typing arrives as key events.
+var g_delta = false;
+
+pub fn show_text_delta() bool {
+    if (g_delta) return true;
+    const w = g_window orelse return false;
+    const view = w.view orelse return false;
+    std.debug.assert(@intFromPtr(view) != 0);
+    if (g_visible) hide_single(); // the editor takes the keyboard over from a field
+    g_delta = key_input.show(view);
+    std.debug.assert(!g_visible); // only one of the two holds the keyboard
+    return g_delta;
+}
+
 pub fn show_text_field(
     handle: CustomShellHandle,
     x: f32,
@@ -392,6 +407,10 @@ pub fn show_text_field(
         .size = .{ .width = w, .height = h },
     }});
     if (!g_visible or g_active_id != id) {
+        if (g_delta) {
+            key_input.hide(); // a field takes the keyboard over from the editor
+            g_delta = false;
+        }
         seed_field(f, initial, font_size, color, secure, numeric);
         objc.msg_send(void, f, "setHidden:", .{objc.NO});
         _ = objc.msg_send(bool, f, "becomeFirstResponder", .{});
@@ -445,7 +464,17 @@ fn seed_field(
 
 pub fn hide_text_field(handle: CustomShellHandle) void {
     _ = handle;
-    if (!g_visible) return;
+    if (g_delta) {
+        key_input.hide();
+        g_delta = false;
+    }
+    if (g_visible) hide_single();
+    std.debug.assert(!g_delta);
+    std.debug.assert(!g_visible);
+}
+
+fn hide_single() void {
+    std.debug.assert(g_visible);
     std.debug.assert(g_field != null); // visible implies the field was created
     if (g_field) |f| {
         objc.msg_send(void, f, "setHidden:", .{objc.YES});

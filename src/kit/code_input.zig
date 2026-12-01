@@ -19,7 +19,7 @@ pub const Theme = types.Theme;
 pub const Quad = primitives.Quad;
 pub const SizeF = @import("../geometry.zig").SizeF;
 
-const touch_input = builtin.abi.isAndroid();
+const touch_input = builtin.abi.isAndroid() or builtin.os.tag == .ios;
 
 pub const MAX_LEN = 16;
 
