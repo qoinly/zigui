@@ -310,6 +310,9 @@ var g_active_id: u32 = 0;
 const border_style_none: objc.NSInteger = 0;
 const keyboard_type_default: objc.NSInteger = 0;
 const keyboard_type_number_pad: objc.NSInteger = 4;
+// UITextAutocorrectionTypeNo and its kin (spelling, smart quotes, smart dashes).
+const type_no: objc.NSInteger = 1;
+const capitalize_none: objc.NSInteger = 0;
 const field_buf_max: usize = 256;
 
 fn ensure_field(view: objc.Id) ?objc.Id {
@@ -423,6 +426,13 @@ fn seed_field(
         objc.msg_send(void, f, "setTextColor:", .{col});
     }
     objc.msg_send(void, f, "setSecureTextEntry:", .{if (secure) objc.YES else objc.NO});
+    // A single-line field holds names, URLs, keys and search terms, as on the desktop: iOS's
+    // typing aids would rewrite them ("Get" became "Agent"), so they are off.
+    objc.msg_send(void, f, "setAutocorrectionType:", .{type_no});
+    objc.msg_send(void, f, "setSpellCheckingType:", .{type_no});
+    objc.msg_send(void, f, "setAutocapitalizationType:", .{capitalize_none});
+    objc.msg_send(void, f, "setSmartQuotesType:", .{type_no});
+    objc.msg_send(void, f, "setSmartDashesType:", .{type_no});
     const kb = if (numeric) keyboard_type_number_pad else keyboard_type_default;
     objc.msg_send(void, f, "setKeyboardType:", .{kb});
     var buf: [field_buf_max]u8 = undefined;
