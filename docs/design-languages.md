@@ -465,8 +465,9 @@ writes it once.
   26.5dp in from the screen's sides (at most 560dp wide), 28dp corners, 24dp padding, a 20sp
   title, a 14sp message, an 18sp field over an underline (2dp primary while typing), text
   buttons on the trailing edge (14sp medium, at least 64dp wide, primary; destructive in
-  the destructive color; disabled at 38%), the page dimmed 60%. It fades in growing from
-  90% and fades out. `preferred` changes nothing in its look (Android has no filled action
-  in a dialog), but the keyboard's Return runs it, as on iOS; the field has no clear button,
-  as Android's has none.
+  the destructive color; disabled at 38%; stacked on the trailing edge, the confirming
+  action on top, when their labels don't fit one row), the page dimmed 60%. It fades in
+  growing from 90% and fades out. `preferred` changes nothing in its look (Android has no
+  filled action in a dialog), but the keyboard's Return runs it, as on iOS; the field has no
+  clear button, as Android's has none.
 - Like the iOS alert, a tap on the page does nothing, and it sits above the keyboard.

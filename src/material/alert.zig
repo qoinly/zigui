@@ -65,7 +65,7 @@ pub fn overlay(f: anytype, o: Options) *Node {
     }, &.{
         node.col(fc.arena, .{ .height = @max(f.body.origin.y, 0), .shrink = 0 }, &.{}),
         node.col(fc.arena, .{ .grow = 1, .justify = .center, .cross = .center }, &.{
-            card(o, w, v),
+            card(o, w, v, !fit_row(f, o.actions, w - ACTIONS_X)),
         }),
         node.col(fc.arena, .{ .height = @max(below, 0), .shrink = 0 }, &.{}),
     });
@@ -88,7 +88,7 @@ fn visible(st: *const pd.State) f32 {
     };
 }
 
-fn card(o: Options, w: f32, v: f32) *Node {
+fn card(o: Options, w: f32, v: f32, stack: bool) *Node {
     const fc = frame_ctx.get();
     const t = fc.theme;
     std.debug.assert(w > 2 * PAD);
@@ -113,7 +113,7 @@ fn card(o: Options, w: f32, v: f32) *Node {
         kids.add(field_row(o.state, fd, v));
     }
     kids.add(node.col(fc.arena, .{ .height = ACTIONS_GAP, .shrink = 0 }, &.{}));
-    kids.add(buttons(o, v));
+    kids.add(if (stack) stacked(o, v) else buttons(o, v));
     kids.add(node.col(fc.arena, .{ .height = BOTTOM, .shrink = 0 }, &.{}));
     return node.col(fc.arena, .{
         .width = w * (1 - shrink),
@@ -197,6 +197,36 @@ fn buttons(o: Options, v: f32) *Node {
     return node.row(fc.arena, .{ .shrink = 0, .cross = .center }, kids.slice());
 }
 
+// Whether the buttons fit side by side in `room`, each as wide as its label needs.
+fn fit_row(f: anytype, acts: []const ca.Action, room: f32) bool {
+    std.debug.assert(acts.len > 0);
+    std.debug.assert(room > 0);
+    var need: f32 = 0;
+    for (acts) |a| {
+        const label = f.text_width(a.label, .{ .size = BTN_TEXT, .weight = .medium });
+        need += @max(BTN_MIN_W, label + 2 * BTN_PAD);
+    }
+    return need <= room;
+}
+
+// Labels too long for one row stack on the trailing edge, as Android stacks them: the
+// confirming action on top, the dismissive one under it.
+fn stacked(o: Options, v: f32) *Node {
+    const fc = frame_ctx.get();
+    std.debug.assert(o.actions.len > 0);
+    std.debug.assert(o.actions.len <= ca.MAX_ACTIONS);
+    var kids: Kids(ca.MAX_ACTIONS) = .{};
+    var i = o.actions.len;
+    while (i > 0) {
+        i -= 1;
+        kids.add(button(o, i, o.actions[i], v));
+    }
+    return node.row(fc.arena, .{ .shrink = 0 }, &.{
+        node.col(fc.arena, .{ .grow = 1, .min_width = 0, .cross = .flex_end }, kids.slice()),
+        node.col(fc.arena, .{ .width = ACTIONS_X, .shrink = 0 }, &.{}),
+    });
+}
+
 const Pick = struct {
     st: *pd.State,
     index: usize,
@@ -244,6 +274,12 @@ const TestFrame = struct {
         origin: struct { x: f32, y: f32 },
         size: struct { width: f32, height: f32 },
     } = .{ .origin = .{ .x = 0, .y = 24 }, .size = .{ .width = 411, .height = 866 } },
+
+    fn text_width(self: TestFrame, s: []const u8, o: node.Txt) f32 {
+        std.debug.assert(self.size.width > 0);
+        std.debug.assert(o.size > 0);
+        return @as(f32, @floatFromInt(s.len)) * o.size / 2;
+    }
 };
 
 var test_closed: u32 = 0;
@@ -291,4 +327,19 @@ test "material alert: title, message, field and buttons build; a pick closes it 
     _ = overlay(f, o);
     _ = overlay(f, o);
     try std.testing.expect(test_closed == 1);
+}
+
+test "material alert: buttons sit side by side while they fit, and stack when they don't" {
+    const f = TestFrame{};
+    const short = [_]ca.Action{
+        .{ .label = "Cancel", .style = .cancel },
+        .{ .label = "Rename", .preferred = true },
+    };
+    const long = [_]ca.Action{
+        .{ .label = "Keep the old name", .style = .cancel },
+        .{ .label = "Rename everywhere it is used", .preferred = true },
+    };
+    const room = f.size.width - 2 * EDGE - ACTIONS_X;
+    try std.testing.expect(fit_row(f, &short, room));
+    try std.testing.expect(!fit_row(f, &long, room));
 }
