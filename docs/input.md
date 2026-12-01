@@ -118,7 +118,8 @@ Any box is draggable: set `on_drag` / `on_drag_end` on its config (see
 [Layout](layout.md)). The handler gets a window-space `(x, y)`; a drag supersedes
 `on_click`, so treat a no-movement release in `on_drag_end` as a plain click. On touch,
 `yield_vertical` lets a vertical flick that starts on the box scroll the list under it
-instead, with `on_drag_cancel` telling the box to undo what the press began. For
+instead, with `on_drag_cancel` telling the box to undo what the press began. As in UIKit,
+only a flick in the first 0.15s goes to the scroll; after that the box keeps the touch. For
 a ready-made divider between panes, reach for `zigui.resize_handle` (see
 [kit/containers](kit/containers.md)).
 

@@ -30,6 +30,9 @@ pub const HitBox = types.HitBox;
 const touch_input = builtin.abi.isAndroid() or builtin.os.tag == .ios;
 const TOUCH_SLOP: f32 = 8; // points a press may wander and still be a tap (Android touch slop)
 const LONG_PRESS_S: f64 = 0.45;
+// How long a yielding control's touch may still go to the scroll under it: UIKit's scroll
+// views hold a touch back about this long, then the control keeps it to the lift.
+const YIELD_S: f64 = 0.15;
 const Quad = primitives.Quad;
 
 // Adaptive-poll signals for the desktop poll loop (platform/linux/app.zig reads
@@ -737,6 +740,7 @@ pub const PaintContext = struct {
             self.touch_pending = false;
             self.touch_x0 = x; // a yielding control measures its slop from here
             self.touch_y0 = y;
+            self.touch_t0 = monotonic_seconds() - self.base_s; // and its yield window
             return self.press_at(x, y);
         };
         self.touch_pending = true;
@@ -899,14 +903,17 @@ pub const PaintContext = struct {
         self.renderer.request_redraw();
     }
 
-    // A yielding control keeps the touch once it moves across; a touch that leaves the slop
-    // more down than across is a scroll after all: the control undoes and lets go.
+    // A yielding control keeps the touch once it moves across or the first YIELD_S has
+    // passed; before that, a touch that leaves the slop more down than across is a scroll
+    // after all: the control undoes and lets go.
     fn yield_drag(self: *PaintContext, x: f32, y: f32) void {
         std.debug.assert(self.drag_yields);
         std.debug.assert(touch_input);
         const dx = @abs(x - self.touch_x0);
         const dy = @abs(y - self.touch_y0);
-        if (dx > TOUCH_SLOP and dx >= dy) {
+        const late = monotonic_seconds() - self.base_s - self.touch_t0 > YIELD_S;
+        // Moving across, or past the window: the control has the touch for good.
+        if ((dx > TOUCH_SLOP and dx >= dy) or late) {
             self.drag_yields = false;
             return;
         }

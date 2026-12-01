@@ -240,8 +240,8 @@ pub const HitBox = struct {
     // Touch: fires instead of on_drag_end when the captured touch ends without being the
     // control's (the system took it, or it yielded to a scroll below), so it undoes.
     on_drag_cancel: ?*const fn (ctx: ?*anyopaque) void = null,
-    // Touch: a press that leaves the slop vertically before it moved across hands the touch
-    // back to the scroll under it (a switch in a list), as UIKit's scroll views do.
+    // Touch: a press that leaves the slop vertically early, before it moved across, hands the
+    // touch back to the scroll under it (a switch in a list), as UIKit's scroll views do.
     yield_vertical: bool = false,
     on_context: ?*const fn (ctx: ?*anyopaque, x: f32, y: f32) void = null,
     // Middle-button press (e.g. middle-click a tab to close it).

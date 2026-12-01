@@ -1,7 +1,8 @@
 // The iOS stepper: a capsule split into minus and plus by a hairline. A tap steps once as
 // the finger lifts; held, the side starts stepping after a pause and keeps on until the
-// finger lifts or slides off. A flick up or down that starts on it scrolls the list instead,
-// as UIKit's scroll views hold a touch back. A side at its limit dims and ignores presses.
+// finger lifts or slides off. A flick up or down in its first 0.15s scrolls the list instead,
+// as UIKit's scroll views hold a touch back; past that it keeps the touch. A side at its
+// limit dims and ignores presses.
 // Measured on iOS 27's UIStepper: 93 x 31pt, a 0.67pt divider 24pt tall, 12.67pt glyphs
 // drawn 1.67pt thick.
 

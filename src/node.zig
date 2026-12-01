@@ -104,8 +104,8 @@ pub const Node = struct {
     // Touch: runs instead of on_drag_end when the drag ends without being the box's (the
     // system took the touch, or it yielded to a scroll), so the box undoes what it began.
     on_drag_cancel: ?*const fn (ctx: ?*anyopaque) void = null,
-    // Touch: a press that leaves the slop vertically before it moved across goes to the
-    // scroll under the box instead, as UIKit's scroll views hold a touch back.
+    // Touch: a press that leaves the slop vertically early, before it moved across, goes to
+    // the scroll under the box instead, as UIKit's scroll views hold a touch back.
     yield_vertical: bool = false,
     // Touch long-press (held still ~0.45s), with click_ctx; the release then skips on_click.
     on_long_press: ?callbacks.ClickFn = null,

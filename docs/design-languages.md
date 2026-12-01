@@ -160,8 +160,8 @@ below the previous card and 6pt above its own; 35pt between headerless sections;
 switch with a capsule thumb (`cupertino.switch_control`, interactive: a press turns the
 thumb into a 59x39 glass lens over the track, a tap slides it across in 250ms as the track
 takes the accent, a drag carries it and the release keeps the nearer side; a touch that
-moves down rather than across scrolls the list instead and leaves the value as it was, and
-a tap let go 44pt off up or down does not flip it).
+moves down rather than across in its first 0.15s scrolls the list instead and leaves the
+value as it was, and a tap let go 44pt off up or down does not flip it).
 `switch_control(.{ on, state, on_toggle, ctx })` places one on its own: `on` is the value,
 `state` a `SwitchState` kept across frames, `on_toggle` flips the app's value and `ctx`
 reaches it. On a dark theme the cards lift off a plain page; on a light one they sit white on
@@ -361,10 +361,10 @@ return zigui.cupertino.alert(f, .{
 `zigui.cupertino.stepper(f, .{ ... })` is the iOS stepper: minus and plus in one capsule,
 split by a hairline. A tap steps once as the finger lifts; held, the side starts stepping
 after half a second and then every tenth of one until the finger lifts or slides off. A
-flick up or down that starts on it scrolls the list under it instead, as UIKit's scroll
-views hold a touch back. A side at its limit dims and ignores presses. Show the value
-beside it (iOS puts it on the leading side, 10pt away, in the secondary color). Material
-has no counterpart yet.
+flick up or down in its first 0.15s scrolls the list under it instead, as UIKit's scroll
+views hold a touch back; past that the stepper keeps the touch. A side at its limit dims
+and ignores presses. Show the value beside it (iOS puts it on the leading side, 10pt away,
+in the secondary color). Material has no counterpart yet.
 
 ```zig
 var timeout_step: zigui.cupertino.StepperState = .{}; // lives as long as the screen
