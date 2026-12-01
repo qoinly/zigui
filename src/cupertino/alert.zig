@@ -47,6 +47,9 @@ pub const Options = struct {
     title: []const u8,
     message: ?[]const u8 = null,
     actions: []const Action, // at most one .cancel
+    // Runs as an action is tapped, between frames, with its index into `actions`: its work
+    // goes here, so it is done before the alert has faded (the page may change under it).
+    on_pick: ?*const fn (ctx: ?*anyopaque, index: usize) void = null,
     // Runs once the alert is gone, with the index into `actions` of the one tapped.
     on_close: pd.CloseFn,
     ctx: ?*anyopaque = null, // default: the run state
@@ -260,7 +263,12 @@ fn fits(f: anytype, a: Action, room: f32) bool {
     return f.text_width(a.label, .{ .size = TITLE }) + 2 * BTN_LABEL_X <= room;
 }
 
-const Pick = struct { st: *pd.State, index: usize };
+const Pick = struct {
+    st: *pd.State,
+    index: usize,
+    on_pick: ?*const fn (ctx: ?*anyopaque, index: usize) void,
+    ctx: ?*anyopaque,
+};
 
 fn capsule(o: Options, i: usize, v: f32, width: f32) *Node {
     const fc = frame_ctx.get();
@@ -275,7 +283,7 @@ fn capsule(o: Options, i: usize, v: f32, width: f32) *Node {
     var press = t.foreground;
     press.a = 0.22 * v;
     const p = fc.arena.create(Pick) catch @panic("node arena oom");
-    p.* = .{ .st = o.state, .index = i };
+    p.* = .{ .st = o.state, .index = i, .on_pick = o.on_pick, .ctx = o.ctx orelse fc.state };
     return node.col(fc.arena, .{
         .width = width,
         .height = BTN_H,
@@ -297,6 +305,7 @@ fn pick(ctx: ?*anyopaque) void {
     if (p.st.phase == .closing or p.st.phase == .closed) return;
     p.st.picked = p.index;
     pd.dismiss(p.st);
+    if (p.on_pick) |run| run(p.ctx, p.index);
 }
 
 const TestFrame = struct {
@@ -315,6 +324,11 @@ const TestFrame = struct {
 };
 
 var test_closed: u32 = 0;
+var test_pick_at: ?usize = null;
+fn test_pick(ctx: ?*anyopaque, index: usize) void {
+    _ = ctx;
+    test_pick_at = index;
+}
 var test_picked: ?usize = null;
 fn test_close(ctx: ?*anyopaque, picked: ?usize) void {
     _ = ctx;
@@ -366,8 +380,11 @@ test "alert: Cancel leads a pair and ends a stack, a tap on the page keeps it, a
     pd.swallow(&st); // a tap on the page
     _ = overlay(f, o);
     try std.testing.expect(st.phase == .open);
-    var p = Pick{ .st = &st, .index = 0 };
+    test_pick_at = null;
+    var p = Pick{ .st = &st, .index = 0, .on_pick = test_pick, .ctx = null };
     pick(&p);
+    try std.testing.expect(test_pick_at.? == 0); // at the tap, before the fade
+    try std.testing.expect(test_closed == 0);
     f.time = 2;
     _ = overlay(f, o); // stamps the close's start
     f.time = 3;
