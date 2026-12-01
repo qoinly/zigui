@@ -166,19 +166,19 @@ zigui.col(.{ .grow = 1, .bg = list.list_background() }, &.{
 ### cupertino lists
 
 `cupertino.list_section`, `list_tile`, `icon_tile`, `toggle`, `list_background` (measured on
-Settings, iOS 27): cards 16pt from the screen edge with a 26pt radius; 52pt rows (64pt with a
-subtitle); a 28pt icon tile 18pt in, the label at 60pt; dividers 1pt from the label to 20pt
-before the card's right edge; 17pt titles and values; a 17pt semibold muted header, 29pt
-below the previous card and 6pt above its own; 35pt between headerless sections; a 63x28
-switch with a capsule thumb (`cupertino.switch_control`, interactive: a press turns the
-thumb into a 59x39 glass lens over the track, a tap slides it across in 250ms as the track
-takes the accent, a drag carries it and the release keeps the nearer side; a touch that
-moves down rather than across in its first 0.15s scrolls the list instead and leaves the
-value as it was, and a tap let go 44pt off up or down does not flip it).
-`switch_control(.{ on, state, on_toggle, ctx })` places one on its own: `on` is the value,
-`state` a `SwitchState` kept across frames, `on_toggle` flips the app's value and `ctx`
-reaches it. On a dark theme the cards lift off a plain page; on a light one they sit white on
-a dimmed page. `chevron` is the `navigates` disclosure.
+Settings, iOS 27): cards 16pt from the screen edge with a 26pt radius; 52pt rows (69.33pt
+with a subtitle, as UIKit's subtitle cell); a 28pt icon tile 18pt in, the label at 60pt;
+dividers 1pt from the label to 20pt before the card's right edge; 17pt titles and values; a
+17pt semibold muted header, 29pt below the previous card and 6pt above its own; 35pt between
+headerless sections; a 63x28 switch with a capsule thumb (`cupertino.switch_control`,
+interactive: a press turns the thumb into a 59x39 glass lens over the track, a tap slides it
+across in 250ms as the track takes the accent, a drag carries it and the release keeps the
+nearer side; a touch that moves down rather than across in its first 0.15s scrolls the list
+instead and leaves the value as it was, and a tap let go 44pt off up or down does not flip
+it). `switch_control(.{ on, state, on_toggle, ctx })` places one on its own: `on` is the
+value, `state` a `SwitchState` kept across frames, `on_toggle` flips the app's value and
+`ctx` reaches it. On a dark theme the cards lift off a plain page; on a light one they sit
+white on a dimmed page. `chevron` is the `navigates` disclosure.
 
 `icon_tile` (and a tile's `icon`) keeps its white glyph legible on any theme: a fill too light
 for it, such as a pastel accent, is darkened in OKLCH lightness with its hue kept and its

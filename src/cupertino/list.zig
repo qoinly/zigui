@@ -18,7 +18,8 @@ const Theme = types.Theme;
 const MARGIN: f32 = 16; // card to screen edge
 const RADIUS: f32 = 26;
 const ROW_H: f32 = 52;
-const ROW_H_TWO_LINE: f32 = 64; // a row with a subtitle
+// A row with a subtitle: UIKit's subtitle cell, 17pt over 15pt (iOS 27, 69.33pt).
+const ROW_H_TWO_LINE: f32 = 208.0 / 3.0;
 const EDGE: f32 = 20; // text, value and chevron inset from the card edges
 const ICON_X: f32 = 18; // the icon tile's inset; the label then starts at 60
 const ICON: f32 = 28;
