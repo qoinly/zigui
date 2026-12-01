@@ -392,8 +392,11 @@ return zigui.cupertino.stepper(f, .{
 
 `zigui.cupertino.segmented(f, .{ ... })` is the iOS segmented control: equal segments in a
 capsule track, the selected one under a raised capsule thumb that slides to the next pick
-in 0.3s. A tap reports the segment's index; the caller owns the selection and passes it
-back as `selected`. It fills the width it is given. Material has no counterpart yet.
+in 0.3s. A tap picks a segment as the finger lifts. A press on the thumb turns it into a
+glass lens that follows the finger along the track; let go, it settles into the segment
+under it. A flick up or down in the first 0.15s scrolls the list instead, and a finger let
+go 44pt above or below the track picks nothing. The caller owns the selection and passes
+it back as `selected`. It fills the width it is given. Material has no counterpart yet.
 
 ```zig
 var filter_seg: zigui.cupertino.SegmentedState = .{}; // lives as long as the screen
@@ -401,15 +404,18 @@ return zigui.cupertino.segmented(f, .{
     .state = &filter_seg,
     .items = &.{ .{ .label = "All", .detail = "12" }, .{ .label = "Failed", .detail = "3" } },
     .selected = @intFromEnum(filter),
-    .on_select = pick_filter, // fn (ctx, index: usize), at the tap, between frames
+    .on_select = pick_filter, // fn (ctx, index: usize), at the lift, between frames
 });
 ```
 
 - `Segmented`: `state`, `items` (`Segment`: `label`, `detail` a short note in the
   secondary color such as a count, `dot` a small accent dot; 2 to `segmented_max`),
   `selected`, `on_select` + `ctx`.
+- The state must outlive frames (a global or a field), and `ctx` too: the lift reaches
+  them after the frame that drew the control is gone.
 - The thumb finds its place from the track's width as last laid out: on the first frame it
   sits in its segment, and from then on it slides.
 - Measured on iOS 27's UISegmentedControl: a 32pt track (the foreground at 7% on a light
   theme, 11% on a dark one), segments 2pt in from it and 4pt apart, a 28pt thumb (white on
-  a light theme), 13pt labels in the foreground color, the selected one semibold.
+  a light theme) that grows 11pt across and 8.5pt up and down into a clear lens while held,
+  13pt labels in the foreground color, the selected one semibold.

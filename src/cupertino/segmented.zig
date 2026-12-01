@@ -1,8 +1,10 @@
 // The iOS segmented control: equal segments in a capsule track, the selected one under a
-// raised capsule thumb that slides to the next pick. A tap reports the segment; the caller
-// owns the selection. Measured on iOS 27's UISegmentedControl: a 32pt track, segments 2pt
-// in from it and 4pt apart, a 28pt thumb (white on a light theme), 13pt labels, the
-// selected one semibold.
+// raised capsule thumb. A tap picks a segment as the finger lifts. A press on the thumb
+// turns it into a glass lens that follows the finger along the track; let go, it settles
+// into the segment under it. The caller owns the selection. Measured on iOS 27's
+// UISegmentedControl: a 32pt track, segments 2pt in from it and 4pt apart, a 28pt thumb
+// (white on a light theme) that grows 11pt across and 8.5pt up and down as a lens, 13pt
+// labels, the selected one semibold.
 
 const std = @import("std");
 const node = @import("../node.zig");
@@ -16,10 +18,15 @@ pub const MAX_SEGMENTS = 8;
 const H: f32 = 32;
 const INSET: f32 = 2;
 const GAP: f32 = 4;
+const THUMB_H: f32 = H - 2 * INSET;
+const LENS_X: f32 = 11; // the lens past the thumb on each side
+const LENS_Y: f32 = 8.5;
 const LABEL: f32 = 13;
 const DETAIL: f32 = 12;
 const DOT: f32 = 5;
+const AWAY: f32 = 44; // a finger let go this far above or below the track picks nothing
 const SLIDE_S: f64 = 0.3;
+const LENS_S: f64 = 0.1;
 
 pub const Segment = struct {
     label: []const u8,
@@ -27,66 +34,113 @@ pub const Segment = struct {
     dot: bool = false, // a small accent dot after the label (the segment holds something)
 };
 
-// Kept across frames: where the thumb is and where it slides.
+pub const SelectFn = *const fn (ctx: ?*anyopaque, index: usize) void;
+
+// Lives as long as the control is on screen: a press reaches it after the frame that drew
+// the control is gone, so nothing here points into a frame's arena.
 pub const State = struct {
     rect: [4]f32 = .{ 0, 0, 0, 0 }, // the track as last laid out
     shown: f32 = -1, // the thumb's place in segments (fractional mid-slide); < 0 unset
     from: f32 = 0,
     to: f32 = 0,
     t0: f64 = 0,
+    lens: f32 = 0, // 0 the thumb .. 1 the glass lens
+    lens_from: f32 = 0,
+    lens_t0: f64 = 0,
+    lens_want: f32 = 0,
+    down: bool = false, // a finger is on the track
+    dragging: bool = false, // it pressed the thumb, which now follows it
+    finger_x: f32 = 0,
+    away: bool = false, // it is well above or below the track: its lift picks nothing
+    count: usize = 0, // the segments, the selection and the handler, refreshed each frame
+    selected: usize = 0,
+    on_select: ?SelectFn = null,
+    ctx: ?*anyopaque = null,
 };
 
 pub const Options = struct {
     state: *State,
     items: []const Segment,
     selected: usize,
-    // Runs at the tap, between frames, with the segment's index; select it there.
-    on_select: *const fn (ctx: ?*anyopaque, index: usize) void,
+    // Runs as the finger lifts on a new segment, between frames: select it there.
+    on_select: SelectFn,
     ctx: ?*anyopaque = null, // default: the run state
 };
 
 pub fn view(f: anytype, o: Options) *Node {
     const fc = frame_ctx.get();
-    const t = fc.theme;
+    const st = o.state;
     std.debug.assert(o.items.len >= 2);
     std.debug.assert(o.items.len <= MAX_SEGMENTS);
     std.debug.assert(o.selected < o.items.len);
-    slide(o.state, f.time, o.selected);
-    const light = t.background.is_light();
-    var track = t.foreground;
+    st.count = o.items.len;
+    st.selected = o.selected;
+    st.on_select = o.on_select;
+    st.ctx = o.ctx orelse fc.state;
+    const seg_w = segment_width(st);
+    slide(st, f.time, if (st.dragging and seg_w > 0) follow(st, seg_w) else null);
+    step_lens(st, f.time);
+    const light = fc.theme.background.is_light();
+    var track = fc.theme.foreground;
     track.a = if (light) 0.067 else 0.11;
-    const n: f32 = @floatFromInt(o.items.len);
-    const seg_w = (o.state.rect[2] - 2 * INSET - GAP * (n - 1)) / n;
     // Until the track has been laid out once the thumb sits in its segment, unmoving.
-    const placed = seg_w > 0;
     var kids: Kids(2) = .{};
-    if (placed) kids.add(thumb_layer(o.state, seg_w, thumb_fill(light)));
-    kids.add(labels(o, if (placed) null else thumb_fill(light)));
+    if (seg_w > 0) kids.add(thumb_layer(st, seg_w, light));
+    kids.add(labels(o, if (seg_w > 0) null else thumb_fill(light)));
     return node.col(fc.arena, .{
         .height = H,
         .shrink = 0,
         .bg = track,
         .radius = H / 2,
-        .rect_out = &o.state.rect,
+        .rect_out = &st.rect,
+        .on_drag = press,
+        .on_drag_end = release,
+        .on_drag_cancel = cancel,
+        .yield_vertical = true,
+        .click_ctx = st,
         .name = "segmented",
     }, &.{node.layers(fc.arena, kids.slice())});
 }
 
-fn thumb_fill(light: bool) Rgba {
-    const t = frame_ctx.get().theme;
-    std.debug.assert(t.foreground.a > 0);
-    std.debug.assert(t.background.a > 0);
-    const white = Rgba{ .r = 1, .g = 1, .b = 1, .a = 1 };
-    return if (light) white else mix(t.background, t.foreground, 0.32);
+fn segment_width(st: *const State) f32 {
+    std.debug.assert(st.count >= 2);
+    std.debug.assert(st.rect[2] >= 0);
+    const n: f32 = @floatFromInt(st.count);
+    return (st.rect[2] - 2 * INSET - GAP * (n - 1)) / n;
 }
 
-// Moves the thumb toward the selection over SLIDE_S, easing out.
-fn slide(st: *State, now: f64, selected: usize) void {
+// The thumb's place under a dragging finger, in segments.
+fn follow(st: *const State, seg_w: f32) f32 {
+    std.debug.assert(seg_w > 0);
+    std.debug.assert(st.count >= 2);
+    const at = (st.finger_x - st.rect[0] - INSET - seg_w / 2) / (seg_w + GAP);
+    return std.math.clamp(at, 0, @as(f32, @floatFromInt(st.count - 1)));
+}
+
+// The segment under x.
+fn index_at(st: *const State, x: f32) usize {
+    const seg_w = segment_width(st);
+    std.debug.assert(st.count >= 2);
+    std.debug.assert(!std.math.isNan(x));
+    if (seg_w <= 0) return st.selected;
+    const at = (x - st.rect[0] - INSET + GAP / 2) / (seg_w + GAP);
+    const last: f32 = @floatFromInt(st.count - 1);
+    return @intFromFloat(@floor(std.math.clamp(at, 0, last)));
+}
+
+// The thumb sits under a dragging finger (`held`), or else eases to the selection.
+fn slide(st: *State, now: f64, held: ?f32) void {
     std.debug.assert(now >= 0);
-    std.debug.assert(SLIDE_S > 0);
-    const want: f32 = @floatFromInt(selected);
+    std.debug.assert(st.selected < st.count);
+    if (held) |at| {
+        st.shown = at;
+        st.to = at;
+        return;
+    }
+    const want: f32 = @floatFromInt(st.selected);
     if (st.shown < 0) {
-        st.* = .{ .rect = st.rect, .shown = want, .from = want, .to = want, .t0 = now };
+        st.shown = want;
+        st.to = want;
         return;
     }
     if (want != st.to) {
@@ -101,59 +155,96 @@ fn slide(st: *State, now: f64, selected: usize) void {
     frame_ctx.get().paint.animating = true;
 }
 
-fn thumb_layer(st: *const State, seg_w: f32, fill: Rgba) *Node {
+// The lens grows while the thumb is held and shrinks back once it is let go.
+fn step_lens(st: *State, now: f64) void {
+    std.debug.assert(st.lens >= 0);
+    std.debug.assert(st.lens <= 1);
+    const want: f32 = if (st.dragging) 1 else 0;
+    if (want != st.lens_want) {
+        st.lens_want = want;
+        st.lens_from = st.lens;
+        st.lens_t0 = now;
+    }
+    if (st.lens == want) return;
+    const k: f32 = @floatCast(std.math.clamp((now - st.lens_t0) / LENS_S, 0, 1));
+    st.lens = if (k >= 1) want else st.lens_from + (want - st.lens_from) * k;
+    frame_ctx.get().paint.animating = true;
+}
+
+fn thumb_fill(light: bool) Rgba {
+    const t = frame_ctx.get().theme;
+    std.debug.assert(t.foreground.a > 0);
+    std.debug.assert(t.background.a > 0);
+    const white = Rgba{ .r = 1, .g = 1, .b = 1, .a = 1 };
+    return if (light) white else mix(t.background, t.foreground, 0.32);
+}
+
+// The thumb, or as it is held the lens: a clear wash with a hairline rim and a soft shadow,
+// reaching past the track.
+fn thumb_layer(st: *const State, seg_w: f32, light: bool) *Node {
     const fc = frame_ctx.get();
     std.debug.assert(seg_w > 0);
     std.debug.assert(st.shown >= 0);
+    const l = st.lens;
+    var glass = if (light) Rgba{ .r = 1, .g = 1, .b = 1, .a = 1 } else fc.theme.foreground;
+    glass.a = if (light) 0.55 else 0.12;
+    const fill = lerp(thumb_fill(light), glass, l);
+    var rim = fc.theme.foreground;
+    rim.a = 0.18 * l;
+    const shade = Rgba{ .r = 0, .g = 0, .b = 0, .a = 0.12 * l };
+    const w = seg_w + 2 * LENS_X * l;
+    const h = THUMB_H + 2 * LENS_Y * l;
     return node.row(fc.arena, .{ .grow = 1, .cross = .center }, &.{
-        node.col(fc.arena, .{ .width = INSET + st.shown * (seg_w + GAP), .shrink = 0 }, &.{}),
         node.col(fc.arena, .{
-            .width = seg_w,
-            .height = H - 2 * INSET,
+            .width = INSET + st.shown * (seg_w + GAP) - LENS_X * l,
+            .shrink = 0,
+        }, &.{}),
+        node.col(fc.arena, .{
+            .width = w,
+            .height = h,
             .shrink = 0,
             .bg = fill,
-            .radius = (H - 2 * INSET) / 2,
+            .border = if (l > 0) rim else null,
+            .border_width = if (l > 0) 0.5 else 0,
+            .radius = h / 2,
+            .shadow = if (l > 0) .{ .color = shade, .blur = 10, .y = 3 } else null,
         }, &.{}),
     });
 }
 
-const Pick = struct {
-    index: usize,
-    count: usize,
-    on_select: *const fn (ctx: ?*anyopaque, index: usize) void,
-    ctx: ?*anyopaque,
-};
+fn lerp(a: Rgba, b: Rgba, k: f32) Rgba {
+    std.debug.assert(k >= 0);
+    std.debug.assert(k <= 1);
+    return .{
+        .r = a.r + (b.r - a.r) * k,
+        .g = a.g + (b.g - a.g) * k,
+        .b = a.b + (b.b - a.b) * k,
+        .a = a.a + (b.a - a.a) * k,
+    };
+}
 
-// The segments' labels, each its own tap target; `fill` paints the selected one's thumb
-// in place while the sliding thumb has no width to go by.
+// The segments' labels; `fill` paints the selected one's thumb in place while the thumb
+// layer has no width to go by. A dragged thumb's segment reads as the selected one.
 fn labels(o: Options, fill: ?Rgba) *Node {
     const fc = frame_ctx.get();
+    const st = o.state;
     std.debug.assert(o.items.len >= 2);
     std.debug.assert(o.selected < o.items.len);
+    const bold = if (st.dragging) @as(usize, @intFromFloat(@round(st.shown))) else o.selected;
     var kids: Kids(2 * MAX_SEGMENTS) = .{};
     for (o.items, 0..) |it, i| {
         if (i > 0) kids.add(node.col(fc.arena, .{ .width = GAP, .shrink = 0 }, &.{}));
-        const p = fc.arena.create(Pick) catch @panic("node arena oom");
-        p.* = .{
-            .index = i,
-            .count = o.items.len,
-            .on_select = o.on_select,
-            .ctx = o.ctx orelse fc.state,
-        };
-        const on = i == o.selected;
         kids.add(node.row(fc.arena, .{
             .grow = 1,
             .basis = 0,
             .min_width = 0,
-            .height = H - 2 * INSET,
+            .height = THUMB_H,
             .justify = .center,
             .cross = .center,
             .gap = .{ .px = 4 },
-            .bg = if (on) fill else null,
-            .radius = (H - 2 * INSET) / 2,
-            .on_click = pick,
-            .click_ctx = p,
-        }, segment(it, on)));
+            .bg = if (i == o.selected) fill else null,
+            .radius = THUMB_H / 2,
+        }, segment(it, i == bold)));
     }
     const pad = node.Cfg{ .grow = 1, .cross = .center, .pad = .{ .px = INSET } };
     return node.row(fc.arena, pad, kids.slice());
@@ -185,11 +276,46 @@ fn segment(it: Segment, on: bool) []const *Node {
     return fc.arena.dupe(*Node, kids.slice()) catch @panic("node arena oom");
 }
 
-fn pick(ctx: ?*anyopaque) void {
-    const p: *const Pick = @ptrCast(@alignCast(ctx orelse return));
-    std.debug.assert(p.count <= MAX_SEGMENTS);
-    std.debug.assert(p.index < p.count);
-    p.on_select(p.ctx, p.index);
+// The press, then each move of the finger: a press on the thumb picks it up; any move
+// tracks the finger, and one well above or below the track marks its lift as no pick.
+fn press(ctx: ?*anyopaque, x: f32, y: f32) void {
+    const st: *State = @ptrCast(@alignCast(ctx orelse return));
+    std.debug.assert(st.count >= 2);
+    std.debug.assert(!std.math.isNan(x));
+    const mid = st.rect[1] + st.rect[3] / 2;
+    st.away = @abs(y - mid) > st.rect[3] / 2 + AWAY;
+    st.finger_x = x;
+    if (st.down) return;
+    st.down = true;
+    st.dragging = index_at(st, x) == st.selected;
+}
+
+// The lift: a held thumb settles in the segment under it, a tap picks the one under it.
+fn release(ctx: ?*anyopaque) void {
+    const st: *State = @ptrCast(@alignCast(ctx orelse return));
+    std.debug.assert(st.count >= 2);
+    std.debug.assert(st.selected < st.count);
+    const pick = index_at(st, st.finger_x);
+    const live = st.down and !st.away and pick != st.selected;
+    end(st);
+    if (!live) return;
+    if (st.on_select) |run| run(st.ctx, pick);
+}
+
+// The touch went to the scroll (or the system): nothing is picked.
+fn cancel(ctx: ?*anyopaque) void {
+    const st: *State = @ptrCast(@alignCast(ctx orelse return));
+    std.debug.assert(st.count >= 2);
+    std.debug.assert(st.selected < st.count);
+    end(st);
+}
+
+fn end(st: *State) void {
+    std.debug.assert(st.count >= 2);
+    std.debug.assert(st.lens >= 0);
+    st.down = false;
+    st.dragging = false;
+    st.away = false;
 }
 
 const TestFrame = struct { time: f64 = 0 };
@@ -200,7 +326,7 @@ fn test_select(ctx: ?*anyopaque, index: usize) void {
     test_picked = index;
 }
 
-test "segmented: the thumb sits on the selection, slides to a new one, a tap reports" {
+test "segmented: a tap picks on the lift, a held thumb follows and settles, a flick picks none" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const theme = @import("../window/types.zig").Theme.default_dark();
@@ -208,20 +334,36 @@ test "segmented: the thumb sits on the selection, slides to a new one, a tap rep
     var fc = frame_ctx.FrameCtx{ .arena = arena_state.allocator(), .theme = &theme, .paint = &pc };
     frame_ctx.enter(&fc);
     defer frame_ctx.leave();
-    const items = [_]Segment{ .{ .label = "All" }, .{ .label = "Failed", .detail = "3" } };
+    const items = [_]Segment{ .{ .label = "A" }, .{ .label = "B" }, .{ .label = "C" } };
     var st = State{};
     var o = Options{ .state = &st, .items = &items, .selected = 0, .on_select = test_select };
     _ = view(TestFrame{}, o);
     try std.testing.expect(st.shown == 0);
-    st.rect = .{ 16, 0, 370, H }; // as layout would have written it
-    o.selected = 1;
-    _ = view(TestFrame{ .time = 1 }, o); // the slide starts
-    _ = view(TestFrame{ .time = 1.15 }, o);
+    st.rect = .{ 0, 0, 2 * INSET + 3 * 100 + 2 * GAP, H }; // segments 100 wide
+    test_picked = null;
+    press(&st, 250, H / 2); // on C: a tap
+    try std.testing.expect(!st.dragging);
+    release(&st);
+    try std.testing.expect(test_picked.? == 2);
+    test_picked = null;
+    press(&st, 50, H / 2); // on the thumb (A): held
+    try std.testing.expect(st.dragging);
+    press(&st, 160, H / 2);
+    _ = view(TestFrame{ .time = 1 }, o);
     try std.testing.expect(st.shown > 0);
-    try std.testing.expect(st.shown < 1);
+    try std.testing.expect(st.shown < 2);
+    release(&st);
+    try std.testing.expect(test_picked.? == 1);
+    o.selected = 1;
+    _ = view(TestFrame{ .time = 1.1 }, o); // it settles from where it was let go
     _ = view(TestFrame{ .time = 2 }, o);
     try std.testing.expect(st.shown == 1);
-    var p = Pick{ .index = 0, .count = 2, .on_select = test_select, .ctx = null };
-    pick(&p);
-    try std.testing.expect(test_picked.? == 0);
+    test_picked = null;
+    press(&st, 250, H / 2);
+    cancel(&st); // a flick that went to the scroll
+    try std.testing.expect(test_picked == null);
+    press(&st, 250, H / 2);
+    press(&st, 250, H + AWAY + 1); // let go well below
+    release(&st);
+    try std.testing.expect(test_picked == null);
 }
