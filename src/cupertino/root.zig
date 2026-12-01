@@ -281,6 +281,19 @@ pub fn stepper(f: anytype, o: Stepper) *node.Node {
     return stepper_kit.view(f, o);
 }
 
+const segmented_kit = @import("segmented.zig");
+pub const Segmented = segmented_kit.Options;
+pub const Segment = segmented_kit.Segment;
+pub const SegmentedState = segmented_kit.State;
+pub const segmented_max = segmented_kit.MAX_SEGMENTS;
+
+// The iOS segmented control (see segmented.zig): equal segments, a sliding thumb.
+pub fn segmented(f: anytype, o: Segmented) *node.Node {
+    std.debug.assert(o.items.len >= 2);
+    std.debug.assert(o.selected < o.items.len);
+    return segmented_kit.view(f, o);
+}
+
 // How far a sheet's panel stands above the screen's bottom edge, as last drawn.
 pub fn sheet_cover(st: *const SheetState) f32 {
     const c = sheet_kit.cover(st, sheet_metrics);

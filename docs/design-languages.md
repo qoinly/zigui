@@ -387,3 +387,29 @@ return zigui.cupertino.stepper(f, .{
   value.
 - Measured on iOS 27's UIStepper: 93 x 31pt, a 0.67pt divider 24pt tall, 12.67pt glyphs
   1.67pt thick, the fill the foreground at 7%, a pressed side at about 15%.
+
+## Segmented controls
+
+`zigui.cupertino.segmented(f, .{ ... })` is the iOS segmented control: equal segments in a
+capsule track, the selected one under a raised capsule thumb that slides to the next pick
+in 0.3s. A tap reports the segment's index; the caller owns the selection and passes it
+back as `selected`. It fills the width it is given. Material has no counterpart yet.
+
+```zig
+var filter_seg: zigui.cupertino.SegmentedState = .{}; // lives as long as the screen
+return zigui.cupertino.segmented(f, .{
+    .state = &filter_seg,
+    .items = &.{ .{ .label = "All", .detail = "12" }, .{ .label = "Failed", .detail = "3" } },
+    .selected = @intFromEnum(filter),
+    .on_select = pick_filter, // fn (ctx, index: usize), at the tap, between frames
+});
+```
+
+- `Segmented`: `state`, `items` (`Segment`: `label`, `detail` a short note in the
+  secondary color such as a count, `dot` a small accent dot; 2 to `segmented_max`),
+  `selected`, `on_select` + `ctx`.
+- The thumb finds its place from the track's width as last laid out: on the first frame it
+  sits in its segment, and from then on it slides.
+- Measured on iOS 27's UISegmentedControl: a 32pt track (the foreground at 7% on a light
+  theme, 11% on a dark one), segments 2pt in from it and 4pt apart, a 28pt thumb (white on
+  a light theme), 13pt labels in the foreground color, the selected one semibold.
