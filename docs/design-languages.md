@@ -419,3 +419,28 @@ return zigui.cupertino.segmented(f, .{
   theme, 11% on a dark one), segments 2pt in from it and 4pt apart, a 28pt thumb (white on
   a light theme) that grows 11pt across and 8.5pt up and down into a clear lens while held,
   13pt labels in the foreground color, the selected one semibold.
+
+## Banners
+
+`zigui.cupertino.banners(f, .{ ... })` shows in-app feedback the way iOS shows a
+notification while the app is open: a glass card drops from behind the top of the screen to
+just under the status bar, holds, and goes back up. A swipe up sends it away at once; an
+action at its trailing edge ("Undo") runs and closes it. One shows at a time: a newer message
+takes the place of an older one. It takes the same `ToastSlot`s as `toasts`, so an app posts
+feedback one way and shows it as a banner on iOS and a toast elsewhere. It returns null when
+nothing is up; put it in the hud. Material has no counterpart yet: keep `toasts` there.
+
+```zig
+var banner_state: zigui.cupertino.BannerState = .{}; // lives as long as the app
+if (zigui.cupertino.banners(f, .{
+    .state = &banner_state,
+    .slots = &app.toasts,
+    .top = f.body.origin.y + 1, // just under the status bar
+})) |n| layers.append(n);
+```
+
+- `Banners`: `state`, `slots`, `top` (where the card rests).
+- A message holds 2.6s, 6s with an action. The leading mark is the slot's variant as a
+  tinted circle (a check for success, a cross for destructive, a bell otherwise).
+- Measured on iOS 27's notification banner: 6pt in from the screen's sides, at least 66pt
+  tall, 24pt corners, 15pt text.

@@ -1385,6 +1385,7 @@ test {
     _ = @import("cupertino/alert.zig");
     _ = @import("cupertino/stepper.zig");
     _ = @import("cupertino/segmented.zig");
+    _ = @import("cupertino/banner.zig");
     _ = @import("render/layers.zig");
     _ = @import("kit/bottom_sheet.zig");
     _ = @import("kit/floating_tab_bar.zig");

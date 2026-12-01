@@ -294,6 +294,18 @@ pub fn segmented(f: anytype, o: Segmented) *node.Node {
     return segmented_kit.view(f, o);
 }
 
+const banner_kit = @import("banner.zig");
+pub const Banners = banner_kit.Options;
+pub const BannerState = banner_kit.State;
+
+// The iOS banner (see banner.zig): the newest toast slot as a glass card under the status
+// bar; null when none is up. Takes the slots `toasts` takes.
+pub fn banners(f: anytype, o: Banners) ?*node.Node {
+    std.debug.assert(o.slots.len > 0);
+    std.debug.assert(o.top >= 0);
+    return banner_kit.view(f, o);
+}
+
 // How far a sheet's panel stands above the screen's bottom edge, as last drawn.
 pub fn sheet_cover(st: *const SheetState) f32 {
     const c = sheet_kit.cover(st, sheet_metrics);
