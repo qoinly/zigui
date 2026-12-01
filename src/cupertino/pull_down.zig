@@ -62,7 +62,7 @@ pub const Options = struct {
     anchor: [4]f32, // the button's rect (x, y, w, h), as it was drawn
     items: []const Item,
     // Runs once the menu is gone, with the row tapped (null: closed from outside).
-    on_close: *const fn (ctx: ?*anyopaque, picked: ?usize) void,
+    on_close: CloseFn,
     ctx: ?*anyopaque = null, // default: the run state
 };
 
@@ -332,11 +332,23 @@ const Line = struct {
 // anything is built on the state, and returns true: the menu is gone.
 pub fn advance(st: *State, now: f64, o: Options) bool {
     std.debug.assert(now >= 0);
+    std.debug.assert(o.items.len > 0);
+    return step(st, now, .{ .open_s = OPEN_S, .close_s = CLOSE_S }, o.on_close, o.ctx);
+}
+
+pub const Timing = struct { open_s: f64, close_s: f64 };
+pub const CloseFn = *const fn (ctx: ?*anyopaque, picked: ?usize) void;
+
+// `advance` with the caller's durations, for another overlay on the same state machine.
+pub fn step(st: *State, now: f64, tm: Timing, on_close: CloseFn, ctx: ?*anyopaque) bool {
+    std.debug.assert(now >= 0);
     std.debug.assert(st.k >= 0);
+    std.debug.assert(tm.open_s > 0);
+    std.debug.assert(tm.close_s > 0);
     if (st.phase == .closed) {
         if (!st.reported) {
             st.reported = true;
-            o.on_close(o.ctx orelse frame_ctx.get().state, st.picked);
+            on_close(ctx orelse frame_ctx.get().state, st.picked);
         }
         return true;
     }
@@ -345,7 +357,7 @@ pub fn advance(st: *State, now: f64, o: Options) bool {
         st.restamp = false;
     }
     if (st.phase == .start) st.* = .{ .phase = .opening, .t0 = now, .rows_rect = st.rows_rect };
-    const dur = if (st.phase == .closing) CLOSE_S else OPEN_S;
+    const dur = if (st.phase == .closing) tm.close_s else tm.open_s;
     if (st.phase != .open) {
         st.k = @floatCast(std.math.clamp((now - st.t0) / dur, 0, 1));
         // The frame after a close ends must come, to run on_close.
