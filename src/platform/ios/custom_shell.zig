@@ -17,6 +17,7 @@ const geometry = @import("../../geometry.zig");
 const ios_app = @import("app.zig");
 
 pub const KeyMods = shell_types.KeyMods;
+pub const FieldKey = shell_types.FieldKey;
 pub const KeyCode = shell_types.KeyCode;
 pub const KeyEvent = shell_types.KeyEvent;
 pub const MouseDispatch = shell_types.MouseDispatch;
@@ -323,9 +324,43 @@ fn ensure_field(view: objc.Id) ?objc.Id {
         objc.msg_send(void, f, "setBackgroundColor:", .{clear});
     }
     objc.msg_send(void, f, "setHidden:", .{objc.YES});
+    if (ensure_field_delegate()) |d| objc.msg_send(void, f, "setDelegate:", .{d});
     objc.msg_send(void, view, "addSubview:", .{f});
     g_field = f;
     return f;
+}
+
+// The keyboard's Return, reported to the kit the way the desktop editors report Enter (a
+// dialog's field submits on it), instead of UIKit's default of doing nothing.
+var g_field_special: ?FieldKey = null;
+var g_field_delegate: ?objc.Id = null;
+
+pub fn text_field_special() ?FieldKey {
+    defer g_field_special = null;
+    std.debug.assert(g_field_delegate != null or g_field_special == null);
+    return g_field_special;
+}
+
+fn ensure_field_delegate() ?objc.Id {
+    if (g_field_delegate) |d| return d;
+    const NSObject = objc.get_class("NSObject") orelse return null;
+    const cls = objc.objc_allocateClassPair(NSObject, "ZiguiFieldDelegate", 0) orelse return null;
+    const sel = objc.sel("textFieldShouldReturn:");
+    _ = objc.class_addMethod(cls, sel, @ptrCast(&field_should_return), "B@:@");
+    objc.objc_registerClassPair(cls);
+    const d = objc.msg_send(objc.Id, objc.msg_send(objc.Id, cls, "alloc", .{}), "init", .{});
+    std.debug.assert(@intFromPtr(d) != 0);
+    g_field_delegate = d; // kept for the app's life: UITextField holds its delegate weakly
+    return d;
+}
+
+// Records the Return and keeps the keyboard: the app decides what Return does.
+fn field_should_return(_: objc.Id, _: objc.Sel, _: objc.Id) callconv(.c) bool {
+    std.debug.assert(g_field != null);
+    std.debug.assert(g_field_delegate != null);
+    g_field_special = .enter;
+    request_redraw();
+    return false;
 }
 
 pub fn show_text_field(

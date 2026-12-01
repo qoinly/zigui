@@ -103,10 +103,12 @@ pub fn text_field_caret_rect() ?[4]f32 {
 
 // A special key the focused native field saw but leaves for app-level UI (find bar Enter /
 // Shift+Enter / Escape; Up/Down/Tab while a completion popup intercepts). Wired on Linux and
-// macOS; other backends return null until their native fields forward it.
+// macOS; iOS reports the keyboard's Return as Enter; other backends return null until their
+// native fields forward it.
 pub const FieldKey = enum { enter, shift_enter, escape, up, down, tab };
 pub fn text_field_special() ?FieldKey {
-    if (builtin.os.tag != .linux and builtin.os.tag != .macos) return null;
+    const has = builtin.os.tag == .linux or builtin.os.tag == .macos or builtin.os.tag == .ios;
+    if (!has) return null;
     return switch (impl.text_field_special() orelse return null) {
         .enter => .enter,
         .shift_enter => .shift_enter,
