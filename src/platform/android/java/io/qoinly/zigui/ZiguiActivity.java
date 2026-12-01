@@ -168,6 +168,9 @@ public class ZiguiActivity extends NativeActivity {
                 setDelta(false);
                 edit.setText(initial);
                 edit.setSelection(initial.length());
+                // setText reported the caret at the start; the kit draws it where typing goes.
+                // The kit counts bytes and clamps to the text, so past the end lands at the end.
+                nativeOnText(initial, Integer.MAX_VALUE);
                 edit.requestFocus();
                 InputMethodManager imm =
                     (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
