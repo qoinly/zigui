@@ -188,11 +188,13 @@ reads is used as given.
 
 ### material lists
 
-`material.list_section`, `list_tile`, `toggle`, `list_background`: a 12pt medium label in the
-theme's primary color over a card with a 22pt radius on the plain surface; 48pt rows (54pt with
-a subtitle) with a 14pt-rounded press highlight; a 20pt tinted glyph in a 24pt box; 13pt
-titles over 11pt summaries; the Material 3 switch (an outlined track with a small thumb when
-off, a filled track with a large thumb when on).
+`material.list_section`, `list_tile`, `toggle`, `list_background`: a 14pt medium label in the
+theme's primary color over a card with a 22pt radius on the plain surface. Rows follow the
+Material 3 list item: 56pt (72pt with a subtitle) with a 14pt-rounded press highlight, 16pt
+before the content and 24pt after it, a 24pt tinted glyph 16pt from the text, 16pt titles
+over 14pt summaries, and an 11pt medium trailing value 16pt after the text. The Material 3
+switch, as measured on Android 16 Settings: a 52x32pt track, outlined (2pt) with a 16pt thumb
+when off, filled with a 24pt thumb when on, the thumb centered 16pt from its end.
 
 ## Tab bars
 

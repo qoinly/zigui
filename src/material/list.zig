@@ -17,11 +17,21 @@ const Theme = types.Theme;
 
 const RADIUS: f32 = 22; // the card
 const ROW_RADIUS: f32 = 14; // a row's press highlight
-const ROW_H: f32 = 48;
-const ROW_H_TWO_LINE: f32 = 54;
+// Row metrics from the Material 3 list item spec: 56dp rows (72dp with supporting text),
+// 16dp before the content and 24dp after it, a 24dp leading glyph 16dp from the text,
+// a 16sp headline (Body Large) over 14sp supporting text (Body Medium), and an 11sp
+// trailing value (Label Small).
+const ROW_H: f32 = 56;
+const ROW_H_TWO_LINE: f32 = 72;
 const EDGE: f32 = 16;
+const EDGE_END: f32 = 24;
 const ICON_BOX: f32 = 24;
-const ICON_GAP: f32 = 14;
+const ICON_GAP: f32 = 16;
+const TRAILING_GAP: f32 = 16;
+const HEADLINE_SIZE: f32 = 16;
+const SUPPORTING_SIZE: f32 = 14;
+const VALUE_SIZE: f32 = 11;
+const HEADER_SIZE: f32 = 14; // a section label, Title Small, as Android Settings sets it
 const LABEL_ABOVE: f32 = 20;
 const LABEL_BELOW: f32 = 8;
 const MAX_TILES = 32; // a section's rows
@@ -69,15 +79,15 @@ pub fn tile(a: A, t: *const Theme, o: Tile) *Node {
     }
     kids.add(labels(a, t, o.title, o.subtitle));
     if (o.value.len > 0) {
-        kids.add(gap(a, 12));
-        const vs = node.Txt{ .size = 13, .color = t.muted_foreground };
+        kids.add(gap(a, TRAILING_GAP));
+        const vs = node.Txt{ .size = VALUE_SIZE, .weight = .medium, .color = t.muted_foreground };
         kids.add(node.text(a, o.value, vs));
     }
     if (o.trailing) |tr| {
-        kids.add(gap(a, 12));
+        kids.add(gap(a, TRAILING_GAP));
         kids.add(tr);
     }
-    kids.add(gap(a, EDGE));
+    kids.add(gap(a, EDGE_END));
     return node.row(a, .{
         .height = if (o.subtitle.len > 0) ROW_H_TWO_LINE else ROW_H,
         .cross = .center,
@@ -93,9 +103,9 @@ pub fn tile(a: A, t: *const Theme, o: Tile) *Node {
 fn labels(a: A, t: *const Theme, title: []const u8, subtitle: []const u8) *Node {
     std.debug.assert(title.len > 0);
     std.debug.assert(t.foreground.a >= 0);
-    const head = node.text(a, title, .{ .size = 13, .color = t.foreground });
-    if (subtitle.len == 0) return node.col(a, .{ .grow = 1 }, &.{head});
-    const ss = node.Txt{ .size = 11, .color = t.muted_foreground, .truncate = true };
+    const head = node.text(a, title, .{ .size = HEADLINE_SIZE, .color = t.foreground });
+    if (subtitle.len == 0) return node.col(a, .{ .grow = 1, .min_width = 0 }, &.{head});
+    const ss = node.Txt{ .size = SUPPORTING_SIZE, .color = t.muted_foreground, .truncate = true };
     const sub = node.text(a, subtitle, ss);
     return node.col(a, .{ .grow = 1, .min_width = 0, .gap = .{ .px = 1 } }, &.{ head, sub });
 }
@@ -111,7 +121,7 @@ fn glyph(a: A, ic: Icon, color: Rgba) *Node {
         .shrink = 0,
         .cross = .center,
         .justify = .center,
-    }, &.{kit_nodes.icon(a, ic, .{ .size = 20, .color = color })});
+    }, &.{kit_nodes.icon(a, ic, .{ .size = ICON_BOX, .color = color })});
 }
 
 pub const Section = struct {
@@ -129,7 +139,7 @@ pub fn section(a: A, t: *const Theme, o: Section, tiles: []const *Node) *Node {
     // The first section also clears the page edge above it.
     kids.add(vgap(a, if (o.first) LABEL_ABOVE + EDGE else LABEL_ABOVE));
     if (o.header) |h| {
-        const sty = node.Txt{ .size = 12, .weight = .medium, .color = t.primary };
+        const sty = node.Txt{ .size = HEADER_SIZE, .weight = .medium, .color = t.primary };
         kids.add(node.row(a, .{}, &.{ gap(a, EDGE + 4), node.text(a, h, sty) }));
         kids.add(vgap(a, LABEL_BELOW));
     }
@@ -139,39 +149,57 @@ pub fn section(a: A, t: *const Theme, o: Section, tiles: []const *Node) *Node {
 }
 
 // The Material 3 switch: an outlined track with a small thumb when off, a filled track with a
-// large thumb when on. Visual only; the row takes the tap.
+// large thumb when on. Visual only; the row takes the tap. Measured on Android 16 Settings:
+// a 52x32dp track with a 2dp outline, a 16dp thumb off and a 24dp one on, each centered
+// 16dp from its end.
+const SWITCH_W: f32 = 52;
+const SWITCH_H: f32 = 32;
+const THUMB_OFF: f32 = 16;
+const THUMB_ON: f32 = 24;
+
 pub fn toggle(a: A, t: *const Theme, on: bool) *Node {
     std.debug.assert(t.primary.a >= 0);
     std.debug.assert(t.foreground.a >= 0);
     if (on) return node.row(a, .{
-        .width = 46,
-        .height = 28,
-        .radius = 14,
+        .width = SWITCH_W,
+        .height = SWITCH_H,
+        .radius = SWITCH_H / 2,
         .shrink = 0,
         .bg = t.primary,
         .cross = .center,
         .justify = .flex_end,
-        .pad = .{ .px = 3 },
+        .pad = .{ .px = (SWITCH_H - THUMB_ON) / 2 },
     }, &.{on_thumb(a, t)});
     const thumb = mix(t.background, t.foreground, 0.4);
+    const off_thumb = node.Cfg{
+        .width = THUMB_OFF,
+        .height = THUMB_OFF,
+        .radius = THUMB_OFF / 2,
+        .bg = thumb,
+    };
     return node.row(a, .{
-        .width = 46,
-        .height = 28,
-        .radius = 14,
+        .width = SWITCH_W,
+        .height = SWITCH_H,
+        .radius = SWITCH_H / 2,
         .shrink = 0,
         .bg = mix(t.background, t.foreground, 0.08),
         .border = mix(t.background, t.foreground, 0.3),
         .border_width = 2,
         .cross = .center,
         .justify = .flex_start,
-        .pad = .{ .px = 7 },
-    }, &.{node.col(a, .{ .width = 14, .height = 14, .radius = 7, .bg = thumb }, &.{})});
+        .pad = .{ .px = (SWITCH_H - THUMB_OFF) / 2 },
+    }, &.{node.col(a, off_thumb, &.{})});
 }
 
 fn on_thumb(a: A, t: *const Theme) *Node {
     std.debug.assert(t.primary_foreground.a >= 0);
     std.debug.assert(t.primary.a >= 0);
-    const cfg = node.Cfg{ .width = 22, .height = 22, .radius = 11, .bg = t.primary_foreground };
+    const cfg = node.Cfg{
+        .width = THUMB_ON,
+        .height = THUMB_ON,
+        .radius = THUMB_ON / 2,
+        .bg = t.primary_foreground,
+    };
     return node.col(a, cfg, &.{});
 }
 
