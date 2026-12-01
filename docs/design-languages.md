@@ -343,9 +343,10 @@ return zigui.cupertino.alert(f, .{
 });
 ```
 
-- `Alert`: `state`, `title`, `message` (optional; each line its own paragraph, a blank line
-  a gap), `actions` (`AlertAction`: `label`, `style` `.default` / `.cancel` /
-  `.destructive`; at most `alert_max`, at most one `.cancel`), `on_close` + `ctx`.
+- `Alert`: `state`, `title`, `message` (optional, empty is none; each line its own
+  paragraph, a blank line a gap), `actions` (`AlertAction`: `label`, `style` `.default` /
+  `.cancel` / `.destructive`; at most `alert_max`, at most one `.cancel`), `on_close` +
+  `ctx`.
 - `on_close` runs while the overlay builds: an action that changes what the body builds on
   belongs to the next tick, not to the callback.
 - Measured on iOS 27's UIAlertController: 320pt wide, 32pt corners, text 30pt in (title

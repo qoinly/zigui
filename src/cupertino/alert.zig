@@ -151,10 +151,11 @@ fn content(f: anytype, o: Options, w: f32, v: f32) *Node {
         .weight = .semi_bold,
         .color = ink,
     })));
-    if (o.message) |m| {
+    // An empty message is no message: no gap is left for it.
+    if (o.message) |m| if (m.len > 0) {
         kids.add(node.col(fc.arena, .{ .height = TEXT_GAP, .shrink = 0 }, &.{}));
         kids.add(paragraphs(m, quiet));
-    }
+    };
     kids.add(node.col(fc.arena, .{ .height = BODY_GAP, .shrink = 0 }, &.{}));
     kids.add(actions(f, o, w, v));
     kids.add(node.col(fc.arena, .{ .height = BOTTOM, .shrink = 0 }, &.{}));
@@ -354,6 +355,9 @@ test "alert: Cancel leads a pair and ends a stack, a tap on the page keeps it, a
         .on_close = test_close,
     };
     try std.testing.expect(paragraphs(o.message.?, theme.foreground).children.len == 3);
+    var bare = o;
+    bare.message = "";
+    try std.testing.expect(content(f, bare, W, 1).children.len == 5);
     test_closed = 0;
     _ = overlay(f, o);
     f.time = 1;
