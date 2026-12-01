@@ -55,6 +55,18 @@ pub const Style = enum {
 
 pub const Icon = icon_render.Icon;
 
+// A bar button in the trailing group: several share one glass capsule, as UIKit groups a
+// navigation item's right bar buttons. rect_out reports the button's frame, where a menu it
+// opens grows from.
+pub const Action = struct {
+    icon: Icon,
+    on_click: callbacks.ClickFn,
+    ctx: ?*anyopaque = null, // defaults to the bar's ctx
+    rect_out: ?*[4]f32 = null,
+};
+
+pub const MAX_ACTIONS = 3;
+
 pub const Options = struct {
     title: []const u8,
     style: Style = .inline_,
@@ -65,12 +77,18 @@ pub const Options = struct {
     on_back: ?callbacks.ClickFn = null, // or one calling this (an app without a NavStack)
     on_action: ?callbacks.ClickFn = null, // an optional circle glass action button, right
     action_icon: ?Icon = null, // the action button's glyph
+    actions: []const Action = &.{}, // the trailing group (instead of on_action)
     ctx: ?*anyopaque = null,
     theme: *const Theme,
     paint: ?*custom_paint.PaintContext = null,
 };
 
 const CIRCLE_D: f32 = 44; // the glass circle buttons' diameter (the iOS nav touch target)
+// A group's capsule, measured on iOS 27: each glyph's center 23pt in from the capsule's end,
+// neighbors 54pt apart (two buttons: a 100pt capsule, 44pt tall like the circles).
+const GROUP_END: f32 = 23;
+const GROUP_PITCH: f32 = 54;
+const TITLE_GAP: f32 = 12; // an inline title's text box to a button beside it
 
 // iOS floats the bar (no flow space); other platforms reserve the nav row.
 pub fn height() f32 {
@@ -132,7 +150,8 @@ pub fn render(b: *RenderBuilder, x: f32, y: f32, w: f32, opts: Options) RenderEr
         if (opts.paint) |p| try scroll_edge(b, p, x, w, band_h, frost_strength, opts.theme);
     }
     const large_y = top + IOS_NAV_H - lift;
-    try render_titles(b, x, w, top, large_y, opts.title, small_a, large_a, opts.theme);
+    const room = title_room(x, w, opts);
+    try render_titles(b, x, w, top, large_y, opts.title, small_a, large_a, room, opts.theme);
     if (opts.search) |hint| {
         if (search_a > 0.01) try render_search(b, x, w, search_y, hint, search_a, opts.theme);
     }
@@ -149,7 +168,59 @@ pub fn render(b: *RenderBuilder, x: f32, y: f32, w: f32, opts: Options) RenderEr
         const ax = x + w - IOS_EDGE - CIRCLE_D;
         if (opts.action_icon) |ic| try circle_button(b, ax, button_y, ic, cb, opts.ctx, opts);
     }
+    if (opts.actions.len > 0) try action_group(b, x + w - IOS_EDGE, button_y, opts);
     return SizeF.init(w, 0);
+}
+
+// The trailing group's width: one button is the circle, more share a capsule.
+fn group_width(n: usize) f32 {
+    std.debug.assert(n > 0);
+    std.debug.assert(n <= MAX_ACTIONS);
+    if (n == 1) return CIRCLE_D;
+    return 2 * GROUP_END + GROUP_PITCH * @as(f32, @floatFromInt(n - 1));
+}
+
+// The span an inline title may use: clear of the back button and of the trailing buttons.
+fn title_room(x: f32, w: f32, opts: Options) [2]f32 {
+    std.debug.assert(w > 0);
+    std.debug.assert(opts.actions.len <= MAX_ACTIONS);
+    const has_back = opts.show_back or opts.on_back != null;
+    const left = x + IOS_EDGE + (if (has_back) CIRCLE_D + TITLE_GAP else 0);
+    var right = x + w - IOS_EDGE;
+    if (opts.actions.len > 0) right -= group_width(opts.actions.len) + TITLE_GAP;
+    if (opts.on_action != null) right -= CIRCLE_D + TITLE_GAP;
+    return .{ left, @max(right, left) };
+}
+
+// The trailing buttons in one glass capsule ending at `right`, each glyph on its own slot.
+fn action_group(b: *RenderBuilder, right: f32, y: f32, opts: Options) RenderError!void {
+    std.debug.assert(opts.actions.len <= MAX_ACTIONS);
+    std.debug.assert(opts.on_action == null); // one trailing control set
+    const n = opts.actions.len;
+    if (n == 1) {
+        const a = opts.actions[0];
+        const cx = right - CIRCLE_D;
+        if (a.rect_out) |r| r.* = .{ cx, y, CIRCLE_D, CIRCLE_D };
+        return circle_button(b, cx, y, a.icon, a.on_click, a.ctx orelse opts.ctx, opts);
+    }
+    const gw = group_width(n);
+    const gx = right - gw;
+    try glass(b, gx, y, gw, opts);
+    const slot = gw / @as(f32, @floatFromInt(n));
+    for (opts.actions, 0..) |a, i| {
+        const center = gx + GROUP_END + GROUP_PITCH * @as(f32, @floatFromInt(i));
+        const sx = gx + slot * @as(f32, @floatFromInt(i));
+        if (a.rect_out) |r| r.* = .{ sx, y, slot, CIRCLE_D };
+        if (opts.paint) |p| try p.add_hitbox(.{
+            .x = sx,
+            .y = y,
+            .w = slot,
+            .h = CIRCLE_D,
+            .on_click = a.on_click,
+            .ctx = a.ctx orelse opts.ctx,
+        });
+        try glyph(b, center - CIRCLE_D / 2, y, a.icon, opts);
+    }
 }
 
 // The small centered nav-row title (fades in with the frost) and the large left-aligned
@@ -163,6 +234,7 @@ fn render_titles(
     title: []const u8,
     small_a: f32,
     large_a: f32,
+    room: [2]f32, // the inline title's span, clear of the buttons
     theme: *const Theme,
 ) RenderError!void {
     std.debug.assert(top >= 0);
@@ -173,7 +245,12 @@ fn render_titles(
         const sty = label.Style{ .font_size = 17, .weight = .semi_bold, .color = c };
         const lm = label.measure(b, title, sty);
         const ty = top + (IOS_NAV_H - (lm.ascent + lm.descent)) / 2;
-        _ = try label.render(b, x + w / 2 - lm.width / 2, ty, title, sty);
+        // Centered on the bar while that clears the buttons; else it starts after the back
+        // button and truncates before the trailing ones, as UIKit's does.
+        const centered = x + w / 2 - lm.width / 2;
+        const fits = centered >= room[0] and centered + lm.width <= room[1];
+        const tx = if (fits) centered else room[0];
+        _ = try label.render_clamped(b, tx, ty, title, room[1] - tx, sty);
     }
     if (large_a > 0.01) {
         const c = fade(theme.foreground, large_a);
@@ -252,21 +329,33 @@ fn circle_button(
 ) RenderError!void {
     std.debug.assert(!(opts.show_back and opts.on_back != null)); // one back control only
     std.debug.assert(cy >= 0);
-    if (opts.paint) |p| {
-        p.add_frost(b, .{ cx, cy, CIRCLE_D, CIRCLE_D, CIRCLE_D / 2, 1 });
-        try p.add_hitbox(
-            .{ .x = cx, .y = cy, .w = CIRCLE_D, .h = CIRCLE_D, .on_click = cb, .ctx = ctx },
-        );
-    }
-    // The frost alone vanishes into a same-colored page. Native glass lifts the disc a little
-    // toward white on both themes (iOS 27: 247 on a 242 page, 32 on black) with a faint rim.
+    if (opts.paint) |p| try p.add_hitbox(
+        .{ .x = cx, .y = cy, .w = CIRCLE_D, .h = CIRCLE_D, .on_click = cb, .ctx = ctx },
+    );
+    try glass(b, cx, cy, CIRCLE_D, opts);
+    try glyph(b, cx, cy, icon, opts);
+}
+
+// The glass shape of a circle (w = CIRCLE_D) or a group's capsule. The frost alone vanishes
+// into a same-colored page: native glass lifts it a little toward white on both themes
+// (iOS 27: 247 on a 242 page, 32 on black) with a faint rim.
+fn glass(b: *RenderBuilder, gx: f32, gy: f32, gw: f32, opts: Options) RenderError!void {
+    std.debug.assert(gw >= CIRCLE_D);
+    std.debug.assert(gy >= 0);
+    if (opts.paint) |p| p.add_frost(b, .{ gx, gy, gw, CIRCLE_D, CIRCLE_D / 2, 1 });
     const lift: f32 = if (opts.theme.background.is_light()) 0.55 else 0.12;
-    var disc = Quad.init(cx, cy, CIRCLE_D, CIRCLE_D);
+    var disc = Quad.init(gx, gy, gw, CIRCLE_D);
     _ = disc.set_background(fade(Rgba.white, lift));
     _ = disc.set_corner_radius(CIRCLE_D / 2);
     _ = disc.set_border_color(fade(opts.theme.foreground, 0.06));
     _ = disc.set_border_width(1);
     try b.append_quad(disc);
+}
+
+// A bar glyph centered in a CIRCLE_D square at (cx, cy).
+fn glyph(b: *RenderBuilder, cx: f32, cy: f32, icon: Icon, opts: Options) RenderError!void {
+    std.debug.assert(cy >= 0);
+    std.debug.assert(!std.math.isNan(cx)); // negative mid slide: a parent page parallaxes left
     const isz: f32 = 24;
     const iy = cy + (CIRCLE_D - isz) / 2;
     _ = try icon_render.render_icon_centered_xy(b, cx, iy, CIRCLE_D, isz, icon, .{

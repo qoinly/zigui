@@ -15,8 +15,17 @@ const request_back = @import("../kit/navigator.zig").request_back;
 
 pub const BAR_H: f32 = 48;
 
+// An action icon at the bar's end; rect_out reports its slot, where a menu it opens anchors.
+pub const Action = struct {
+    icon: icon_render.Icon,
+    on_click: *const fn (ctx: ?*anyopaque) void,
+    ctx: ?*anyopaque = null,
+    rect_out: ?*[4]f32 = null,
+};
+
 pub const AppBarOptions = struct {
     show_back: bool = false,
+    actions: []const Action = &.{}, // icon buttons at the end, in order
     paint: ?*custom_paint.PaintContext = null,
     // Make the title a menu trigger (e.g. a workspace or account switcher): a chevron
     // follows it and a tap on either fires this with title_ctx.
@@ -60,10 +69,48 @@ pub fn render(
     const ls = label.Style{ .font_size = 17, .weight = .semi_bold, .color = theme.foreground };
     const m = label.measure(b, title, ls);
     const top = y + (BAR_H - (m.ascent + m.descent)) / 2;
+    const actions_w = BAR_H * @as(f32, @floatFromInt(opts.actions.len));
     if (opts.on_title) |cb| if (opts.paint) |p| {
-        try title_menu(b, p, x + w, y, title_x, m.width, cb, theme, opts.title_ctx);
+        try title_menu(b, p, x + w - actions_w, y, title_x, m.width, cb, theme, opts.title_ctx);
     };
-    _ = try label.render(b, title_x, top, title, ls);
+    _ = try label.render_clamped(b, title_x, top, title, x + w - actions_w - title_x, ls);
+    for (opts.actions, 0..) |a, i| {
+        const ax = x + w - actions_w + BAR_H * @as(f32, @floatFromInt(i));
+        try action_slot(b, ax, y, a, theme, opts);
+    }
+}
+
+// An action's square slot at the bar's end, hovered and clickable, as the back slot.
+fn action_slot(
+    b: *RenderBuilder,
+    ax: f32,
+    y: f32,
+    a: Action,
+    theme: *const Theme,
+    opts: AppBarOptions,
+) RenderError!void {
+    std.debug.assert(!std.math.isNan(ax)); // negative mid slide, as a page leaves
+    std.debug.assert(a.ctx != null); // app_bar defaults it to the run state
+    if (a.rect_out) |r| r.* = .{ ax, y, BAR_H, BAR_H };
+    if (opts.paint) |p| {
+        if (p.is_hovered(ax, y, BAR_H, BAR_H)) {
+            var wash = Quad.init(ax, y, BAR_H, BAR_H);
+            _ = wash.set_background(.{ .r = 1, .g = 1, .b = 1, .a = 0.06 });
+            try b.append_quad(wash);
+        }
+        try p.add_hitbox(.{
+            .x = ax,
+            .y = y,
+            .w = BAR_H,
+            .h = BAR_H,
+            .on_click = a.on_click,
+            .ctx = a.ctx,
+        });
+    }
+    _ = try icon_render.render_icon_centered_xy(b, ax, y, BAR_H, BAR_H, a.icon, .{
+        .point_size = 22,
+        .color = theme.foreground,
+    });
 }
 
 // The left back-chevron in a square slot, hovered and clickable; it raises the back request.

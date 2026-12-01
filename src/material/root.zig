@@ -16,8 +16,11 @@ const app_bar_kit = @import("app_bar.zig");
 // The app bar's height; content below it sizes against it.
 pub const app_bar_height = app_bar_kit.BAR_H;
 
+pub const AppBarAction = app_bar_kit.Action;
+
 pub const AppBar = struct {
     show_back: bool = false, // a back chevron raising the back request handle_back pops
+    actions: []const AppBarAction = &.{}, // icon buttons at the end; a null ctx: the run state
     on_title: ?callbacks.ClickFn = null, // a tappable title with a chevron (a switcher)
     title_ctx: ?*anyopaque = null, // defaults to the run state
 };
@@ -42,6 +45,7 @@ const AppBarSpec = struct {
         if (r.size.width <= 0) return;
         try app_bar_kit.render(b, r.origin.x, r.origin.y, r.size.width, self.title, self.theme, .{
             .show_back = self.o.show_back,
+            .actions = self.o.actions,
             .paint = self.paint,
             .on_title = self.o.on_title,
             .title_ctx = self.o.title_ctx,
@@ -55,8 +59,27 @@ pub fn app_bar(title: []const u8, o: AppBar) *node.Node {
     const spec = fc.arena.create(AppBarSpec) catch @panic("node arena oom");
     spec.* = .{ .theme = fc.theme, .paint = fc.paint, .title = title, .o = o };
     if (spec.o.title_ctx == null) spec.o.title_ctx = fc.state;
+    spec.o.actions = with_state(fc.arena, o.actions, fc.state);
     std.debug.assert(spec.o.title_ctx != null or spec.o.on_title == null);
     return node.leaf(fc.arena, AppBarSpec.measure, AppBarSpec.draw, spec);
+}
+
+// The actions with a null ctx given the run state, as the title's: copied into the frame, so
+// the bar's draw never reads the caller's slice.
+fn with_state(
+    a: std.mem.Allocator,
+    src: []const AppBarAction,
+    state: ?*anyopaque,
+) []const AppBarAction {
+    std.debug.assert(src.len <= 8);
+    if (src.len == 0) return src;
+    std.debug.assert(state != null);
+    const out = a.alloc(AppBarAction, src.len) catch return &.{};
+    for (src, out) |s, *d| {
+        d.* = s;
+        if (d.ctx == null) d.ctx = state;
+    }
+    return out;
 }
 
 const list_kit = @import("list.zig");

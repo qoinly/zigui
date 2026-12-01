@@ -41,7 +41,14 @@ fn inbox(f: *zigui.Frame, app: *App) *zigui.Node {
   so content scrolls under the bar.
 - `Bar`: `title`; `large` (iOS: a large title that collapses into the bar as `scroll` moves;
   material has one size); `scroll`; `show_back`; `trailing` (a control at the bar's end,
-  centered in its row, 16pt from the edge on iOS).
+  centered in its row, 16pt from the edge on iOS); `actions` (up to 3 `BarAction`s:
+  `icon`, `on_click`, `ctx`, `rect_out`; instead of `trailing`). iOS sets one as the glass
+  circle and groups more in one glass capsule, as UIKit groups a navigation item's right bar
+  buttons (iOS 27: glyph centers 23pt in from the ends and 54pt apart, so two make a 100pt
+  capsule); material sets them as 48dp icon buttons at the app bar's end. `rect_out` is the
+  button's frame, where a menu it opens grows from.
+- The iOS inline title stays centered while that clears the buttons; otherwise it starts
+  12pt after the back button and truncates 12pt before the trailing ones, as UIKit's.
 - `show_back` raises the back request on either platform: `zigui.handle_back(&nav)` pops on
   it, as it does on the Android Back button and desktop Esc.
   A custom control raises the same request with `zigui.kit.navigator.request_back` as its
@@ -76,6 +83,8 @@ search)` and stacks the bar on top with `layers`.
 - `show_back` adds a 44pt glass back button raising the back request; `on_back` instead calls
   the app's own handler (an app without a `NavStack`). `on_action` + `action_icon` add a glass
   button at the right. `ctx` reaches `on_back` / `on_action` (default: the run state).
+  `actions` (up to 3 `NavBarAction`s: `icon`, `on_click`, `ctx`, `rect_out`) is a trailing
+  group instead: one is the glass circle, more share one glass capsule (see `adaptive.page`).
 - `frost` (default on) is the scroll edge: once `scroll` content runs under the bar, a frost
   band covers it down to 10pt below the nav row, closed by a one-pixel hairline, edge to edge
   in landscape too. At rest (offset 0) it is gone, so a pushed page needs `scroll` for it; a
@@ -104,6 +113,8 @@ border, a 17pt title, `material.app_bar_height` (48) tall in the layout.
 - `show_back` adds a back chevron raising the back request.
 - `on_title` makes the title a menu trigger (a chevron follows it); `title_ctx` reaches it
   (default: the run state).
+- `actions` (`AppBarAction`s: `icon`, `on_click`, `ctx`, `rect_out`) are 48dp icon buttons at
+  the bar's end; a null `ctx` is the run state; the title truncates before them.
 
 ## Lists
 

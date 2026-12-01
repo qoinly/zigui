@@ -19,6 +19,9 @@ pub const nav_bar_inset = nav_bar_kit.content_inset;
 // The nav row's height (its buttons and inline title center in it), below f.body.origin.y.
 pub const nav_row_height = nav_bar_kit.IOS_NAV_H;
 
+pub const NavBarAction = nav_bar_kit.Action;
+pub const nav_bar_max_actions = nav_bar_kit.MAX_ACTIONS;
+
 pub const NavBar = struct {
     style: NavBarStyle = .inline_,
     scroll: ?*nav_bar_kit.ScrollState = null, // the body under it: collapse + scroll edge
@@ -28,6 +31,7 @@ pub const NavBar = struct {
     on_back: ?callbacks.ClickFn = null, // or one calling the app's own handler (no NavStack)
     on_action: ?callbacks.ClickFn = null,
     action_icon: ?nav_bar_kit.Icon = null,
+    actions: []const nav_bar_kit.Action = &.{}, // the trailing group, one glass capsule
     ctx: ?*anyopaque = null, // for on_back / on_action; defaults to the run state
 };
 
@@ -59,6 +63,7 @@ const NavBarSpec = struct {
             .on_back = self.o.on_back,
             .on_action = self.o.on_action,
             .action_icon = self.o.action_icon,
+            .actions = self.o.actions,
             .ctx = self.o.ctx,
             .theme = self.theme,
             .paint = self.paint,

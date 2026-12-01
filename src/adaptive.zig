@@ -10,23 +10,31 @@ const material = @import("material/root.zig");
 
 const is_cupertino = builtin.os.tag == .ios;
 
+// A bar button at the page's top end: cupertino groups them in one glass capsule, material
+// sets them as icon buttons at the app bar's end. rect_out: where a menu it opens anchors.
+pub const BarAction = cupertino.NavBarAction;
+
 pub const Bar = struct {
     title: []const u8,
     large: bool = false, // cupertino's large title, collapsing with `scroll`; material has one
     scroll: ?*node.ScrollState = null,
     show_back: bool = false, // raises the back request handle_back pops, on either bar
     trailing: ?*node.Node = null, // a control at the bar's end, centered in its row
+    actions: []const BarAction = &.{}, // bar buttons (at most 3; instead of `trailing`)
 };
 
 // A page under its bar. Cupertino floats the bar over the body, which scrolls under it and
 // starts its content at body_inset; material stacks the bar above the body.
 pub fn page(f: anytype, bar: Bar, body: *node.Node) *node.Node {
     const fc = frame_ctx.get();
+    std.debug.assert(bar.actions.len <= cupertino.nav_bar_max_actions);
+    if (bar.actions.len > 0) std.debug.assert(bar.trailing == null); // one trailing control set
     if (comptime is_cupertino) {
         const nav = cupertino.nav_bar(bar.title, .{
             .style = if (bar.large) .large else .inline_,
             .scroll = bar.scroll,
             .show_back = bar.show_back,
+            .actions = bar.actions,
         });
         const end = bar.trailing orelse return node.layers(fc.arena, &.{ body, nav });
         const top: f32 = f.body.origin.y;
@@ -34,7 +42,10 @@ pub fn page(f: anytype, bar: Bar, body: *node.Node) *node.Node {
         const end_row = trailing_row(top, cupertino.nav_row_height, cupertino_edge, end);
         return node.layers(fc.arena, &.{ body, nav, end_row });
     }
-    const app_bar = material.app_bar(bar.title, .{ .show_back = bar.show_back });
+    const app_bar = material.app_bar(bar.title, .{
+        .show_back = bar.show_back,
+        .actions = material_actions(fc.arena, bar.actions, fc.state),
+    });
     const head = if (bar.trailing) |end| node.layers(fc.arena, &.{
         app_bar,
         trailing_row(0, material.app_bar_height - 1, material_edge, end),
@@ -43,6 +54,23 @@ pub fn page(f: anytype, bar: Bar, body: *node.Node) *node.Node {
         node.col(fc.arena, .{ .height = material.app_bar_height, .shrink = 0 }, &.{head}),
         node.col(fc.arena, .{ .grow = 1 }, &.{body}),
     });
+}
+
+fn material_actions(
+    a: std.mem.Allocator,
+    src: []const BarAction,
+    state: ?*anyopaque,
+) []const material.AppBarAction {
+    std.debug.assert(src.len <= cupertino.nav_bar_max_actions);
+    if (src.len > 0) std.debug.assert(state != null); // the run state every bar defaults to
+    const out = a.alloc(material.AppBarAction, src.len) catch return &.{};
+    for (src, out) |s, *d| d.* = .{
+        .icon = s.icon,
+        .on_click = s.on_click,
+        .ctx = s.ctx orelse state, // as cupertino's bar defaults it
+        .rect_out = s.rect_out,
+    };
+    return out;
 }
 
 // The room a body leaves at its top for its bar, from the frame's top: the safe area plus
