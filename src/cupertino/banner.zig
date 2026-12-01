@@ -118,7 +118,9 @@ fn place(st: *State, s: *Slot, now: f64) ?f32 {
     // A finger on the card keeps it up, as iOS keeps a touched banner; it checks back soon.
     const end = ENTER_S + hold;
     const at = now - s.start_s;
-    if (st.down and at >= end - 0.05 and at < end + 0.05) {
+    // A late frame may land past the hold's end: up to the exit's end it still pins, and a
+    // card already on its way out comes back to rest, as iOS does under a finger.
+    if (st.down and at >= end - 0.05 and at < end + EXIT_S) {
         s.start_s = now - end + 0.1;
     }
     const el = now - s.start_s;
@@ -221,12 +223,15 @@ fn action(s: *Slot) *Node {
     const fc = frame_ctx.get();
     std.debug.assert(s.action.len > 0);
     std.debug.assert(s.on_action != null);
+    // The tap names the message it was drawn for: the slot may hold another by then.
+    const p = fc.arena.create(Pick) catch @panic("node arena oom");
+    p.* = .{ .slot = s, .seq = s.seq };
     return node.col(fc.arena, .{
         .shrink = 0,
         .justify = .center,
         .pad = .{ .px = 4 },
         .on_click = fire,
-        .click_ctx = s,
+        .click_ctx = p,
     }, &.{node.text(fc.arena, s.action, .{
         .size = TEXT,
         .weight = .semi_bold,
@@ -234,14 +239,17 @@ fn action(s: *Slot) *Node {
     })});
 }
 
-// The slot is caller-owned and lives across frames, so it is a stable click context.
+const Pick = struct { slot: *Slot, seq: u32 };
+
+// The tap lands on the last frame's card: the message may have gone, or another may sit in
+// its slot, since. Only the one it was drawn for acts.
 fn fire(ctx: ?*anyopaque) void {
-    const s: *Slot = @ptrCast(@alignCast(ctx orelse return));
+    const p: *const Pick = @ptrCast(@alignCast(ctx orelse return));
+    const s = p.slot;
+    if (!s.active or s.seq != p.seq) return;
+    const run = s.on_action orelse return;
     std.debug.assert(s.action.len > 0);
     std.debug.assert(s.text.len > 0);
-    // The tap lands on the last frame's card: the message may have gone since.
-    if (!s.active) return;
-    const run = s.on_action orelse return;
     s.active = false;
     run(s.action_ctx);
 }
@@ -314,10 +322,19 @@ test "banner: the newest message shows, holds, a swipe up sends it away, the act
     try std.testing.expect(!slots[1].active);
     slots[0] = .{ .active = true, .text = "Deleted", .action = "Undo", .on_action = test_undo };
     _ = view(TestFrame{ .time = 4 }, o);
-    fire(&slots[0]);
+    var pick = Pick{ .slot = &slots[0], .seq = 0 };
+    fire(&pick);
     try std.testing.expect(test_undone == 1);
     try std.testing.expect(!slots[0].active);
-    fire(&slots[0]); // a second tap on the gone card does nothing
+    // The slot reused by another message with an action: only its own tap may run it.
+    slots[0] = .{
+        .active = true,
+        .text = "Again",
+        .action = "Undo",
+        .on_action = test_undo,
+        .seq = 9,
+    };
+    fire(&pick); // a second tap on the gone card does nothing
     try std.testing.expect(test_undone == 1);
     // Two posted in one frame: the later post shows, whatever its slot.
     slots[0] = .{ .active = true, .text = "B", .seq = 2 };
@@ -327,9 +344,10 @@ test "banner: the newest message shows, holds, a swipe up sends it away, the act
     try std.testing.expect(!slots[1].active);
     // A finger on it keeps it up past its hold; a cancelled touch leaves it there.
     press(&st, 100, 90);
-    var k: f64 = 0;
-    while (k < 10) : (k += 1) { // a frame every 0.1s, as the hold asks for while touched
-        _ = view(TestFrame{ .time = 10 + ENTER_S + HOLD_S + k * 0.1 }, o);
+    _ = view(TestFrame{ .time = 10 + ENTER_S + HOLD_S + 0.08 }, o); // a late frame still pins
+    var k: f64 = 1;
+    while (k < 10) : (k += 1) { // then a frame every 0.1s, as the hold asks for while touched
+        _ = view(TestFrame{ .time = 10 + ENTER_S + HOLD_S + 0.08 + k * 0.1 }, o);
     }
     try std.testing.expect(slots[0].active);
     cancel(&st);
