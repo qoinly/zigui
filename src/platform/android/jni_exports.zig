@@ -10,6 +10,7 @@
 // else references that bridge, Zig leaves the whole napi module out of the .so. So an
 // app that does not declare a capability carries none of its code.
 
+const std = @import("std");
 const caps = @import("android_caps");
 
 const ime = @import("ime.zig");
@@ -109,15 +110,18 @@ export fn Java_io_qoinly_zigui_ZiguiActivity_nativeOnFileCancel(
     picker.on_native_cancel();
 }
 
-// The create-document picker's onActivityResult forwards the save outcome here.
+// The create-document picker's onActivityResult forwards the save outcome here
+// (SaveOutcome's order: 0 saved, 1 cancelled, 2 failed).
 export fn Java_io_qoinly_zigui_ZiguiActivity_nativeOnSave(
     env: *anyopaque,
     this: *anyopaque,
-    ok: u8,
+    outcome: i32,
 ) callconv(.c) void {
     _ = env;
     _ = this;
-    picker.on_native_save(ok != 0);
+    std.debug.assert(outcome >= 0); // ZiguiActivity sends only SaveOutcome's values
+    std.debug.assert(outcome <= 2);
+    picker.on_native_save(outcome);
 }
 
 // The BiometricPrompt callback forwards the terminal outcome (1 ok, 2 failed) here.

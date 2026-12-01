@@ -34,8 +34,8 @@ pub fn save_result() ?bool {
 
 pub const SaveOutcome = @import("picker_types.zig").SaveOutcome;
 
-// save_result, telling a cancel from a failure where the platform can (iOS); elsewhere a
-// false reads as failed. Read it instead of save_result, not both: each yields once.
+// save_result, telling a cancel from a failure where the platform can (iOS, Android);
+// elsewhere a false reads as failed. Read it instead of save_result, not both: each yields once.
 pub fn save_outcome() ?SaveOutcome {
     if (@hasDecl(impl, "save_outcome")) return impl.save_outcome();
     const ok = save_result() orelse return null;

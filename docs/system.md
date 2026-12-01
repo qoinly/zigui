@@ -114,7 +114,7 @@ Names are `"camera"`, `"microphone"`, `"photos"`, `"notifications"`,
 | `napi.picker.pending()` | whether a pick is in flight |
 | `napi.picker.take_file()` | `?PickedFile { name, path }` once the user picks; the picker imports a readable local copy |
 | `napi.picker.save_file(name, src_path)` | save `src_path`'s contents where the user picks, named `name` (Android's create-document; iOS's document picker in export mode) |
-| `napi.picker.save_outcome()` | `?SaveOutcome` once the save ends: `.saved`, `.cancelled` (iOS tells it apart; show nothing), `.failed` |
+| `napi.picker.save_outcome()` | `?SaveOutcome` once the save ends: `.saved`, `.cancelled` (iOS and Android tell it apart; show nothing), `.failed` |
 | `napi.picker.save_result()` | the same as a bool (`true` saved); read one of the two, each yields once |
 
 Desktop file dialogs are separate - see `zigui.Window.open_file` / `save_file`,

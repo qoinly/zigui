@@ -8,4 +8,5 @@ pub const PickedFile = struct {
 
 // How a save through the system picker ended: written, dismissed by the user, or failed
 // (a cancel is no error and wants no error shown).
-pub const SaveOutcome = enum { saved, cancelled, failed };
+// Fixed values: Android's activity reports them as plain ints.
+pub const SaveOutcome = enum(u8) { saved = 0, cancelled = 1, failed = 2 };

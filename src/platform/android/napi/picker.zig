@@ -9,7 +9,9 @@ const jni = @import("../jni.zig");
 const util = @import("util.zig");
 const background = @import("../../../background.zig");
 const display_link = @import("../display_link.zig");
+const std = @import("std");
 const PickedFile = @import("../../../napi/picker_types.zig").PickedFile;
+const SaveOutcome = @import("../../../napi/picker_types.zig").SaveOutcome;
 
 const JNIEnv = util.JNIEnv;
 
@@ -117,11 +119,12 @@ pub fn on_native_cancel() void {
 // copies that file to the user-chosen location (a content:// the native side can't open),
 // then reports the outcome through on_native_save.
 var g_save_pending: bool = false;
-var g_save_done: bool = false;
-var g_save_ok: bool = false;
+var g_save_outcome: ?SaveOutcome = null;
 
 // Launch the system create-document picker to save `src_path`'s contents under `name`.
 pub fn save_file(name: []const u8, src_path: []const u8) void {
+    std.debug.assert(name.len > 0);
+    std.debug.assert(src_path.len > 0);
     const c = util.ctx() orelse return;
     const env = c.env;
     const t = env.*;
@@ -138,27 +141,45 @@ pub fn save_file(name: []const u8, src_path: []const u8) void {
         "(Ljava/lang/String;Ljava/lang/String;)V",
     ) orelse return;
     var args = [_]jni.jvalue{ .{ .l = jname }, .{ .l = jsrc } };
-    t.CallVoidMethodA(env, c.activity, mid, &args);
-    g_save_done = false;
-    g_save_ok = false;
+    g_save_outcome = null;
     g_save_pending = true;
+    // Last: the activity reports a save that cannot start right away, inside this call.
+    t.CallVoidMethodA(env, c.activity, mid, &args);
+    std.debug.assert(g_save_pending or g_save_outcome == .failed); // started, or could not
 }
 
 pub fn save_pending() bool {
     return g_save_pending;
 }
 
-// The outcome of the last save once it lands (null until then; true = written).
-pub fn save_result() ?bool {
-    if (!g_save_done) return null;
-    g_save_done = false;
-    return g_save_ok;
+// The outcome of the last save once it lands (null until then), yielded once. A dismissed
+// picker reads as cancelled, so the app can show nothing for it.
+pub fn save_outcome() ?SaveOutcome {
+    if (g_save_pending) std.debug.assert(g_save_outcome == null); // in flight: nothing yet
+    if (g_save_outcome != null) std.debug.assert(!g_save_pending); // landed: none in flight
+    defer g_save_outcome = null;
+    return g_save_outcome;
 }
 
-// onActivityResult forwards the save outcome here (written / cancelled / failed).
-pub fn on_native_save(ok: bool) void {
-    g_save_ok = ok;
-    g_save_done = true;
+// The same as a bool (true = written); read one of the two, each yields once.
+pub fn save_result() ?bool {
+    const in_flight = g_save_pending;
+    const o = save_outcome() orelse return null;
+    std.debug.assert(!in_flight);
+    std.debug.assert(g_save_outcome == null); // yielded once
+    return o == .saved;
+}
+
+// onActivityResult forwards the save outcome here, in SaveOutcome's order.
+pub fn on_native_save(outcome: i32) void {
+    // Not asserting a pending save: the app may have been restarted while the picker was up.
+    std.debug.assert(outcome >= 0);
+    std.debug.assert(outcome <= @intFromEnum(SaveOutcome.failed));
+    g_save_outcome = switch (outcome) {
+        @intFromEnum(SaveOutcome.saved) => .saved,
+        @intFromEnum(SaveOutcome.cancelled) => .cancelled,
+        else => .failed,
+    };
     g_save_pending = false;
     display_link.wake();
     background.nudge();

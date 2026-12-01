@@ -262,6 +262,10 @@ public class ZiguiActivity extends NativeActivity {
     // display name + that copy's absolute path. A dismiss or failure cancels the pick.
     private static final int FILE_REQUEST_CODE = 0x5A16;
     private static final int SAVE_REQUEST_CODE = 0x5A17;
+    // A save's outcome as nativeOnSave reports it: zigui's SaveOutcome values.
+    private static final int SAVE_SAVED = 0;
+    private static final int SAVE_CANCELLED = 1;
+    private static final int SAVE_FAILED = 2;
     private String pendingSavePath;
 
     @Override
@@ -271,7 +275,13 @@ public class ZiguiActivity extends NativeActivity {
             String src = pendingSavePath;
             pendingSavePath = null;
             Uri target = (res == RESULT_OK && data != null) ? data.getData() : null;
-            nativeOnSave(target != null && src != null && copyFileToUri(src, target));
+            // A dismissed picker is the user's choice, not a failure: the app shows nothing.
+            if (target == null) {
+                nativeOnSave(SAVE_CANCELLED);
+                return;
+            }
+            boolean ok = src != null && copyFileToUri(src, target);
+            nativeOnSave(ok ? SAVE_SAVED : SAVE_FAILED);
             return;
         }
         if (req != FILE_REQUEST_CODE) {
@@ -324,7 +334,7 @@ public class ZiguiActivity extends NativeActivity {
             startActivityForResult(i, SAVE_REQUEST_CODE);
         } catch (Exception e) {
             pendingSavePath = null;
-            nativeOnSave(false);
+            nativeOnSave(SAVE_FAILED);
         }
     }
 
@@ -651,7 +661,7 @@ public class ZiguiActivity extends NativeActivity {
 
     private native void nativeOnFileCancel();
 
-    private native void nativeOnSave(boolean ok);
+    private native void nativeOnSave(int outcome);
 
     private native void nativeOnBiometric(int result);
 
