@@ -3,10 +3,12 @@
 // The pick is async; the delegate stashes the name + path and the app reads them once
 // via take_file. UIKit delivers the delegate callback on the main thread - the same
 // thread the render loop polls on - so the stash needs no lock.
+const std = @import("std");
 const objc = @import("../../macos/objc.zig");
 const util = @import("util.zig");
 const cs = @import("../custom_shell.zig");
 const PickedFile = @import("../../../napi/picker_types.zig").PickedFile;
+const SaveOutcome = @import("../../../napi/picker_types.zig").SaveOutcome;
 const Id = objc.Id;
 
 var g_name: [256]u8 = undefined;
@@ -17,6 +19,124 @@ var g_valid: bool = false;
 var g_pending: bool = false;
 
 var g_delegate: ?Id = null;
+
+// A save in flight (export mode) and its outcome, read once: the same delegate serves both
+// modes, so it tells them apart by this.
+var g_saving: bool = false;
+var g_save_result: ?SaveOutcome = null;
+
+// Save `src_path`'s contents where the user picks, through the document picker in export
+// mode. The outcome arrives through the delegate; read it with save_outcome. A save that
+// cannot start reports .failed, so a caller polling for it never waits forever.
+pub fn save_file(name: []const u8, src_path: []const u8) void {
+    std.debug.assert(name.len > 0);
+    std.debug.assert(src_path.len > 0);
+    const dest = stage(name, src_path) orelse return give_up();
+    if (!present_export(dest)) {
+        unstage();
+        return give_up();
+    }
+    g_save_result = null;
+    g_saving = true;
+}
+
+// The copy the picker exports, in tmp under `name` (it names the saved file after its URL);
+// kept by path so it goes once the save is over.
+var g_staged: [1024]u8 = undefined;
+var g_staged_len: usize = 0;
+
+fn stage(name: []const u8, src_path: []const u8) ?Id {
+    std.debug.assert(name.len > 0);
+    std.debug.assert(src_path.len > 0);
+    const FM = objc.get_class("NSFileManager") orelse return null;
+    const NSURL = objc.get_class("NSURL") orelse return null;
+    const fm = objc.msg_send(Id, FM, "defaultManager", .{});
+    var sbuf: [1024]u8 = undefined;
+    const src_str = util.nsstring(&sbuf, src_path) orelse return null;
+    const src = objc.msg_send(Id, NSURL, "fileURLWithPath:", .{src_str});
+    var nbuf: [256]u8 = undefined;
+    const name_str = util.nsstring(&nbuf, name) orelse return null;
+    const tmp = objc.msg_send(Id, fm, "temporaryDirectory", .{});
+    const dest = objc.msg_send(Id, tmp, "URLByAppendingPathComponent:", .{name_str});
+    const no_error: ?*anyopaque = null;
+    _ = objc.msg_send(bool, fm, "removeItemAtURL:error:", .{ dest, no_error }); // a past one
+    if (!objc.msg_send(bool, fm, "copyItemAtURL:toURL:error:", .{ src, dest, no_error })) {
+        return null;
+    }
+    const path = objc.msg_send(Id, dest, "path", .{});
+    g_staged_len = util.read_nsstring(path, &g_staged).len;
+    return dest;
+}
+
+// The staged copy holds the user's data: it goes once the save is over.
+fn unstage() void {
+    std.debug.assert(g_staged_len <= g_staged.len);
+    if (g_staged_len == 0) return;
+    const FM = objc.get_class("NSFileManager") orelse return;
+    const fm = objc.msg_send(Id, FM, "defaultManager", .{});
+    var buf: [1025]u8 = undefined;
+    const path = util.nsstring(&buf, g_staged[0..g_staged_len]) orelse return;
+    const no_error: ?*anyopaque = null;
+    _ = objc.msg_send(bool, fm, "removeItemAtPath:error:", .{ path, no_error });
+    g_staged_len = 0;
+    std.debug.assert(g_staged_len == 0);
+}
+
+// Presents the picker over whatever is on top (UIKit refuses to present from a controller
+// that already presents another); false when it can not.
+fn present_export(dest: Id) bool {
+    std.debug.assert(@intFromPtr(dest) != 0);
+    std.debug.assert(!g_saving);
+    const delegate = ensure_delegate() orelse return false;
+    const cls = objc.get_class("UIDocumentPickerViewController") orelse return false;
+    const NSArray = objc.get_class("NSArray") orelse return false;
+    const top = top_vc() orelse return false;
+    const urls = objc.msg_send(Id, NSArray, "arrayWithObject:", .{dest});
+    const init_sel = "initForExportingURLs:asCopy:";
+    const picker = objc.msg_send(Id, objc.alloc(cls), init_sel, .{ urls, objc.YES });
+    objc.msg_send(void, picker, "setDelegate:", .{delegate});
+    const no_completion: ?*anyopaque = null;
+    const present_sel = "presentViewController:animated:completion:";
+    objc.msg_send(void, top, present_sel, .{ picker, objc.YES, no_completion });
+    _ = objc.msg_send(Id, picker, "autorelease", .{});
+    return true;
+}
+
+// The controller on top: the root, or the last one it (and each after it) presents.
+fn top_vc() ?Id {
+    var vc = util.root_vc() orelse return null;
+    var depth: u8 = 0;
+    while (depth < 8) : (depth += 1) { // a stack of presented controllers is shallow
+        const next = objc.msg_send(?Id, vc, "presentedViewController", .{}) orelse return vc;
+        vc = next;
+    }
+    std.debug.assert(depth == 8);
+    std.debug.assert(@intFromPtr(vc) != 0);
+    return vc;
+}
+
+fn give_up() void {
+    std.debug.assert(!g_saving);
+    std.debug.assert(g_staged_len == 0); // nothing staged is left behind
+    g_save_result = .failed;
+    cs.request_redraw(); // wake the idle loop so the app's next poll lands the outcome
+}
+
+// The save's outcome, once: true saved, false cancelled or failed; null while in flight.
+pub fn save_result() ?bool {
+    std.debug.assert(g_staged_len <= g_staged.len);
+    const out = save_outcome() orelse return null;
+    std.debug.assert(!g_saving);
+    return out == .saved;
+}
+
+// The save's outcome, once, telling a cancel from a failure; null while in flight.
+pub fn save_outcome() ?SaveOutcome {
+    if (g_saving) std.debug.assert(g_save_result == null); // in flight: nothing to read yet
+    if (g_save_result != null) std.debug.assert(g_delegate != null); // only a save sets it
+    defer g_save_result = null;
+    return g_save_result;
+}
 
 // Launch the system document picker in import mode (it hands back a local copy). The
 // chosen file's name + path arrive later through the delegate; the app polls take_file.
@@ -82,6 +202,7 @@ fn ensure_delegate() ?Id {
 // documentPicker:didPickDocumentsAtURLs: - stash the first file's name + local path
 // (import mode already copied it into the app's tmp, so the path is freely readable).
 fn did_pick(_: Id, _: objc.Sel, _: Id, urls: Id) callconv(.c) void {
+    if (g_saving) return save_done(.saved);
     const count = objc.msg_send(objc.NSUInteger, urls, "count", .{});
     if (count == 0) return;
     const url = objc.msg_send(Id, urls, "objectAtIndex:", .{@as(objc.NSUInteger, 0)});
@@ -95,6 +216,16 @@ fn did_pick(_: Id, _: objc.Sel, _: Id, urls: Id) callconv(.c) void {
 }
 
 fn did_cancel(_: Id, _: objc.Sel, _: Id) callconv(.c) void {
+    if (g_saving) return save_done(.cancelled);
     g_pending = false;
     cs.request_redraw();
+}
+
+fn save_done(out: SaveOutcome) void {
+    std.debug.assert(g_saving);
+    std.debug.assert(g_save_result == null);
+    g_saving = false;
+    g_save_result = out;
+    unstage();
+    cs.request_redraw(); // wake the idle loop so the app's next poll lands the outcome
 }
