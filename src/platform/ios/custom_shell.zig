@@ -1,7 +1,8 @@
 // The iOS arm of the custom-shell facade. UIKit gives the app one fullscreen
-// surface with no client-side decorations, pointer grab, or clipboard, so this is
-// mostly an honest no-op set: it exposes the exact pub surface the desktop shells
-// do - so the facade's non-macOS branches resolve here - while the window methods
+// surface with no client-side decorations or pointer grab, so this is mostly an
+// honest no-op set (the clipboard is real, through napi's UIPasteboard): it exposes
+// the exact pub surface the desktop shells do - so the facade's non-macOS branches
+// resolve here - while the window methods
 // PaintContext reads (size, scale, theme) report the live view state.
 //
 // The handle carries the CAMetalLayer the renderer draws into. app.zig builds the
@@ -12,6 +13,7 @@ const std = @import("std");
 const objc = @import("../macos/objc.zig");
 const native = @import("native.zig");
 const key_input = @import("key_input.zig");
+const clipboard = @import("napi/clipboard.zig");
 const shell_types = @import("../linux/shell_types.zig");
 const types = @import("../../window/types.zig");
 const geometry = @import("../../geometry.zig");
@@ -727,17 +729,28 @@ fn ns_string_stack(buf: []u8, s: []const u8) objc.Id {
     return objc.msg_send(objc.Id, NSString, "stringWithUTF8String:", .{cstr});
 }
 
+// The kit's copy and paste go to UIPasteboard, as napi.clipboard does (one implementation).
 pub fn pasteboard_read_into(buf: []u8) []const u8 {
-    _ = buf;
-    return "";
+    std.debug.assert(buf.len > 0);
+    const got = clipboard.read(buf);
+    std.debug.assert(got.len <= buf.len);
+    return got;
 }
 
 pub fn pasteboard_write_string(text: []const u8) void {
-    _ = text;
+    std.debug.assert(text.len < std.math.maxInt(u32));
+    const was = clipboard.seeded();
+    clipboard.write(text);
+    // The app's own copy moves the baseline (it is not an outside change); never unsets it.
+    std.debug.assert(!was or clipboard.seeded());
 }
 
 pub fn clipboard_changed_external() bool {
-    return false;
+    const did = clipboard.changed();
+    // A poll leaves the baseline set, unless there is no pasteboard to read.
+    std.debug.assert(clipboard.seeded() or !clipboard.available());
+    std.debug.assert(!did or clipboard.seeded());
+    return did;
 }
 
 pub fn display_count() u32 {

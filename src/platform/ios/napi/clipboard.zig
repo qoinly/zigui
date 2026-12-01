@@ -1,4 +1,5 @@
 // Plain-text clipboard via UIPasteboard.generalPasteboard, plus an external-change poll.
+const std = @import("std");
 const objc = @import("../../macos/objc.zig");
 const util = @import("util.zig");
 const Id = objc.Id;
@@ -16,11 +17,32 @@ pub fn read(buf: []u8) []const u8 {
     return util.read_nsstring(s, buf);
 }
 
+// The string is made from the bytes as they are: a copied response body runs far past any
+// stack buffer, and one that did not fit used to leave the clipboard unchanged. The app's own
+// write moves the change baseline, so changed() reports only other apps' writes.
 pub fn write(text: []const u8) void {
+    std.debug.assert(text.len < std.math.maxInt(u32));
     const pb = general() orelse return;
-    var buf: [4096]u8 = undefined;
-    const ns = util.nsstring(&buf, text) orelse return;
-    objc.msg_send(void, pb, "setString:", .{ns});
+    const NSString = objc.get_class("NSString") orelse return;
+    const utf8: objc.NSUInteger = 4; // NSUTF8StringEncoding
+    const len: objc.NSUInteger = text.len;
+    const init = "initWithBytes:length:encoding:";
+    const fresh = objc.alloc(NSString);
+    const raw = objc.msg_send(?Id, fresh, init, .{ text.ptr, len, utf8 }) orelse return;
+    objc.msg_send(void, pb, "setString:", .{raw});
+    objc.msg_send(void, raw, "release", .{});
+    g_last_count = objc.msg_send(objc.NSInteger, pb, "changeCount", .{});
+    std.debug.assert(g_last_count >= 0);
+}
+
+// Whether a change baseline is set (after a poll or one of the app's own writes).
+pub fn seeded() bool {
+    return g_last_count >= 0;
+}
+
+// Whether the system pasteboard can be reached at all.
+pub fn available() bool {
+    return general() != null;
 }
 
 // UIPasteboard.changeCount bumps when any app writes the clipboard; reading it (unlike
