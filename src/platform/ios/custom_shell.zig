@@ -416,12 +416,17 @@ pub fn show_text_field(
         .origin = .{ .x = x, .y = y },
         .size = .{ .width = w, .height = h },
     }});
-    if (!g_visible or g_active_id != id) {
+    // A new field, or the same id turned from a secret into plain text or back, reseeds.
+    if (!g_visible or g_active_id != id or password != g_active_secure) {
         if (g_delta) {
             key_input.hide(); // a field takes the keyboard over from the editor
             g_delta = false;
         }
+        const took = objc.msg_send(bool, f, "isFirstResponder", .{});
         seed_field(f, initial, font_size, color, password, secure, numeric);
+        // Still first responder from the last field: the keyboard keeps that field's traits
+        // (no secure keyboard for a password) until it reloads them.
+        if (took) objc.msg_send(void, f, "reloadInputViews", .{});
         g_active_secure = password; // a password is never restyled, revealed or not
         g_active_masked = secure;
         g_recolor_hash = 0; // setText reset the styling: the next color_text_field restyles
@@ -430,11 +435,32 @@ pub fn show_text_field(
         g_visible = true;
         g_active_id = id;
     } else if (secure != g_active_masked) {
-        // A reveal flipped on the focused field: the control masks or shows it in place.
-        objc.msg_send(void, f, "setSecureTextEntry:", .{if (secure) objc.YES else objc.NO});
+        remask(f, secure);
         g_active_masked = secure;
     }
     return true;
+}
+
+// A reveal flipped on the focused field: the control masks or shows its text in place.
+// UIKit clears a field that turns secure on its next keystroke, as if it were a new entry,
+// so the text goes back in as typed input, which it then keeps.
+fn remask(f: objc.Id, secure: bool) void {
+    std.debug.assert(@intFromPtr(f) != 0);
+    std.debug.assert(g_active_secure); // only a password flips its mask
+    const keep = objc.msg_send(?objc.Id, f, "text", .{});
+    objc.msg_send(void, f, "setSecureTextEntry:", .{if (secure) objc.YES else objc.NO});
+    if (secure) if (keep) |t| {
+        // insertText: only lands on the first responder; a field the user dismissed the
+        // keyboard from takes the text back as it was.
+        if (!objc.msg_send(bool, f, "isFirstResponder", .{})) {
+            objc.msg_send(void, f, "setText:", .{t});
+        } else {
+            var empty: [1]u8 = undefined;
+            objc.msg_send(void, f, "setText:", .{ns_string_stack(&empty, "")});
+            objc.msg_send(void, f, "insertText:", .{t});
+        }
+    };
+    objc.msg_send(void, f, "reloadInputViews", .{});
 }
 
 // Font, colour, and the secure/numeric traits hold steady while a field is focused,
@@ -505,6 +531,11 @@ fn hide_single() void {
     if (g_field) |f| {
         objc.msg_send(void, f, "setHidden:", .{objc.YES});
         _ = objc.msg_send(bool, f, "resignFirstResponder", .{});
+        // A secret does not wait in the hidden control for the next field to clear it.
+        if (g_active_secure) {
+            var empty: [1]u8 = undefined;
+            objc.msg_send(void, f, "setText:", .{ns_string_stack(&empty, "")});
+        }
     }
     g_visible = false;
 }
