@@ -1,5 +1,5 @@
 // The Material app bar: a flat themed band with a 1px bottom border, the title, and an
-// optional back chevron. It takes layout space (48dp) at the top of the page.
+// optional back arrow. It takes layout space (64dp) at the top of the page.
 
 const std = @import("std");
 const render_root = @import("../render/root.zig");
@@ -13,7 +13,16 @@ const custom_paint = @import("../window/paint.zig");
 const Quad = @import("../primitives.zig").Quad;
 const request_back = @import("../kit/navigator.zig").request_back;
 
-pub const BAR_H: f32 = 48;
+// The Material 3 small top app bar: a 64dp band, a 22sp regular title (Title Large) 16dp
+// from the start, or 72dp past a back arrow; the arrow and the end actions are 24dp icons
+// in 48dp targets, 4dp in from the bar's ends.
+pub const BAR_H: f32 = 64;
+const SLOT: f32 = 48;
+const SLOT_INSET: f32 = 4;
+const ICON_SIZE: f32 = 24;
+const TITLE_SIZE: f32 = 22;
+const TITLE_X: f32 = 16;
+const TITLE_X_BACK: f32 = 72;
 
 // An action icon at the bar's end; rect_out reports its slot, where a menu it opens anchors.
 pub const Action = struct {
@@ -36,10 +45,11 @@ pub const AppBarOptions = struct {
 const TITLE_CHEVRON: f32 = 16; // the down chevron after a tappable title
 const TITLE_GAP: f32 = 4; // title to chevron
 const TITLE_HIT_PAD: f32 = 8; // the tap target reaches this far past the ink
+const TITLE_WASH_H: f32 = 40; // the title's hover pill, sized to the line, not the bar
 
 // The flat themed band: theme background + a 1px bottom border (the title-band /
-// sidebar idiom), the centered title, and an optional left back-chevron whose
-// square slot is hovered + clickable.
+// sidebar idiom), the title at the start, and an optional back arrow whose 48dp
+// target is hovered + clickable.
 pub fn render(
     b: *RenderBuilder,
     x: f32,
@@ -57,30 +67,32 @@ pub fn render(
     _ = sep.set_background(theme.border);
     try b.append_quad(sep);
 
-    // The title's ink, not its text box, lands on the 16pt content edge: a 17pt semibold
-    // capital starts about 1pt into its advance.
-    var title_x = x + 15;
+    var title_x = x + TITLE_X;
     if (opts.show_back) {
         try back_slot(b, x, y, w, theme, opts);
-        title_x = x + BAR_H;
+        title_x = x + TITLE_X_BACK;
     }
     std.debug.assert(title_x >= x); // the title never sits left of the bar origin
 
-    const ls = label.Style{ .font_size = 17, .weight = .semi_bold, .color = theme.foreground };
+    const ls = label.Style{ .font_size = TITLE_SIZE, .color = theme.foreground };
     const m = label.measure(b, title, ls);
     const top = y + (BAR_H - (m.ascent + m.descent)) / 2;
-    const actions_w = BAR_H * @as(f32, @floatFromInt(opts.actions.len));
+    const n_actions: f32 = @floatFromInt(opts.actions.len);
+    const actions_w = if (opts.actions.len > 0) SLOT * n_actions + SLOT_INSET else 0;
+    // Material keeps 16dp at the end when no action takes it.
+    const end_w = if (opts.actions.len > 0) actions_w else TITLE_X;
     if (opts.on_title) |cb| if (opts.paint) |p| {
-        try title_menu(b, p, x + w - actions_w, y, title_x, m.width, cb, theme, opts.title_ctx);
+        try title_menu(b, p, x + w - end_w, y, title_x, m.width, cb, theme, opts.title_ctx);
     };
-    _ = try label.render_clamped(b, title_x, top, title, x + w - actions_w - title_x, ls);
+    _ = try label.render_clamped(b, title_x, top, title, x + w - end_w - title_x, ls);
     for (opts.actions, 0..) |a, i| {
-        const ax = x + w - actions_w + BAR_H * @as(f32, @floatFromInt(i));
-        try action_slot(b, ax, y, a, theme, opts);
+        const ax = x + w - actions_w + SLOT * @as(f32, @floatFromInt(i));
+        try action_slot(b, ax, y + (BAR_H - SLOT) / 2, a, theme, opts);
     }
 }
 
-// An action's square slot at the bar's end, hovered and clickable, as the back slot.
+// An action's 48dp target at the bar's end, hovered and clickable, as the back slot. Android
+// draws its overflow as vertical dots, so a horizontal ellipsis turns upright here.
 fn action_slot(
     b: *RenderBuilder,
     ax: f32,
@@ -91,29 +103,31 @@ fn action_slot(
 ) RenderError!void {
     std.debug.assert(!std.math.isNan(ax)); // negative mid slide, as a page leaves
     std.debug.assert(a.ctx != null); // app_bar defaults it to the run state
-    if (a.rect_out) |r| r.* = .{ ax, y, BAR_H, BAR_H };
+    if (a.rect_out) |r| r.* = .{ ax, y, SLOT, SLOT };
     if (opts.paint) |p| {
-        if (p.is_hovered(ax, y, BAR_H, BAR_H)) {
-            var wash = Quad.init(ax, y, BAR_H, BAR_H);
+        if (p.is_hovered(ax, y, SLOT, SLOT)) {
+            var wash = Quad.init(ax, y, SLOT, SLOT);
             _ = wash.set_background(.{ .r = 1, .g = 1, .b = 1, .a = 0.06 });
             try b.append_quad(wash);
         }
         try p.add_hitbox(.{
             .x = ax,
             .y = y,
-            .w = BAR_H,
-            .h = BAR_H,
+            .w = SLOT,
+            .h = SLOT,
             .on_click = a.on_click,
             .ctx = a.ctx,
         });
     }
-    _ = try icon_render.render_icon_centered_xy(b, ax, y, BAR_H, BAR_H, a.icon, .{
-        .point_size = 22,
+    const glyph: icon_render.Icon = if (a.icon == .ellipsis) .ellipsis_vertical else a.icon;
+    _ = try icon_render.render_icon_centered_xy(b, ax, y, SLOT, SLOT, glyph, .{
+        .point_size = ICON_SIZE,
         .color = theme.foreground,
     });
 }
 
-// The left back-chevron in a square slot, hovered and clickable; it raises the back request.
+// The back arrow in its 48dp target at the start, hovered and clickable; it raises the back
+// request.
 fn back_slot(
     b: *RenderBuilder,
     x: f32,
@@ -123,24 +137,26 @@ fn back_slot(
     opts: AppBarOptions,
 ) RenderError!void {
     std.debug.assert(opts.show_back);
-    std.debug.assert(w >= BAR_H); // the bar must seat the square chevron slot
+    std.debug.assert(w >= TITLE_X_BACK); // the bar must seat the arrow and the title after it
+    const sx = x + SLOT_INSET;
+    const sy = y + (BAR_H - SLOT) / 2;
     if (opts.paint) |p| {
-        if (p.is_hovered(x, y, BAR_H, BAR_H)) {
-            var wash = Quad.init(x, y, BAR_H, BAR_H);
+        if (p.is_hovered(sx, sy, SLOT, SLOT)) {
+            var wash = Quad.init(sx, sy, SLOT, SLOT);
             _ = wash.set_background(.{ .r = 1, .g = 1, .b = 1, .a = 0.06 });
             try b.append_quad(wash);
         }
         try p.add_hitbox(.{
-            .x = x,
-            .y = y,
-            .w = BAR_H,
-            .h = BAR_H,
+            .x = sx,
+            .y = sy,
+            .w = SLOT,
+            .h = SLOT,
             .on_click = request_back,
             .ctx = p,
         });
     }
-    _ = try icon_render.render_icon_centered_xy(b, x, y, BAR_H, BAR_H, .chevron_left, .{
-        .point_size = 22,
+    _ = try icon_render.render_icon_centered_xy(b, sx, sy, SLOT, SLOT, .arrow_left, .{
+        .point_size = ICON_SIZE,
         .color = theme.foreground,
     });
 }
@@ -163,7 +179,7 @@ fn title_menu(
     const hit_x = title_x - TITLE_HIT_PAD;
     const hit_w = @min(chevron_x + TITLE_CHEVRON + TITLE_HIT_PAD, bar_end) - hit_x;
     if (p.is_hovered(hit_x, y, hit_w, BAR_H)) {
-        var wash = Quad.init(hit_x, y + 6, hit_w, BAR_H - 12);
+        var wash = Quad.init(hit_x, y + (BAR_H - TITLE_WASH_H) / 2, hit_w, TITLE_WASH_H);
         _ = wash.set_background(.{ .r = 1, .g = 1, .b = 1, .a = 0.06 }).set_corner_radius(8);
         try b.append_quad(wash);
     }

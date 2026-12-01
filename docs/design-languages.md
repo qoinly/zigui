@@ -45,7 +45,7 @@ fn inbox(f: *zigui.Frame, app: *App) *zigui.Node {
   `icon`, `on_click`, `ctx`, `rect_out`; instead of `trailing`). iOS sets one as the glass
   circle and groups more in one glass capsule, as UIKit groups a navigation item's right bar
   buttons (iOS 27: glyph centers 23pt in from the ends and 54pt apart, so two make a 100pt
-  capsule); material sets them as 48dp icon buttons at the app bar's end. `rect_out` is the
+  capsule); material sets them as 24pt icons in 48pt targets at the app bar's end. `rect_out` is the
   button's frame, where a menu it opens grows from.
 - The iOS inline title stays centered while that clears the buttons; otherwise it starts
   12pt after the back button and truncates 12pt before the trailing ones, as UIKit's.
@@ -107,14 +107,17 @@ the next one.
 
 ### material.app_bar
 
-`zigui.material.app_bar(title, .{ ... })` is the flat bar: the theme background, a 1px bottom
-border, a 17pt title, `material.app_bar_height` (48) tall in the layout.
+`zigui.material.app_bar(title, .{ ... })` is the Material 3 small top app bar: the theme
+background, a 1px bottom border, a 22pt regular title 16pt from the start,
+`material.app_bar_height` (64) tall in the layout.
 
-- `show_back` adds a back chevron raising the back request.
+- `show_back` adds a back arrow raising the back request: a 24pt icon in a 48pt target 4pt
+  from the start, with the title moved to 72pt.
 - `on_title` makes the title a menu trigger (a chevron follows it); `title_ctx` reaches it
   (default: the run state).
-- `actions` (`AppBarAction`s: `icon`, `on_click`, `ctx`, `rect_out`) are 48dp icon buttons at
-  the bar's end; a null `ctx` is the run state; the title truncates before them.
+- `actions` (`AppBarAction`s: `icon`, `on_click`, `ctx`, `rect_out`) are 24pt icons in 48pt
+  targets at the bar's end, 4pt in from it; a null `ctx` is the run state; the title
+  truncates before them. `.ellipsis` draws as `.ellipsis_vertical`, Android's overflow.
 
 ## Lists
 
