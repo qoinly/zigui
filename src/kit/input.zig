@@ -118,7 +118,10 @@ pub fn render(b: *RenderBuilder, x: f32, y: f32, w: f32, opts: InputOptions) Ren
     const native_backend = @import("builtin").os.tag == .macos or @import("builtin").os.tag == .windows;
     const editor_showing = opts.focused and
         (!native_backend or (if (opts.paint) |p| p.handle.is_key() else true));
-    if (!editor_showing and (has_val or opts.placeholder.len > 0)) {
+    // An empty field keeps its placeholder while focused, as native fields do: the editor
+    // draws only the value, so the hint under its caret does not ghost.
+    const hint = !has_val and opts.placeholder.len > 0;
+    if ((!editor_showing and has_val) or hint) {
         var mask_buf: [MAX_MASK * 3]u8 = undefined;
         const shown = if (!has_val)
             opts.placeholder
