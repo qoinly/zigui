@@ -54,6 +54,9 @@ pub const State = struct {
     rows_rect: [4]f32 = .{ 0, 0, 0, 0 }, // the rows as last laid out (their natural height)
     picked: ?usize = null,
     reported: bool = false, // on_close has run
+    // An alert's field editor on its second id: its clear swaps ids, so the native editor
+    // re-seeds from the emptied text while the keyboard stays up.
+    alt: bool = false,
     scroll: node.ScrollState = .{},
 };
 

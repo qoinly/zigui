@@ -345,15 +345,23 @@ return zigui.cupertino.alert(f, .{
 ```
 
 - `Alert`: `state`, `title`, `message` (optional, empty is none; each line its own
-  paragraph, a blank line a gap), `actions` (`AlertAction`: `label`, `style` `.default` /
-  `.cancel` / `.destructive`; at most `alert_max`, at most one `.cancel`), `on_close` +
-  `ctx`.
+  paragraph, a blank line a gap; without one the title centers), `actions` (`AlertAction`:
+  `label`, `style` `.default` / `.cancel` / `.destructive`, `preferred` (the one the alert
+  leads to: a filled capsule in the theme's primary, run by Return), `disabled` (dimmed and
+  inert); at most `alert_max`, at most one `.cancel`), `field`, `on_close` + `ctx`.
+- `field` (`AlertField`: `text`, a caller-owned `TextField`; `id`, the editor's id, with
+  `id + 1` also used; `placeholder`): a text field between the text and the actions, the
+  iOS way to ask for one short value (a new name). It is focused while the alert is up,
+  holds 17pt text and a clear button, and the alert sits above the keyboard. Return runs
+  the preferred action and Escape (a hardware keyboard) the cancel one; their `on_pick`
+  then runs while the overlay builds, so defer what changes the body's data.
 - `on_pick` (optional) runs as an action is tapped, between frames, with its index: do the
   action's work there (it may change what the body builds on). `on_close` runs later, while
   the overlay builds once the alert has faded: keep it to closing the caller's own state.
 - Measured on iOS 27's UIAlertController: 320pt wide, 32pt corners, text 30pt in (title
   17pt semibold, message 15pt), capsules 48pt tall and 17pt in, 10pt apart side by side and
-  8pt stacked, 16pt under the last; the page dims by about 20% black on a light theme and
+  8pt stacked, 16pt under the last, a field a 48pt capsule 16pt in, 20pt from the text and
+  the actions; the page dims by about 20% black on a light theme and
   50% on a dark one.
 
 ## Steppers

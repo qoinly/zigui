@@ -260,6 +260,7 @@ pub fn context_menu(f: anytype, o: ContextMenu) *node.Node {
 const alert_kit = @import("alert.zig");
 pub const Alert = alert_kit.Options;
 pub const AlertAction = alert_kit.Action;
+pub const AlertField = alert_kit.Field;
 pub const alert_max = alert_kit.MAX_ACTIONS; // actions an alert holds
 
 // The iOS alert (see alert.zig): a full-size layer for `layers`. It takes a PullDownState

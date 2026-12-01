@@ -1,9 +1,12 @@
 // The iOS alert: a glass card centered in the safe area over a dimmed page, its title and
-// message on the leading edge and its actions as capsules below them. Two actions that fit
-// sit side by side with Cancel leading; more stack with Cancel last. Only an action closes
-// it: a tap on the page does nothing. Measured on iOS 27's UIAlertController: 320pt wide,
-// 32pt corners, text 30pt in, capsules 48pt tall 17pt in, 10pt apart side by side and 8pt
-// stacked; it opens shrinking from about 107% as it fades in and closes by fading out.
+// message on the leading edge (a title alone is centered) and its actions as capsules below
+// them. Two actions that fit sit side by side with Cancel leading; more stack with Cancel
+// last. Only an action closes it: a tap on the page does nothing. It can hold a text field
+// (a name to give): then it sits above the keyboard, Return runs the preferred action and
+// Escape the cancel one. Measured on iOS 27's UIAlertController: 320pt wide, 32pt corners,
+// text 30pt in, capsules 48pt tall 17pt in, 10pt apart side by side and 8pt stacked, the
+// field a 48pt capsule 16pt in; it opens shrinking from about 107% as it fades in and closes
+// by fading out.
 
 const std = @import("std");
 const node = @import("../node.zig");
@@ -11,6 +14,7 @@ const frame_ctx = @import("../frame_ctx.zig");
 const mix = @import("../kit/theme_resolve.zig").mix;
 const Rgba = @import("../color.zig").Rgba;
 const Kids = @import("../kit/kids.zig").Kids;
+const kit_nodes = @import("../kit_nodes.zig");
 const pd = @import("pull_down.zig");
 
 const Node = node.Node;
@@ -28,6 +32,10 @@ const BTN_GAP_X: f32 = 10;
 const BTN_GAP_Y: f32 = 8;
 const BTN_LABEL_X: f32 = 12; // the least room beside a capsule's label
 const BOTTOM: f32 = 16;
+const FIELD_X: f32 = 16;
+const FIELD_H: f32 = 48;
+const FIELD_GAP: f32 = 20; // the field to the actions
+const CLEAR: f32 = 17; // the field's clear button
 const PARA_GAP: f32 = 8; // a blank line in the message
 const MAX_LINES = 16; // message paragraphs, blank lines included
 const TITLE: f32 = 17;
@@ -40,6 +48,18 @@ pub const Style = enum { default, cancel, destructive };
 pub const Action = struct {
     label: []const u8,
     style: Style = .default,
+    // The action the alert leads to: a filled capsule in the app's tint, and what Return
+    // runs from the field. At most one.
+    preferred: bool = false,
+    disabled: bool = false, // dimmed and inert (an empty name, say)
+};
+
+// A text field in the alert, focused while it is up.
+pub const Field = struct {
+    text: *kit_nodes.TextField, // caller-owned, holds the value across frames
+    // The native editor's id; the clear also uses id + 1, so keep both free.
+    id: u32,
+    placeholder: []const u8 = "",
 };
 
 pub const Options = struct {
@@ -47,8 +67,10 @@ pub const Options = struct {
     title: []const u8,
     message: ?[]const u8 = null,
     actions: []const Action, // at most one .cancel
+    field: ?Field = null,
     // Runs as an action is tapped, between frames, with its index into `actions`: its work
     // goes here, so it is done before the alert has faded (the page may change under it).
+    // From the field's Return it runs while the overlay builds: defer store changes.
     on_pick: ?*const fn (ctx: ?*anyopaque, index: usize) void = null,
     // Runs once the alert is gone, with the index into `actions` of the one tapped.
     on_close: pd.CloseFn,
@@ -64,10 +86,13 @@ pub fn overlay(f: anytype, o: Options) *Node {
     if (pd.step(st, f.time, TIMING, o.on_close, o.ctx)) {
         return node.col(fc.arena, .{ .grow = 1 }, &.{});
     }
+    if (o.field != null) keys(o);
     const v = visible(st);
     const w = @min(W, @max(f.size.width - 2 * MARGIN, 1));
     const dim: f32 = if (fc.theme.background.is_light()) 0.2 else 0.5;
-    const below = f.size.height - f.body.origin.y - f.body.size.height;
+    // Centered in what the keyboard leaves of the safe area, as iOS keeps it above it.
+    const kbd = f.size.height - @min(fc.paint.kbd_top_y, f.size.height);
+    const below = @max(f.size.height - f.body.origin.y - f.body.size.height, kbd);
     const page = node.col(fc.arena, .{
         .grow = 1,
         .layer = true,
@@ -99,6 +124,23 @@ fn visible(st: *const pd.State) f32 {
         .open => 1,
         .closing => u * u,
     };
+}
+
+// The field's keyboard: Return runs the preferred action, Escape the cancel one, as a tap
+// on them would.
+fn keys(o: Options) void {
+    const fc = frame_ctx.get();
+    std.debug.assert(o.field != null);
+    std.debug.assert(o.actions.len > 0);
+    const k = fc.paint.text_field_special() orelse return;
+    for (o.actions, 0..) |a, i| {
+        const hit = switch (k) {
+            .enter => a.preferred,
+            .escape => a.style == .cancel,
+            else => false,
+        };
+        if (hit and !a.disabled) return act(o.state, i, o.on_pick, o.ctx orelse fc.state);
+    }
 }
 
 // The card at its open size, grown around its content while it opens.
@@ -147,19 +189,25 @@ fn content(f: anytype, o: Options, w: f32, v: f32) *Node {
     ink.a *= v;
     var quiet = t.foreground;
     quiet.a *= @as(f32, if (t.background.is_light()) 0.45 else 0.36) * v;
-    var kids: Kids(7) = .{};
+    var kids: Kids(9) = .{};
     kids.add(node.col(fc.arena, .{ .height = TOP, .shrink = 0 }, &.{}));
-    kids.add(inset(node.text(fc.arena, o.title, .{
+    // An empty message is no message: no gap is left for it, and the title centers.
+    const msg = if (o.message) |m| (if (m.len > 0) m else null) else null;
+    const title = node.text(fc.arena, o.title, .{
         .size = TITLE,
         .weight = .semi_bold,
         .color = ink,
-    })));
-    // An empty message is no message: no gap is left for it.
-    if (o.message) |m| if (m.len > 0) {
+    });
+    kids.add(if (msg == null) centered(title) else inset(title));
+    if (msg) |m| {
         kids.add(node.col(fc.arena, .{ .height = TEXT_GAP, .shrink = 0 }, &.{}));
         kids.add(paragraphs(m, quiet));
-    };
+    }
     kids.add(node.col(fc.arena, .{ .height = BODY_GAP, .shrink = 0 }, &.{}));
+    if (o.field) |fd| {
+        kids.add(field_row(o.state, fd, v));
+        kids.add(node.col(fc.arena, .{ .height = FIELD_GAP, .shrink = 0 }, &.{}));
+    }
     kids.add(actions(f, o, w, v));
     kids.add(node.col(fc.arena, .{ .height = BOTTOM, .shrink = 0 }, &.{}));
     return node.col(fc.arena, .{
@@ -201,6 +249,96 @@ fn inset(text: *Node) *Node {
         node.col(fc.arena, .{ .grow = 1, .min_width = 0 }, &.{text}),
         node.col(fc.arena, .{ .width = TEXT_X, .shrink = 0 }, &.{}),
     });
+}
+
+// A line on its own, centered between the card's text insets.
+fn centered(text: *Node) *Node {
+    const fc = frame_ctx.get();
+    std.debug.assert(text.kind == .text);
+    std.debug.assert(TEXT_X > 0);
+    return node.row(fc.arena, .{ .shrink = 0, .justify = .center }, &.{
+        node.col(fc.arena, .{ .width = TEXT_X, .shrink = 0 }, &.{}),
+        node.col(fc.arena, .{ .shrink = 1, .min_width = 0 }, &.{text}),
+        node.col(fc.arena, .{ .width = TEXT_X, .shrink = 0 }, &.{}),
+    });
+}
+
+const Clear = struct { st: *pd.State, text: *kit_nodes.TextField };
+
+// The field: a capsule with the text at 17pt and, once it holds some, a clear button.
+fn field_row(st: *pd.State, fd: Field, v: f32) *Node {
+    const fc = frame_ctx.get();
+    const t = fc.theme;
+    std.debug.assert(fd.id != 0);
+    std.debug.assert(v >= 0);
+    var bg = t.foreground;
+    bg.a = 0.12 * v;
+    const live = st.phase != .closing and st.phase != .closed;
+    var kids: Kids(3) = .{};
+    kids.add(node.col(fc.arena, .{ .grow = 1, .min_width = 0 }, &.{kit_nodes.text_input(
+        fc.arena,
+        t,
+        fd.text,
+        .{
+            .id = fd.id + @intFromBool(st.alt),
+            .size = .sm,
+            .frameless = true,
+            // Leaving, it lets go of the editor, so the keyboard goes as the card fades.
+            .focused = live,
+            .font_size = TITLE,
+            .placeholder = fd.placeholder,
+            .paint = fc.paint,
+        },
+    )}));
+    if (fd.text.len > 0 and live) kids.add(clear_button(st, fd.text));
+    return node.row(fc.arena, .{ .shrink = 0 }, &.{
+        node.col(fc.arena, .{ .width = FIELD_X, .shrink = 0 }, &.{}),
+        node.row(fc.arena, .{
+            .grow = 1,
+            .height = FIELD_H,
+            .cross = .center,
+            .pad = .{ .px = 4 },
+            .bg = bg,
+            .radius = FIELD_H / 2,
+        }, kids.slice()),
+        node.col(fc.arena, .{ .width = FIELD_X, .shrink = 0 }, &.{}),
+    });
+}
+
+fn clear_button(st: *pd.State, text: *kit_nodes.TextField) *Node {
+    const fc = frame_ctx.get();
+    std.debug.assert(text.len > 0);
+    std.debug.assert(CLEAR > 0);
+    var mark = fc.theme.foreground;
+    mark.a = 0.45;
+    const c = fc.arena.create(Clear) catch @panic("node arena oom");
+    c.* = .{ .st = st, .text = text };
+    return node.col(fc.arena, .{
+        .width = 36,
+        .height = FIELD_H,
+        .shrink = 0,
+        .justify = .center,
+        .cross = .center,
+        .on_click = clear,
+        .click_ctx = c,
+    }, &.{node.col(fc.arena, .{
+        .width = CLEAR,
+        .height = CLEAR,
+        .radius = CLEAR / 2,
+        .justify = .center,
+        .cross = .center,
+        .bg = mark,
+    }, &.{kit_nodes.icon(fc.arena, .close, .{ .size = 10, .color = fc.theme.background })})});
+}
+
+// Empties the field in place: the editor moves to its other id, which re-seeds it from the
+// emptied text while it keeps the keyboard.
+fn clear(ctx: ?*anyopaque) void {
+    const c: *const Clear = @ptrCast(@alignCast(ctx orelse return));
+    std.debug.assert(c.st.k >= 0);
+    std.debug.assert(c.text.len <= c.text.buf.len);
+    c.text.len = 0;
+    c.st.alt = !c.st.alt;
 }
 
 // The capsules in the order iOS shows them, side by side when two fit.
@@ -276,12 +414,14 @@ fn capsule(o: Options, i: usize, v: f32, width: f32) *Node {
     const a = o.actions[i];
     std.debug.assert(i < o.actions.len);
     std.debug.assert(a.label.len > 0);
-    var ink = if (a.style == .destructive) t.destructive else t.foreground;
-    ink.a *= v;
-    var bg = t.foreground;
-    bg.a = 0.12 * v;
-    var press = t.foreground;
-    press.a = 0.22 * v;
+    const white = Rgba{ .r = 1, .g = 1, .b = 1, .a = 1 };
+    const tone = if (a.style == .destructive) t.destructive else t.foreground;
+    var ink = if (a.preferred) white else tone;
+    ink.a *= v * @as(f32, if (a.disabled) 0.35 else 1);
+    var bg = if (a.preferred) t.primary else t.foreground;
+    bg.a = (if (a.preferred) @as(f32, if (a.disabled) 0.4 else 1) else 0.12) * v;
+    var press = if (a.preferred) mix(t.primary, t.foreground, 0.15) else t.foreground;
+    press.a = (if (a.preferred) @as(f32, 1) else 0.22) * v;
     const p = fc.arena.create(Pick) catch @panic("node arena oom");
     p.* = .{ .st = o.state, .index = i, .on_pick = o.on_pick, .ctx = o.ctx orelse fc.state };
     return node.col(fc.arena, .{
@@ -291,21 +431,38 @@ fn capsule(o: Options, i: usize, v: f32, width: f32) *Node {
         .justify = .center,
         .cross = .center,
         .bg = bg,
-        .hover_bg = press,
+        .hover_bg = if (a.disabled) null else press,
         .radius = BTN_H / 2,
-        .on_click = pick,
-        .click_ctx = p,
-    }, &.{node.text(fc.arena, a.label, .{ .size = TITLE, .color = ink, .truncate = true })});
+        .on_click = if (a.disabled) pd.swallow else pick,
+        .click_ctx = if (a.disabled) @as(*anyopaque, o.state) else @as(*anyopaque, p),
+    }, &.{node.text(fc.arena, a.label, .{
+        .size = TITLE,
+        .weight = if (a.preferred) .semi_bold else .normal,
+        .color = ink,
+        .truncate = true,
+    })});
 }
 
 fn pick(ctx: ?*anyopaque) void {
     const p: *Pick = @ptrCast(@alignCast(ctx orelse return));
     std.debug.assert(p.index < MAX_ACTIONS);
     std.debug.assert(p.st.k >= 0);
-    if (p.st.phase == .closing or p.st.phase == .closed) return;
-    p.st.picked = p.index;
-    pd.dismiss(p.st);
-    if (p.on_pick) |run| run(p.ctx, p.index);
+    act(p.st, p.index, p.on_pick, p.ctx);
+}
+
+// An action taken (a tap, or the field's Return or Escape): the alert closes on it.
+fn act(
+    st: *pd.State,
+    index: usize,
+    on_pick: ?*const fn (ctx: ?*anyopaque, index: usize) void,
+    ctx: ?*anyopaque,
+) void {
+    std.debug.assert(index < MAX_ACTIONS);
+    std.debug.assert(st.k >= 0);
+    if (st.phase == .closing or st.phase == .closed) return;
+    st.picked = index;
+    pd.dismiss(st);
+    if (on_pick) |run| run(ctx, index);
 }
 
 const TestFrame = struct {
@@ -340,7 +497,8 @@ test "alert: Cancel leads a pair and ends a stack, a tap on the page keeps it, a
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const theme = @import("../window/types.zig").Theme.default_dark();
-    var pc: @import("../window/paint.zig").PaintContext = undefined; // only `animating` is set
+    var pc: @import("../window/paint.zig").PaintContext = undefined; // the fields read only
+    pc.kbd_top_y = 1e9; // no keyboard
     var fc = frame_ctx.FrameCtx{ .arena = arena_state.allocator(), .theme = &theme, .paint = &pc };
     frame_ctx.enter(&fc);
     defer frame_ctx.leave();
@@ -392,4 +550,42 @@ test "alert: Cancel leads a pair and ends a stack, a tap on the page keeps it, a
     _ = overlay(f, o);
     try std.testing.expect(test_closed == 1);
     try std.testing.expect(test_picked.? == 0);
+}
+
+test "alert: a field sits between text and actions, clear empties it, Return's action closes" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const theme = @import("../window/types.zig").Theme.default_dark();
+    var pc: @import("../window/paint.zig").PaintContext = undefined; // the fields read only
+    pc.kbd_top_y = 600; // a keyboard up from y 600
+    var fc = frame_ctx.FrameCtx{ .arena = arena_state.allocator(), .theme = &theme, .paint = &pc };
+    frame_ctx.enter(&fc);
+    defer frame_ctx.leave();
+    var name = kit_nodes.TextField{};
+    name.set("List Posts");
+    var st = pd.State{};
+    const acts = [_]Action{
+        .{ .label = "Cancel", .style = .cancel },
+        .{ .label = "Rename", .preferred = true },
+    };
+    const o = Options{
+        .state = &st,
+        .title = "Rename",
+        .actions = &acts,
+        .field = .{ .text = &name, .id = 900, .placeholder = "Name" },
+        .on_pick = test_pick,
+        .on_close = test_close,
+    };
+    const f = TestFrame{};
+    _ = overlay(f, o);
+    // The title alone centers; the field sits between the text and the actions.
+    try std.testing.expect(content(f, o, W, 1).children.len == 7);
+    var c = Clear{ .st = &st, .text = &name };
+    clear(&c);
+    try std.testing.expect(name.len == 0);
+    try std.testing.expect(st.alt);
+    test_pick_at = null;
+    act(&st, 1, test_pick, null); // what Return runs
+    try std.testing.expect(test_pick_at.? == 1);
+    try std.testing.expect(st.phase == .closing);
 }
