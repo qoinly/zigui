@@ -2009,7 +2009,17 @@ const TextInputSpec = struct {
         const theme: *const Theme = &sized;
         // A field at its own size gets a line to fit; the theme's own keeps the usual one.
         const line_h = if (self.o.font_size) |fs| @max(EDITOR_H, @round(fs * 1.3)) else EDITOR_H;
-        const line = edit_line(r, line_h);
+        // The editor stops short of the eye or steppers, which keep their taps while it is up.
+        const slot = input_kit.trailing_slot(.{
+            .value = "",
+            .kind = self.o.kind,
+            .theme = theme,
+            .on_reveal_toggle = self.o.on_reveal_toggle,
+            .on_increment = self.o.on_increment,
+            .on_decrement = self.o.on_decrement,
+        });
+        var line = edit_line(r, line_h);
+        line.w = @max(0, line.w - slot);
         // A revealed password shows plaintext, so its focused editor is not secure.
         const secure = self.o.kind == .password and !self.o.reveal;
         // The editor's value comes in before the box is drawn, so the box draws it.
@@ -2017,7 +2027,8 @@ const TextInputSpec = struct {
         if (self.o.focused) if (self.o.paint) |pc| {
             const numeric = self.o.kind == .number;
             const password = self.o.kind == .password;
-            editing = edit_begin(pc, r, line, self.field, theme, self.o.id, password, secure, numeric);
+            const id = self.o.id;
+            editing = edit_begin(pc, r, line, self.field, theme, id, password, secure, numeric);
         };
         _ = try input_kit.render(b, r.origin.x, r.origin.y, r.size.width, .{
             .value = self.field.slice(),

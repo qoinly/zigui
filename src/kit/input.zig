@@ -63,6 +63,17 @@ fn mask_of(value: []const u8, buf: *[MAX_MASK * 3]u8) []const u8 {
     return buf[0 .. n * 3];
 }
 
+// The width the eye or the steppers take at the box's right end: a native editor floated
+// over the box stops short of it, or it would take their taps.
+pub fn trailing_slot(opts: InputOptions) f32 {
+    std.debug.assert(opts.kind != .password or opts.on_increment == null);
+    std.debug.assert(opts.kind != .number or opts.on_reveal_toggle == null);
+    if (opts.kind == .password and opts.on_reveal_toggle != null) return EYE_SLOT;
+    const step = opts.on_increment != null or opts.on_decrement != null;
+    if (opts.kind == .number and step) return STEP_SLOT;
+    return 0;
+}
+
 pub fn render(b: *RenderBuilder, x: f32, y: f32, w: f32, opts: InputOptions) RenderError!SizeF {
     std.debug.assert(w > 0);
     const theme = opts.theme;
@@ -71,7 +82,7 @@ pub fn render(b: *RenderBuilder, x: f32, y: f32, w: f32, opts: InputOptions) Ren
     const has_eye = opts.kind == .password and opts.on_reveal_toggle != null;
     const has_step = opts.kind == .number and
         (opts.on_increment != null or opts.on_decrement != null);
-    const right_slot: f32 = if (has_eye) EYE_SLOT else if (has_step) STEP_SLOT else 0;
+    const right_slot = trailing_slot(opts);
 
     // Box hitbox first; sub-buttons added after so they win in their own
     // sub-rect (hit-test walks newest-first).
