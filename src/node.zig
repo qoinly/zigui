@@ -101,6 +101,12 @@ pub const Node = struct {
     // no movement happened (distinguish via a small threshold), the way the tabbar does.
     on_drag: ?*const fn (ctx: ?*anyopaque, x: f32, y: f32) void = null,
     on_drag_end: ?*const fn (ctx: ?*anyopaque) void = null,
+    // Touch: runs instead of on_drag_end when the drag ends without being the box's (the
+    // system took the touch, or it yielded to a scroll), so the box undoes what it began.
+    on_drag_cancel: ?*const fn (ctx: ?*anyopaque) void = null,
+    // Touch: a press that leaves the slop vertically before it moved across goes to the
+    // scroll under the box instead, as UIKit's scroll views hold a touch back.
+    yield_vertical: bool = false,
     // Touch long-press (held still ~0.45s), with click_ctx; the release then skips on_click.
     on_long_press: ?callbacks.ClickFn = null,
     // A stable id recorded as "hovered" while the pointer is over this box; the
@@ -193,6 +199,8 @@ pub const Cfg = struct {
     click_ctx: ?*anyopaque = null,
     on_drag: ?*const fn (ctx: ?*anyopaque, x: f32, y: f32) void = null,
     on_drag_end: ?*const fn (ctx: ?*anyopaque) void = null,
+    on_drag_cancel: ?*const fn (ctx: ?*anyopaque) void = null,
+    yield_vertical: bool = false,
     on_long_press: ?callbacks.ClickFn = null,
     hover_id: []const u8 = "",
     rect_out: ?*[4]f32 = null,
@@ -298,6 +306,8 @@ fn box(a: A, dir: FlexDirection, cfg: Cfg, kids: []const *Node) *Node {
         .click_ctx = cfg.click_ctx,
         .on_drag = cfg.on_drag,
         .on_drag_end = cfg.on_drag_end,
+        .on_drag_cancel = cfg.on_drag_cancel,
+        .yield_vertical = cfg.yield_vertical,
         .on_long_press = cfg.on_long_press,
         .hover_id = cfg.hover_id,
         .rect_out = cfg.rect_out,
@@ -654,6 +664,8 @@ fn draw_tree(
             .on_click = if (n.on_drag == null) n.on_click else null,
             .on_point = n.on_drag,
             .on_drag_end = n.on_drag_end,
+            .on_drag_cancel = n.on_drag_cancel,
+            .yield_vertical = n.yield_vertical,
             .on_long_press = n.on_long_press,
             .hover_id = n.hover_id,
             .ctx = n.click_ctx,
