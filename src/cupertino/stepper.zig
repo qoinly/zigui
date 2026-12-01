@@ -31,12 +31,14 @@ pub const State = struct {
     held: Side = .none, // the side it steps; none once it slid off or hit the limit
     armed: bool = false, // a press began; the next frame stamps when
     stepped: bool = false, // the hold has stepped, so its release does not step again
+    changed: bool = false, // this press stepped at all: its end reports it
     next: f64 = 0, // when the held side steps again
     rect: [4]f32 = .{ 0, 0, 0, 0 }, // the capsule as last drawn
     can_dec: bool = false,
     can_inc: bool = false,
     on_dec: ?callbacks.ClickFn = null,
     on_inc: ?callbacks.ClickFn = null,
+    on_end: ?callbacks.ClickFn = null,
     ctx: ?*anyopaque = null,
 };
 
@@ -47,6 +49,9 @@ pub const Options = struct {
     // A held side's steps run while the tree builds: keep these to changing the value.
     on_dec: callbacks.ClickFn,
     on_inc: callbacks.ClickFn,
+    // Runs once a press that stepped is over, between frames: persist the value here
+    // rather than on every step of a hold.
+    on_end: ?callbacks.ClickFn = null,
     ctx: ?*anyopaque = null, // default: the run state
 };
 
@@ -60,6 +65,7 @@ pub fn view(f: anytype, o: Options) *Node {
     st.can_inc = o.can_inc;
     st.on_dec = o.on_dec;
     st.on_inc = o.on_inc;
+    st.on_end = o.on_end;
     st.ctx = o.ctx orelse fc.state;
     repeat(st, f.time);
     const light = t.background.is_light();
@@ -120,6 +126,7 @@ fn fire(st: *State, side: Side) bool {
         return false;
     }
     run(st.ctx);
+    st.changed = true;
     return true;
 }
 
@@ -209,15 +216,23 @@ fn cancel(ctx: ?*anyopaque) void {
 fn end(st: *State) void {
     std.debug.assert(st.next >= 0);
     std.debug.assert(st.rect[2] >= 0);
+    const changed = st.changed;
     st.down = false;
     st.held = .none;
     st.armed = false;
     st.stepped = false;
+    st.changed = false;
+    if (changed) if (st.on_end) |run| run(st.ctx);
 }
 
 const TestFrame = struct { time: f64 = 0 };
 
 var test_steps: i32 = 0;
+var test_ends: u32 = 0;
+fn test_end(ctx: ?*anyopaque) void {
+    _ = ctx;
+    test_ends += 1;
+}
 fn test_dec(ctx: ?*anyopaque) void {
     _ = ctx;
     test_steps -= 1;
@@ -238,8 +253,9 @@ test "stepper: a tap steps on the lift, a hold repeats, a flick or the limit sto
     frame_ctx.enter(&fc);
     defer frame_ctx.leave();
     var st = State{};
-    var o = Options{ .state = &st, .on_dec = test_dec, .on_inc = test_inc };
+    var o = Options{ .state = &st, .on_dec = test_dec, .on_inc = test_inc, .on_end = test_end };
     test_steps = 0;
+    test_ends = 0;
     _ = view(TestFrame{}, o);
     st.rect = .{ 0, 0, W, H }; // as layout would have written it
     press(&st, W - 10, H / 2);
@@ -262,6 +278,7 @@ test "stepper: a tap steps on the lift, a hold repeats, a flick or the limit sto
     press(&st, W - 10, H / 2); // a move of the same finger is not a new press
     release(&st);
     try std.testing.expect(test_steps == 3);
+    try std.testing.expect(test_ends == 2); // the tap and the hold; the flick stepped nothing
     press(&st, W - 10, H / 2); // a press on a dimmed side
     release(&st);
     try std.testing.expect(test_steps == 3);

@@ -371,11 +371,13 @@ return zigui.cupertino.stepper(f, .{
     .can_inc = timeout_ms < max_ms,
     .on_dec = less,
     .on_inc = more,
+    .on_end = save,
 });
 ```
 
 - `Stepper`: `state`, `can_dec` / `can_inc` (default true; at least one), `on_dec` /
-  `on_inc` + `ctx`.
+  `on_inc`, `on_end` (optional: once a press that stepped is over, between frames; save the
+  value here rather than on each step of a hold) + `ctx`.
 - A press reaches the state after the frame that drew the stepper is gone, so the state
   must outlive frames (a global or a field), and `ctx` too.
 - A held side's repeats run while the tree builds: keep `on_dec` / `on_inc` to changing the
