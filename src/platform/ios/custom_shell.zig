@@ -96,6 +96,54 @@ pub fn safe_area_insets() geometry.Insets {
     };
 }
 
+// How far the soft keyboard reaches up from the screen's bottom, in points (0 when it is
+// closed), so a focused field or a dialog with one can stay above it. UIKit reports it only
+// through a notification, so an observer keeps it, set up the first time it is asked for.
+var g_kbd_pt: f32 = 0;
+var g_kbd_observer: ?objc.Id = null;
+
+pub fn keyboard_inset() f32 {
+    ensure_keyboard_observer();
+    std.debug.assert(g_kbd_pt >= 0);
+    std.debug.assert(!std.math.isNan(g_kbd_pt));
+    return g_kbd_pt;
+}
+
+fn ensure_keyboard_observer() void {
+    if (g_kbd_observer != null) return;
+    const NSObject = objc.get_class("NSObject") orelse return;
+    const Center = objc.get_class("NSNotificationCenter") orelse return;
+    const cls = objc.objc_allocateClassPair(NSObject, "ZiguiKeyboardObserver", 0) orelse return;
+    _ = objc.class_addMethod(cls, objc.sel("keyboardFrame:"), @ptrCast(&keyboard_frame), "v@:@");
+    objc.objc_registerClassPair(cls);
+    const obs = objc.msg_send(objc.Id, objc.msg_send(objc.Id, cls, "alloc", .{}), "init", .{});
+    const center = objc.msg_send(objc.Id, Center, "defaultCenter", .{});
+    var buf: [64]u8 = undefined;
+    const name = ns_string_stack(&buf, "UIKeyboardWillChangeFrameNotification");
+    const nothing: ?objc.Id = null;
+    const sel = "addObserver:selector:name:object:";
+    objc.msg_send(void, center, sel, .{ obs, objc.sel("keyboardFrame:"), name, nothing });
+    g_kbd_observer = obs;
+}
+
+// The keyboard's frame at the end of its move, in screen points: what is left of the screen
+// below its top edge is the inset (none when it has gone below the screen).
+fn keyboard_frame(_: objc.Id, _: objc.Sel, note: objc.Id) callconv(.c) void {
+    const w = g_window orelse return;
+    const view = w.view orelse return;
+    const info = objc.msg_send(?objc.Id, note, "userInfo", .{}) orelse return;
+    var buf: [64]u8 = undefined;
+    const key = ns_string_stack(&buf, "UIKeyboardFrameEndUserInfoKey");
+    const value = objc.msg_send(?objc.Id, info, "objectForKey:", .{key}) orelse return;
+    const end = objc.msg_send(native.CGRect, value, "CGRectValue", .{});
+    const bounds = objc.msg_send(native.CGRect, view, "bounds", .{});
+    std.debug.assert(bounds.size.height >= 0);
+    std.debug.assert(!std.math.isNan(end.origin.y));
+    const inset: f32 = @floatCast(bounds.size.height - end.origin.y);
+    g_kbd_pt = std.math.clamp(inset, 0, @as(f32, @floatCast(bounds.size.height)));
+    request_redraw(); // layout follows the keyboard as it opens and closes
+}
+
 pub const CustomShellHandle = struct {
     window: *anyopaque,
     metal_layer: objc.Id,
