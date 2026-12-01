@@ -50,7 +50,7 @@ pub const Action = struct {
     label: []const u8,
     style: Style = .default,
     // The action the alert leads to: a filled capsule in the app's tint, and what Return
-    // runs from the field. At most one.
+    // runs from the field (where the platform reports Return). At most one.
     preferred: bool = false,
     disabled: bool = false, // dimmed and inert (an empty name, say)
 };
