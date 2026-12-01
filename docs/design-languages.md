@@ -144,7 +144,8 @@ zigui.col(.{ .grow = 1, .bg = list.list_background() }, &.{
 ### adaptive lists
 
 - `list_section(.{ header, first, divider_inset }, tiles)`: one section. `first` marks the
-  page's first section (cupertino starts it right at the content edge). `divider_inset`
+  page's first section (cupertino starts it right at the content edge, material 16pt below
+  it, as Android lists sit under the app bar). `divider_inset`
   (cupertino) is where the dividers start from the card's left edge, at the label: null
   keeps the icon rows' 60pt; rows with no icon pass 20, rows with a custom leading view
   their own label start. `raised` is for a section on a screen's plain background rather
@@ -196,7 +197,8 @@ reads is used as given.
 ### material lists
 
 `material.list_section`, `list_tile`, `toggle`, `list_background`: a 14pt medium label in the
-theme's primary color over a card with a 22pt radius on the plain surface. Rows follow the
+theme's primary color over a card with a 22pt radius on the plain surface; the first section
+sits 16pt below the page's top, the others 20pt under the one before. Rows follow the
 Material 3 list item: 56pt (72pt with a subtitle) with a 14pt-rounded press highlight, 16pt
 before the content and 24pt after it, a 24pt tinted glyph 16pt from the text, 16pt titles
 over 14pt summaries, and an 11pt medium trailing value 16pt after the text. The Material 3
