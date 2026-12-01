@@ -139,6 +139,8 @@ pub const Icon = enum {
     cloud,
     clock,
     menu,
+    key,
+    lock_open,
 };
 
 pub const IconParams = struct {

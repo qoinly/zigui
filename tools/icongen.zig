@@ -442,6 +442,8 @@ const MAP = [_]Map{
     .{ .icon = "eye_slash", .lucide = "eye-off" },
     .{ .icon = "calendar", .lucide = "calendar" },
     .{ .icon = "lock", .lucide = "lock" },
+    .{ .icon = "lock_open", .lucide = "lock-open" },
+    .{ .icon = "key", .lucide = "key-round" },
     .{ .icon = "layers", .lucide = "layers" },
     .{ .icon = "square_terminal", .lucide = "square-terminal" },
     .{ .icon = "folder_dot", .lucide = "folder-dot" },

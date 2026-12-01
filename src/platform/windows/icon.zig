@@ -176,6 +176,8 @@ pub const WinIconSystem = struct {
             .cloud => "\u{E753}", // Cloud
             .clock => "\u{E823}", // Recent (clock)
             .menu => "\u{E700}", // GlobalNavigationButton
+            .key => "\u{E8D7}", // Permissions (a key)
+            .lock_open => "\u{E785}", // Unlock
             .arrow_up_to_line => "\u{E898}", // Upload
         };
     }

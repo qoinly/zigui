@@ -141,6 +141,8 @@ pub const MacIconSystem = struct {
             .cloud => "cloud",
             .clock => "clock",
             .menu => "line.3.horizontal",
+            .key => "key",
+            .lock_open => "lock.open",
             .arrow_up_to_line => "arrow.up.to.line",
         };
     }
