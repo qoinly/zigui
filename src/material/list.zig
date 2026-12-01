@@ -50,6 +50,8 @@ pub const Tile = struct {
     value: []const u8 = "", // a muted trailing value
     trailing: ?*Node = null, // a trailing control (a switch, a stepper)
     on_click: ?callbacks.ClickFn = null,
+    on_long_press: ?callbacks.ClickFn = null, // its context menu, with the same ctx
+    rect_out: ?*[4]f32 = null, // the row's frame, where that menu anchors
     ctx: ?*anyopaque = null,
 };
 
@@ -82,7 +84,9 @@ pub fn tile(a: A, t: *const Theme, o: Tile) *Node {
         .radius = ROW_RADIUS,
         .hover_bg = if (o.on_click != null) mix(t.background, t.muted, 0.4) else null,
         .on_click = o.on_click,
+        .on_long_press = o.on_long_press,
         .click_ctx = o.ctx,
+        .rect_out = o.rect_out,
     }, kids.slice());
 }
 

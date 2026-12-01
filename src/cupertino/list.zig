@@ -63,6 +63,10 @@ pub const Tile = struct {
     // fading as that page leaves (pass NavStack.above's `shown` when it is this row's page).
     highlight: f32 = 0,
     on_click: ?callbacks.ClickFn = null,
+    // A long press on the row (its context menu), with the same ctx; rect_out reports the
+    // row's frame so the menu can lift the row out of the page.
+    on_long_press: ?callbacks.ClickFn = null,
+    rect_out: ?*[4]f32 = null,
     ctx: ?*anyopaque = null,
 };
 
@@ -101,7 +105,9 @@ pub fn tile(a: A, t: *const Theme, o: Tile) *Node {
         .bg = if (o.highlight > 0) selected(t, o.highlight) else null,
         .hover_bg = if (o.on_click != null) mix(card_color(t), t.foreground, 0.08) else null,
         .on_click = o.on_click,
+        .on_long_press = o.on_long_press,
         .click_ctx = o.ctx,
+        .rect_out = o.rect_out,
     }, kids.slice());
 }
 

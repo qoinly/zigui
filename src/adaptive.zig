@@ -104,6 +104,8 @@ pub const ListTile = struct {
     // NavStack.above's `shown` for this row's page). Material rows ignore it.
     highlight: f32 = 0,
     on_click: ?@import("callbacks.zig").ClickFn = null,
+    on_long_press: ?@import("callbacks.zig").ClickFn = null, // the row's context menu
+    rect_out: ?*[4]f32 = null, // the row's frame, where that menu anchors
     ctx: ?*anyopaque = null,
 };
 
@@ -136,6 +138,8 @@ pub fn list_tile(o: ListTile) *node.Node {
         .switch_state = o.switch_state,
         .switch_on = o.switch_on,
         .on_click = o.on_click,
+        .on_long_press = o.on_long_press,
+        .rect_out = o.rect_out,
         .ctx = o.ctx,
     });
     const shown = if (o.switch_state != null) material.toggle(o.switch_on) else o.trailing;
@@ -148,6 +152,8 @@ pub fn list_tile(o: ListTile) *node.Node {
         .value = o.value,
         .trailing = shown,
         .on_click = o.on_click,
+        .on_long_press = o.on_long_press,
+        .rect_out = o.rect_out,
         .ctx = o.ctx,
     });
 }
