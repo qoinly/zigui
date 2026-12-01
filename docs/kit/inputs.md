@@ -54,6 +54,7 @@ fn view(f: *zigui.Frame, app: *App) *zigui.Node {
 | `kind` | `InputKind` | `.text` | `.text`, `.number`, or `.password` (see below) |
 | `ctx` | `?*anyopaque` | `null` | focus-callback context; defaults to the run state (pass a per-cell ctx for a grid of fields sharing one `on_focus`) |
 | `font_family` | `?[]const u8` | `null` | editor font; null keeps the theme UI font (pass a mono family for a URL / code field) |
+| `font_size` | `?f32` | `null` | the text's size, idle and editing; null keeps the theme's (iOS search fields use 17) |
 | `spans` | `[]const TextSpan` | `&.{}` | inline token colouring of the value while editing (e.g. `{{var}}` in a URL); overlay backends |
 
 The field is one editor across the app, so each `text_input` needs its own `id`.

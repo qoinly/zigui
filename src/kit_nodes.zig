@@ -1703,13 +1703,15 @@ fn edit_native(
 ) RenderError!void {
     std.debug.assert(id != 0); // 0 is the native editor's inactive sentinel
     const ex = r.origin.x + input_kit.PAD; // editor text aligns with the box text
-    const ey = r.origin.y + (r.size.height - EDITOR_H) / 2;
+    // A larger font needs a taller line; the theme's own size keeps the usual one.
+    const eh = @max(EDITOR_H, @round(theme.font_size * 1.3));
+    const ey = r.origin.y + (r.size.height - eh) / 2;
     const ew = @max(0, r.size.width - input_kit.PAD * 2);
     const shown = pc.show_text_field(
         ex,
         ey,
         ew,
-        EDITOR_H,
+        eh,
         field.slice(),
         theme.font_size,
         theme.foreground,
@@ -1730,7 +1732,7 @@ fn edit_native(
     var tmp: [256]u8 = undefined;
     field.set(pc.text_field_value(&tmp));
     if (!custom_shell.text_field_native_paint) {
-        try draw_field_overlay(b, pc, ex, ey, ew, EDITOR_H, field.slice(), theme, spans, font, caret_out, caret_index_out);
+        try draw_field_overlay(b, pc, ex, ey, ew, eh, field.slice(), theme, spans, font, caret_out, caret_index_out);
     } else {
         // draw_field_overlay never runs on a native-painted backend, so publish the
         // caret (byte offset + window-abs rect) from the native field itself for
@@ -1906,6 +1908,9 @@ pub const TextInputOpts = struct {
     // Editor overlay font; null keeps the theme UI font. A URL/code field passes a
     // mono family so the idle and editing text read as one.
     font_family: ?[]const u8 = null,
+    // The text's size, idle and editing alike; null keeps the theme's. A field that must
+    // match a platform's own (iOS search at 17pt) sets it.
+    font_size: ?f32 = null,
     // Field kind. `.password` masks the value (bullets idle, a secure native editor
     // when focused - NSSecureTextField on macOS - and never reaches the clipboard);
     // `.number` rejects non-numeric keystrokes in the native editor. The eye toggle
@@ -1929,6 +1934,10 @@ const TextInputSpec = struct {
     fn draw(b: *RenderBuilder, ctx: *anyopaque, r: BoundsF) RenderError!void {
         const self: *TextInputSpec = @ptrCast(@alignCast(ctx));
         if (r.size.width <= 0) return;
+        // A size of its own rides on a copy of the theme, so every text path takes it.
+        var sized = self.theme.*;
+        if (self.o.font_size) |fs| sized.font_size = fs;
+        const theme: *const Theme = &sized;
         _ = try input_kit.render(b, r.origin.x, r.origin.y, r.size.width, .{
             .value = self.field.slice(),
             .placeholder = self.o.placeholder,
@@ -1938,7 +1947,7 @@ const TextInputSpec = struct {
             .focused = self.o.focused,
             .invalid = self.o.invalid,
             .frameless = self.o.frameless,
-            .theme = self.theme,
+            .theme = theme,
             .paint = self.o.paint,
             .on_focus = self.o.on_focus,
             .on_reveal_toggle = self.o.on_reveal_toggle,
@@ -1949,7 +1958,7 @@ const TextInputSpec = struct {
         if (self.o.focused) if (self.o.paint) |pc| {
             // A revealed password shows plaintext, so its focused editor is not secure.
             const secure = self.o.kind == .password and !self.o.reveal;
-            try edit_native(b, pc, r, self.field, self.theme, self.o.id, self.o.spans, self.o.font_family, secure, self.o.kind == .number, self.o.caret_out, self.o.caret_index_out);
+            try edit_native(b, pc, r, self.field, theme, self.o.id, self.o.spans, self.o.font_family, secure, self.o.kind == .number, self.o.caret_out, self.o.caret_index_out);
         };
     }
 };
