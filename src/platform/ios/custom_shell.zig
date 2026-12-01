@@ -407,8 +407,8 @@ pub fn show_text_field(
     numeric: bool,
     id: u32,
 ) bool {
-    _ = password; // a masked field is already secure here; a revealed one is plain
     std.debug.assert(id != 0);
+    std.debug.assert(password or !secure); // only a password is masked
     const view = handle.win().view orelse return false;
     std.debug.assert(@intFromPtr(view) != 0);
     const f = ensure_field(view) orelse return false;
@@ -421,13 +421,18 @@ pub fn show_text_field(
             key_input.hide(); // a field takes the keyboard over from the editor
             g_delta = false;
         }
-        seed_field(f, initial, font_size, color, secure, numeric);
-        g_active_secure = secure;
+        seed_field(f, initial, font_size, color, password, secure, numeric);
+        g_active_secure = password; // a password is never restyled, revealed or not
+        g_active_masked = secure;
         g_recolor_hash = 0; // setText reset the styling: the next color_text_field restyles
         objc.msg_send(void, f, "setHidden:", .{objc.NO});
         _ = objc.msg_send(bool, f, "becomeFirstResponder", .{});
         g_visible = true;
         g_active_id = id;
+    } else if (secure != g_active_masked) {
+        // A reveal flipped on the focused field: the control masks or shows it in place.
+        objc.msg_send(void, f, "setSecureTextEntry:", .{if (secure) objc.YES else objc.NO});
+        g_active_masked = secure;
     }
     return true;
 }
@@ -440,11 +445,16 @@ fn seed_field(
     initial: []const u8,
     font_size: f32,
     color: types.Rgba,
+    password: bool,
     secure: bool,
     numeric: bool,
 ) void {
     std.debug.assert(@intFromPtr(f) != 0);
     std.debug.assert(font_size > 0);
+    // The previous field's text goes before the traits change: a secret must never sit in
+    // the control while it stops being secure.
+    var empty: [1]u8 = undefined;
+    objc.msg_send(void, f, "setText:", .{ns_string_stack(&empty, "")});
     std.debug.assert(initial.len <= field_buf_max); // a field value never exceeds the buffer
     if (objc.get_class("UIFont")) |UIFont| {
         const fs = @as(objc.CGFloat, font_size);
@@ -461,6 +471,10 @@ fn seed_field(
         objc.msg_send(void, f, "setTextColor:", .{col});
     }
     objc.msg_send(void, f, "setSecureTextEntry:", .{if (secure) objc.YES else objc.NO});
+    // A revealed password is still one to the keyboard (UITextContentTypePassword).
+    var kind: [16]u8 = undefined;
+    const content: ?objc.Id = if (password) ns_string_stack(&kind, "password") else null;
+    objc.msg_send(void, f, "setTextContentType:", .{content});
     // A single-line field holds names, URLs, keys and search terms, as on the desktop: iOS's
     // typing aids would rewrite them ("Get" became "Agent"), so they are off.
     objc.msg_send(void, f, "setAutocorrectionType:", .{type_no});
@@ -510,7 +524,8 @@ pub fn text_field_value(buf: []u8) []const u8 {
 // Hash of the text, colors and face color_text_field last applied: its dirty gate, so an
 // unchanged field is not restyled each frame. Zeroed when a field is (re)seeded.
 var g_recolor_hash: u64 = 0;
-var g_active_secure: bool = false;
+var g_active_secure: bool = false; // the focused field holds a password, masked or not
+var g_active_masked: bool = false; // its control masks the text (secureTextEntry)
 
 // Styles the focused field's text while it is edited: the kit's face (a mono URL) over the
 // whole text and each span's color over its run, so typing reads like the idle field.
