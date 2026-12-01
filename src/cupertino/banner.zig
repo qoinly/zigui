@@ -58,10 +58,11 @@ pub fn view(f: anytype, o: Options) ?*Node {
     const y = place(o.state, slot, f.time) orelse return null;
     const top = o.top + y;
     const h = @max(o.state.rect[3], H);
-    // Above the screen's top the card is cut off there, so it slides in from behind it.
+    // The hud starts at the screen's top, so a card placed above it slides in from behind
+    // the edge; no clip, which would cut its shadow.
     const room = @max(top + h, 0);
     return node.col(fc.arena, .{ .grow = 1, .layer = true }, &.{
-        node.col(fc.arena, .{ .height = room, .shrink = 0, .clip = true, .justify = .flex_end }, &.{
+        node.col(fc.arena, .{ .height = room, .shrink = 0, .justify = .flex_end }, &.{
             node.row(fc.arena, .{ .shrink = 0 }, &.{
                 node.col(fc.arena, .{ .width = EDGE, .shrink = 0 }, &.{}),
                 card(o.state, slot),
@@ -78,9 +79,8 @@ fn newest(slots: []Slot) ?*Slot {
     var best: ?*Slot = null;
     for (slots) |*s| {
         if (!s.active) continue;
-        // Not yet started counts as newest: it was posted after every started one.
         if (best) |b| {
-            if (b.started and (!s.started or s.start_s > b.start_s)) best = s;
+            if (later(s, b)) best = s;
         } else best = s;
     }
     const keep = best orelse return null;
@@ -88,6 +88,16 @@ fn newest(slots: []Slot) ?*Slot {
         s.active = false;
     };
     return keep;
+}
+
+// Whether `s` was posted after `b`: by the post order when the poster keeps one, else a
+// slot not yet started is the later (it came after every started one), else by start.
+fn later(s: *const Slot, b: *const Slot) bool {
+    std.debug.assert(s.active);
+    std.debug.assert(b.active);
+    if (s.seq != b.seq) return s.seq > b.seq;
+    if (!b.started) return false;
+    return !s.started or s.start_s > b.start_s;
 }
 
 // The card's offset from its resting place this frame (negative: above it), or null once
@@ -102,8 +112,14 @@ fn place(st: *State, s: *Slot, now: f64) ?f32 {
     const hold = if (s.on_action != null) HOLD_ACTION_S else HOLD_S;
     if (st.away) {
         st.away = false;
-        // Jump to the exit, from where the finger left it.
-        s.start_s = now - ENTER_S - hold;
+        // Jump to the exit, from where the finger left it; one already leaving goes on.
+        if (now - s.start_s < ENTER_S + hold) s.start_s = now - ENTER_S - hold;
+    }
+    // A finger on the card keeps it up, as iOS keeps a touched banner; it checks back soon.
+    const end = ENTER_S + hold;
+    const at = now - s.start_s;
+    if (st.down and at >= end - 0.05 and at < end + 0.05) {
+        s.start_s = now - end + 0.1;
     }
     const el = now - s.start_s;
     const gone = -(@max(st.rect[3], H) + 60); // well above the screen's top and the status bar
@@ -166,7 +182,7 @@ fn card(st: *State, s: *Slot) *Node {
         .rect_out = &st.rect,
         .on_drag = press,
         .on_drag_end = release,
-        .on_drag_cancel = release,
+        .on_drag_cancel = cancel,
         .click_ctx = st,
         .name = "banner",
     }, kids.slice());
@@ -222,7 +238,9 @@ fn action(s: *Slot) *Node {
 fn fire(ctx: ?*anyopaque) void {
     const s: *Slot = @ptrCast(@alignCast(ctx orelse return));
     std.debug.assert(s.action.len > 0);
-    std.debug.assert(s.active);
+    std.debug.assert(s.text.len > 0);
+    // The tap lands on the last frame's card: the message may have gone since.
+    if (!s.active) return;
     const run = s.on_action orelse return;
     s.active = false;
     run(s.action_ctx);
@@ -248,6 +266,15 @@ fn release(ctx: ?*anyopaque) void {
     std.debug.assert(!std.math.isNan(st.y0));
     st.away = st.pull > SWIPE;
     if (!st.away) st.pull = 0;
+    st.down = false;
+}
+
+// The system took the touch: the card settles back, still up.
+fn cancel(ctx: ?*anyopaque) void {
+    const st: *State = @ptrCast(@alignCast(ctx orelse return));
+    std.debug.assert(st.pull >= 0);
+    std.debug.assert(!std.math.isNan(st.y0));
+    st.pull = 0;
     st.down = false;
 }
 
@@ -290,4 +317,21 @@ test "banner: the newest message shows, holds, a swipe up sends it away, the act
     fire(&slots[0]);
     try std.testing.expect(test_undone == 1);
     try std.testing.expect(!slots[0].active);
+    fire(&slots[0]); // a second tap on the gone card does nothing
+    try std.testing.expect(test_undone == 1);
+    // Two posted in one frame: the later post shows, whatever its slot.
+    slots[0] = .{ .active = true, .text = "B", .seq = 2 };
+    slots[1] = .{ .active = true, .text = "A", .seq = 1 };
+    _ = view(TestFrame{ .time = 10 }, o);
+    try std.testing.expect(st.shown == &slots[0]);
+    try std.testing.expect(!slots[1].active);
+    // A finger on it keeps it up past its hold; a cancelled touch leaves it there.
+    press(&st, 100, 90);
+    var k: f64 = 0;
+    while (k < 10) : (k += 1) { // a frame every 0.1s, as the hold asks for while touched
+        _ = view(TestFrame{ .time = 10 + ENTER_S + HOLD_S + k * 0.1 }, o);
+    }
+    try std.testing.expect(slots[0].active);
+    cancel(&st);
+    try std.testing.expect(!st.away);
 }
