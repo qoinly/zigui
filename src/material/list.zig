@@ -34,7 +34,8 @@ const VALUE_SIZE: f32 = 11;
 const HEADER_SIZE: f32 = 14; // a section label, Title Small, as Android Settings sets it
 const LABEL_ABOVE: f32 = 20;
 const LABEL_BELOW: f32 = 8;
-const MAX_TILES = 32; // a section's rows
+// A section's rows, as cupertino's.
+const MAX_TILES = 128;
 
 // Material lists sit on the plain surface.
 pub fn grouped_background(t: *const Theme) Rgba {

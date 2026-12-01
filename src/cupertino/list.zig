@@ -31,7 +31,8 @@ const HEADER_BELOW: f32 = 6; // header's text box to its card
 const TITLE_SIZE: f32 = 17;
 const SUBTITLE_SIZE: f32 = 15;
 const WHITE = Rgba{ .r = 1, .g = 1, .b = 1, .a = 1 };
-const MAX_TILES = 32; // a section's rows
+// A section's rows: a day of an app's history fits (the rows and dividers sit on the stack).
+const MAX_TILES = 128;
 
 // The page behind the cards: a dimmed surface on a light theme, the plain background on a
 // dark one, where the cards are the lifted layer.

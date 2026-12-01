@@ -161,7 +161,7 @@ zigui.col(.{ .grow = 1, .bg = list.list_background() }, &.{
   their own label start. `raised` is for a section on a screen's plain background rather
   than `list_background()` (a form under the screen's own controls): its card takes
   `raised_surface()`, lifted toward white on a light theme, where a plain card can be the
-  page's own color. A section holds at most 32 tiles.
+  page's own color. A section holds at most 128 tiles.
 - `list_tile(.{ ... })`: `title`; `subtitle` (a second line on both); `summary` (material
   only: Android Settings explains a row under its title, iOS Settings does not); `icon` +
   `icon_color` (cupertino: a white glyph on a colored rounded tile; material: the glyph
