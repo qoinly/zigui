@@ -262,6 +262,7 @@ pub const MacTextSystem = struct {
 
     fn extract_glyphs_from_run(self: *Self, run: CTRunRef, default_font_id: FontId) void {
         const glyph_count = c.CTRunGetGlyphCount(run);
+        std.debug.assert(glyph_count >= 0);
         if (glyph_count == 0) return;
 
         const run_attrs = c.CTRunGetAttributes(run);
@@ -271,21 +272,39 @@ pub const MacTextSystem = struct {
         var actual_font_id = default_font_id;
         if (run_font != null) actual_font_id = self.get_or_register_font(run_font);
 
+        // A run is read in slices of the stack buffers' size: one font run can be far longer
+        // (a long header value or URL with no font change), and every glyph of it is kept.
+        const glyph_start = self.glyph_buffer.items.len;
+        var at: CFIndex = 0;
+        while (at < glyph_count) {
+            const n = @min(glyph_count - at, @as(CFIndex, MAX_GLYPHS_PER_RUN));
+            self.append_glyph_slice(run, at, n);
+            at += n;
+        }
+        std.debug.assert(at == glyph_count);
+
+        const glyph_end = self.glyph_buffer.items.len;
+        if (glyph_end > glyph_start) {
+            self.run_buffer.append(self.allocator, .{
+                .font_id = actual_font_id,
+                .glyphs = self.glyph_buffer.items[glyph_start..glyph_end],
+            }) catch {};
+        }
+    }
+
+    // Glyphs [at, at + n) of a run onto the line's glyph buffer.
+    fn append_glyph_slice(self: *Self, run: CTRunRef, at: CFIndex, n: CFIndex) void {
+        std.debug.assert(at >= 0);
+        std.debug.assert(n > 0);
+        std.debug.assert(n <= MAX_GLYPHS_PER_RUN);
         var glyphs_buf: [MAX_GLYPHS_PER_RUN]CGGlyph = undefined;
         var positions_buf: [MAX_GLYPHS_PER_RUN]CGPoint = undefined;
         var indices_buf: [MAX_GLYPHS_PER_RUN]CFIndex = undefined;
-
-        // one font run never approaches the cap in practice; @min keeps release safe
-        std.debug.assert(glyph_count <= MAX_GLYPHS_PER_RUN);
-        const count: usize = @intCast(@min(glyph_count, MAX_GLYPHS_PER_RUN));
-        const range = CFRange{ .location = 0, .length = @intCast(count) };
-
+        const range = CFRange{ .location = at, .length = n };
         c.CTRunGetGlyphs(run, range, &glyphs_buf);
         c.CTRunGetPositions(run, range, &positions_buf);
         c.CTRunGetStringIndices(run, range, &indices_buf);
-
-        const glyph_start = self.glyph_buffer.items.len;
-
+        const count: usize = @intCast(n);
         for (0..count) |j| {
             // OOM drops glyph, soft fail.
             self.glyph_buffer.append(self.allocator, .{
@@ -296,14 +315,6 @@ pub const MacTextSystem = struct {
                 },
                 .index = @intCast(indices_buf[j]),
                 .is_emoji = false,
-            }) catch {};
-        }
-
-        const glyph_end = self.glyph_buffer.items.len;
-        if (glyph_end > glyph_start) {
-            self.run_buffer.append(self.allocator, .{
-                .font_id = actual_font_id,
-                .glyphs = self.glyph_buffer.items[glyph_start..glyph_end],
             }) catch {};
         }
     }
