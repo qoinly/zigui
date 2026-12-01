@@ -16,8 +16,8 @@ pub const BarAction = cupertino.NavBarAction;
 
 pub const Bar = struct {
     title: []const u8,
-    // A line under the title: cupertino draws it as iOS's navigationItem.subtitle; material
-    // does not show it yet.
+    // A line under the title: cupertino draws it as iOS's navigationItem.subtitle, material as
+    // M3 Expressive's small app bar subtitle.
     subtitle: []const u8 = "",
     large: bool = false, // cupertino's large title, collapsing with `scroll`; material has one
     scroll: ?*node.ScrollState = null,
@@ -48,6 +48,7 @@ pub fn page(f: anytype, bar: Bar, body: *node.Node) *node.Node {
     }
     const app_bar = material.app_bar(bar.title, .{
         .show_back = bar.show_back,
+        .subtitle = bar.subtitle,
         .actions = material_actions(fc.arena, bar.actions, fc.state),
     });
     const head = if (bar.trailing) |end| node.layers(fc.arena, &.{

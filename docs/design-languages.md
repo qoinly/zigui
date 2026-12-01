@@ -39,9 +39,10 @@ fn inbox(f: *zigui.Frame, app: *App) *zigui.Node {
   floating bar (so content starts where the built-in apps start it, 168pt on an iPhone with
   a 62pt safe area under a large title); 0 under material's bar. Put it inside the scroll,
   so content scrolls under the bar.
-- `Bar`: `title`; `large` (iOS: a large title that collapses into the bar as `scroll` moves;
-  material has one size); `scroll`; `show_back`; `trailing` (a control at the bar's end,
-  centered in its row, 16pt from the edge on iOS); `actions` (up to 3 `BarAction`s:
+- `Bar`: `title`; `subtitle` (a line under the title on both: iOS's navigation subtitle,
+  material's small bar subtitle); `large` (iOS: a large title that collapses into the bar as
+  `scroll` moves; material has one size); `scroll`; `show_back`; `trailing` (a control at the
+  bar's end, centered in its row, 16pt from the edge on iOS); `actions` (up to 3 `BarAction`s:
   `icon`, `on_click`, `ctx`, `rect_out`; instead of `trailing`). iOS sets one as the glass
   circle and groups more in one glass capsule, as UIKit groups a navigation item's right bar
   buttons (iOS 27: glyph centers 23pt in from the ends and 54pt apart, so two make a 100pt
@@ -83,8 +84,8 @@ search)` and stacks the bar on top with `layers`.
 - `subtitle` puts a second line under the small title, as iOS 26's
   `navigationItem.subtitle` (measured on iOS 27): the title steps down to 16pt semibold on a
   baseline 20.3pt below the nav row's top, the subtitle 12pt in `muted_foreground` on one
-  35.3pt below it, both centered. `adaptive.page` passes `Bar.subtitle` here; material does
-  not show it yet.
+  35.3pt below it, both centered. `adaptive.page` passes `Bar.subtitle` here and to
+  material's app bar.
 - `show_back` adds a 44pt glass back button raising the back request; `on_back` instead calls
   the app's own handler (an app without a `NavStack`). `on_action` + `action_icon` add a glass
   button at the right. `ctx` reaches `on_back` / `on_action` (default: the run state).
@@ -116,6 +117,8 @@ the next one.
 background, a 1px bottom border, a 22pt regular title 16pt from the start,
 `material.app_bar_height` (64) tall in the layout.
 
+- `subtitle` puts a line under the title, as M3 Expressive's small bar: the 64pt bar holds
+  the title's 28pt line over a 16pt one in 12pt medium, muted.
 - `show_back` adds a back arrow raising the back request: a 24pt icon in a 48pt target 4pt
   from the start, with the title moved to 72pt.
 - `on_title` makes the title a menu trigger (a chevron follows it); `title_ctx` reaches it

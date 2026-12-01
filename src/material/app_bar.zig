@@ -23,6 +23,11 @@ const ICON_SIZE: f32 = 24;
 const TITLE_SIZE: f32 = 22;
 const TITLE_X: f32 = 16;
 const TITLE_X_BACK: f32 = 72;
+// With a subtitle, the small bar keeps its 64dp and stacks the title's 28dp line over a 16dp
+// one in Label Medium (12sp medium) in the muted on-surface color (AppBarSmallTokens).
+const TITLE_LINE: f32 = 28;
+const SUBTITLE_LINE: f32 = 16;
+const SUBTITLE_SIZE: f32 = 12;
 
 // An action icon at the bar's end; rect_out reports its slot, where a menu it opens anchors.
 pub const Action = struct {
@@ -34,6 +39,7 @@ pub const Action = struct {
 
 pub const AppBarOptions = struct {
     show_back: bool = false,
+    subtitle: []const u8 = "", // a line under the title (M3 Expressive's small bar subtitle)
     actions: []const Action = &.{}, // icon buttons at the end, in order
     paint: ?*custom_paint.PaintContext = null,
     // Make the title a menu trigger (e.g. a workspace or account switcher): a chevron
@@ -76,19 +82,52 @@ pub fn render(
 
     const ls = label.Style{ .font_size = TITLE_SIZE, .color = theme.foreground };
     const m = label.measure(b, title, ls);
-    const top = y + (BAR_H - (m.ascent + m.descent)) / 2;
+    const two = opts.subtitle.len > 0;
+    const lines_top = y + (BAR_H - TITLE_LINE - SUBTITLE_LINE) / 2;
+    const top = if (two)
+        lines_top + (TITLE_LINE - (m.ascent + m.descent)) / 2
+    else
+        y + (BAR_H - (m.ascent + m.descent)) / 2;
     const n_actions: f32 = @floatFromInt(opts.actions.len);
     const actions_w = if (opts.actions.len > 0) SLOT * n_actions + SLOT_INSET else 0;
     // Material keeps 16dp at the end when no action takes it.
     const end_w = if (opts.actions.len > 0) actions_w else TITLE_X;
     if (opts.on_title) |cb| if (opts.paint) |p| {
-        try title_menu(b, p, x + w - end_w, y, title_x, m.width, cb, theme, opts.title_ctx);
+        // Its wash and chevron center on the title's line, which a subtitle lifts.
+        const mid = if (two) lines_top + TITLE_LINE / 2 else y + BAR_H / 2;
+        const tm = TitleMenu{ .bar_end = x + w - end_w, .y = y, .mid = mid, .x = title_x };
+        try title_menu(b, p, tm, m.width, cb, theme, opts.title_ctx);
     };
     _ = try label.render_clamped(b, title_x, top, title, x + w - end_w - title_x, ls);
+    if (two) {
+        const room = x + w - end_w - title_x;
+        try subtitle_line(b, title_x, lines_top + TITLE_LINE, room, opts.subtitle, theme);
+    }
     for (opts.actions, 0..) |a, i| {
         const ax = x + w - actions_w + SLOT * @as(f32, @floatFromInt(i));
         try action_slot(b, ax, y + (BAR_H - SLOT) / 2, a, theme, opts);
     }
+}
+
+// The subtitle in its 16dp line under the title's, clamped to the title's room.
+fn subtitle_line(
+    b: *RenderBuilder,
+    x: f32,
+    line_top: f32,
+    room: f32,
+    text: []const u8,
+    theme: *const Theme,
+) RenderError!void {
+    std.debug.assert(text.len > 0);
+    std.debug.assert(!std.math.isNan(line_top));
+    const ss = label.Style{
+        .font_size = SUBTITLE_SIZE,
+        .weight = .medium,
+        .color = theme.muted_foreground,
+    };
+    const sm = label.measure(b, text, ss);
+    const top = line_top + (SUBTITLE_LINE - (sm.ascent + sm.descent)) / 2;
+    _ = try label.render_clamped(b, x, top, text, room, ss);
 }
 
 // An action's 48dp target at the bar's end, hovered and clickable, as the back slot. Android
@@ -161,30 +200,36 @@ fn back_slot(
     });
 }
 
-// A tappable title: the down chevron after its ink and a hit area around both.
+// Where a tappable title sits: the bar's top and the end of its room, the title's x and the
+// middle of its line.
+const TitleMenu = struct { bar_end: f32, y: f32, mid: f32, x: f32 };
+
+// A tappable title: the down chevron after its ink and a hit area around both, the bar's
+// height; the wash and chevron are centered on the title's line.
 fn title_menu(
     b: *RenderBuilder,
     p: *custom_paint.PaintContext,
-    bar_end: f32,
-    y: f32,
-    title_x: f32,
+    at: TitleMenu,
     title_w: f32,
     cb: *const fn (ctx: ?*anyopaque) void,
     theme: *const Theme,
     ctx: ?*anyopaque,
 ) RenderError!void {
     std.debug.assert(title_w >= 0);
-    std.debug.assert(bar_end > title_x);
-    const chevron_x = title_x + title_w + TITLE_GAP;
-    const hit_x = title_x - TITLE_HIT_PAD;
-    const hit_w = @min(chevron_x + TITLE_CHEVRON + TITLE_HIT_PAD, bar_end) - hit_x;
+    std.debug.assert(at.bar_end > at.x);
+    const y = at.y;
+    const chevron_x = at.x + title_w + TITLE_GAP;
+    const hit_x = at.x - TITLE_HIT_PAD;
+    const hit_w = @min(chevron_x + TITLE_CHEVRON + TITLE_HIT_PAD, at.bar_end) - hit_x;
     if (p.is_hovered(hit_x, y, hit_w, BAR_H)) {
-        var wash = Quad.init(hit_x, y + (BAR_H - TITLE_WASH_H) / 2, hit_w, TITLE_WASH_H);
+        var wash = Quad.init(hit_x, at.mid - TITLE_WASH_H / 2, hit_w, TITLE_WASH_H);
         _ = wash.set_background(.{ .r = 1, .g = 1, .b = 1, .a = 0.06 }).set_corner_radius(8);
         try b.append_quad(wash);
     }
     try p.add_hitbox(.{ .x = hit_x, .y = y, .w = hit_w, .h = BAR_H, .on_click = cb, .ctx = ctx });
     const glyph = icon_render.Style{ .point_size = TITLE_CHEVRON, .color = theme.muted_foreground };
     const ic = icon_render.Icon.chevron_down;
-    _ = try icon_render.render_icon_centered_xy(b, chevron_x, y, TITLE_CHEVRON, BAR_H, ic, glyph);
+    const box_y = at.mid - TITLE_CHEVRON / 2;
+    const c = TITLE_CHEVRON;
+    _ = try icon_render.render_icon_centered_xy(b, chevron_x, box_y, c, c, ic, glyph);
 }

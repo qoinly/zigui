@@ -19,7 +19,8 @@ pub const app_bar_height = app_bar_kit.BAR_H;
 pub const AppBarAction = app_bar_kit.Action;
 
 pub const AppBar = struct {
-    show_back: bool = false, // a back chevron raising the back request handle_back pops
+    show_back: bool = false, // a back arrow raising the back request handle_back pops
+    subtitle: []const u8 = "", // a line under the title
     actions: []const AppBarAction = &.{}, // icon buttons at the end; a null ctx: the run state
     on_title: ?callbacks.ClickFn = null, // a tappable title with a chevron (a switcher)
     title_ctx: ?*anyopaque = null, // defaults to the run state
@@ -45,6 +46,7 @@ const AppBarSpec = struct {
         if (r.size.width <= 0) return;
         try app_bar_kit.render(b, r.origin.x, r.origin.y, r.size.width, self.title, self.theme, .{
             .show_back = self.o.show_back,
+            .subtitle = self.o.subtitle,
             .actions = self.o.actions,
             .paint = self.paint,
             .on_title = self.o.on_title,
