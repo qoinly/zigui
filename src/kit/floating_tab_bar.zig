@@ -1,7 +1,8 @@
-// The floating tab bar: a frosted capsule centered above the bottom edge, sized to its tabs
-// rather than the screen, with the active pill sliding between them. Content scrolls under
-// it, so a scroll view under the bar ends with `clearance` of empty space. The design
-// languages differ only in their metrics (cupertino measured on iOS 27's Files and Photos).
+// The floating tab bar, iOS's: a frosted capsule centered above the bottom edge, sized to its
+// tabs rather than the screen, with the active pill sliding between them. Content scrolls
+// under it, so a scroll view under the bar ends with `clearance` of empty space. Its metrics
+// are cupertino's (measured on iOS 27's Files and Photos); Material has a docked bar instead
+// (material/navigation_bar.zig), which shares this file's Options, Item and State.
 
 const std = @import("std");
 const node = @import("../node.zig");
@@ -22,8 +23,7 @@ pub const Metrics = struct {
     pad: f32, // the pill's inset from the capsule
     side: f32, // the pill's room on each side of a tab's widest line
     min_w: f32, // the narrowest tab
-    label: f32, // label size
-    inactive_weight: node.FontWeight, // the active tab's label is semibold on both
+    label: f32, // label size, semibold on every tab
     icon: f32,
     icon_gap: f32,
     edge: f32, // the least side margin the capsule keeps from the room's edges
@@ -180,7 +180,6 @@ fn cells(m: Metrics, o: Options, ws: []const f32, pos: f32, out: *Kids(MAX_TABS)
         // Crossfade by distance to the sliding pill, so the tint travels with it.
         const near = std.math.clamp(1 - @abs(pos - @as(f32, @floatFromInt(i))), 0, 1);
         const tint = mix(t.foreground, t.primary, near);
-        const weight: node.FontWeight = if (i == o.active) .semi_bold else m.inactive_weight;
         const cell = node.col(fc.arena, .{
             .width = ws[i],
             .shrink = 0,
@@ -197,7 +196,11 @@ fn cells(m: Metrics, o: Options, ws: []const f32, pos: f32, out: *Kids(MAX_TABS)
                 .filled = near > 0.5,
             }),
             node.col(fc.arena, .{ .height = m.icon_gap, .shrink = 0 }, &.{}),
-            node.text(fc.arena, it.label, .{ .size = m.label, .weight = weight, .color = tint }),
+            node.text(fc.arena, it.label, .{
+                .size = m.label,
+                .weight = .semi_bold,
+                .color = tint,
+            }),
         });
         out.add(cell);
     }
@@ -242,7 +245,7 @@ fn test_select(ctx: ?*anyopaque, index: usize) void {
     _ = index;
 }
 
-test "floating tab bar: both metrics build a capsule the width of their tabs" {
+test "floating tab bar: a capsule the width of its tabs, shrunk alike in a narrow room" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const theme = Theme.default_dark();
@@ -262,25 +265,27 @@ test "floating tab bar: both metrics build a capsule the width of their tabs" {
         .side = 12,
         .min_w = 86,
         .label = 11,
-        .inactive_weight = .semi_bold,
         .icon = 27,
         .icon_gap = 1,
         .edge = 21,
         .lift = 21,
     };
-    var compact = ios;
-    compact.height = 52;
-    compact.pad = 3;
-    compact.min_w = 64;
-    compact.edge = 10;
-    for ([_]Metrics{ ios, compact }) |m| {
+    // A roomy phone, and a narrow one where every tab shrinks alike to fit.
+    for ([_]f32{ 402, 320 }) |room| {
+        const m = ios;
         var st = State{ .pos = 0, .from = 0, .to = 0, .started = true };
-        const o = Options{ .items = &items, .active = 0, .state = &st, .on_select = test_select };
+        const o = Options{
+            .items = &items,
+            .active = 0,
+            .state = &st,
+            .on_select = test_select,
+            .room_width = room,
+        };
         const layer = overlay(TestFrame{}, m, o);
         try std.testing.expect(layer.children.len == 2);
         var ws: [MAX_TABS]f32 = undefined;
-        const total = widths(TestFrame{}, m, &items, 402, &ws);
-        try std.testing.expect(total <= 402 - 2 * m.edge - 2 * m.pad + 0.01);
+        const total = widths(TestFrame{}, m, &items, room, &ws);
+        try std.testing.expect(total <= room - 2 * m.edge - 2 * m.pad + 0.01);
         try std.testing.expect(clearance(m) > m.height);
     }
 }

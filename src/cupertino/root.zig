@@ -172,7 +172,6 @@ const tab_metrics = tab_kit.Metrics{
     .side = 12,
     .min_w = 86,
     .label = 11,
-    .inactive_weight = .semi_bold,
     .icon = 27,
     .icon_gap = 1,
     .edge = 21,
