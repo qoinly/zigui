@@ -497,6 +497,9 @@ fn keyboard_frame_start(pc: *paint.PaintContext, height: f32) void {
     std.debug.assert(pc.kbd_riders >= 0);
     const kbd = custom_shell.keyboard_inset();
     pc.kbd_top_y = if (kbd > 0) height - kbd else 1e9;
+    // A closed keyboard forgets the line it last revealed above, so the same field focused
+    // again is revealed again as the keyboard rises.
+    if (kbd <= 0) pc.kbd_scrolled_top = 1e9;
     pc.kbd_riders_last = pc.kbd_riders;
     pc.kbd_riders = 0;
     // A redraw asked for mid-build is cleared by draw_frame, so a moving keyboard
