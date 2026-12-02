@@ -38,7 +38,7 @@ pub const KeyEvent = struct {
 // single-line field has no use for them), surfaced so app-level UI (e.g. an in-editor find
 // bar) can: Enter to advance, Shift+Enter to go back, Escape to dismiss. up/down/tab are
 // forwarded only while intercept is on (an open completion popup drives them).
-pub const FieldKey = enum { enter, shift_enter, escape, up, down, tab };
+pub const FieldKey = enum { enter, shift_enter, escape, up, down, tab, dismiss };
 
 pub const MouseDispatch = struct {
     on_move: *const fn (ctx: *anyopaque, x: f32, y: f32) void,

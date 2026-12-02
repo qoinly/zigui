@@ -110,6 +110,10 @@ pub fn set_insets(insets: jni.Insets) void {
 var g_ime_px: i32 = 0;
 pub fn set_ime_inset(px: i32) void {
     if (px == g_ime_px) return;
+    // The keyboard went away while a field still held it: the user dismissed it (Back), as
+    // hide_text_field clears the field before it hides the keyboard itself.
+    const single = g_field_id != 0 and g_field_id != DELTA_FIELD_ID; // a multi-line editor keeps focus
+    if (px == 0 and g_ime_px > 0 and single and g_field_special == null) g_field_special = .dismiss;
     g_ime_px = px;
     request_redraw(); // layout follows the keyboard as it opens and closes
 }
@@ -403,7 +407,7 @@ pub fn text_field_secure() bool {
 var g_field_special: ?shell_types.FieldKey = null;
 
 pub fn report_return() void {
-    std.debug.assert(g_field_special == null or g_field_special.? == .enter);
+    std.debug.assert(g_field_special == null or g_field_special.? == .enter or g_field_special.? == .dismiss);
     std.debug.assert(g_field_id != DELTA_FIELD_ID); // a multi-line editor takes Return as text
     if (g_field_id == 0) return; // the field closed before the keyboard's Return arrived
     g_field_special = .enter;
@@ -412,7 +416,7 @@ pub fn report_return() void {
 
 pub fn text_field_special() ?shell_types.FieldKey {
     defer g_field_special = null;
-    if (g_field_special) |k| std.debug.assert(k == .enter); // Android reports only Return
+    if (g_field_special) |k| std.debug.assert(k == .enter or k == .dismiss); // Return, or Back
     std.debug.assert(g_field_special == null or g_field_id != DELTA_FIELD_ID);
     return g_field_special;
 }

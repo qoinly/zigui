@@ -2,6 +2,7 @@
 // would be a circular import via window/paint.zig) so the cross-platform paint
 // loop can reach the platform custom shell through one switch.
 
+const std = @import("std");
 const builtin = @import("builtin");
 const types = @import("window/types.zig");
 
@@ -112,19 +113,14 @@ pub fn text_field_caret_rect() ?[4]f32 {
 // A special key the focused native field saw but leaves for app-level UI (find bar Enter /
 // Shift+Enter / Escape; Up/Down/Tab while a completion popup intercepts). Wired on Linux and
 // macOS; iOS reports the keyboard's Return as Enter; other backends return null until their
-// native fields forward it.
-pub const FieldKey = enum { enter, shift_enter, escape, up, down, tab };
+// native fields forward it. `dismiss`: the user put the soft keyboard away (Android's Back)
+// while the field was up, so the app can let go of its focus and leave no caret behind.
+pub const FieldKey = enum { enter, shift_enter, escape, up, down, tab, dismiss };
 pub fn text_field_special() ?FieldKey {
     const has = builtin.os.tag == .linux or builtin.os.tag == .macos or builtin.os.tag == .ios;
     if (!has) return null;
-    return switch (impl.text_field_special() orelse return null) {
-        .enter => .enter,
-        .shift_enter => .shift_enter,
-        .escape => .escape,
-        .up => .up,
-        .down => .down,
-        .tab => .tab,
-    };
+    const k = impl.text_field_special() orelse return null;
+    return std.meta.stringToEnum(FieldKey, @tagName(k)); // the backends' own enums, by name
 }
 
 // Forward Up/Down/Tab from a focused single-line field as specials while a completion
