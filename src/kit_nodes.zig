@@ -1338,7 +1338,7 @@ const SelectOverlaySpec = struct {
                 SELECT_SEARCH_ID,
             );
             if (shown) {
-                pc.animating = true; // poll the native field while the combobox is open
+                field_frames(pc);
                 var tmp: [256]u8 = undefined;
                 fld.set(pc.text_field_value(&tmp));
                 if (!custom_shell.text_field_native_paint) {
@@ -1727,6 +1727,21 @@ fn edit_native(
 // Shows the editor and pulls its value into `field`; false when this window does not own
 // it. A caller that draws the box after this draws this frame's value, so a first
 // keystroke never shows the placeholder under it.
+// The frames a shown native field needs. Android pushes every keyboard edit and wakes the
+// loop, so only the caret's blink needs one, at its next half-second edge: two a second
+// instead of a full-rate redraw while the field holds focus. Elsewhere the value is read
+// back from the native field, so keep polling.
+const CARET_HALF_S: f64 = 0.5;
+
+fn field_frames(pc: *custom_paint.PaintContext) void {
+    std.debug.assert(pc.now_s >= 0);
+    if (comptime builtin.abi.isAndroid()) {
+        const wait = CARET_HALF_S - @mod(pc.now_s, CARET_HALF_S);
+        std.debug.assert(wait > 0 and wait <= CARET_HALF_S);
+        pc.request_redraw_after(wait);
+    } else pc.animating = true;
+}
+
 fn edit_begin(
     pc: *custom_paint.PaintContext,
     r: BoundsF,
@@ -1759,11 +1774,7 @@ fn edit_begin(
     if (!shown) return false;
     // Keep the whole box above a soft keyboard, not just the text line inside it.
     pc.focused_field_rect = .{ r.origin.x, r.origin.y, r.size.width, r.size.height };
-    // Android pushes every keyboard edit and wakes the loop, so only the caret's blink needs a
-    // frame. Elsewhere the value is read back from the native field, so keep polling.
-    if (comptime builtin.abi.isAndroid()) {
-        pc.request_redraw_after(0.5 - @mod(pc.now_s, 0.5));
-    } else pc.animating = true;
+    field_frames(pc);
     var tmp: [256]u8 = undefined;
     field.set(pc.text_field_value(&tmp));
     return true;
