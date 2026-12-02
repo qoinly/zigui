@@ -111,10 +111,6 @@ pub fn set_insets(insets: jni.Insets) void {
 var g_ime_px: i32 = 0;
 pub fn set_ime_inset(px: i32) void {
     if (px == g_ime_px) return;
-    // The keyboard went away while a field still held it: the user dismissed it (Back), as
-    // hide_text_field clears the field before it hides the keyboard itself.
-    const single = g_field_id != 0 and g_field_id != DELTA_FIELD_ID; // a multi-line editor keeps focus
-    if (px == 0 and g_ime_px > 0 and single and g_field_special == null) g_field_special = .dismiss;
     g_ime_px = px;
     request_redraw(); // layout follows the keyboard as it opens and closes
 }
@@ -301,6 +297,9 @@ pub fn show_text_field(
     numeric: bool,
     id: u32,
 ) bool {
+    // Read once: a field that does not set it (a select's search, an editable label) is text.
+    const kind = field_hint.next;
+    field_hint.next = .text;
     _ = handle;
     _ = x;
     _ = y;
@@ -316,7 +315,7 @@ pub fn show_text_field(
         g_field_special = null; // a Return nobody read belonged to the field before
         g_field_password = password;
         g_field_secure = secure;
-        ime.show_keyboard(initial, password, secure, field_hint.next);
+        ime.show_keyboard(initial, password, secure, kind);
     } else if (secure != g_field_secure or password != g_field_password) {
         // A reveal toggled while the field keeps the keyboard.
         g_field_password = password;
@@ -407,8 +406,20 @@ pub fn text_field_secure() bool {
 // what Return does (a dialog runs its preferred action), as on iOS. The keyboard stays up.
 var g_field_special: ?shell_types.FieldKey = null;
 
+// The user put the keyboard away while a single-line field held it (hide_text_field clears
+// the field before it hides the keyboard itself, so the app's own hide never lands here).
+// A multi-line editor keeps its focus; a tap raises the keyboard again.
+pub fn report_dismiss() void {
+    std.debug.assert(DELTA_FIELD_ID != 0);
+    if (g_field_id == 0 or g_field_id == DELTA_FIELD_ID) return;
+    if (g_field_special == null) g_field_special = .dismiss;
+    std.debug.assert(g_field_special != null);
+    request_redraw();
+}
+
 pub fn report_return() void {
-    std.debug.assert(g_field_special == null or g_field_special.? == .enter or g_field_special.? == .dismiss);
+    const pending = g_field_special;
+    std.debug.assert(pending == null or pending.? == .enter or pending.? == .dismiss);
     std.debug.assert(g_field_id != DELTA_FIELD_ID); // a multi-line editor takes Return as text
     if (g_field_id == 0) return; // the field closed before the keyboard's Return arrived
     g_field_special = .enter;
@@ -428,7 +439,9 @@ pub fn set_field_intercept(on: bool) void {
     _ = on;
 }
 pub fn text_field_replace(a: usize, b: usize, text: []const u8) void {
+    std.debug.assert(DELTA_FIELD_ID != 0);
     if (g_field_id == 0 or g_field_id == DELTA_FIELD_ID) return; // a single-line field's own
+    std.debug.assert(g_field_id != 0);
     ime.replace(a, b, text);
 }
 

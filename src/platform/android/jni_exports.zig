@@ -88,6 +88,17 @@ export fn Java_io_qoinly_zigui_ZiguiActivity_nativeOnImeInset(
     custom_shell.set_ime_inset(px);
 }
 
+// The activity reports the soft keyboard put away by the user (it stayed hidden past a field
+// switch's restart), for the focused single-line field to let go.
+export fn Java_io_qoinly_zigui_ZiguiActivity_nativeOnImeDismissed(
+    env: *anyopaque,
+    this: *anyopaque,
+) callconv(.c) void {
+    _ = env;
+    _ = this;
+    custom_shell.report_dismiss();
+}
+
 // The window-layout extension forwards the fold state (FoldingFeature.STATE_*; 0 = none)
 // here, so a view can adapt to the fold posture.
 export fn Java_io_qoinly_zigui_ZiguiActivity_nativeOnFold(

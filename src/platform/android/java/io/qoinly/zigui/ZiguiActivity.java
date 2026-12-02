@@ -171,12 +171,16 @@ public class ZiguiActivity extends NativeActivity {
 
     // Called from native when a text field gains focus: seed the editor with the
     // field's current value and raise the keyboard.
-    public void showKeyboard(final String initial, final boolean password, final boolean masked, final int kind) {
+    public void showKeyboard(
+        final String initial, final boolean password, final boolean masked, final int kind
+    ) {
         runOnUiThread(new Runnable() {
             public void run() {
                 setDelta(false);
                 plainInputType = inputTypeFor(kind);
-                imeAction = kind == KIND_URL ? EditorInfo.IME_ACTION_GO : EditorInfo.IME_ACTION_DONE;
+                imeAction = kind == KIND_URL
+                    ? EditorInfo.IME_ACTION_GO
+                    : EditorInfo.IME_ACTION_DONE;
                 // The previous field's secret goes while the editor is still a password: a
                 // plain session started over it would hand it to the keyboard.
                 forgetSecret();
@@ -199,7 +203,9 @@ public class ZiguiActivity extends NativeActivity {
     // Called from native when a completion is accepted: replace a range of the field's text
     // (UTF-16 indexes) and put the caret after it. The keyboard's session restarts, or the
     // word it was composing would come back over the replacement.
-    public void replaceText(final int start, final int end, final String text) {
+    public void replaceText(
+        final int start, final int end, final String text
+    ) {
         runOnUiThread(new Runnable() {
             public void run() {
                 if (delta) return;
@@ -740,6 +746,7 @@ public class ZiguiActivity extends NativeActivity {
                 public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
                     try {
                         nativeOnImeInset(insets.getInsets(WindowInsets.Type.ime()).bottom);
+                        noteImeVisible(insets.isVisible(WindowInsets.Type.ime()));
                     } catch (Throwable t) {}
                     return v.onApplyWindowInsets(insets);
                 }
@@ -747,6 +754,25 @@ public class ZiguiActivity extends NativeActivity {
     }
 
     private native void nativeOnImeInset(int px);
+
+    // The keyboard went away and stayed away: the user put it down (Back, the hide key). A
+    // moment's grace first, as a field switch restarts the keyboard's session and can hide it
+    // in passing; a floating or hardware keyboard never shows as an inset, so never trips it.
+    private boolean imeVisible;
+
+    private void noteImeVisible(boolean visible) {
+        boolean was = imeVisible;
+        imeVisible = visible;
+        if (visible || !was || delta) return;
+        edit.postDelayed(new Runnable() {
+            public void run() {
+                if (imeVisible || delta) return;
+                nativeOnImeDismissed();
+            }
+        }, 200);
+    }
+
+    private native void nativeOnImeDismissed();
 
     private native void nativeOnFold(int state);
 

@@ -38,7 +38,12 @@ pub fn on_native_text(env_ptr: *anyopaque, text: ?*anyopaque, caret_index: i32) 
 }
 
 // Seeds the editor with the field's current value and raises the soft keyboard.
-pub fn show_keyboard(initial: []const u8, password: bool, masked: bool, kind: field_hint.Keyboard) void {
+pub fn show_keyboard(
+    initial: []const u8,
+    password: bool,
+    masked: bool,
+    kind: field_hint.Keyboard,
+) void {
     std.debug.assert(initial.len <= FIELD_BUF_MAX); // a field value never exceeds the buffer
     std.debug.assert(g_len <= g_buf.len); // the editor state the kit polls stays consistent
     const env = jni.thread_env() orelse return;
@@ -58,16 +63,31 @@ pub fn show_keyboard(initial: []const u8, password: bool, masked: bool, kind: fi
         .{ .l = java_string },
         .{ .z = @intFromBool(password) },
         .{ .z = @intFromBool(masked) },
-        .{ .i = @intFromEnum(kind) },
+        .{ .i = kind_code(kind) },
     };
     table.CallVoidMethodA(env, activity, method, &args);
+}
+
+// The activity's KIND_* for a field kind (it switches on these numbers).
+fn kind_code(kind: field_hint.Keyboard) i32 {
+    const code: i32 = switch (kind) {
+        .text => 0,
+        .url => 1,
+        .plain => 2,
+    };
+    std.debug.assert(code >= 0);
+    std.debug.assert(code <= 2);
+    return code;
 }
 
 // Java indexes a String in UTF-16 units; the kit, in bytes of the UTF-8 it holds. JNI's
 // UTF chars are modified UTF-8 (a supplementary character arrives as two 3-byte halves),
 // so every sequence is one unit, but a plain 4-byte one counts two all the same.
 fn units_of(lead: u8) usize {
-    return if (lead >= 0xF0) 2 else 1;
+    std.debug.assert(lead & 0xC0 != 0x80); // a lead byte, not a continuation
+    const n: usize = if (lead >= 0xF0) 2 else 1;
+    std.debug.assert(n == 1 or n == 2);
+    return n;
 }
 
 fn utf16_units(bytes: []const u8) usize {
@@ -76,6 +96,7 @@ fn utf16_units(bytes: []const u8) usize {
         if (c & 0xC0 != 0x80) n += units_of(c); // a lead byte starts one character
     }
     std.debug.assert(n <= bytes.len * 2);
+    std.debug.assert(n == 0 or bytes.len > 0);
     return n;
 }
 
@@ -88,12 +109,17 @@ fn byte_at_unit(bytes: []const u8, units: usize) usize {
         seen += units_of(c);
     }
     std.debug.assert(seen <= bytes.len * 2);
+    std.debug.assert(units > 0 or bytes.len == 0); // index 0 returned at the first character
     return bytes.len;
 }
 
 // Replace bytes [a, b) of the field's value with `text` and put the caret after it, as a
 // completion accepts. The keyboard's composing word starts over, or it would come back.
-pub fn replace(a: usize, b: usize, text: []const u8) void {
+pub fn replace(a_in: usize, b_in: usize, text: []const u8) void {
+    // Clamped, as on macOS: an accept lands a frame after it was picked, and the text may
+    // have shortened since (a Backspace in that frame).
+    const b = @min(b_in, g_len);
+    const a = @min(a_in, b);
     std.debug.assert(a <= b);
     std.debug.assert(b <= g_len);
     const env = jni.thread_env() orelse return;
@@ -101,7 +127,8 @@ pub fn replace(a: usize, b: usize, text: []const u8) void {
     const table = env.*;
     const class = table.GetObjectClass(env, activity) orelse return;
     defer table.DeleteLocalRef(env, class);
-    const method = table.GetMethodID(env, class, "replaceText", "(IILjava/lang/String;)V") orelse return;
+    const sig = "(IILjava/lang/String;)V";
+    const method = table.GetMethodID(env, class, "replaceText", sig) orelse return;
     const java_string = jstring(env, text) orelse return;
     defer table.DeleteLocalRef(env, java_string);
     var args = [_]jni.jvalue{
@@ -110,6 +137,7 @@ pub fn replace(a: usize, b: usize, text: []const u8) void {
         .{ .l = java_string },
     };
     table.CallVoidMethodA(env, activity, method, &args);
+    table.ExceptionClear(env); // a throw on the UI side must not leak into the next JNI call
 }
 
 test "UTF-16 indexes map to the bytes of the field's value and back" {

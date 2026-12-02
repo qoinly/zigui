@@ -119,8 +119,14 @@ pub const FieldKey = enum { enter, shift_enter, escape, up, down, tab, dismiss }
 pub fn text_field_special() ?FieldKey {
     const has = builtin.os.tag == .linux or builtin.os.tag == .macos or builtin.os.tag == .ios;
     if (!has) return null;
+    std.debug.assert(has);
     const k = impl.text_field_special() orelse return null;
-    return std.meta.stringToEnum(FieldKey, @tagName(k)); // the backends' own enums, by name
+    // The backends' own enums, by name: a member missing here fails to compile.
+    const out: FieldKey = switch (k) {
+        inline else => |t| @field(FieldKey, @tagName(t)),
+    };
+    std.debug.assert(out != .dismiss or builtin.abi.isAndroid()); // only Android reports it
+    return out;
 }
 
 // Forward Up/Down/Tab from a focused single-line field as specials while a completion
