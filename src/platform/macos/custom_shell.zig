@@ -1208,8 +1208,18 @@ pub fn set_field_intercept(on: bool) void {
 // The field editor calls this for command keys (arrows, Tab, Enter, Escape), never for
 // plain character input, so recording a special here is off the typing hot path. Return
 // YES to swallow the key so the single-line editor does not act on it (the app does).
-fn field_do_command_imp(_: Id, _: Sel, _: Id, _: Id, command: Sel) callconv(.c) bool {
+fn field_do_command_imp(_: Id, _: Sel, control: Id, _: Id, command: Sel) callconv(.c) bool {
     std.debug.assert(@intFromPtr(command) != 0);
+    const taken = field_command(command);
+    // The app reads the key on its next frame, and a focused field no longer redraws every
+    // frame: wake its window now, or the key waits for the backstop and a fast repeat is lost.
+    if (taken) wake_field_window(control);
+    return taken;
+}
+
+fn field_command(command: Sel) bool {
+    std.debug.assert(@intFromPtr(command) != 0);
+    std.debug.assert(g_field_delegate != null);
     if (g_field_intercept) {
         if (command == objc.sel("moveUp:")) {
             g_field_special = .up;
@@ -1235,6 +1245,24 @@ fn field_do_command_imp(_: Id, _: Sel, _: Id, _: Id, command: Sel) callconv(.c) 
     return false;
 }
 
+fn field_changed_imp(_: Id, _: Sel, notif: Id) callconv(.c) void {
+    std.debug.assert(@intFromPtr(notif) != 0);
+    const field = objc.msg_send(?Id, notif, "object", .{}) orelse return;
+    wake_field_window(field);
+}
+
+// One frame for the window the field sits in, through the body view it was added to: that
+// view holds the window's context (the window's contentView is its root, without the ivar),
+// so another window's tick is not disturbed.
+fn wake_field_window(field: Id) void {
+    std.debug.assert(@intFromPtr(field) != 0);
+    const cb = g_redraw orelse return;
+    const body = objc.msg_send(?Id, field, "superview", .{}) orelse return;
+    const ctx = objc.get_ivar(anyopaque, body, CTX_IVAR) orelse return;
+    std.debug.assert(@intFromPtr(ctx) != 0);
+    cb(ctx);
+}
+
 fn ensure_field_delegate() ?Id {
     if (g_field_delegate) |d| return d;
     const NSObject = objc.get_class("NSObject") orelse return null;
@@ -1246,6 +1274,10 @@ fn ensure_field_delegate() ?Id {
             @ptrCast(&field_do_command_imp),
             "B@:@@:",
         );
+        // An edit wakes the field's window: the kit reads the field only on a frame, and a
+        // focused field polls it at a low rate instead of redrawing at full rate.
+        const changed = objc.sel("controlTextDidChange:");
+        _ = objc.class_addMethod(c, changed, @ptrCast(&field_changed_imp), "v@:@");
         objc.objc_registerClassPair(c);
         g_field_delegate_class = c;
         break :blk c;

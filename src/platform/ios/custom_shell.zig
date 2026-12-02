@@ -332,7 +332,13 @@ fn ensure_field(view: objc.Id) ?objc.Id {
         objc.msg_send(void, f, "setBackgroundColor:", .{clear});
     }
     objc.msg_send(void, f, "setHidden:", .{objc.YES});
-    if (ensure_field_delegate()) |d| objc.msg_send(void, f, "setDelegate:", .{d});
+    if (ensure_field_delegate()) |d| {
+        objc.msg_send(void, f, "setDelegate:", .{d});
+        // Typing, a paste, dictation: editingChanged catches what the selection change may not.
+        const sel = objc.sel("fieldEdited:");
+        const add = "addTarget:action:forControlEvents:";
+        objc.msg_send(void, f, add, .{ d, sel, control_editing_changed });
+    }
     objc.msg_send(void, view, "addSubview:", .{f});
     g_field = f;
     return f;
@@ -357,11 +363,24 @@ fn ensure_field_delegate() ?objc.Id {
     const cls = objc.objc_allocateClassPair(NSObject, "ZiguiFieldDelegate", 0) orelse return null;
     const sel = objc.sel("textFieldShouldReturn:");
     _ = objc.class_addMethod(cls, sel, @ptrCast(&field_should_return), "B@:@");
+    // An edit or a caret move wakes the loop: the kit reads the field only on a frame, and
+    // a focused field no longer keeps frames coming at full rate to poll it.
+    const changed = objc.sel("textFieldDidChangeSelection:");
+    _ = objc.class_addMethod(cls, changed, @ptrCast(&field_changed), "v@:@");
+    _ = objc.class_addMethod(cls, objc.sel("fieldEdited:"), @ptrCast(&field_changed), "v@:@");
     objc.objc_registerClassPair(cls);
     const d = objc.msg_send(objc.Id, objc.msg_send(objc.Id, cls, "alloc", .{}), "init", .{});
     std.debug.assert(@intFromPtr(d) != 0);
     g_field_delegate = d; // kept for the app's life: UITextField holds its delegate weakly
     return d;
+}
+
+const control_editing_changed: objc.NSUInteger = 1 << 17; // UIControlEventEditingChanged
+
+fn field_changed(self: objc.Id, _: objc.Sel, _: objc.Id) callconv(.c) void {
+    std.debug.assert(@intFromPtr(self) != 0);
+    std.debug.assert(g_field_delegate != null);
+    request_redraw();
 }
 
 // Records the Return and keeps the keyboard: the app decides what Return does.

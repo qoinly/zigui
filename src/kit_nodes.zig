@@ -1724,14 +1724,14 @@ fn edit_native(
     try edit_finish(b, pc, line, field, theme, spans, font, secure, caret_out, caret_index_out);
 }
 
-// Shows the editor and pulls its value into `field`; false when this window does not own
-// it. A caller that draws the box after this draws this frame's value, so a first
-// keystroke never shows the placeholder under it.
 // The frames a shown native field needs. Android pushes every keyboard edit and wakes the
 // loop, so only the caret's blink needs one, at its next half-second edge: two a second
-// instead of a full-rate redraw while the field holds focus. Elsewhere the value is read
-// back from the native field, so keep polling.
+// instead of a full-rate redraw while the field holds focus. iOS and macOS draw their own
+// caret and push each edit (and iOS each caret move), so a slow poll is only a backstop:
+// a caret moved by keys on macOS, any change a platform does not report. Windows still
+// reads the value back every frame.
 const CARET_HALF_S: f64 = 0.5;
+const PUSHED_POLL_S: f64 = if (builtin.os.tag == .macos) 0.1 else 0.5;
 
 fn field_frames(pc: *custom_paint.PaintContext) void {
     std.debug.assert(pc.now_s >= 0);
@@ -1739,9 +1739,15 @@ fn field_frames(pc: *custom_paint.PaintContext) void {
         const wait = CARET_HALF_S - @mod(pc.now_s, CARET_HALF_S);
         std.debug.assert(wait > 0 and wait <= CARET_HALF_S);
         pc.request_redraw_after(wait);
+    } else if (comptime builtin.os.tag == .ios or builtin.os.tag == .macos) {
+        std.debug.assert(PUSHED_POLL_S > 0);
+        pc.request_redraw_after(PUSHED_POLL_S);
     } else pc.animating = true;
 }
 
+// Shows the editor and pulls its value into `field`; false when this window does not own
+// it. A caller that draws the box after this draws this frame's value, so a first
+// keystroke never shows the placeholder under it.
 fn edit_begin(
     pc: *custom_paint.PaintContext,
     r: BoundsF,
