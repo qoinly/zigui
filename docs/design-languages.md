@@ -171,9 +171,9 @@ zigui.col(.{ .grow = 1, .bg = list.list_background() }, &.{
   slides back over or off it, as an iOS list's does; pass `NavStack.above()`'s `shown` when
   that page is this row's; material ignores it); `on_click` + `ctx` (default: the run state);
   `on_long_press` (the row's context menu, same `ctx`) + `rect_out` (the row's frame, where
-  that menu anchors and lifts the row from). The subtitle keeps to one line, truncated, on
-  cupertino; on material the summary wraps and the row grows past 72dp, as M3's
-  three-line item.
+  that menu anchors and lifts the row from). On cupertino the subtitle keeps to one line,
+  truncated; on material the subtitle or summary wraps and the row grows past 72dp, as
+  M3's three-line item.
 - A setting row: give the tile `switch_state` (a `zigui.adaptive.SwitchState` kept across
   frames, one per row) and `switch_on`; `on_click` flips the value; leave `trailing` unset,
   the switch is the trailing. cupertino: the switch is interactive and takes the taps while

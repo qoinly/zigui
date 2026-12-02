@@ -1,5 +1,5 @@
 // The Material 3 settings list: accent section labels over soft rounded cards, rows with a
-// tinted glyph, the title and an optional summary line, and the M3 switch.
+// tinted glyph, the title and optional supporting text that wraps, and the M3 switch.
 
 const std = @import("std");
 const node = @import("../node.zig");
@@ -17,10 +17,10 @@ const Theme = types.Theme;
 
 const RADIUS: f32 = 22; // the card
 const ROW_RADIUS: f32 = 14; // a row's press highlight
-// Row metrics from the Material 3 list item spec: 56dp rows (72dp with supporting text),
-// 16dp before the content and 24dp after it, a 24dp leading glyph 16dp from the text,
-// a 16sp headline (Body Large) over 14sp supporting text (Body Medium), and an 11sp
-// trailing value (Label Small).
+// Row metrics from the Material 3 list item spec: 56dp rows (72dp with supporting text,
+// taller when it wraps, as a three-line item), 16dp before the content and 24dp after it,
+// a 24dp leading glyph 16dp from the text, a 16sp headline (Body Large) over 14sp
+// supporting text (Body Medium), and an 11sp trailing value (Label Small).
 const ROW_H: f32 = 56;
 const ROW_H_TWO_LINE: f32 = 72;
 const ROW_PAD_V: f32 = 12; // above and below a three-line item's text
