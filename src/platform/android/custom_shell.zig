@@ -114,6 +114,19 @@ pub fn set_ime_inset(px: i32) void {
     g_ime_px = px;
     request_redraw(); // layout follows the keyboard as it opens and closes
 }
+// Set while the keyboard's open or close animation runs, by the activity's animation callback.
+// Atomic so the read holds whichever thread draws the frame.
+var g_ime_moving = std.atomic.Value(bool).init(false);
+pub fn set_ime_moving(on: bool) void {
+    std.debug.assert(g_ime_px >= 0);
+    g_ime_moving.store(on, .release);
+    std.debug.assert(g_ime_moving.load(.acquire) == on);
+    if (!on) request_redraw(); // one more frame lands everything at the end position
+}
+// Whether the keyboard is animating: the loop draws each frame it reports.
+pub fn keyboard_moving() bool {
+    return g_ime_moving.load(.acquire);
+}
 // The keyboard inset in points (0 when hidden), for keyboard-aware scrolling.
 pub fn keyboard_inset() f32 {
     return @as(f32, @floatFromInt(g_ime_px)) / surface_scale();

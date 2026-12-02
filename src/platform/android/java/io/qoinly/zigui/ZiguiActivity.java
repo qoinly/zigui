@@ -25,6 +25,7 @@ import android.text.TextWatcher;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.view.WindowInsetsAnimation;
 import android.view.WindowInsetsController;
 import android.view.KeyEvent;
 import android.view.WindowManager;
@@ -745,13 +746,58 @@ public class ZiguiActivity extends NativeActivity {
             new View.OnApplyWindowInsetsListener() {
                 public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
                     try {
-                        nativeOnImeInset(insets.getInsets(WindowInsets.Type.ime()).bottom);
+                        // Mid-animation these are already the end state; the frames come from
+                        // onProgress, so passing this one on would jump the layout there.
+                        if (!imeAnimating) {
+                            nativeOnImeInset(insets.getInsets(WindowInsets.Type.ime()).bottom);
+                        }
                         noteImeVisible(insets.isVisible(WindowInsets.Type.ime()));
                     } catch (Throwable t) {}
                     return v.onApplyWindowInsets(insets);
                 }
             });
+        getWindow().getDecorView().setWindowInsetsAnimationCallback(imeAnimation());
     }
+
+    // The keyboard's own open and close animation, frame by frame, so what rides on it moves
+    // with it rather than jumping to where it ends.
+    private boolean imeAnimating;
+
+    // Built here, after the API 30 check, so an older device never loads the class.
+    private WindowInsetsAnimation.Callback imeAnimation() {
+        int mode = WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE;
+        return new WindowInsetsAnimation.Callback(mode) {
+            // Called before the end-state insets are applied, so the listener skips them.
+            @Override
+            public void onPrepare(WindowInsetsAnimation a) {
+                if ((a.getTypeMask() & WindowInsets.Type.ime()) != 0) imeAnimating = true;
+            }
+
+            @Override
+            public WindowInsetsAnimation.Bounds onStart(WindowInsetsAnimation a,
+                    WindowInsetsAnimation.Bounds bounds) {
+                if ((a.getTypeMask() & WindowInsets.Type.ime()) != 0) nativeOnImeMoving(true);
+                return bounds;
+            }
+
+            @Override
+            public WindowInsets onProgress(WindowInsets insets, List<WindowInsetsAnimation> running) {
+                if (imeAnimating) nativeOnImeInset(insets.getInsets(WindowInsets.Type.ime()).bottom);
+                return insets;
+            }
+
+            @Override
+            public void onEnd(WindowInsetsAnimation a) {
+                if ((a.getTypeMask() & WindowInsets.Type.ime()) == 0) return;
+                imeAnimating = false;
+                WindowInsets now = getWindow().getDecorView().getRootWindowInsets();
+                if (now != null) nativeOnImeInset(now.getInsets(WindowInsets.Type.ime()).bottom);
+                nativeOnImeMoving(false);
+            }
+        };
+    }
+
+    private native void nativeOnImeMoving(boolean moving);
 
     private native void nativeOnImeInset(int px);
 

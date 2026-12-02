@@ -216,10 +216,10 @@ pub fn keyboard_inset() f32 {
     return 0;
 }
 
-// Whether the keyboard inset is still easing toward its end, so the frame loop keeps drawing
-// until what rides on it has arrived. Only iOS eases it here; Android reports each step.
+// Whether the keyboard inset is still moving toward its end, so the frame loop keeps drawing
+// until what rides on it has arrived: iOS eases it here, Android reports each animation step.
 pub fn keyboard_moving() bool {
-    if (comptime builtin.os.tag == .ios) return impl.keyboard_moving();
+    if (comptime builtin.abi.isAndroid() or builtin.os.tag == .ios) return impl.keyboard_moving();
     return false;
 }
 
