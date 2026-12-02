@@ -99,6 +99,7 @@ export fn Java_io_qoinly_zigui_ZiguiActivity_nativeOnImeMoving(
     _ = this;
     std.debug.assert(moving <= 1); // a jboolean
     custom_shell.set_ime_moving(moving != 0);
+    std.debug.assert(custom_shell.keyboard_inset() >= 0);
 }
 
 // The activity reports the soft keyboard put away by the user (it stayed hidden past a field

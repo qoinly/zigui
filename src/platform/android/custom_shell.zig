@@ -69,6 +69,7 @@ pub fn set_window(window: *native.AndroidWindow) void {
 
 pub fn clear_window() void {
     g_window = null;
+    g_ime_moving = false; // an animation cut off with the window never reports its end
     g_dispatch = null;
     g_touch = null;
     g_back = null;
@@ -115,17 +116,21 @@ pub fn set_ime_inset(px: i32) void {
     request_redraw(); // layout follows the keyboard as it opens and closes
 }
 // Set while the keyboard's open or close animation runs, by the activity's animation callback.
-// Atomic so the read holds whichever thread draws the frame.
-var g_ime_moving = std.atomic.Value(bool).init(false);
+// The JNI callbacks and the AChoreographer frames share the main thread, as with g_ime_px.
+var g_ime_moving = false;
+// An inset beyond this many pixels is no keyboard's: a garbled value from the bridge.
+const IME_PX_MAX = 1 << 15;
 pub fn set_ime_moving(on: bool) void {
     std.debug.assert(g_ime_px >= 0);
-    g_ime_moving.store(on, .release);
-    std.debug.assert(g_ime_moving.load(.acquire) == on);
+    std.debug.assert(g_ime_px < IME_PX_MAX);
+    g_ime_moving = on;
     if (!on) request_redraw(); // one more frame lands everything at the end position
 }
 // Whether the keyboard is animating: the loop draws each frame it reports.
 pub fn keyboard_moving() bool {
-    return g_ime_moving.load(.acquire);
+    std.debug.assert(g_ime_px >= 0);
+    std.debug.assert(g_ime_px < IME_PX_MAX);
+    return g_ime_moving;
 }
 // The keyboard inset in points (0 when hidden), for keyboard-aware scrolling.
 pub fn keyboard_inset() f32 {

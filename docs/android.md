@@ -211,7 +211,8 @@ otherwise the only frames are the caret's blink.
 A focused field below the keyboard scrolls up above it; `zigui.keyboard_inset()` reports
 how far the keyboard reaches, and controls the app floats on it are declared on every frame
 they show with `zigui.keyboard_riders(h)`, so from the next frame the field is revealed
-above them too.
+above them too. The inset follows the keyboard's own open and close animation frame by frame
+(API 30+), and the loop keeps drawing while it moves.
 
 ## Native APIs
 

@@ -728,6 +728,7 @@ public class ZiguiActivity extends NativeActivity {
     @Override
     protected void onPause() {
         super.onPause();
+        stopImeAnimation();
         if (layoutComponent != null && removeLayoutListener != null && layoutConsumer != null) {
             try {
                 removeLayoutListener.invoke(layoutComponent, layoutConsumer);
@@ -776,13 +777,20 @@ public class ZiguiActivity extends NativeActivity {
             @Override
             public WindowInsetsAnimation.Bounds onStart(WindowInsetsAnimation a,
                     WindowInsetsAnimation.Bounds bounds) {
-                if ((a.getTypeMask() & WindowInsets.Type.ime()) != 0) nativeOnImeMoving(true);
+                if ((a.getTypeMask() & WindowInsets.Type.ime()) == 0) return bounds;
+                try {
+                    nativeOnImeMoving(true);
+                } catch (Throwable t) {}
                 return bounds;
             }
 
             @Override
-            public WindowInsets onProgress(WindowInsets insets, List<WindowInsetsAnimation> running) {
-                if (imeAnimating) nativeOnImeInset(insets.getInsets(WindowInsets.Type.ime()).bottom);
+            public WindowInsets onProgress(WindowInsets insets,
+                    List<WindowInsetsAnimation> running) {
+                if (!imeAnimating) return insets;
+                try {
+                    nativeOnImeInset(insets.getInsets(WindowInsets.Type.ime()).bottom);
+                } catch (Throwable t) {}
                 return insets;
             }
 
@@ -790,11 +798,25 @@ public class ZiguiActivity extends NativeActivity {
             public void onEnd(WindowInsetsAnimation a) {
                 if ((a.getTypeMask() & WindowInsets.Type.ime()) == 0) return;
                 imeAnimating = false;
-                WindowInsets now = getWindow().getDecorView().getRootWindowInsets();
-                if (now != null) nativeOnImeInset(now.getInsets(WindowInsets.Type.ime()).bottom);
-                nativeOnImeMoving(false);
+                try {
+                    WindowInsets now = getWindow().getDecorView().getRootWindowInsets();
+                    if (now != null) {
+                        nativeOnImeInset(now.getInsets(WindowInsets.Type.ime()).bottom);
+                    }
+                    nativeOnImeMoving(false);
+                } catch (Throwable t) {}
             }
         };
+    }
+
+    // An animation cut off by a pause or teardown never reaches onEnd; left set, the native
+    // side would keep drawing every frame until the next keyboard animation.
+    private void stopImeAnimation() {
+        if (!imeAnimating) return;
+        imeAnimating = false;
+        try {
+            nativeOnImeMoving(false);
+        } catch (Throwable t) {}
     }
 
     private native void nativeOnImeMoving(boolean moving);
@@ -825,6 +847,7 @@ public class ZiguiActivity extends NativeActivity {
     @Override
     protected void onDestroy() {
         if (edit != null) edit.removeCallbacks(imeDismissCheck);
+        stopImeAnimation(); // before super, while the native side is still there
         super.onDestroy();
     }
 
