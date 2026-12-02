@@ -11,6 +11,7 @@
 // paint loop degrade rather than break where the surface offers no such input.
 
 const std = @import("std");
+const field_hint = @import("../../field_hint.zig");
 const native = @import("native.zig");
 const shell_types = @import("../linux/shell_types.zig");
 const types = @import("../../window/types.zig");
@@ -315,7 +316,7 @@ pub fn show_text_field(
         g_field_special = null; // a Return nobody read belonged to the field before
         g_field_password = password;
         g_field_secure = secure;
-        ime.show_keyboard(initial, password, secure);
+        ime.show_keyboard(initial, password, secure, field_hint.next);
     } else if (secure != g_field_secure or password != g_field_password) {
         // A reveal toggled while the field keeps the keyboard.
         g_field_password = password;

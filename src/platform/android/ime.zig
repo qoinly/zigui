@@ -4,6 +4,7 @@
 // the value (text_field_native_paint is false on Android). Native raises/dismisses
 // the keyboard by calling showKeyboard/hideKeyboard back on the activity.
 
+const field_hint = @import("../../field_hint.zig");
 const std = @import("std");
 const jni = @import("jni.zig");
 const utf8 = @import("napi/utf8.zig");
@@ -38,7 +39,7 @@ pub fn on_native_text(env_ptr: *anyopaque, text: ?*anyopaque, caret_index: i32) 
 }
 
 // Seeds the editor with the field's current value and raises the soft keyboard.
-pub fn show_keyboard(initial: []const u8, password: bool, masked: bool) void {
+pub fn show_keyboard(initial: []const u8, password: bool, masked: bool, kind: field_hint.Keyboard) void {
     std.debug.assert(initial.len <= FIELD_BUF_MAX); // a field value never exceeds the buffer
     std.debug.assert(g_len <= g_buf.len); // the editor state the kit polls stays consistent
     const env = jni.thread_env() orelse return;
@@ -50,7 +51,7 @@ pub fn show_keyboard(initial: []const u8, password: bool, masked: bool) void {
         env,
         class,
         "showKeyboard",
-        "(Ljava/lang/String;ZZ)V",
+        "(Ljava/lang/String;ZZI)V",
     ) orelse return;
     const java_string = jstring(env, initial) orelse return;
     defer table.DeleteLocalRef(env, java_string);
@@ -58,6 +59,7 @@ pub fn show_keyboard(initial: []const u8, password: bool, masked: bool) void {
         .{ .l = java_string },
         .{ .z = @intFromBool(password) },
         .{ .z = @intFromBool(masked) },
+        .{ .i = @intFromEnum(kind) },
     };
     table.CallVoidMethodA(env, activity, method, &args);
 }

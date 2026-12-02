@@ -224,6 +224,7 @@ pub fn key_presses() []const KeyEvent {
 // The special key (Enter / Shift+Enter / Escape) the focused native text field saw this frame
 // but did not act on, so app-level UI (e.g. the in-editor find bar) can. Null when none.
 pub const FieldKey = custom_shell.FieldKey;
+pub const Keyboard = @import("field_hint.zig").Keyboard;
 pub fn text_field_special() ?FieldKey {
     return frame_ctx.get().paint.text_field_special();
 }

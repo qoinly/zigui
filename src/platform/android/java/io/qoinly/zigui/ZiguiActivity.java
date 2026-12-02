@@ -52,6 +52,7 @@ import java.util.ArrayList;
 public class ZiguiActivity extends NativeActivity {
     private EditText edit;
     private int plainInputType;
+    private int imeAction = EditorInfo.IME_ACTION_DONE;
     // The focused field holds a secret, masked or revealed (see applySecure).
     private boolean secretField;
     // Delta mode (a multi-line editor has focus): the editor holds only FILLER, each edit is
@@ -170,10 +171,12 @@ public class ZiguiActivity extends NativeActivity {
 
     // Called from native when a text field gains focus: seed the editor with the
     // field's current value and raise the keyboard.
-    public void showKeyboard(final String initial, final boolean password, final boolean masked) {
+    public void showKeyboard(final String initial, final boolean password, final boolean masked, final int kind) {
         runOnUiThread(new Runnable() {
             public void run() {
                 setDelta(false);
+                plainInputType = inputTypeFor(kind);
+                imeAction = kind == KIND_URL ? EditorInfo.IME_ACTION_GO : EditorInfo.IME_ACTION_DONE;
                 // The previous field's secret goes while the editor is still a password: a
                 // plain session started over it would hand it to the keyboard.
                 forgetSecret();
@@ -234,7 +237,7 @@ public class ZiguiActivity extends NativeActivity {
             : masked
                 ? InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
                 : InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
-        int options = EditorInfo.IME_ACTION_DONE
+        int options = imeAction
             | (secretField ? EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING : 0);
         if (edit.getInputType() == want && edit.getImeOptions() == options) return;
         int end = edit.getSelectionEnd();
@@ -244,6 +247,24 @@ public class ZiguiActivity extends NativeActivity {
         if (end < 0) end = edit.length();
         edit.setSelection(end);
         nativeOnText(edit.getText().toString(), end);
+    }
+
+    // What a field holds decides what the keyboard offers. Text gets suggestions; a URL the
+    // URI layout and none; code (keys, values, variable names) none and nothing corrected:
+    // suggestions there only rewrite what the user meant. The kinds match zigui's Keyboard.
+    private static final int KIND_URL = 1;
+    private static final int KIND_PLAIN = 2;
+
+    private static int inputTypeFor(int kind) {
+        if (kind == KIND_URL) {
+            return InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+        }
+        if (kind == KIND_PLAIN) {
+            return InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
+        }
+        return InputType.TYPE_CLASS_TEXT;
     }
 
     // Clear a secret out of the editor while it is still a password, unreported: the field

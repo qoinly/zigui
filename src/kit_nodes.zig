@@ -5,6 +5,7 @@
 // render.
 
 const std = @import("std");
+const field_hint = @import("field_hint.zig");
 const builtin = @import("builtin");
 const node = @import("node.zig");
 const kit = @import("kit/root.zig");
@@ -1987,6 +1988,9 @@ pub const TextInputOpts = struct {
     on_reveal_toggle: ?callbacks.ToggleFn = null,
     on_increment: ?callbacks.ClickFn = null,
     on_decrement: ?callbacks.ClickFn = null,
+    // What the field holds, for a soft keyboard (Android): its layout, suggestions and the
+    // Return key's action. Desktop backends ignore it.
+    keyboard: field_hint.Keyboard = .text,
 };
 
 const TextInputSpec = struct {
@@ -2026,6 +2030,7 @@ const TextInputSpec = struct {
         var editing = false;
         if (self.o.focused) if (self.o.paint) |pc| {
             const numeric = self.o.kind == .number;
+            field_hint.next = self.o.keyboard; // read when the backend raises its keyboard
             const password = self.o.kind == .password;
             const id = self.o.id;
             editing = edit_begin(pc, r, line, self.field, theme, id, password, secure, numeric);
