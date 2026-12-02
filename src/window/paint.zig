@@ -285,6 +285,10 @@ pub const PaintContext = struct {
     // Absolute Y (points) where the soft keyboard starts; a huge value means no keyboard.
     // A keyboard-aware scroll keeps the focused field above this line.
     kbd_top_y: f32 = 1e9,
+    // Controls the app floats on the keyboard (keyboard_riders): declared during a build,
+    // read by the next frame's scrolls, since a HUD declaring them builds after the body.
+    kbd_riders: f32 = 0,
+    kbd_riders_last: f32 = 0,
     // Back navigation: the navigator publishes its stack depth each frame so the
     // Android backend knows whether a Back press should pop (consume it) or
     // background the app (depth 1). back_pressed is set by that backend on a Back
@@ -340,6 +344,12 @@ pub const PaintContext = struct {
         self.raw_len = 0;
         self.cursor = .default;
         self.animating = false;
+        // Read at the first frame's start, before any view could declare riders.
+        self.kbd_riders = 0;
+        self.kbd_riders_last = 0;
+        self.kbd_scrolled_id = 0;
+        self.kbd_scrolled_top = 1e9;
+        self.kbd_scrolled_h = 0;
         self.base_s = monotonic_seconds();
         self.now_s = 0;
         self.blur_modal = false;

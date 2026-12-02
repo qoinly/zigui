@@ -216,6 +216,13 @@ pub fn keyboard_inset() f32 {
     return 0;
 }
 
+// Whether the keyboard inset is still easing toward its end, so the frame loop keeps drawing
+// until what rides on it has arrived. Only iOS eases it here; Android reports each step.
+pub fn keyboard_moving() bool {
+    if (comptime builtin.os.tag == .ios) return impl.keyboard_moving();
+    return false;
+}
+
 // Caption slots indexed from the right edge (slot 0 = rightmost). Linux
 // follows the desktop's button-layout; Windows keeps its fixed trio.
 pub const CaptionSlots = struct { kinds: [3]CaptionButton, count: u8 };

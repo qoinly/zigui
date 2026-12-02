@@ -208,6 +208,11 @@ keyboard reach a focused `textarea` directly.
 Neither mode renders continuously while focused: an edit wakes the loop, and
 otherwise the only frames are the caret's blink.
 
+A focused field below the keyboard scrolls up above it; `zigui.keyboard_inset()` reports
+how far the keyboard reaches, and controls the app floats on it are declared on every frame
+they show with `zigui.keyboard_riders(h)`, so from the next frame the field is revealed
+above them too.
+
 ## Native APIs
 
 Platform integration lives under `zigui.napi.*`, one struct per domain. Every call

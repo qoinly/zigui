@@ -188,9 +188,7 @@ pub fn WindowRunner(comptime State: type, comptime views: Views(State)) type {
             // an idle window stops driving its loop instead of spinning forever.
             pc.animating = false;
             pc.body_to_bottom = false;
-            // The keyboard line (absolute Y) for keyboard-aware scrolling; huge when hidden.
-            const kbd = custom_shell.keyboard_inset();
-            pc.kbd_top_y = if (kbd > 0) raw.height - kbd else 1e9;
+            keyboard_frame_start(pc, raw.height);
             var fc = frame_ctx.FrameCtx{
                 .arena = w.arena.allocator(),
                 .theme = &w.theme,
@@ -491,3 +489,17 @@ pub const App = struct {
         self.alloc.destroy(self);
     }
 };
+
+// The keyboard line (absolute Y) for this frame's keyboard-aware scrolls, huge when hidden,
+// and last frame's riders (keyboard_riders) handed to them.
+fn keyboard_frame_start(pc: *paint.PaintContext, height: f32) void {
+    std.debug.assert(height >= 0);
+    std.debug.assert(pc.kbd_riders >= 0);
+    const kbd = custom_shell.keyboard_inset();
+    pc.kbd_top_y = if (kbd > 0) height - kbd else 1e9;
+    pc.kbd_riders_last = pc.kbd_riders;
+    pc.kbd_riders = 0;
+    // A redraw asked for mid-build is cleared by draw_frame, so a moving keyboard
+    // keeps the loop going this way instead.
+    if (custom_shell.keyboard_moving()) pc.animating = true;
+}

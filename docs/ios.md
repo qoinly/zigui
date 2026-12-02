@@ -143,6 +143,13 @@ and Delete into a `textarea` through the same view; its arrows and Cmd shortcuts
 paste, undo) do not reach it on iOS yet. If the user puts the keyboard away, a tap on the
 editor brings it back.
 
+The layout follows the keyboard as it moves, with UIKit's duration: `zigui.keyboard_inset()`
+eases from where it stood to where the keyboard ends, and the loop draws until it arrives. A
+focused field below the keyboard's line scrolls up above it. Controls the app floats on the
+keyboard (lifted by `keyboard_inset()`) are declared with `zigui.keyboard_riders(h)` on
+every frame they show, from any view; from the next frame a focused field is revealed above
+them as well.
+
 ## Native APIs
 
 Platform integration lives under `zigui.napi.*`, one struct per domain. Every call

@@ -103,14 +103,47 @@ pub fn safe_area_insets() geometry.Insets {
 // How far the soft keyboard reaches up from the screen's bottom, in points (0 when it is
 // closed), so a focused field or a dialog with one can stay above it. UIKit reports it only
 // through a notification, so an observer keeps it, set up the first time it is asked for.
+// UIKit names only the end frame and how long the move takes, so the inset is eased from
+// where it stood toward that end over the same time: what rides on the keyboard (a button, a
+// sheet, a scrolled field) moves with it instead of jumping before it arrives.
+var g_kbd_from: f32 = 0;
 var g_kbd_pt: f32 = 0;
+var g_kbd_start_s: f64 = 0;
+var g_kbd_dur_s: f64 = 0;
 var g_kbd_observer: ?objc.Id = null;
+
+extern "QuartzCore" fn CACurrentMediaTime() f64;
 
 pub fn keyboard_inset() f32 {
     ensure_keyboard_observer();
     std.debug.assert(g_kbd_pt >= 0);
     std.debug.assert(!std.math.isNan(g_kbd_pt));
-    return g_kbd_pt;
+    if (g_kbd_dur_s <= 0) return g_kbd_pt;
+    const t = (CACurrentMediaTime() - g_kbd_start_s) / g_kbd_dur_s;
+    if (t >= 1) {
+        g_kbd_dur_s = 0;
+        return g_kbd_pt;
+    }
+    const k: f32 = @floatCast(keyboard_ease(@max(t, 0)));
+    return g_kbd_from + (g_kbd_pt - g_kbd_from) * k;
+}
+
+// True until keyboard_inset has returned the end of UIKit's move.
+pub fn keyboard_moving() bool {
+    std.debug.assert(g_kbd_dur_s >= 0);
+    std.debug.assert(g_kbd_pt >= 0);
+    // keyboard_inset zeroes the duration on the frame it lands, so the loop stops only
+    // after that exact end has been drawn.
+    return g_kbd_dur_s > 0;
+}
+
+// The keyboard's own curve starts fast and settles long; an ease-out quartic tracks it
+// closely enough that a button riding on it stays glued to the keyboard's top edge.
+fn keyboard_ease(t: f64) f64 {
+    std.debug.assert(t >= 0);
+    std.debug.assert(t < 1);
+    const u = 1 - t;
+    return 1 - u * u * u * u;
 }
 
 fn ensure_keyboard_observer() void {
@@ -146,8 +179,24 @@ fn keyboard_frame(_: objc.Id, _: objc.Sel, note: objc.Id) callconv(.c) void {
     std.debug.assert(bounds.size.height >= 0);
     std.debug.assert(!std.math.isNan(end.origin.y));
     const inset: f32 = @floatCast(bounds.size.height - end.origin.y);
+    // A move that interrupts another starts from where the last one was drawn.
+    const from = keyboard_inset();
     g_kbd_pt = std.math.clamp(inset, 0, @as(f32, @floatCast(bounds.size.height)));
+    g_kbd_from = from;
+    g_kbd_start_s = CACurrentMediaTime();
+    g_kbd_dur_s = keyboard_duration(info);
     request_redraw(); // layout follows the keyboard as it opens and closes
+}
+
+// The move's length from the notification, 0 (jump) when absent or out of reason.
+fn keyboard_duration(info: objc.Id) f64 {
+    std.debug.assert(@intFromPtr(info) != 0);
+    var buf: [64]u8 = undefined;
+    const key = ns_string_stack(&buf, "UIKeyboardAnimationDurationUserInfoKey");
+    const value = objc.msg_send(?objc.Id, info, "objectForKey:", .{key}) orelse return 0;
+    const d = objc.msg_send(f64, value, "doubleValue", .{});
+    std.debug.assert(!std.math.isNan(d));
+    return if (d > 0 and d < 2) d else 0;
 }
 
 pub const CustomShellHandle = struct {

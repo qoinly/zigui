@@ -343,6 +343,15 @@ pub fn toggle(on_: bool, label: []const u8, w: kit_nodes.Wire) *node.Node {
 pub fn keyboard_inset() f32 {
     return custom_shell.keyboard_inset();
 }
+// Controls `h` tall that this frame floats on top of the soft keyboard (a Send button, an
+// accessory row). Declared every frame they show, from any view (a HUD too): the next
+// frame's keyboard-aware scrolls reveal a focused field above them, not under them.
+pub fn keyboard_riders(h: f32) void {
+    std.debug.assert(h >= 0);
+    std.debug.assert(h < 400);
+    const p = frame_ctx.get().paint;
+    p.kbd_riders = @max(p.kbd_riders, h);
+}
 
 pub fn kbd(keys: []const []const u8) *node.Node {
     const fc = frame_ctx.get();

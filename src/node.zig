@@ -1006,6 +1006,15 @@ fn scroll_snap(p: *paint.PaintContext, st: *ScrollState, max_y: f32, dt: f32) vo
     if (@abs(st.y - target) > SCROLL_SNAP_EPS) p.animating = true else st.y = target;
 }
 
+// Where a focused field must stay above: the keyboard's top, less the controls the app
+// floats on it (keyboard_riders, declared last frame). Huge when the keyboard is closed.
+fn kbd_line(p: *const paint.PaintContext) f32 {
+    std.debug.assert(p.kbd_riders_last >= 0);
+    std.debug.assert(!std.math.isNan(p.kbd_top_y));
+    if (p.kbd_top_y >= 1e8) return p.kbd_top_y;
+    return p.kbd_top_y - p.kbd_riders_last;
+}
+
 // The child kept its natural height (flex_shrink 0), so its laid-out height is
 // the real content extent to clamp the scroll against.
 fn draw_scroll(
@@ -1034,8 +1043,9 @@ fn draw_scroll(
     var eff_max_y = max_y;
     if (pc) |p| {
         const vb = view[1] + vh;
-        if (p.kbd_top_y < vb) {
-            const usable = @max(1, vh - (vb - p.kbd_top_y));
+        const line = kbd_line(p);
+        if (line < vb) {
+            const usable = @max(1, vh - (vb - line));
             eff_max_y = @max(0, content_h - usable);
         }
     }
@@ -1065,13 +1075,14 @@ fn draw_scroll(
             }
             p.kbd_scrolled_h = fr[3];
             // The keyboard appeared or is still rising: keep the field just above it.
-            if (p.kbd_top_y < p.kbd_scrolled_top) {
+            const line = kbd_line(p);
+            if (line < p.kbd_scrolled_top) {
                 const field_bottom = fr[1] + fr[3];
                 const margin: f32 = 14;
-                if (field_bottom > p.kbd_top_y - margin and eff_max_y > 0) {
-                    st.y = std.math.clamp(st.y + (field_bottom - (p.kbd_top_y - margin)), 0, eff_max_y);
+                if (field_bottom > line - margin and eff_max_y > 0) {
+                    st.y = std.math.clamp(st.y + (field_bottom - (line - margin)), 0, eff_max_y);
                 }
-                p.kbd_scrolled_top = p.kbd_top_y;
+                p.kbd_scrolled_top = line;
             }
         }
     };
