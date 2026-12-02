@@ -285,7 +285,17 @@ test "floating tab bar: a capsule the width of its tabs, shrunk alike in a narro
         try std.testing.expect(layer.children.len == 2);
         var ws: [MAX_TABS]f32 = undefined;
         const total = widths(TestFrame{}, m, &items, room, &ws);
-        try std.testing.expect(total <= room - 2 * m.edge - 2 * m.pad + 0.01);
+        const fit = room - 2 * m.edge - 2 * m.pad;
+        try std.testing.expect(total <= fit + 0.01);
         try std.testing.expect(clearance(m) > m.height);
+        if (room > 400) continue;
+        // Too narrow for the natural widths: the bar takes the room exactly, every tab by the
+        // same factor.
+        var natural: [MAX_TABS]f32 = undefined;
+        const want = widths(TestFrame{}, m, &items, 10_000, &natural);
+        try std.testing.expect(want > fit);
+        try std.testing.expectApproxEqAbs(fit, total, 0.01);
+        for (ws[0..items.len], natural[0..items.len]) |w, n|
+            try std.testing.expectApproxEqAbs(fit / want, w / n, 0.0001);
     }
 }
