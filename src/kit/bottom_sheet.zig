@@ -47,6 +47,10 @@ pub const State = struct {
     last_drag: f32 = 0,
     last_time: f64 = 0,
     rect: [4]f32 = .{ 0, 0, 0, 0 }, // the panel's rect as last drawn
+    // What the last build placed the panel with: its height (rect lags a frame, measured
+    // while drawing) and the bottom pad (the keyboard), so a change draws once more.
+    placed_h: f32 = 0,
+    placed_pad: f32 = 0,
     dismissed: bool = false, // on_dismiss has run
 };
 
@@ -109,6 +113,13 @@ pub fn overlay(f: anytype, m: Metrics, o: Options) *Node {
     const travel = travel_of(f, m, st);
     const hidden = std.math.clamp((1 - st.t) + st.drag / travel, 0, 1);
     const h = st.rect[3];
+    // The panel is placed with last frame's height. When that or the keyboard pad moved, the
+    // panel measures anew this frame and needs one more to sit at the bottom; with no input
+    // to bring it (the keyboard going down after Return), it would stay lifted.
+    const pad = bottom_pad(f, m);
+    if (h != st.placed_h or pad != st.placed_pad) fc.paint.animating = true;
+    st.placed_h = h;
+    st.placed_pad = pad;
     const top = f.size.height - m.inset - h + (1 - st.t) * travel + st.drag;
     var kids: Kids(2) = .{};
     kids.add(node.col(fc.arena, .{ .height = @max(top, 0), .shrink = 0 }, &.{}));
