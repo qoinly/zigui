@@ -196,6 +196,26 @@ public class ZiguiActivity extends NativeActivity {
         });
     }
 
+    // Called from native when a completion is accepted: replace a range of the field's text
+    // (UTF-16 indexes) and put the caret after it. The keyboard's session restarts, or the
+    // word it was composing would come back over the replacement.
+    public void replaceText(final int start, final int end, final String text) {
+        runOnUiThread(new Runnable() {
+            public void run() {
+                if (delta) return;
+                Editable e = edit.getText();
+                int a = Math.max(0, Math.min(start, e.length()));
+                int b = Math.max(a, Math.min(end, e.length()));
+                e.replace(a, b, text);
+                edit.setSelection(a + text.length());
+                nativeOnText(e.toString(), a + text.length());
+                InputMethodManager imm =
+                    (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                imm.restartInput(edit);
+            }
+        });
+    }
+
     // Called from native when a multi-line editor gains focus. Its text stays native; the
     // keyboard only feeds edits. No suggestions or autocorrect: they would rewrite text the
     // editor cannot see, and an editor holds code more often than prose.

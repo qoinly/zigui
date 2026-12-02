@@ -31,8 +31,7 @@ pub fn on_native_text(env_ptr: *anyopaque, text: ?*anyopaque, caret_index: i32) 
     // invalid trailing sequence.
     g_len = utf8.floor(slice, @min(slice.len, g_buf.len));
     @memcpy(g_buf[0..g_len], slice[0..g_len]);
-    const clamped: usize = @intCast(@max(caret_index, 0));
-    g_caret = @min(clamped, g_len);
+    g_caret = byte_at_unit(g_buf[0..g_len], @intCast(@max(caret_index, 0)));
     std.debug.assert(g_len <= g_buf.len);
     std.debug.assert(g_caret <= g_len);
     custom_shell.request_redraw();
@@ -62,6 +61,65 @@ pub fn show_keyboard(initial: []const u8, password: bool, masked: bool, kind: fi
         .{ .i = @intFromEnum(kind) },
     };
     table.CallVoidMethodA(env, activity, method, &args);
+}
+
+// Java indexes a String in UTF-16 units; the kit, in bytes of the UTF-8 it holds. JNI's
+// UTF chars are modified UTF-8 (a supplementary character arrives as two 3-byte halves),
+// so every sequence is one unit, but a plain 4-byte one counts two all the same.
+fn units_of(lead: u8) usize {
+    return if (lead >= 0xF0) 2 else 1;
+}
+
+fn utf16_units(bytes: []const u8) usize {
+    var n: usize = 0;
+    for (bytes) |c| {
+        if (c & 0xC0 != 0x80) n += units_of(c); // a lead byte starts one character
+    }
+    std.debug.assert(n <= bytes.len * 2);
+    return n;
+}
+
+// The byte offset in `bytes` where UTF-16 index `units` falls (the end past the last one).
+fn byte_at_unit(bytes: []const u8, units: usize) usize {
+    var seen: usize = 0;
+    for (bytes, 0..) |c, i| {
+        if (c & 0xC0 == 0x80) continue;
+        if (seen >= units) return i;
+        seen += units_of(c);
+    }
+    std.debug.assert(seen <= bytes.len * 2);
+    return bytes.len;
+}
+
+// Replace bytes [a, b) of the field's value with `text` and put the caret after it, as a
+// completion accepts. The keyboard's composing word starts over, or it would come back.
+pub fn replace(a: usize, b: usize, text: []const u8) void {
+    std.debug.assert(a <= b);
+    std.debug.assert(b <= g_len);
+    const env = jni.thread_env() orelse return;
+    const activity = jni.thread_activity() orelse return;
+    const table = env.*;
+    const class = table.GetObjectClass(env, activity) orelse return;
+    defer table.DeleteLocalRef(env, class);
+    const method = table.GetMethodID(env, class, "replaceText", "(IILjava/lang/String;)V") orelse return;
+    const java_string = jstring(env, text) orelse return;
+    defer table.DeleteLocalRef(env, java_string);
+    var args = [_]jni.jvalue{
+        .{ .i = @intCast(utf16_units(g_buf[0..a])) },
+        .{ .i = @intCast(utf16_units(g_buf[0..b])) },
+        .{ .l = java_string },
+    };
+    table.CallVoidMethodA(env, activity, method, &args);
+}
+
+test "UTF-16 indexes map to the bytes of the field's value and back" {
+    const s = "a\xc3\xa9b\xed\xa0\xbd\xed\xb8\x80c"; // a, e-acute, b, an emoji's two halves, c
+    try std.testing.expectEqual(@as(usize, 6), utf16_units(s));
+    try std.testing.expectEqual(@as(usize, 0), byte_at_unit(s, 0));
+    try std.testing.expectEqual(@as(usize, 3), byte_at_unit(s, 2)); // after the e-acute
+    try std.testing.expectEqual(@as(usize, 10), byte_at_unit(s, 5)); // after both halves
+    try std.testing.expectEqual(s.len, byte_at_unit(s, 99));
+    try std.testing.expectEqual(@as(usize, 3), utf16_units(s[0..byte_at_unit(s, 3)]));
 }
 
 // Delta mode, for multi-line editors that keep their own text (a textarea can be far larger

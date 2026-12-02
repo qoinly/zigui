@@ -428,9 +428,8 @@ pub fn set_field_intercept(on: bool) void {
     _ = on;
 }
 pub fn text_field_replace(a: usize, b: usize, text: []const u8) void {
-    _ = a;
-    _ = b;
-    _ = text;
+    if (g_field_id == 0 or g_field_id == DELTA_FIELD_ID) return; // a single-line field's own
+    ime.replace(a, b, text);
 }
 
 pub fn pasteboard_read_into(buf: []u8) []const u8 {
