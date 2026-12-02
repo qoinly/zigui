@@ -23,6 +23,7 @@ const ROW_RADIUS: f32 = 14; // a row's press highlight
 // trailing value (Label Small).
 const ROW_H: f32 = 56;
 const ROW_H_TWO_LINE: f32 = 72;
+const ROW_PAD_V: f32 = 12; // above and below a three-line item's text
 const EDGE: f32 = 16;
 const EDGE_END: f32 = 24;
 const ICON_BOX: f32 = 24;
@@ -54,7 +55,7 @@ fn card_color(t: *const Theme) Rgba {
 
 pub const Tile = struct {
     title: []const u8,
-    subtitle: []const u8 = "", // the summary line under the title
+    subtitle: []const u8 = "", // the supporting text under the title; wraps when long
     icon: ?Icon = null, // a glyph tinted with icon_color, no backing shape
     icon_color: Rgba = .{ .r = 0.5, .g = 0.5, .b = 0.5, .a = 1 },
     leading: ?*Node = null, // a custom leading view instead of the icon
@@ -71,6 +72,8 @@ pub fn tile(a: A, t: *const Theme, o: Tile) *Node {
     std.debug.assert(o.icon == null or o.leading == null); // one leading view
     var kids: Kids(10) = .{};
     kids.add(gap(a, EDGE));
+    // A zero-width strut holds the two-line row's 72dp; a wrapped summary grows past it.
+    if (o.subtitle.len > 0) kids.add(node.col(a, .{ .width = 0, .height = ROW_H_TWO_LINE }, &.{}));
     if (o.icon) |ic| {
         kids.add(glyph(a, ic, o.icon_color));
         kids.add(gap(a, ICON_GAP));
@@ -90,7 +93,7 @@ pub fn tile(a: A, t: *const Theme, o: Tile) *Node {
     }
     kids.add(gap(a, EDGE_END));
     return node.row(a, .{
-        .height = if (o.subtitle.len > 0) ROW_H_TWO_LINE else ROW_H,
+        .height = if (o.subtitle.len > 0) null else ROW_H,
         .cross = .center,
         .radius = ROW_RADIUS,
         .hover_bg = if (o.on_click != null) mix(t.background, t.muted, 0.4) else null,
@@ -106,9 +109,12 @@ fn labels(a: A, t: *const Theme, title: []const u8, subtitle: []const u8) *Node 
     std.debug.assert(t.foreground.a >= 0);
     const head = node.text(a, title, .{ .size = HEADLINE_SIZE, .color = t.foreground });
     if (subtitle.len == 0) return node.col(a, .{ .grow = 1, .min_width = 0 }, &.{head});
-    const ss = node.Txt{ .size = SUPPORTING_SIZE, .color = t.muted_foreground, .truncate = true };
-    const sub = node.text(a, subtitle, ss);
-    return node.col(a, .{ .grow = 1, .min_width = 0, .gap = .{ .px = 1 } }, &.{ head, sub });
+    // M3 lets supporting text run to a second line (a three-line item) instead of an
+    // ellipsis cutting off the explanation.
+    const sub = node.text(a, subtitle, .{ .size = SUPPORTING_SIZE, .color = t.muted_foreground });
+    return node.col(a, .{ .grow = 1, .min_width = 0, .gap = .{ .px = 1 } }, &.{
+        vgap(a, ROW_PAD_V), head, sub, vgap(a, ROW_PAD_V),
+    });
 }
 
 // Modern Android Settings drops the backing shape for a plain tinted glyph; the fixed box
@@ -243,7 +249,8 @@ test "material list: tiles, a section and both switches build" {
         const two = tile(a, t, .{ .title = "Dover Dark", .subtitle = "Dark", .trailing = on });
         const off = tile(a, t, .{ .title = "Send cookies", .trailing = toggle(a, t, false) });
         try std.testing.expect(plain.style.height.px == ROW_H);
-        try std.testing.expect(two.style.height.px == ROW_H_TWO_LINE);
+        try std.testing.expect(two.style.height == .auto);
+        try std.testing.expect(two.children[1].style.height.px == ROW_H_TWO_LINE);
         const sec = section(a, t, .{ .header = "Network" }, &.{ plain, two, off });
         try std.testing.expect(sec.children.len > 0);
         try std.testing.expect(sec.children[0].style.height.px == LABEL_ABOVE);
@@ -253,4 +260,25 @@ test "material list: tiles, a section and both switches build" {
         try std.testing.expect(flush.children[0].style.height.px == 0);
         try std.testing.expect(grouped_background(t).a > 0);
     }
+}
+
+test "material list: a long summary wraps and grows the row, a short one keeps 72dp" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const th = Theme.default_light();
+    var eng = @import("../layout.zig").LayoutEngine.init(std.testing.allocator);
+    defer eng.deinit();
+    var rects: std.ArrayList(node.Rect) = .empty;
+    const long = "Store Set-Cookie and replay on later requests to the same host and path";
+    var heights: [2]f32 = undefined;
+    const subs = [_][]const u8{ "Reject invalid certificates.", long };
+    for (subs, 0..) |sub, i| {
+        rects.clearRetainingCapacity();
+        const row = tile(a, &th, .{ .title = "Send cookies", .subtitle = sub, .icon = .eclipse });
+        try node.layout_rects(&eng, a, row, .{ .width = 360, .height = 400 }, &rects);
+        heights[i] = rects.items[0].h;
+    }
+    try std.testing.expectEqual(ROW_H_TWO_LINE, heights[0]);
+    try std.testing.expect(heights[1] > ROW_H_TWO_LINE);
 }
