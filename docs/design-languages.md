@@ -259,10 +259,14 @@ zigui.layers(&.{ page, zigui.adaptive.tab_bar(f, .{
 - material (the M3 Expressive flexible bar): 64dp tall, `lift` 0, tabs sharing the width
   equally, a 56x32 pill 6dp from the top on the secondary container that widens out from the
   icon when a tab is picked, 24dp icons (filled when active) over 12sp medium labels 4dp
-  below (semibold when active). The bar runs edge to edge: it calls `extend_body_to_bottom`
-  for the frame and fills the gesture inset with its own surface, so its items sit above
-  the inset. `tab_bar_clearance()` is measured from the safe area's bottom: a page under the
-  bar ends its scroll with the clearance plus the system inset.
+  below (semibold when active). It runs edge to edge on a frame whose body runs to the
+  bottom edge: call `extend_body_to_bottom()` and the bar fills the gesture inset with its
+  own surface, its items above the inset. The flag moves every page drawn that frame (both
+  pages of a navigator slide), so a page without the bar pads its own bottom by the inset.
+  Without the flag the bar sits on the safe area's bottom. It takes the body's width at
+  most, as the Android body is carved at the sides. `tab_bar_clearance()` is measured from
+  the safe area's bottom: a page under the bar ends its scroll with the clearance plus the
+  system inset. `material.nav_pill_color(theme)` is the active pill's color, for an M3 rail.
 
 
 ## Sheets

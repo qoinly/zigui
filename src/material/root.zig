@@ -137,6 +137,9 @@ pub fn tab_bar(f: anytype, o: TabBar) *node.Node {
 
 pub const tab_bar_geometry = nav_bar.geometry;
 
+// The navigation bar's active pill color, for an M3 navigation rail drawn beside it.
+pub const nav_pill_color = nav_bar.pill_color;
+
 // The empty space a scroll view under the tab bar ends with, above the safe area.
 pub fn tab_bar_clearance() f32 {
     const c = nav_bar.clearance();

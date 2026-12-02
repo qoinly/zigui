@@ -235,8 +235,8 @@ A bottom navigation bar: a persistent row of 3-5 top-level destinations (icon +
 label) pinned to the screen bottom. A tap fires `on_select` with the index; the
 active destination is highlighted. This is the Material and desktop bar. iOS has
 one tab bar, the floating capsule measured on iOS 27: use `zigui.adaptive.tab_bar`
-there (see [Design languages](../design-languages.md#tab-bars)), which also picks
-Material's compact capsule on Android; `bottom_bar` is a compile error on iOS so
+there (see [Design languages](../design-languages.md#tab-bars)), which on Android is
+the M3 navigation bar docked to the bottom edge; `bottom_bar` is a compile error on iOS so
 an app cannot ship a second, unmeasured one. You own the selected index and a
 `BottomBarState` (it must keep a stable address - hitboxes back-point into it).
 Two layouts:

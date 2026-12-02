@@ -1,7 +1,8 @@
 // The Material 3 navigation bar: full width, docked to the bottom edge on a surface container,
-// each destination an icon over a label with a pill behind the active icon. The bar runs edge
-// to edge: it extends the body to the bottom for the frame and fills the gesture inset with
-// its own surface, so the items sit above the inset while the color reaches the screen edge.
+// each destination an icon over a label with a pill behind the active icon. On a frame whose
+// body runs to the bottom edge (extend_body_to_bottom) the bar fills the gesture inset with its
+// own surface, so the items sit above the inset while the color reaches the screen edge. The
+// flag is the caller's, not the bar's: it moves every page drawn that frame, a sliding one too.
 
 const std = @import("std");
 const node = @import("../node.zig");
@@ -32,9 +33,13 @@ pub const geometry = tab_kit.Geometry{ .height = HEIGHT, .lift = 0 };
 
 // A scroll view under the bar ends with this much, measured from the safe area's bottom.
 pub fn clearance() f32 {
-    std.debug.assert(HEIGHT > PILL_TOP + PILL_H);
-    return HEIGHT + 8;
+    comptime std.debug.assert(HEIGHT > PILL_TOP + PILL_H + LABEL_GAP);
+    const c = HEIGHT + CLEAR_GAP;
+    std.debug.assert(c > geometry.height + geometry.lift);
+    std.debug.assert(c - HEIGHT == CLEAR_GAP); // the gap the last row keeps above the bar
+    return c;
 }
+const CLEAR_GAP: f32 = 8;
 
 const Pick = struct {
     on_select: *const fn (ctx: ?*anyopaque, index: usize) void,
@@ -45,7 +50,7 @@ const Pick = struct {
 fn tap(ctx: ?*anyopaque) void {
     const p: *Pick = @ptrCast(@alignCast(ctx orelse return));
     std.debug.assert(p.index < MAX_TABS);
-    std.debug.assert(@intFromPtr(p.on_select) != 0);
+    std.debug.assert(p.ctx != null); // the app's ctx, or the run state when none was given
     p.on_select(p.ctx, p.index);
 }
 
@@ -59,14 +64,21 @@ fn swallow(ctx: ?*anyopaque) void {
 // The surface container and the secondary container the pill takes, from the theme's own
 // background, foreground and primary, as the other material surfaces derive theirs.
 fn surface(t: *const Theme) Rgba {
-    std.debug.assert(t.background.a >= 0);
     const base = mix(t.background, t.foreground, if (t.background.is_light()) 0.04 else 0.07);
-    return mix(base, t.primary, 0.05);
+    const c = mix(base, t.primary, 0.05);
+    // Tinted toward the ink, never past it: the bar stays a surface, not a fill.
+    std.debug.assert(@abs(c.r - t.background.r) <= @abs(t.foreground.r - t.background.r) + 0.06);
+    std.debug.assert(c.a >= @min(t.background.a, t.foreground.a, t.primary.a));
+    return c;
 }
 
-fn pill_color(t: *const Theme) Rgba {
-    std.debug.assert(t.primary.a >= 0);
-    return mix(t.background, t.primary, if (t.background.is_light()) 0.24 else 0.3);
+// The active destination's indicator, shared with an M3 rail so the two cannot drift.
+pub fn pill_color(t: *const Theme) Rgba {
+    const k: f32 = if (t.background.is_light()) 0.24 else 0.3;
+    const c = mix(t.background, t.primary, k);
+    std.debug.assert(@abs(c.g - t.background.g) <= @abs(t.primary.g - t.background.g) * k + 0.01);
+    std.debug.assert(c.a >= @min(t.background.a, t.primary.a));
+    return c;
 }
 
 // A full-size layer for `layers`: transparent above the bar, so taps there reach the content.
@@ -74,14 +86,17 @@ pub fn overlay(f: anytype, o: tab_kit.Options) *Node {
     std.debug.assert(o.items.len > 0 and o.items.len <= MAX_TABS);
     std.debug.assert(o.active < o.items.len);
     const fc = frame_ctx.get();
-    fc.paint.body_to_bottom = true;
-    const inset = @max(f.size.height - (f.body.origin.y + f.body.size.height), 0);
+    const sys = @max(f.size.height - (f.body.origin.y + f.body.size.height), 0);
+    const inset = if (fc.paint.body_to_bottom) sys else 0;
+    // The Android body is carved at the sides (a cutout, 3-button nav in landscape).
+    const w = @min(o.room_width orelse f.body.size.width, f.body.size.width);
+    std.debug.assert(w > 0);
     const grow = widen(f.time, o.state, o.active);
     var cells: Kids(MAX_TABS) = .{};
     for (o.items, 0..) |it, i| cells.add(cell(fc, o, it, i, grow));
     const bar = node.col(fc.arena, .{
         .name = "tab_bar",
-        .width = o.room_width orelse f.size.width,
+        .width = w,
         .shrink = 0,
         .bg = surface(fc.theme),
         .backdrop_mask = true, // text is drawn after every fill, so the page's would show through
@@ -179,12 +194,11 @@ fn test_select(ctx: ?*anyopaque, index: usize) void {
     _ = index;
 }
 
-test "navigation bar: full width, items above the gesture inset, the body runs to the bottom" {
+test "navigation bar: the body's width, the gesture inset filled only when run to the bottom" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const theme = Theme.default_dark();
     var pc: @import("../window/paint.zig").PaintContext = undefined;
-    pc.body_to_bottom = false;
     var fc = frame_ctx.FrameCtx{ .arena = arena_state.allocator(), .theme = &theme, .paint = &pc };
     frame_ctx.enter(&fc);
     defer frame_ctx.leave();
@@ -198,13 +212,17 @@ test "navigation bar: full width, items above the gesture inset, the body runs t
         .active = 0,
         .state = &st,
         .on_select = test_select,
+        .room_width = 500, // wider than the body: held to it
     };
-    const layer = overlay(TestFrame{}, o);
-    try std.testing.expect(pc.body_to_bottom);
-    const bar = layer.children[0];
-    try std.testing.expectEqual(@as(usize, 2), bar.children.len);
-    try std.testing.expectEqual(@as(f32, 412), bar.style.width.px);
-    try std.testing.expectEqual(@as(f32, 24), bar.children[1].style.height.px); // 915 - 891
-    try std.testing.expect(bar.backdrop_mask);
+    for ([_]bool{ false, true }) |to_bottom| {
+        pc.body_to_bottom = to_bottom;
+        const bar = overlay(TestFrame{}, o).children[0];
+        try std.testing.expect(pc.body_to_bottom == to_bottom); // the bar never sets it
+        try std.testing.expectEqual(@as(usize, 2), bar.children.len);
+        try std.testing.expectEqual(@as(f32, 412), bar.style.width.px);
+        const fill: f32 = if (to_bottom) 24 else 0; // 915 - 891
+        try std.testing.expectEqual(fill, bar.children[1].style.height.px);
+        try std.testing.expect(bar.backdrop_mask);
+    }
     try std.testing.expect(clearance() > geometry.height);
 }
