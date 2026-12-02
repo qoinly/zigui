@@ -777,7 +777,9 @@ public class ZiguiActivity extends NativeActivity {
             @Override
             public WindowInsetsAnimation.Bounds onStart(WindowInsetsAnimation a,
                     WindowInsetsAnimation.Bounds bounds) {
+                // A pause between onPrepare and here already ended it: do not start it again.
                 if ((a.getTypeMask() & WindowInsets.Type.ime()) == 0) return bounds;
+                if (!imeAnimating) return bounds;
                 try {
                     nativeOnImeMoving(true);
                 } catch (Throwable t) {}

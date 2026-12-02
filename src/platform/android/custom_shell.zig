@@ -111,6 +111,8 @@ pub fn set_insets(insets: jni.Insets) void {
 // The soft-keyboard (IME) bottom inset in pixels, pushed from Java's window-insets listener.
 var g_ime_px: i32 = 0;
 pub fn set_ime_inset(px: i32) void {
+    std.debug.assert(px >= 0);
+    std.debug.assert(px < IME_PX_MAX);
     if (px == g_ime_px) return;
     g_ime_px = px;
     request_redraw(); // layout follows the keyboard as it opens and closes
@@ -122,14 +124,14 @@ var g_ime_moving = false;
 const IME_PX_MAX = 1 << 15;
 pub fn set_ime_moving(on: bool) void {
     std.debug.assert(g_ime_px >= 0);
-    std.debug.assert(g_ime_px < IME_PX_MAX);
+    std.debug.assert(g_ime_px < IME_PX_MAX); // set_ime_inset holds it there
     g_ime_moving = on;
     if (!on) request_redraw(); // one more frame lands everything at the end position
 }
 // Whether the keyboard is animating: the loop draws each frame it reports.
 pub fn keyboard_moving() bool {
     std.debug.assert(g_ime_px >= 0);
-    std.debug.assert(g_ime_px < IME_PX_MAX);
+    std.debug.assert(surface_scale() >= 1); // the inset it moves is scaled by this
     return g_ime_moving;
 }
 // The keyboard inset in points (0 when hidden), for keyboard-aware scrolling.
