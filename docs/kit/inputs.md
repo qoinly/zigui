@@ -52,6 +52,7 @@ fn view(f: *zigui.Frame, app: *App) *zigui.Node {
 | `on_focus` | `?FocusFn` | `null` | fires on click; set your focus flag here |
 | `invalid` | `bool` | `false` | destructive error border |
 | `kind` | `InputKind` | `.text` | `.text`, `.number`, or `.password` (see below) |
+| `keyboard` | `Keyboard` | `.text` | what the field holds, for a soft keyboard: `.text` (suggestions), `.url` (Android's URI layout, no suggestions, Return reads Go), `.plain` (code: no suggestions or corrections). Desktop ignores it |
 | `ctx` | `?*anyopaque` | `null` | focus-callback context; defaults to the run state (pass a per-cell ctx for a grid of fields sharing one `on_focus`) |
 | `font_family` | `?[]const u8` | `null` | editor font; null keeps the theme UI font (pass a mono family for a URL / code field) |
 | `font_size` | `?f32` | `null` | the text's size, idle and editing; null keeps the theme's (iOS search fields use 17) |

@@ -192,7 +192,9 @@ in two modes:
   revealed: no suggestions, nothing learned, a masked type while it shows bullets and a
   visible one when revealed (the switch happens in place, keeping the caret, for ASCII).
   Moving to another field clears the secret out of the editor before the keyboard's next
-  session starts, and the editor opts out of autofill.
+  session starts, and the editor opts out of autofill. A field's `keyboard` picks the rest:
+  `.url` raises the URI layout with Go and no suggestions, `.plain` (keys, values, names)
+  no suggestions and nothing corrected.
 - A `textarea` keeps its text native and uses the hidden field only as a source of
   edits: each change arrives as characters deleted before the caret plus the text
   inserted, delivered as ordinary key events. Its size is not limited by the
