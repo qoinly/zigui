@@ -32,12 +32,12 @@ const GROW_S: f64 = 0.2; // the pill widens out from the icon's center when a ta
 pub const geometry = tab_kit.Geometry{ .height = HEIGHT, .lift = 0 };
 
 // A scroll view under the bar ends with this much, measured from the safe area's bottom.
+// Every term is a constant, so the checks are comptime: no runtime state reaches it.
 pub fn clearance() f32 {
     comptime std.debug.assert(HEIGHT > PILL_TOP + PILL_H + LABEL_GAP);
-    const c = HEIGHT + CLEAR_GAP;
-    std.debug.assert(c > geometry.height + geometry.lift);
-    std.debug.assert(c < 2 * HEIGHT); // a gap, not a second bar's worth of empty rows
-    return c;
+    comptime std.debug.assert(HEIGHT + CLEAR_GAP > geometry.height + geometry.lift);
+    comptime std.debug.assert(HEIGHT + CLEAR_GAP < 2 * HEIGHT); // a gap, not a second bar
+    return HEIGHT + CLEAR_GAP;
 }
 const CLEAR_GAP: f32 = 8;
 
