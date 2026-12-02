@@ -36,7 +36,7 @@ pub fn clearance() f32 {
     comptime std.debug.assert(HEIGHT > PILL_TOP + PILL_H + LABEL_GAP);
     const c = HEIGHT + CLEAR_GAP;
     std.debug.assert(c > geometry.height + geometry.lift);
-    std.debug.assert(c - HEIGHT == CLEAR_GAP); // the gap the last row keeps above the bar
+    std.debug.assert(c < 2 * HEIGHT); // a gap, not a second bar's worth of empty rows
     return c;
 }
 const CLEAR_GAP: f32 = 8;
@@ -67,9 +67,14 @@ fn surface(t: *const Theme) Rgba {
     const base = mix(t.background, t.foreground, if (t.background.is_light()) 0.04 else 0.07);
     const c = mix(base, t.primary, 0.05);
     // Tinted toward the ink, never past it: the bar stays a surface, not a fill.
-    std.debug.assert(@abs(c.r - t.background.r) <= @abs(t.foreground.r - t.background.r) + 0.06);
+    std.debug.assert(near(c, t.background, 0.13));
     std.debug.assert(c.a >= @min(t.background.a, t.foreground.a, t.primary.a));
     return c;
+}
+
+// Whether every color channel of `c` is within `d` of `of`'s.
+fn near(c: Rgba, of: Rgba, d: f32) bool {
+    return @abs(c.r - of.r) <= d and @abs(c.g - of.g) <= d and @abs(c.b - of.b) <= d;
 }
 
 // The active destination's indicator, shared with an M3 rail so the two cannot drift.
@@ -83,7 +88,8 @@ pub fn pill_color(t: *const Theme) Rgba {
 
 // A full-size layer for `layers`: transparent above the bar, so taps there reach the content.
 pub fn overlay(f: anytype, o: tab_kit.Options) *Node {
-    std.debug.assert(o.items.len > 0 and o.items.len <= MAX_TABS);
+    std.debug.assert(o.items.len > 0);
+    std.debug.assert(o.items.len <= MAX_TABS);
     std.debug.assert(o.active < o.items.len);
     const fc = frame_ctx.get();
     const sys = @max(f.size.height - (f.body.origin.y + f.body.size.height), 0);
@@ -112,7 +118,8 @@ pub fn overlay(f: anytype, o: tab_kit.Options) *Node {
 fn cell(fc: *frame_ctx.FrameCtx, o: tab_kit.Options, it: tab_kit.Item, i: usize, grow: f32) *Node {
     const t = fc.theme;
     std.debug.assert(i < o.items.len);
-    std.debug.assert(grow >= 0 and grow <= 1);
+    std.debug.assert(grow >= 0);
+    std.debug.assert(grow <= 1);
     const p = fc.arena.create(Pick) catch @panic("node arena oom");
     p.* = .{ .on_select = o.on_select, .ctx = o.ctx orelse fc.state, .index = i };
     const on = i == o.active;
