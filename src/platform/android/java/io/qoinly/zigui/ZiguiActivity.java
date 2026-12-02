@@ -764,12 +764,22 @@ public class ZiguiActivity extends NativeActivity {
         boolean was = imeVisible;
         imeVisible = visible;
         if (visible || !was || delta) return;
-        edit.postDelayed(new Runnable() {
-            public void run() {
-                if (imeVisible || delta) return;
-                nativeOnImeDismissed();
-            }
-        }, 200);
+        edit.removeCallbacks(imeDismissCheck); // one check pending at a time
+        edit.postDelayed(imeDismissCheck, 200);
+    }
+
+    private final Runnable imeDismissCheck = new Runnable() {
+        public void run() {
+            if (imeVisible || delta) return;
+            nativeOnImeDismissed();
+        }
+    };
+
+    // A check still pending when the activity goes would call into a torn-down native side.
+    @Override
+    protected void onDestroy() {
+        if (edit != null) edit.removeCallbacks(imeDismissCheck);
+        super.onDestroy();
     }
 
     private native void nativeOnImeDismissed();
