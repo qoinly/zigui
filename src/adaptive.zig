@@ -243,14 +243,19 @@ pub const TabBar = tab_kit.Options;
 pub const TabBarItem = tab_kit.Item;
 pub const TabBarState = tab_kit.State;
 
-// The floating tab bar in the platform's metrics, as a full-size layer for `layers`. On iOS
-// it floats in the home-indicator band, so the layer runs to the screen's bottom edge.
+// The platform's tab bar, as a full-size layer for `layers`: the floating capsule on iOS,
+// which floats in the home-indicator band, so the layer runs to the screen's bottom edge;
+// the M3 navigation bar elsewhere, which runs the body to the bottom edge itself.
 pub fn tab_bar(f: anytype, o: TabBar) *node.Node {
     std.debug.assert(o.items.len > 0);
     std.debug.assert(o.active < o.items.len);
     if (comptime is_cupertino) return cupertino.tab_bar(f, o);
     return material.tab_bar(f, o);
 }
+
+// True where the tab bar is docked full width to the bottom edge (Material) rather than
+// floating over the content (cupertino): a layout puts its panes above a docked bar.
+pub const tab_bar_docked = !is_cupertino;
 
 pub const tab_bar_geometry = if (is_cupertino)
     cupertino.tab_bar_geometry

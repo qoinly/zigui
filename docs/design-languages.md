@@ -219,10 +219,14 @@ when off, filled with a 24pt thumb when on, the thumb centered 16pt from its end
 
 ## Tab bars
 
-A floating tab bar: a frosted capsule centered above the bottom edge, sized to its tabs
-rather than the screen, with the active pill sliding between them and each tab's tint
-crossfading as the pill passes. It is a full-size layer for `layers`, transparent except the
-capsule, so taps elsewhere reach the content beneath.
+The platform's tab bar, as a full-size layer for `layers`, transparent except the bar, so
+taps elsewhere reach the content beneath.
+
+- cupertino: a floating tab bar, a frosted capsule centered above the bottom edge, sized to
+  its tabs rather than the screen, with the active pill sliding between them and each tab's
+  tint crossfading as the pill passes.
+- material: the M3 navigation bar, full width and docked to the bottom edge on a surface
+  container, each destination an icon over a label with a pill behind the active icon.
 
 ```zig
 var bar: zigui.adaptive.TabBarState = .{};
@@ -238,21 +242,27 @@ zigui.layers(&.{ page, zigui.adaptive.tab_bar(f, .{
 }) });
 ```
 
-- `TabBar`: `items` (up to 8), `active`, `state` (the pill's slide, kept across frames),
-  `on_select` + `ctx` (default: the run state), `room_width` (the width the capsule centers
-  in; default the window's, or pass a pane's).
-- Each tab hugs its label; a bar wider than the room shrinks every tab alike.
+- `TabBar`: `items` (up to 8), `active`, `state` (the pill's motion, kept across frames),
+  `on_select` + `ctx` (default: the run state), `room_width` (the width the bar takes or the
+  capsule centers in; default the window's, or pass a pane's).
+- `tab_bar_docked`: true where the bar is docked (material), false where it floats
+  (cupertino). A multi-pane layout puts its panes above a docked bar and lets a floating one
+  sit over its list.
 - `tab_bar_clearance()`: the empty space a scroll view under the bar ends with, so its last
-  row scrolls clear of it. `tab_bar_geometry` (`height`, `lift`): the capsule's height and its
+  row scrolls clear of it. `tab_bar_geometry` (`height`, `lift`): the bar's height and its
   lift off the bottom, for a control that should sit on the same line.
 - cupertino (measured on iOS 27's Files and Photos): a 62pt capsule whose bottom sits 21pt
   above the screen edge, in the home-indicator band, so the layer must run to the bottom
-  edge (the iOS body is edge to edge; inset the content, not the layer); tabs at least 86pt
-  wide, a pill inset 4pt, 27pt icons over 11pt
-  semibold labels, 21pt from the sides at the least.
-- material: a 52pt capsule 1dp above the safe area (which already ends above the gesture
-  handle), tabs at least 64dp, a pill inset 3dp, 22dp icons over 12dp labels (medium,
-  semibold when active), 10dp from the sides at the least.
+  edge (the iOS body is edge to edge; inset the content, not the layer); each tab hugs its
+  label, at least 86pt wide, a pill inset 4pt, 27pt icons over 11pt semibold labels, 21pt
+  from the sides at the least; a bar wider than the room shrinks every tab alike.
+- material (the M3 Expressive flexible bar): 64dp tall, `lift` 0, tabs sharing the width
+  equally, a 56x32 pill 6dp from the top on the secondary container that widens out from the
+  icon when a tab is picked, 24dp icons (filled when active) over 12sp medium labels 4dp
+  below (semibold when active). The bar runs edge to edge: it calls `extend_body_to_bottom`
+  for the frame and fills the gesture inset with its own surface, so its items sit above
+  the inset. `tab_bar_clearance()` is measured from the safe area's bottom: a page under the
+  bar ends its scroll with the clearance plus the system inset.
 
 
 ## Sheets
