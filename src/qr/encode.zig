@@ -129,7 +129,8 @@ const Writer = struct {
 
     fn put(self: *Writer, x: usize, y: usize) void {
         std.debug.assert(self.i < self.bytes.len * 8 + 8); // at most 7 remainder bits
-        std.debug.assert(x < self.m.size and y < self.m.size);
+        std.debug.assert(x < self.m.size);
+        std.debug.assert(y < self.m.size);
         // Past the last codeword come the remainder bits, left light.
         const bit = self.i < self.bytes.len * 8 and
             (self.bytes[self.i / 8] >> @intCast(7 - self.i % 8)) & 1 == 1;

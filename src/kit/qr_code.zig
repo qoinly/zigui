@@ -43,7 +43,8 @@ const Spec = struct {
     fn draw(b: *RenderBuilder, ctx: *anyopaque, r: BoundsF) RenderError!void {
         const self: *Spec = @ptrCast(@alignCast(ctx));
         std.debug.assert(b.scale_factor > 0);
-        std.debug.assert(r.size.width >= 0 and r.size.height >= 0);
+        std.debug.assert(r.size.width >= 0);
+        std.debug.assert(r.size.height >= 0);
         try render(b, self.m, self.opts, r);
     }
 };
@@ -66,7 +67,8 @@ pub fn grid(scale: f32, n: u8, quiet: u8, r: BoundsF) Grid {
 }
 
 pub fn render(b: *RenderBuilder, m: *const qr.Matrix, o: Options, r: BoundsF) RenderError!void {
-    std.debug.assert(m.size >= 21 and m.size <= qr.max_size);
+    std.debug.assert(m.size >= 21);
+    std.debug.assert(m.size <= qr.max_size);
     std.debug.assert(o.size > 0);
     var bg = Quad.init(r.origin.x, r.origin.y, r.size.width, r.size.height);
     _ = bg.set_background(o.bg);

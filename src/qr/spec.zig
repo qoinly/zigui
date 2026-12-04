@@ -51,7 +51,8 @@ const block_table = [MAX_VERSION][4]Blocks{
 const totals = [MAX_VERSION]u16{ 26, 44, 70, 100, 134, 172, 196, 242, 292, 346 };
 
 pub fn blocks(version: u8, ecl: Ecl) Blocks {
-    std.debug.assert(version >= 1 and version <= MAX_VERSION);
+    std.debug.assert(version >= 1);
+    std.debug.assert(version <= MAX_VERSION);
     const col: usize = switch (ecl) {
         .l => 0,
         .m => 1,
@@ -64,20 +65,23 @@ pub fn blocks(version: u8, ecl: Ecl) Blocks {
 }
 
 pub fn size(version: u8) u8 {
-    std.debug.assert(version >= 1 and version <= MAX_VERSION);
+    std.debug.assert(version >= 1);
+    std.debug.assert(version <= MAX_VERSION);
     const s = 17 + 4 * version;
     std.debug.assert(s <= MAX_SIZE);
     return s;
 }
 
 pub fn total_codewords(version: u8) usize {
-    std.debug.assert(version >= 1 and version <= MAX_VERSION);
+    std.debug.assert(version >= 1);
+    std.debug.assert(version <= MAX_VERSION);
     return totals[version - 1];
 }
 
 // Alignment pattern centers, along each axis, per version.
 pub fn alignment(version: u8) []const u8 {
-    std.debug.assert(version >= 1 and version <= MAX_VERSION);
+    std.debug.assert(version >= 1);
+    std.debug.assert(version <= MAX_VERSION);
     const table = [MAX_VERSION][]const u8{
         &.{},        &.{ 6, 18 },     &.{ 6, 22 },     &.{ 6, 26 },     &.{ 6, 30 },
         &.{ 6, 34 }, &.{ 6, 22, 38 }, &.{ 6, 24, 42 }, &.{ 6, 26, 46 }, &.{ 6, 28, 50 },
@@ -93,11 +97,13 @@ pub const Matrix = struct {
     dark: [MAX_SIZE * MAX_SIZE]bool = @splat(false),
 
     pub fn get(self: *const Matrix, x: usize, y: usize) bool {
-        std.debug.assert(x < self.size and y < self.size);
+        std.debug.assert(x < self.size);
+        std.debug.assert(y < self.size);
         return self.dark[y * MAX_SIZE + x];
     }
     pub fn set(self: *Matrix, x: usize, y: usize, v: bool) void {
-        std.debug.assert(x < self.size and y < self.size);
+        std.debug.assert(x < self.size);
+        std.debug.assert(y < self.size);
         self.dark[y * MAX_SIZE + x] = v;
     }
 };
@@ -115,7 +121,8 @@ pub fn format_bits(ecl: Ecl, mask: u3) u15 {
 
 // The 18-bit version word for version 7 and up.
 pub fn version_bits(version: u8) u18 {
-    std.debug.assert(version >= 7 and version <= 40);
+    std.debug.assert(version >= 7);
+    std.debug.assert(version <= 40);
     var rem: u32 = version;
     for (0..12) |_| rem = (rem << 1) ^ ((rem >> 11) * 0x1f25);
     const bits = (@as(u32, version) << 12) | (rem & 0xfff);
@@ -129,7 +136,8 @@ pub fn format_pos_a(i: usize) [2]u8 {
     const p: [2]u8 = if (i <= 5) .{ 8, @intCast(i) } else if (i == 6) .{ 8, 7 } else if (i == 7)
         .{ 8, 8 }
     else if (i == 8) .{ 7, 8 } else .{ @intCast(14 - i), 8 };
-    std.debug.assert(p[0] <= 8 and p[1] <= 8);
+    std.debug.assert(p[0] <= 8);
+    std.debug.assert(p[1] <= 8);
     return p;
 }
 
@@ -206,8 +214,10 @@ fn put(m: *Matrix, func: *Matrix, x: usize, y: usize, v: bool) void {
 }
 
 fn finder(m: *Matrix, func: *Matrix, cx: usize, cy: usize) void {
-    std.debug.assert(cx >= 3 and cy >= 3);
-    std.debug.assert(cx + 3 < m.size and cy + 3 < m.size);
+    std.debug.assert(cx >= 3);
+    std.debug.assert(cy >= 3);
+    std.debug.assert(cx + 3 < m.size);
+    std.debug.assert(cy + 3 < m.size);
     var dy: i32 = -4;
     while (dy <= 4) : (dy += 1) {
         var dx: i32 = -4;
@@ -222,8 +232,10 @@ fn finder(m: *Matrix, func: *Matrix, cx: usize, cy: usize) void {
 }
 
 fn align_pattern(m: *Matrix, func: *Matrix, cx: usize, cy: usize) void {
-    std.debug.assert(cx >= 2 and cy >= 2);
-    std.debug.assert(cx + 2 < m.size and cy + 2 < m.size);
+    std.debug.assert(cx >= 2);
+    std.debug.assert(cy >= 2);
+    std.debug.assert(cx + 2 < m.size);
+    std.debug.assert(cy + 2 < m.size);
     for (0..5) |j| for (0..5) |i| {
         const d = @max(@abs(@as(i32, @intCast(i)) - 2), @abs(@as(i32, @intCast(j)) - 2));
         put(m, func, cx + i - 2, cy + j - 2, d != 1);
@@ -238,7 +250,8 @@ pub fn walk(
     comptime f: fn (@TypeOf(ctx), usize, usize) void,
 ) void {
     const n: usize = func.size;
-    std.debug.assert(n >= 21 and n <= MAX_SIZE);
+    std.debug.assert(n >= 21);
+    std.debug.assert(n <= MAX_SIZE);
     var right: usize = n - 1;
     while (right >= 1) {
         if (right == 6) right = 5;

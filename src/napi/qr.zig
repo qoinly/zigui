@@ -26,7 +26,8 @@ pub fn scan(prompt: []const u8) void {
 pub fn result() ?Outcome {
     if (@hasDecl(impl, "take_result")) {
         const r = impl.take_result() orelse return null;
-        std.debug.assert(r.code >= impl.TEXT and r.code <= impl.UNAVAILABLE);
+        std.debug.assert(r.code >= impl.TEXT);
+        std.debug.assert(r.code <= impl.UNAVAILABLE);
         std.debug.assert(r.code == impl.TEXT or r.text.len == 0);
         return switch (r.code) {
             impl.TEXT => .{ .text = r.text },

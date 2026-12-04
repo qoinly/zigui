@@ -102,7 +102,8 @@ const Reader = struct {
     i: usize = 0,
 
     fn take(self: *Reader, x: usize, y: usize) void {
-        std.debug.assert(x < self.m.size and y < self.m.size);
+        std.debug.assert(x < self.m.size);
+        std.debug.assert(y < self.m.size);
         if (self.i >= self.bytes.len * 8) return; // the remainder bits
         std.debug.assert(self.bytes.len <= spec.MAX_CODEWORDS);
         if (self.m.get(x, y)) self.bytes[self.i / 8] |= @as(u8, 0x80) >> @intCast(self.i % 8);
@@ -155,7 +156,8 @@ const Bits = struct {
 const alnum = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";
 
 fn segments(data: []const u8, version: u8, out: []u8) Error![]u8 {
-    std.debug.assert(version >= 1 and version <= spec.MAX_VERSION);
+    std.debug.assert(version >= 1);
+    std.debug.assert(version <= spec.MAX_VERSION);
     std.debug.assert(data.len <= spec.MAX_DATA);
     var bits = Bits{ .buf = data };
     var o: usize = 0;

@@ -111,7 +111,8 @@ fn render(m: *const Matrix, s: Scene, seed: u64) void {
 fn box_blur() void {
     var copy: [W * H]u8 = undefined;
     @memcpy(&copy, &test_frame);
-    std.debug.assert(W > 2 and H > 2);
+    std.debug.assert(W > 2);
+    std.debug.assert(H > 2);
     for (1..H - 1) |y| for (1..W - 1) |x| {
         var sum: u32 = 0;
         for (y - 1..y + 2) |yy| for (x - 1..x + 2) |xx| {

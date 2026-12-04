@@ -98,7 +98,8 @@ pub fn on_native_decode(env: jni.JNIEnv, buf: jni.jobject, w: i32, h: i32, strid
 // The activity ended: a code was read (its bytes are in g_found), or the user backed out,
 // refused the camera, or there is no camera.
 pub fn on_native_result(code: i32) void {
-    std.debug.assert(code >= TEXT and code <= UNAVAILABLE);
+    std.debug.assert(code >= TEXT);
+    std.debug.assert(code <= UNAVAILABLE);
     std.debug.assert(code != TEXT or g_found_ok); // TEXT follows a decoded frame
     g_code = code;
     // The app may already be back on screen and idle: draw a frame so its poll sees this.
@@ -112,7 +113,8 @@ pub fn take_result() ?Taken {
     if (g_code == 0) return null;
     const code = g_code;
     g_code = 0;
-    std.debug.assert(code >= TEXT and code <= UNAVAILABLE);
+    std.debug.assert(code >= TEXT);
+    std.debug.assert(code <= UNAVAILABLE);
     if (code != TEXT) return .{ .code = code, .text = "" };
     std.debug.assert(g_found_ok);
     @memcpy(g_text[0..g_found_len], g_found[0..g_found_len]);

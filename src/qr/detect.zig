@@ -20,7 +20,8 @@ pub const Bitmap = struct {
     h: usize,
 
     pub fn get(self: *const Bitmap, x: usize, y: usize) bool {
-        std.debug.assert(x < self.w and y < self.h);
+        std.debug.assert(x < self.w);
+        std.debug.assert(y < self.h);
         return self.dark[y * self.w + x];
     }
 };
@@ -33,7 +34,8 @@ const MIN_RANGE = 24;
 // has no cut of its own: inside a module it goes with the edges nearby, and an area with no
 // edge in reach at all is background, read light. `dark` holds w*h.
 pub fn binarize(g: Gray, dark: []bool, scratch: []u8) Bitmap {
-    std.debug.assert(g.w >= 5 * BLOCK and g.h >= 5 * BLOCK);
+    std.debug.assert(g.w >= 5 * BLOCK);
+    std.debug.assert(g.h >= 5 * BLOCK);
     std.debug.assert(dark.len >= g.w * g.h);
     const bw = (g.w + BLOCK - 1) / BLOCK;
     const bh = (g.h + BLOCK - 1) / BLOCK;
@@ -55,7 +57,8 @@ pub fn binarize(g: Gray, dark: []bool, scratch: []u8) Bitmap {
 // The mean of the edged blocks within 2 of (bx, by), reaching further (up to 5) while none
 // is in reach: a big module's middle is flat for a few blocks. 0 when there is no edge at all.
 fn block_cut(means: []const u8, bw: usize, bh: usize, bx: usize, by: usize) usize {
-    std.debug.assert(bx < bw and by < bh);
+    std.debug.assert(bx < bw);
+    std.debug.assert(by < bh);
     std.debug.assert(means.len >= bw * bh);
     var reach: usize = 2;
     while (reach <= 5) : (reach += 1) {
@@ -76,7 +79,8 @@ fn block_cut(means: []const u8, bw: usize, bh: usize, bx: usize, by: usize) usiz
 fn block_mean(g: Gray, bx: usize, by: usize) u8 {
     const x0 = @min(bx * BLOCK, g.w - BLOCK);
     const y0 = @min(by * BLOCK, g.h - BLOCK);
-    std.debug.assert(x0 + BLOCK <= g.w and y0 + BLOCK <= g.h);
+    std.debug.assert(x0 + BLOCK <= g.w);
+    std.debug.assert(y0 + BLOCK <= g.h);
     var sum: usize = 0;
     var lo: u8 = 255;
     var hi: u8 = 0;
@@ -88,7 +92,8 @@ fn block_mean(g: Gray, bx: usize, by: usize) u8 {
     };
     if (hi - lo <= MIN_RANGE) return 0;
     const mean = sum / (BLOCK * BLOCK);
-    std.debug.assert(mean <= 255);
+    std.debug.assert(mean >= lo);
+    std.debug.assert(mean <= hi);
     return @intCast(@max(mean, 1));
 }
 
@@ -148,7 +153,8 @@ fn ratio_ok(c: [5]usize) bool {
 }
 
 fn scan_finders(bm: *const Bitmap, out: *Finders) void {
-    std.debug.assert(bm.w > 0 and bm.h > 0);
+    std.debug.assert(bm.w > 0);
+    std.debug.assert(bm.h > 0);
     var y: usize = 0;
     while (y < bm.h) : (y += 2) {
         var c: [5]usize = @splat(0);
@@ -272,7 +278,8 @@ fn score(a: Finder, b: Finder, c: Finder) ?struct { cost: f32, corners: Corners 
     const mods = [3]f32{ a.module, b.module, c.module };
     const lo = @min(mods[0], @min(mods[1], mods[2]));
     const hi = @max(mods[0], @max(mods[1], mods[2]));
-    std.debug.assert(lo > 0 and lo <= hi);
+    std.debug.assert(lo > 0);
+    std.debug.assert(lo <= hi);
     if (hi > lo * 1.6) return null;
     const p = [3]Point{ .{ .x = a.x, .y = a.y }, .{ .x = b.x, .y = b.y }, .{ .x = c.x, .y = c.y } };
     // The corner opposite the longest side is the top-left.
@@ -303,7 +310,8 @@ pub const Transform = struct {
 
     // A point the map sends to infinity comes back as inf or NaN, which dark_at refuses.
     pub fn apply(self: Transform, x: f32, y: f32) Point {
-        std.debug.assert(!std.math.isNan(x) and !std.math.isNan(y));
+        std.debug.assert(!std.math.isNan(x));
+        std.debug.assert(!std.math.isNan(y));
         // Built from finite points; a NaN here would mean a bad corner got through.
         std.debug.assert(!std.math.isNan(self.m[0] + self.m[4] + self.m[8]));
         const w = self.m[6] * x + self.m[7] * y + self.m[8];
@@ -315,7 +323,10 @@ pub const Transform = struct {
 
     // The unit square's corners (0,0) (1,0) (1,1) (0,1) onto q[0..4].
     fn from_square(q: [4]Point) Transform {
-        for (q) |p| std.debug.assert(!std.math.isNan(p.x) and !std.math.isNan(p.y));
+        for (q) |p| {
+            std.debug.assert(!std.math.isNan(p.x));
+            std.debug.assert(!std.math.isNan(p.y));
+        }
         const dx3 = q[0].x - q[1].x + q[2].x - q[3].x;
         const dy3 = q[0].y - q[1].y + q[2].y - q[3].y;
         const dx1 = q[1].x - q[2].x;
@@ -337,7 +348,8 @@ pub const Transform = struct {
     // The adjugate, which inverts a projective map up to scale.
     fn adjugate(t: Transform) Transform {
         const a = t.m;
-        std.debug.assert(!std.math.isNan(a[0]) and !std.math.isNan(a[4]));
+        std.debug.assert(!std.math.isNan(a[0]));
+        std.debug.assert(!std.math.isNan(a[4]));
         std.debug.assert(!std.math.isNan(a[8]));
         return .{ .m = .{
             a[4] * a[8] - a[5] * a[7], a[2] * a[7] - a[1] * a[8], a[1] * a[5] - a[2] * a[4],
@@ -347,8 +359,10 @@ pub const Transform = struct {
     }
 
     fn times(a: Transform, b: Transform) Transform {
-        std.debug.assert(!std.math.isNan(a.m[0]) and !std.math.isNan(b.m[0]));
-        std.debug.assert(!std.math.isNan(a.m[8]) and !std.math.isNan(b.m[8]));
+        std.debug.assert(!std.math.isNan(a.m[0]));
+        std.debug.assert(!std.math.isNan(b.m[0]));
+        std.debug.assert(!std.math.isNan(a.m[8]));
+        std.debug.assert(!std.math.isNan(b.m[8]));
         var r: [9]f32 = undefined;
         for (0..3) |i| for (0..3) |j| {
             const row = a.m[i * 3 .. i * 3 + 3];
@@ -376,7 +390,8 @@ fn better(a: Candidate, b: Candidate) bool {
 // perspective moves it several modules from that guess, where a blob of data can look the
 // same, so the caller tries each. `out` gets at most MAX_ALIGN; returns how many.
 pub fn alignments(bm: *const Bitmap, c: Corners, n: u8, out: *[MAX_ALIGN]Point) usize {
-    std.debug.assert(n > 21 and n <= spec.MAX_SIZE);
+    std.debug.assert(n > 21);
+    std.debug.assert(n <= spec.MAX_SIZE);
     const between: f32 = @as(f32, @floatFromInt(n)) - 7;
     const k = 1 - 3 / between;
     const br = Point{ .x = c.tr.x - c.tl.x + c.bl.x, .y = c.tr.y - c.tl.y + c.bl.y };
@@ -435,7 +450,8 @@ fn keep(list: *[MAX_ALIGN]Candidate, len0: usize, cand: Candidate, near: f32) us
 // Of 17 samples (the center, 8 on the light ring one module out, 8 on the dark ring two out),
 // how many show the shade an alignment pattern centered at (x, y) would.
 fn ring_hits(bm: *const Bitmap, x: f32, y: f32, u: Point, v: Point) usize {
-    std.debug.assert(!std.math.isNan(u.x) and !std.math.isNan(v.y));
+    std.debug.assert(!std.math.isNan(u.x));
+    std.debug.assert(!std.math.isNan(v.y));
     var hits: usize = @intFromBool(dark_at(bm, x, y) orelse return 0);
     const dirs = [8][2]f32{
         .{ 1, 0 },  .{ 1, 1 },   .{ 0, 1 },  .{ -1, 1 },
@@ -459,7 +475,8 @@ fn dark_at(bm: *const Bitmap, x: f32, y: f32) ?bool {
     if (!(x >= 0 and y >= 0 and x < w and y < h)) return null;
     const ix: usize = @intFromFloat(x);
     const iy: usize = @intFromFloat(y);
-    std.debug.assert(ix < bm.w and iy < bm.h);
+    std.debug.assert(ix < bm.w);
+    std.debug.assert(iy < bm.h);
     std.debug.assert(bm.dark.len == bm.w * bm.h);
     return bm.get(ix, iy);
 }
@@ -490,7 +507,8 @@ fn dimension(bm: *const Bitmap, c: *Corners) ?u8 {
 // from its center in any direction, so the four radii (toward and away from the other
 // finder, at both ends) average out a slightly off center and perspective.
 fn module_along(bm: *const Bitmap, a: Point, b: Point) ?f32 {
-    std.debug.assert(!std.math.isNan(a.x) and !std.math.isNan(b.x));
+    std.debug.assert(!std.math.isNan(a.x));
+    std.debug.assert(!std.math.isNan(b.x));
     const away_a = Point{ .x = 2 * a.x - b.x, .y = 2 * a.y - b.y };
     const away_b = Point{ .x = 2 * b.x - a.x, .y = 2 * b.y - a.y };
     const radii = [4]?f32{
@@ -530,7 +548,9 @@ fn ring_edge(bm: *const Bitmap, from: Point, to: Point) ?f32 {
 // alignment center it pins the fourth corner where the paper bends away; without, the fourth
 // corner completes a parallelogram. False when a module center falls off the frame.
 pub fn sample(bm: *const Bitmap, c: Corners, n: u8, alignment: ?Point, out: *spec.Matrix) bool {
-    std.debug.assert(n >= 21 and n <= spec.MAX_SIZE);
+    std.debug.assert(n % 4 == 1); // 17 + 4v
+    std.debug.assert(n >= 21);
+    std.debug.assert(n <= spec.MAX_SIZE);
     const nf: f32 = @floatFromInt(n);
     const br_img = Point{ .x = c.tr.x - c.tl.x + c.bl.x, .y = c.tr.y - c.tl.y + c.bl.y };
     const far = nf - 3.5;
@@ -549,13 +569,13 @@ pub fn sample(bm: *const Bitmap, c: Corners, n: u8, alignment: ?Point, out: *spe
         const p = t.apply(@as(f32, @floatFromInt(x)) + 0.5, @as(f32, @floatFromInt(y)) + 0.5);
         out.set(x, y, dark_at(bm, p.x, p.y) orelse return false);
     };
-    std.debug.assert(out.size == n);
     return true;
 }
 
 // The symbol's corners in the frame, or null when no three finders line up.
 pub fn locate(bm: *const Bitmap) ?struct { corners: Corners, size: u8 } {
-    std.debug.assert(bm.w >= 40 and bm.h >= 40);
+    std.debug.assert(bm.w >= 40);
+    std.debug.assert(bm.h >= 40);
     var fs: Finders = .{};
     scan_finders(bm, &fs);
     std.debug.assert(fs.len <= MAX_FINDERS);

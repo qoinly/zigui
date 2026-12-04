@@ -55,7 +55,8 @@ pub fn pow2(e: usize) u8 {
 
 // The generator's coefficients below its leading 1, highest degree first.
 fn generator(n: usize, out: []u8) void {
-    std.debug.assert(n > 0 and n <= MAX_EC);
+    std.debug.assert(n > 0);
+    std.debug.assert(n <= MAX_EC);
     std.debug.assert(out.len >= n);
     @memset(out[0..n], 0);
     out[n - 1] = 1;
@@ -71,7 +72,8 @@ fn generator(n: usize, out: []u8) void {
 
 // The check bytes for `data`, written to `ec` (its length is the count).
 pub fn encode(data: []const u8, ec: []u8) void {
-    std.debug.assert(ec.len > 0 and ec.len <= MAX_EC);
+    std.debug.assert(ec.len > 0);
+    std.debug.assert(ec.len <= MAX_EC);
     std.debug.assert(data.len + ec.len <= MAX_BLOCK);
     var gen: [MAX_EC]u8 = undefined;
     generator(ec.len, &gen);
@@ -90,8 +92,10 @@ pub const DecodeError = error{TooManyErrors};
 // It finds at most n_ec / 2 errors; a block past that fails, or rarely miscorrects, which the
 // caller's segment parse then has to survive like any other garbage.
 pub fn correct(block: []u8, n_ec: usize) DecodeError!usize {
-    std.debug.assert(n_ec > 0 and n_ec <= MAX_EC);
-    std.debug.assert(block.len > n_ec and block.len <= MAX_BLOCK);
+    std.debug.assert(n_ec > 0);
+    std.debug.assert(n_ec <= MAX_EC);
+    std.debug.assert(block.len > n_ec);
+    std.debug.assert(block.len <= MAX_BLOCK);
     var syn: [MAX_EC]u8 = undefined;
     if (!syndromes(block, n_ec, &syn)) return 0;
     var lambda: [MAX_EC + 1]u8 = undefined;
@@ -136,7 +140,8 @@ fn syndromes(block: []const u8, n: usize, out: *[MAX_EC]u8) bool {
 
 // The error locator lambda (lowest degree first) for syndromes `s`; returns its degree.
 fn berlekamp_massey(s: []const u8, lambda: *[MAX_EC + 1]u8) usize {
-    std.debug.assert(s.len > 0 and s.len <= MAX_EC);
+    std.debug.assert(s.len > 0);
+    std.debug.assert(s.len <= MAX_EC);
     var b_poly: [MAX_EC + 1]u8 = @splat(0);
     lambda.* = @splat(0);
     lambda[0] = 1;
