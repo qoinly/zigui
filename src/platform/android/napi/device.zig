@@ -1,6 +1,6 @@
-// Device status: battery level/charging (BatteryManager) and connectivity
-// (ConnectivityManager). Read-only queries an app polls; a miss reads as the safe
-// default (0% / not charging / offline).
+// Device status: battery level/charging (BatteryManager), connectivity
+// (ConnectivityManager) and the device name. Read-only queries an app polls; a miss
+// reads as the safe default (0% / not charging / offline / empty).
 
 const std = @import("std");
 const jni = @import("../jni.zig");
@@ -113,6 +113,68 @@ pub fn files_dir(buf: []u8) []const u8 {
     const path = t.CallObjectMethodA(env, file, get_path, null) orelse return "";
     defer t.DeleteLocalRef(env, path);
     return util.read_jstr(env, path, buf);
+}
+
+// The name the owner gave the device (Settings > About phone > Device name), else the
+// maker's model name, copied into buf. Empty only when both reads fail.
+pub fn name(buf: []u8) []const u8 {
+    const c = util.ctx() orelse return buf[0..0];
+    const given = global_device_name(c, buf);
+    std.debug.assert(given.len <= buf.len);
+    if (given.len > 0) return given;
+    const model = build_model(c.env, buf);
+    std.debug.assert(model.len <= buf.len);
+    return model;
+}
+
+// Settings.Global.getString(getContentResolver(), "device_name"); empty on a device that
+// never set one.
+fn global_device_name(c: util.Ctx, buf: []u8) []const u8 {
+    const env = c.env;
+    const t = env.*;
+    defer t.ExceptionClear(env); // a miss reads as no name, never a pending exception
+    const act_cls = t.GetObjectClass(env, c.activity) orelse return buf[0..0];
+    defer t.DeleteLocalRef(env, act_cls);
+    const get_cr = t.GetMethodID(
+        env,
+        act_cls,
+        "getContentResolver",
+        "()Landroid/content/ContentResolver;",
+    ) orelse return buf[0..0];
+    const cr = t.CallObjectMethodA(env, c.activity, get_cr, null) orelse return buf[0..0];
+    defer t.DeleteLocalRef(env, cr);
+    const cls = t.FindClass(env, "android/provider/Settings$Global") orelse return buf[0..0];
+    defer t.DeleteLocalRef(env, cls);
+    const get = t.GetStaticMethodID(
+        env,
+        cls,
+        "getString",
+        "(Landroid/content/ContentResolver;Ljava/lang/String;)Ljava/lang/String;",
+    ) orelse return buf[0..0];
+    const key = util.jstr(env, "device_name") orelse return buf[0..0];
+    defer t.DeleteLocalRef(env, key);
+    var a = [_]jni.jvalue{ .{ .l = cr }, .{ .l = key } };
+    const s = t.CallStaticObjectMethodA(env, cls, get, &a) orelse return buf[0..0];
+    defer t.DeleteLocalRef(env, s);
+    const out = util.read_jstr(env, s, buf);
+    std.debug.assert(out.len <= buf.len);
+    std.debug.assert(out.ptr == buf.ptr); // copied, not a view of the JVM's
+    return out;
+}
+
+// Build.MODEL, the maker's name for the model ("Pixel 9 Pro").
+fn build_model(env: JNIEnv, buf: []u8) []const u8 {
+    const t = env.*;
+    defer t.ExceptionClear(env);
+    const cls = t.FindClass(env, "android/os/Build") orelse return buf[0..0];
+    defer t.DeleteLocalRef(env, cls);
+    const f = t.GetStaticFieldID(env, cls, "MODEL", "Ljava/lang/String;") orelse return buf[0..0];
+    const s = t.GetStaticObjectField(env, cls, f) orelse return buf[0..0];
+    defer t.DeleteLocalRef(env, s);
+    const out = util.read_jstr(env, s, buf);
+    std.debug.assert(out.len <= buf.len);
+    std.debug.assert(out.ptr == buf.ptr);
+    return out;
 }
 
 // PackageManager.getPackageInfo(packageName, 0).versionName copied into buf - the app's
