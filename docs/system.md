@@ -37,6 +37,10 @@ poll back in focus. A clear by another app is not reported. An app that clears i
 clip after a delay should do it in focus, after checking `changed()`: unfocused, it cannot
 tell whether the clip is still its own.
 
+On Android the clipboard takes text up to what the system carries (around half a million
+characters; past that the write fails and the clipboard keeps its clip), and a NUL or an
+emoji in it comes back from `read` as it went in.
+
 `write_sensitive` marks the clip with `EXTRA_IS_SENSITIVE`: from API 33
 the system preview hides it, and so do keyboards that honour the flag; older versions ignore
 it. Android has no per-clip expiry (13 and up clear the clipboard after about an hour), so
