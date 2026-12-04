@@ -30,6 +30,10 @@ const Slot = struct {
 };
 
 var g_slot: Slot = .{};
+// The live chain's id, carried as each callback's data. wake() starts a new chain without
+// being able to cancel the old one, so a callback of an older chain ends it. Kept out of
+// the slot so a teardown never hands a new link the id an old callback still carries.
+var g_chain: usize = 1;
 
 pub const DisplayLink = struct {
     active: bool = false,
@@ -43,6 +47,7 @@ pub const DisplayLink = struct {
         std.debug.assert(@intFromPtr(callback) != 0);
         std.debug.assert(g_slot.callback == null); // one surface, one link
         g_slot = .{ .callback = callback, .context = context };
+        g_chain = next_chain(g_chain);
         return .{ .active = true };
     }
 
@@ -78,23 +83,44 @@ pub const DisplayLink = struct {
 // posted before backgrounding never fired, leaving the vsync chain stalled (posted stuck).
 pub fn wake() void {
     if (!g_slot.running) return;
+    const before = g_chain;
+    g_chain = next_chain(before);
+    std.debug.assert(g_chain != before);
+    std.debug.assert(g_slot.callback != null); // running implies a link was built
     g_slot.posted = false;
     post();
+}
+
+// Chain ids skip 0, so every callback's data is a non-null pointer.
+fn next_chain(id: usize) usize {
+    const n = id +% 1;
+    const next = if (n == 0) 1 else n;
+    std.debug.assert(next != 0);
+    std.debug.assert(next != id);
+    return next;
 }
 
 fn post() void {
     if (!g_slot.running or g_slot.posted) return;
     const chor = g_slot.chor orelse return;
     g_slot.posted = true;
-    native.AChoreographer_postFrameCallback(chor, on_vsync, null);
+    std.debug.assert(g_chain != 0);
+    std.debug.assert(g_slot.callback != null);
+    const data: *anyopaque = @ptrFromInt(g_chain);
+    native.AChoreographer_postFrameCallback(chor, on_vsync, data);
 }
 
 fn on_vsync(frame_time_nanos: i64, data: ?*anyopaque) callconv(.c) void {
     _ = frame_time_nanos;
-    _ = data;
+    const chain: usize = if (data) |p| @intFromPtr(p) else 0;
+    std.debug.assert(chain != 0);
+    // A chain wake() replaced: dropping it here keeps one callback per vsync, where
+    // re-posting would leave both chains running and multiply with every wake.
+    if (chain != g_chain) return;
     g_slot.posted = false;
     // A teardown between the post and this fire clears the slot; do nothing then.
     if (!g_slot.running) return;
+    std.debug.assert(g_slot.chor != null);
     if (g_slot.callback) |cb| cb(g_slot.context);
     post();
 }
