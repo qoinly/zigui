@@ -194,6 +194,7 @@ public class ZiguiActivity extends NativeActivity {
                 // The kit counts bytes and clamps to the text, so past the end lands at the end.
                 nativeOnText(initial, Integer.MAX_VALUE);
                 edit.requestFocus();
+                attachImeRide();
                 InputMethodManager imm =
                     (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
                 imm.showSoftInput(edit, 0);
@@ -236,6 +237,7 @@ public class ZiguiActivity extends NativeActivity {
                 edit.setSelection(FILLER.length());
                 refilling = false;
                 edit.requestFocus();
+                attachImeRide();
                 InputMethodManager imm =
                     (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
                 imm.showSoftInput(edit, 0);
@@ -343,6 +345,7 @@ public class ZiguiActivity extends NativeActivity {
     public void hideKeyboard() {
         runOnUiThread(new Runnable() {
             public void run() {
+                detachImeRide();
                 InputMethodManager imm =
                     (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
                 imm.hideSoftInputFromWindow(edit.getWindowToken(), 0);
@@ -753,6 +756,7 @@ public class ZiguiActivity extends NativeActivity {
                             nativeOnImeInset(insets.getInsets(WindowInsets.Type.ime()).bottom);
                         }
                         noteImeVisible(insets.isVisible(WindowInsets.Type.ime()));
+                        if (!insets.isVisible(WindowInsets.Type.ime())) attachImeRide();
                     } catch (Throwable t) {}
                     return v.onApplyWindowInsets(insets);
                 }
@@ -819,6 +823,28 @@ public class ZiguiActivity extends NativeActivity {
         try {
             nativeOnImeMoving(false);
         } catch (Throwable t) {}
+    }
+
+    // A hide the app asks for runs without the ride. With the callback set, the keyboard's
+    // animation steps on the UI thread, which a heavy frame (an alert's blurred backdrop on a
+    // slow GPU) can hold for seconds, and the keyboard stays up that long. Without it the
+    // system animates on its own thread; what rides on the keyboard jumps down at the end.
+    // The ride comes back once the keyboard is gone, or when the next field opens it.
+    private boolean imeRideOff;
+
+    private void detachImeRide() {
+        if (Build.VERSION.SDK_INT < 30 || imeRideOff) return;
+        WindowInsets now = getWindow().getDecorView().getRootWindowInsets();
+        if (now == null || !now.isVisible(WindowInsets.Type.ime())) return;
+        stopImeAnimation();
+        getWindow().getDecorView().setWindowInsetsAnimationCallback(null);
+        imeRideOff = true;
+    }
+
+    private void attachImeRide() {
+        if (Build.VERSION.SDK_INT < 30 || !imeRideOff) return;
+        getWindow().getDecorView().setWindowInsetsAnimationCallback(imeAnimation());
+        imeRideOff = false;
     }
 
     private native void nativeOnImeMoving(boolean moving);
