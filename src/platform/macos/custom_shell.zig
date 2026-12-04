@@ -1542,6 +1542,34 @@ pub fn pasteboard_write_string(text: []const u8) void {
     g_pb_own = objc.msg_send(NSInteger, pb, "changeCount", .{});
 }
 
+// Current-host-only keeps the text off Universal Clipboard; the nspasteboard.org markers tell
+// clipboard managers and history tools not to record it.
+pub fn pasteboard_write_sensitive(text: []const u8) void {
+    std.debug.assert(text.len <= std.math.maxInt(NSUInteger));
+    const pb = general_pasteboard() orelse return;
+    const before: NSInteger = objc.msg_send(NSInteger, pb, "changeCount", .{});
+    const NSString = objc.get_class("NSString") orelse return;
+    const NSData = objc.get_class("NSData") orelse return;
+    const ns = objc.msg_send(Id, NSString, "stringWithBytes:length:encoding:", .{
+        @as(?*const anyopaque, text.ptr), @as(NSUInteger, text.len), NSUTF8StringEncoding,
+    });
+    if (@intFromPtr(ns) == 0) return;
+    const current_host_only: NSUInteger = 1;
+    _ = objc.msg_send(NSInteger, pb, "prepareForNewContentsWithOptions:", .{current_host_only});
+    _ = objc.msg_send(bool, pb, "setString:forType:", .{ ns, pasteboard_type() });
+    const empty = objc.msg_send(Id, NSData, "data", .{});
+    const markers = [_][*:0]const u8{
+        "org.nspasteboard.ConcealedType",
+        "org.nspasteboard.TransientType",
+    };
+    for (markers) |marker| {
+        const kind = objc.msg_send(Id, NSString, "stringWithUTF8String:", .{marker});
+        _ = objc.msg_send(bool, pb, "setData:forType:", .{ empty, kind });
+    }
+    g_pb_own = objc.msg_send(NSInteger, pb, "changeCount", .{});
+    std.debug.assert(g_pb_own > before);
+}
+
 // macOS has no clipboard-change event, only NSPasteboard.changeCount, so the app
 // polls. These track the last count seen and the count after our own last write.
 // One pasteboard serves the whole process, so this state is application-scoped,
