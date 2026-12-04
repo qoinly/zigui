@@ -1,6 +1,8 @@
 // Device status: battery charge/charging and the active network. Read-only queries
 // an app polls each frame; a miss reads as the safe default (0% / not charging /
 // offline / none).
+const std = @import("std");
+const builtin = @import("builtin");
 const p = @import("platform.zig");
 const impl = p.domain("device");
 
@@ -37,4 +39,19 @@ pub fn app_version(buf: []u8) []const u8 {
 pub fn files_dir(buf: []u8) []const u8 {
     if (@hasDecl(impl, "files_dir")) return impl.files_dir(buf);
     p.unsupported("device.files_dir");
+}
+
+// The name its owner gave the device ("Budi's iPhone", the Android device name), copied into
+// buf, for telling one device from another in a list. Where the platform has none to give, the
+// host name; empty when neither is known. Call it from the UI thread (iOS reads UIDevice).
+pub fn name(buf: []u8) []const u8 {
+    std.debug.assert(buf.len > 0);
+    if (@hasDecl(impl, "name")) return impl.name(buf);
+    if (comptime builtin.os.tag == .windows or builtin.os.tag == .freestanding) return buf[0..0];
+    var host: [std.posix.HOST_NAME_MAX]u8 = undefined;
+    const h = std.posix.gethostname(&host) catch return buf[0..0];
+    const n = @min(h.len, buf.len);
+    @memcpy(buf[0..n], h[0..n]);
+    std.debug.assert(n <= buf.len);
+    return buf[0..n];
 }

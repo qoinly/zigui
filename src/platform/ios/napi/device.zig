@@ -31,6 +31,18 @@ pub fn charging() bool {
 
 // CFBundleShortVersionString from the main bundle's Info.plist - the app's marketing
 // version (e.g. "1.2.0"); empty when the key is absent.
+// UIDevice's name: since iOS 16 the generic model ("iPhone") unless the app holds the
+// user-assigned-name entitlement.
+pub fn name(buf: []u8) []const u8 {
+    std.debug.assert(buf.len > 0);
+    const UIDevice = objc.get_class("UIDevice") orelse return buf[0..0];
+    const dev = objc.msg_send(?Id, UIDevice, "currentDevice", .{}) orelse return buf[0..0];
+    const s = objc.msg_send(?Id, dev, "name", .{}) orelse return buf[0..0];
+    const out = util.read_nsstring(s, buf);
+    std.debug.assert(out.len <= buf.len);
+    return out;
+}
+
 pub fn app_version(buf: []u8) []const u8 {
     const NSBundle = objc.get_class("NSBundle") orelse return "";
     const bundle = objc.msg_send(?Id, NSBundle, "mainBundle", .{}) orelse return "";
