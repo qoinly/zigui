@@ -168,6 +168,7 @@ call is never a crash:
 | `napi.picker` | the system document picker |
 | `napi.biometric` | the Face ID / Touch ID prompt |
 | `napi.sms` | open the system composer (the inbox is private, so no read) |
+| `napi.qr` | scan a QR code with the camera (needs `NSCameraUsageDescription`) |
 | `napi.secure` | a stable per-alias key in the keychain, this device only |
 
 `napi.secure` needs the keychain, and the keychain needs the app's identifier among its

@@ -172,7 +172,9 @@ or read OS drag-and-drop with `zigui.dropped_files()` ([Input](input.md#file-dro
 | `napi.qr.result()` | `?Outcome` = `text` (the bytes, valid until the next scan), `cancelled`, `denied`, `unavailable`; read once |
 
 Android needs `include_qr_scanner` and a manifest entry (see
-[docs/android.md](android.md#qr-scanner)). iOS has none yet. To draw a code, and to read one
+[docs/android.md](android.md#qr-scanner)). iOS reads codes with the system detector
+(AVFoundation) and needs `NSCameraUsageDescription` in the app's `Info.plist`; with no camera
+(the simulator) the scan ends `unavailable`. To draw a code, and to read one
 from your own frames, see `zigui.qr` in [kit/display.md](kit/display.md#qr_code).
 
 ### Secret store (A, i)
