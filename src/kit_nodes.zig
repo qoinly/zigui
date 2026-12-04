@@ -2438,6 +2438,9 @@ const TOAST_GAP: f32 = 10;
 const TOAST_MARGIN: f32 = 24;
 const TOAST_ENTER: f64 = 0.18;
 const TOAST_VIS: f64 = 2.6;
+// A longer message stays up long enough to read: a second plus 60ms a byte (a character, in
+// the ASCII most messages are), past the floor above and short of the action toast's time.
+const TOAST_VIS_PER_BYTE: f64 = 0.06;
 const TOAST_VIS_ACTION: f64 = 6.0;
 const TOAST_EXIT: f64 = 0.22;
 
@@ -2477,7 +2480,6 @@ const ToastsSpec = struct {
         const pc = self.o.paint orelse return;
         std.debug.assert(self.o.slots.len <= 16);
         std.debug.assert(r.size.width >= 0);
-        const th: f32 = toast_kit.HEIGHT_PLAIN;
         // Glyphs flush over every quad, so body text behind a toast bleeds through
         // its panel. Snapshot the body sprite count, then mask those glyphs per
         // toast rect (same fix as select/tooltip); toast glyphs land after body_end.
@@ -2491,7 +2493,7 @@ const ToastsSpec = struct {
                 t.started = true;
             }
             const el = pc.now_s - t.start_s;
-            const vis: f64 = if (t.on_action != null) TOAST_VIS_ACTION else TOAST_VIS;
+            const vis = toast_visible_s(t);
             var opacity: f32 = 1;
             var off: f32 = 0;
             if (el < TOAST_ENTER) {
@@ -2513,25 +2515,38 @@ const ToastsSpec = struct {
             any = true;
             const w = @min(self.o.width orelse TOAST_W, r.size.width);
             const tx = if (self.o.center) (r.size.width - w) / 2 else r.size.width - w - TOAST_MARGIN;
-            const ty = r.size.height - self.o.bottom_inset - TOAST_MARGIN - th - stack * (th + TOAST_GAP) + off;
-            const sz = try toast_kit.render(b, tx, ty, w, .{
+            const opts: toast_kit.ToastOptions = .{
                 .title = t.text,
                 .variant = t.variant,
                 .icon = toast_icon(t.variant),
                 .theme = self.theme,
                 .opacity = opacity,
                 .action = if (t.on_action != null) t.action else "",
-            });
+            };
+            const th = toast_kit.height(b, w, opts);
+            const ty = r.size.height - self.o.bottom_inset - TOAST_MARGIN - th - stack + off;
+            const sz = try toast_kit.render(b, tx, ty, w, opts);
             if (t.on_action != null) {
                 const ar = toast_kit.action_rect;
                 try pc.add_hitbox(.{ .x = ar[0], .y = ar[1], .w = ar[2], .h = ar[3], .on_click = fire_toast_action, .ctx = t });
             }
             mask_behind(b.sprites.items[0..body_end], .{ tx, ty, sz.width, sz.height });
-            stack += 1;
+            stack += sz.height + TOAST_GAP;
         }
         if (any) pc.animating = true;
     }
 };
+
+// How long a toast stays up, past its fade in: longer for a longer message. The iOS banner
+// holds by the same rule.
+pub fn toast_visible_s(t: *const ToastSlot) f64 {
+    if (t.on_action != null) return TOAST_VIS_ACTION;
+    const n: f64 = @floatFromInt(t.text.len);
+    const s = std.math.clamp(1.0 + n * TOAST_VIS_PER_BYTE, TOAST_VIS, TOAST_VIS_ACTION);
+    std.debug.assert(s >= TOAST_VIS);
+    std.debug.assert(s <= TOAST_VIS_ACTION);
+    return s;
+}
 
 // The slot is caller-owned and lives across frames, so it is a stable click context.
 fn fire_toast_action(ctx: ?*anyopaque) void {

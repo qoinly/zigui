@@ -26,7 +26,6 @@ const TEXT: f32 = 15;
 const SWIPE: f32 = 24; // an upward pull this far sends the banner away
 const ENTER_S: f64 = 0.35;
 const HOLD_S: f64 = 2.6;
-const HOLD_ACTION_S: f64 = 6.0; // time to reach the action
 const EXIT_S: f64 = 0.28;
 
 // Lives as long as the banners are on screen: a swipe reaches it after its frame is gone.
@@ -109,7 +108,7 @@ fn place(st: *State, s: *Slot, now: f64) ?f32 {
         s.started = true;
         s.start_s = now;
     }
-    const hold = if (s.on_action != null) HOLD_ACTION_S else HOLD_S;
+    const hold = kit_nodes.toast_visible_s(s); // the toast stack's rule: longer text holds longer
     if (st.away) {
         st.away = false;
         // Jump to the exit, from where the finger left it; one already leaving goes on.

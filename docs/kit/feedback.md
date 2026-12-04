@@ -52,8 +52,9 @@ whole stack; you own the slot array and push into it from a callback.
 | `slots` | `[]ToastSlot` | (required) | Caller-owned, cross-frame; one entry per concurrent toast |
 | `bottom_inset` | `f32` | `0` | Extra space reserved at the bottom of the hud, so the stack floats above a footer / status bar the hud draws over |
 
-Long lines don't overflow: the toast title and description are clamped to the
-card's inner width and ellipsized.
+Long lines don't overflow: a title too long for one line wraps onto a second at a word
+break, and the second line and the description are clamped to the card's inner width and
+ellipsized. Each toast in the stack takes its own height.
 
 `ToastSlot`:
 
@@ -71,8 +72,10 @@ card's inner width and ellipsized.
 
 `ToastVariant` = `{ default, success, destructive }`.
 
-A toast with an action stays up for 6 seconds instead of 2.6, so there is time to reach
-it. The title is clamped so it never runs under the action.
+A plain toast stays up for `clamp(1 + 0.06 * text.len, 2.6, 6)` seconds, so a longer
+message has time to be read; a toast with an action stays up for 6 seconds, so there is time
+to reach it. The iOS banner holds by the same rule (`toast_visible_s`). The title is clamped
+so it never runs under the action.
 
 ### Wiring
 
