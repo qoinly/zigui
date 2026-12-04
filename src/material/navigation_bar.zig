@@ -131,6 +131,7 @@ fn cell(fc: *frame_ctx.FrameCtx, o: tab_kit.Options, it: tab_kit.Item, i: usize,
         .shrink = 0,
         .justify = .center,
     }, &.{node.col(fc.arena, .{
+        .name = "nav_pill",
         .width = pw,
         .height = PILL_H,
         .shrink = 0,
@@ -138,6 +139,7 @@ fn cell(fc: *frame_ctx.FrameCtx, o: tab_kit.Options, it: tab_kit.Item, i: usize,
         .bg = if (on) pill_color(t) else null,
     }, &.{})});
     const glyph = node.row(fc.arena, .{
+        .name = "nav_glyph",
         .width = PILL_W,
         .height = PILL_H,
         .shrink = 0,
@@ -155,7 +157,11 @@ fn cell(fc: *frame_ctx.FrameCtx, o: tab_kit.Options, it: tab_kit.Item, i: usize,
         .click_ctx = p,
     }, &.{
         node.col(fc.arena, .{ .height = PILL_TOP, .shrink = 0 }, &.{}),
-        node.layers(fc.arena, &.{ pill, glyph }),
+        // Held to the pill's box: a layers box grows, and the cell's spare height would
+        // stretch the glyph row and center the icon below the pill.
+        node.col(fc.arena, .{ .width = PILL_W, .height = PILL_H, .shrink = 0 }, &.{
+            node.layers(fc.arena, &.{ pill, glyph }),
+        }),
         node.col(fc.arena, .{ .height = LABEL_GAP, .shrink = 0 }, &.{}),
         node.text(fc.arena, it.label, .{
             .size = LABEL,
@@ -232,4 +238,27 @@ test "navigation bar: the body's width, the gesture inset filled only when run t
         try std.testing.expect(bar.backdrop_mask);
     }
     try std.testing.expect(clearance() > geometry.height);
+}
+
+test "navigation bar: the active icon sits in the middle of its pill" {
+    const testing = @import("../testing.zig");
+    var t = testing.Layout.init(std.testing.allocator, 412, 200);
+    defer t.deinit();
+    t.begin(null);
+    const items = [_]tab_kit.Item{.{ .icon = .folder, .label = "Collections" }};
+    var st = tab_kit.State{ .started = true };
+    const o = tab_kit.Options{
+        .items = &items,
+        .active = 0,
+        .state = &st,
+        .on_select = test_select,
+    };
+    // A cell as tall as the bar, so the label leaves spare height under the pill.
+    try t.layout(node.col(t.fc.arena, .{ .height = HEIGHT }, &.{cell(&t.fc, o, items[0], 0, 1)}));
+    const pill = try t.get("nav_pill");
+    const glyph = try t.get("nav_glyph");
+    try std.testing.expectEqual(PILL_TOP, pill.y);
+    try std.testing.expectEqual(PILL_H, pill.h);
+    try std.testing.expectEqual(pill.y, glyph.y);
+    try std.testing.expectEqual(pill.h, glyph.h);
 }
