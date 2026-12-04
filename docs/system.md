@@ -23,13 +23,25 @@ included):
 | Call | What it does |
 |---|---|
 | `napi.clipboard.write(text)` | write `text` (same as `zigui.set_clipboard`) |
-| `napi.clipboard.write_sensitive(text, expire_seconds)` | write a secret (a password, a recovery phrase): kept off other devices and clipboard history where the platform allows (macOS: current host only plus the nspasteboard.org concealed and transient markers; iOS: local only), dropped by the system after `expire_seconds` on iOS; a plain `write` elsewhere, so still clear it yourself |
+| `napi.clipboard.write_sensitive(text, expire_seconds)` | write a secret (a password, a recovery phrase): kept off other devices and clipboard history where the platform allows (macOS: current host only plus the nspasteboard.org concealed and transient markers; iOS: local only; Android: marked sensitive, hidden from the preview on API 33+), dropped by the system after `expire_seconds` on iOS; a plain `write` elsewhere, so still clear it yourself |
 | `napi.clipboard.read(buf)` | read the clipboard into `buf`, returns the slice |
 | `napi.clipboard.changed()` | true once when something *outside* this app changed it |
 
 There is one clipboard for the whole app. `changed()` fires once per change and
 your own writes don't count, so poll it once a frame. See
 `examples/clipboard_demo.zig`.
+
+On Android, `changed()` compares the clip's timestamp and never reads its content, so it
+shows no "pasted" toast. While the app is unfocused, Android 10 and up hide the clipboard
+from it; `changed()` then reports nothing, and a change made meanwhile shows on the first
+poll back in focus. A clear by another app is not reported. An app that clears its own
+clip after a delay should do it in focus, after checking `changed()`: unfocused, it cannot
+tell whether the clip is still its own.
+
+`write_sensitive` marks the clip with `EXTRA_IS_SENSITIVE`: from API 33
+the system preview hides it, and so do keyboards that honour the flag; older versions ignore
+it. Android has no per-clip expiry (13 and up clear the clipboard after about an hour), so
+`expire_seconds` is yours to act on.
 
 ## Fullscreen
 

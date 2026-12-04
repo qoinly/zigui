@@ -473,8 +473,9 @@ pub fn pasteboard_write_string(text: []const u8) void {
     clipboard.write(text);
 }
 
+// The same poll napi.clipboard.changed() runs, so both agree.
 pub fn clipboard_changed_external() bool {
-    return false;
+    return clipboard.changed();
 }
 
 pub fn desktop_accent_color() ?types.Rgba {

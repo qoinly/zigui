@@ -50,6 +50,9 @@ const CallObjectAFn = *const fn (JNIEnv, jobject, jmethodID, ?[*]const jvalue) c
 const CallFloatAFn = *const fn (JNIEnv, jobject, jmethodID, ?[*]const jvalue) callconv(.c) f32;
 const CallVoidAFn = *const fn (JNIEnv, jobject, jmethodID, ?[*]const jvalue) callconv(.c) void;
 const CallIntAFn = *const fn (JNIEnv, jclass, jmethodID, ?[*]const jvalue) callconv(.c) jint;
+// Whether a Java exception is pending (jboolean).
+const ExceptionCheckFn = *const fn (JNIEnv) callconv(.c) u8;
+const CallLongAFn = *const fn (JNIEnv, jobject, jmethodID, ?[*]const jvalue) callconv(.c) i64;
 const CallBoolAFn = *const fn (JNIEnv, jobject, jmethodID, ?[*]const jvalue) callconv(.c) u8;
 const GetIntFieldFn = *const fn (JNIEnv, jobject, jfieldID) callconv(.c) jint;
 const GetFloatFieldFn = *const fn (JNIEnv, jobject, jfieldID) callconv(.c) f32;
@@ -92,7 +95,9 @@ pub const JNINativeInterface = extern struct {
     CallBooleanMethodA: CallBoolAFn, // 39
     _r6c: [11]?*const anyopaque, // 40..50
     CallIntMethodA: CallIntAFn, // 51
-    _r6b: [5]?*const anyopaque, // 52..56
+    _r6b: [2]?*const anyopaque, // 52..53
+    CallLongMethodA: CallLongAFn, // 54
+    _r6d: [2]?*const anyopaque, // 55..56
     CallFloatMethodA: CallFloatAFn, // 57
     _r7: [5]?*const anyopaque, // 58..62
     CallVoidMethodA: CallVoidAFn, // 63
@@ -130,7 +135,9 @@ pub const JNINativeInterface = extern struct {
     SetObjectArrayElement: SetObjectArrayElementFn, // 174
     _r17: [25]?*const anyopaque, // 175..199
     GetByteArrayRegion: GetByteArrayRegionFn, // 200
-    _r18: [29]?*const anyopaque, // 201..229
+    _r18: [27]?*const anyopaque, // 201..227
+    ExceptionCheck: ExceptionCheckFn, // 228
+    _r18b: [1]?*const anyopaque, // 229
     GetDirectBufferAddress: DirectAddressFn, // 230
     GetDirectBufferCapacity: DirectCapacityFn, // 231
 };
