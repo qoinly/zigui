@@ -63,6 +63,10 @@ pub const Options = struct {
     on_select: *const fn (ctx: ?*anyopaque, index: usize) void,
     ctx: ?*anyopaque = null, // default: the run state
     room_width: ?f32 = null, // the width the capsule centers in (default: the window's)
+    // Material: the bar is set into a pane (a list beside a detail on an unfolded foldable)
+    // rather than spanning the window: it takes the pane's ground under a hairline, so it
+    // reads as the pane's foot, not a surface laid over it. The floating capsule ignores it.
+    in_pane: bool = false,
 };
 
 // The empty space a scroll view under the bar ends with, so its last row can scroll clear.

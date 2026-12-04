@@ -104,15 +104,27 @@ pub fn overlay(f: anytype, o: tab_kit.Options) *Node {
         .name = "tab_bar",
         .width = w,
         .shrink = 0,
-        .bg = surface(fc.theme),
+        .bg = if (o.in_pane) fc.theme.background else surface(fc.theme),
         .backdrop_mask = true, // text is drawn after every fill, so the page's would show through
         .on_click = swallow,
         .click_ctx = o.state,
     }, &.{
+        rule(fc, o.in_pane),
         node.row(fc.arena, .{ .height = HEIGHT, .shrink = 0 }, cells.slice()),
         node.col(fc.arena, .{ .height = inset, .shrink = 0 }, &.{}),
     });
     return node.col(fc.arena, .{ .grow = 1, .justify = .flex_end }, &.{bar});
+}
+
+// The hairline over a bar set into a pane: one device pixel, as WhatsApp parts its list
+// from its bar; a faint mix of ink, a touch less on a light ground, where it shows more.
+fn rule(fc: *frame_ctx.FrameCtx, on: bool) *Node {
+    const t = fc.theme;
+    std.debug.assert(fc.paint.scale_factor >= 1);
+    const px = 1 / fc.paint.scale_factor;
+    const c = mix(t.background, t.foreground, if (t.background.is_light()) 0.1 else 0.08);
+    std.debug.assert(c.a >= @min(t.background.a, t.foreground.a));
+    return node.col(fc.arena, .{ .height = if (on) px else 0, .shrink = 0, .bg = c }, &.{});
 }
 
 fn cell(fc: *frame_ctx.FrameCtx, o: tab_kit.Options, it: tab_kit.Item, i: usize, grow: f32) *Node {
@@ -227,16 +239,26 @@ test "navigation bar: the body's width, the gesture inset filled only when run t
         .on_select = test_select,
         .room_width = 500, // wider than the body: held to it
     };
+    pc.scale_factor = 2.5;
     for ([_]bool{ false, true }) |to_bottom| {
         pc.body_to_bottom = to_bottom;
         const bar = overlay(TestFrame{}, o).children[0];
         try std.testing.expect(pc.body_to_bottom == to_bottom); // the bar never sets it
-        try std.testing.expectEqual(@as(usize, 2), bar.children.len);
+        try std.testing.expectEqual(@as(usize, 3), bar.children.len);
         try std.testing.expectEqual(@as(f32, 412), bar.style.width.px);
+        try std.testing.expectEqual(@as(f32, 0), bar.children[0].style.height.px); // no rule
         const fill: f32 = if (to_bottom) 24 else 0; // 915 - 891
-        try std.testing.expectEqual(fill, bar.children[1].style.height.px);
+        try std.testing.expectEqual(fill, bar.children[2].style.height.px);
         try std.testing.expect(bar.backdrop_mask);
     }
+    // Set into a pane: the pane's ground under a one-pixel rule.
+    var in_pane = o;
+    in_pane.in_pane = true;
+    const bar = overlay(TestFrame{}, in_pane).children[0];
+    try std.testing.expectEqual(@as(f32, 1.0 / 2.5), bar.children[0].style.height.px);
+    try std.testing.expect(std.meta.eql(theme.background, bar.bg.?));
+    const own = overlay(TestFrame{}, o).children[0]; // across the window: its own surface
+    try std.testing.expect(!std.meta.eql(theme.background, own.bg.?));
     try std.testing.expect(clearance() > geometry.height);
 }
 
