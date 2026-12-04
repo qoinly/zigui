@@ -30,6 +30,9 @@ var g_found: [TEXT_MAX]u8 = undefined;
 var g_found_len: usize = 0;
 // A frame decoded since scan(): only then may the activity report TEXT.
 var g_found_ok = false;
+// One decode at a time: a closing scanner's camera thread may still be on its last frame
+// when the next scanner's first one arrives, and both write g_work and g_found.
+var g_busy = std.atomic.Value(bool).init(false);
 var g_code: i32 = 0; // 0 = nothing since the last take
 // What the app was handed: valid until the next scan.
 var g_text: [TEXT_MAX]u8 = undefined;
@@ -54,7 +57,10 @@ pub fn scan(prompt: []const u8) void {
         g_code = UNAVAILABLE;
         return;
     };
-    const p = util.jstr(c.env, prompt) orelse return;
+    const p = util.jstr(c.env, prompt) orelse {
+        g_code = UNAVAILABLE; // no Java string, no scanner: say so rather than never end
+        return;
+    };
     defer t.DeleteLocalRef(c.env, p);
     var a = [_]jni.jvalue{ .{ .l = c.activity }, .{ .l = p } };
     // start() catches a failed startActivity (an undeclared activity) and says so; clearing
@@ -77,6 +83,9 @@ pub fn on_native_decode(env: jni.JNIEnv, buf: jni.jobject, w: i32, h: i32, strid
     // The last row may stop at its width, short of a whole stride.
     if (cap < 0 or @as(usize, @intCast(cap)) < (uh - 1) * us + uw) return false;
     const g = qr.Gray{ .px = base[0..@intCast(cap)], .w = uw, .h = uh, .stride = us };
+    // Taken: drop this frame, the next comes in a moment.
+    if (g_busy.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return false;
+    defer g_busy.store(false, .release);
     std.debug.assert(g_work.len >= qr.work_size(uw, uh));
     const text = qr.decode(g, &g_work, &g_found) orelse return false;
     // Decoded in place, so g_found holds it.
