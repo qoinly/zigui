@@ -3,11 +3,17 @@
 const std = @import("std");
 const jni = @import("../jni.zig");
 const util = @import("util.zig");
+const utf8 = @import("utf8.zig");
 
 // The system stamps every clip it takes (ClipDescription.getTimestamp, wall-clock ms). The
 // stamp of our own last write, and of the clip changed() last saw, tell our writes from an
 // outside one without reading the content, so polling never shows Android 12's "pasted"
 // toast. g_seen is 0 until the first stamp is seen and never goes back to 0 after.
+// Past what one clip carries: the binder sends the text as UTF-16 in a 1 MB buffer shared
+// with the process's other calls, so about half a million characters fail there (the write
+// throws and is cleared). Refusing larger text up front spares a doubled copy of it.
+const MAX_TEXT = 4 << 20;
+
 var g_own: i64 = -1;
 var g_seen: i64 = 0;
 var g_primed = false;
@@ -20,7 +26,7 @@ var g_put_hi: i64 = 0;
 const PUT_SLACK_MS = 100; // the system's clock read and ours are not the same instant
 
 pub fn write(text: []const u8) void {
-    std.debug.assert(text.len <= util.STR_MAX); // util.jstr's limit
+    std.debug.assert(g_own == -1 or g_own > 0); // no write yet, or a real stamp
     if (g_primed) std.debug.assert(g_seen != 0);
     put(text, false);
 }
@@ -30,13 +36,14 @@ pub fn write(text: []const u8) void {
 // expiry, so expire_seconds is the caller's to act on (it clears the clipboard itself).
 pub fn write_sensitive(text: []const u8, expire_seconds: u32) void {
     std.debug.assert(expire_seconds > 0);
-    std.debug.assert(text.len <= util.STR_MAX);
+    std.debug.assert(g_own == -1 or g_own > 0); // no write yet, or a real stamp
     put(text, true);
 }
 
 // setPrimaryClip(ClipData.newPlainText("", text)), then remember the stamp it got.
 fn put(text: []const u8, sensitive: bool) void {
-    std.debug.assert(text.len <= util.STR_MAX);
+    std.debug.assert(g_own == -1 or g_own > 0);
+    if (text.len > MAX_TEXT) return; // past any clip; the binder would refuse it anyway
     if (g_primed) std.debug.assert(g_seen != 0);
     const c = util.ctx() orelse return;
     const env = c.env;
@@ -68,10 +75,9 @@ fn put(text: []const u8, sensitive: bool) void {
 }
 
 fn plain_clip(env: util.JNIEnv, text: []const u8) jni.jobject {
-    std.debug.assert(text.len <= util.STR_MAX);
+    std.debug.assert(text.len <= MAX_TEXT);
     std.debug.assert(jni.on_ui_thread()); // env is the UI thread's
-    // NewStringUTF needs valid UTF-8; bad bytes leave the clipboard alone, as on macOS.
-    if (!std.unicode.utf8ValidateSlice(text)) return null;
+    // Bad UTF-8 leaves the clipboard alone, as on macOS (jstr_long refuses it).
     const t = env.*;
     const data_cls = t.FindClass(env, "android/content/ClipData") orelse return null;
     defer t.DeleteLocalRef(env, data_cls);
@@ -83,7 +89,7 @@ fn plain_clip(env: util.JNIEnv, text: []const u8) jni.jobject {
     ) orelse return null;
     const label = util.jstr(env, "") orelse return null;
     defer t.DeleteLocalRef(env, label);
-    const val = util.jstr(env, text) orelse return null;
+    const val = util.jstr_long(env, text) orelse return null;
     defer t.DeleteLocalRef(env, val);
     var ma = [_]jni.jvalue{ .{ .l = label }, .{ .l = val } };
     return t.CallStaticObjectMethodA(env, data_cls, make, &ma);
@@ -300,8 +306,8 @@ pub fn read(buf: []u8) []const u8 {
     defer t.DeleteLocalRef(env, str);
     const chars = t.GetStringUTFChars(env, str, null) orelse return empty;
     defer t.ReleaseStringUTFChars(env, str, chars);
-    const span = std.mem.span(chars);
-    const n = @min(span.len, buf.len);
-    @memcpy(buf[0..n], span[0..n]);
+    // GetStringUTFChars hands back modified UTF-8: turn a NUL and a surrogate pair back into
+    // what was copied, cut on a codepoint when buf is short.
+    const n = utf8.from_modified(std.mem.span(chars), buf);
     return buf[0..n];
 }

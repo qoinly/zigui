@@ -61,6 +61,19 @@ pub fn jstr(env: JNIEnv, s: []const u8) ?jni.jobject {
     return env.*.NewStringUTF(env, @ptrCast(&buf));
 }
 
+// A Java String from any length of UTF-8, for text that can be long (a copied response
+// body): converted to modified UTF-8 in a heap buffer, so neither jstr's cap nor a NUL or
+// an emoji in the text cuts it short. Null when `s` is not valid UTF-8 or memory runs out.
+pub fn jstr_long(env: JNIEnv, s: []const u8) ?jni.jobject {
+    const gpa = std.heap.c_allocator;
+    const buf = gpa.alloc(u8, utf8.modified_cap(s.len)) catch return null;
+    defer gpa.free(buf);
+    const m = utf8.to_modified(s, buf) orelse return null;
+    std.debug.assert(m.len < buf.len);
+    std.debug.assert(m.len >= s.len);
+    return env.*.NewStringUTF(env, m.ptr);
+}
+
 // Context.getSystemService(name) - the manager objects (vibrator, notification,
 // clipboard). The caller owns the returned local ref.
 pub fn system_service(env: JNIEnv, activity: jni.jobject, name: []const u8) ?jni.jobject {
