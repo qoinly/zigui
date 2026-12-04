@@ -15,6 +15,7 @@ const background = @import("pages/background.zig");
 const headless = @import("pages/headless.zig");
 const permissions = @import("pages/permissions.zig");
 const bottombar = @import("pages/bottombar.zig");
+const qr = @import("pages/qr.zig");
 
 // Dispatch by the nav stack's current route; nav_page calls this (twice during a
 // slide, once otherwise). An unknown route falls through to the home root.
@@ -31,5 +32,6 @@ pub fn dispatch(f: *Frame, app: *App, route: []const u8) *Node {
     if (eql(u8, route, "headless")) return headless.view(f, app);
     if (eql(u8, route, "perms")) return permissions.view(f, app);
     if (eql(u8, route, "bottombar")) return bottombar.view(f, app);
+    if (eql(u8, route, "qr")) return qr.view(f, app);
     return home.view(f, app);
 }

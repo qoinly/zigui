@@ -21,6 +21,7 @@ pub fn build(b: *std.Build) void {
             .include_notification_listener = true,
             .include_broadcast_receiver = true,
             .include_biometric = true,
+            .include_qr_scanner = true,
         },
     });
 }

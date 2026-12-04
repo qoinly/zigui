@@ -30,6 +30,11 @@ pub const App = struct {
     bright: bool = false, // screen forced to full brightness while true
     orient: zigui.napi.display.Orientation = .auto, // current orientation lock
     auth_done: ?bool = null, // last biometric outcome: null none, true ok, false failed
+    // The QR page's code (encoded once, on first open) and the last scan.
+    qr: zigui.qr.Matrix = .{},
+    qr_read: [512]u8 = undefined,
+    qr_read_len: usize = 0,
+    qr_status: []const u8 = "",
 
     // The last result a detail page returned, copied out of the stack on the frame
     // the pop delivered it (take_result yields it once, the slice is borrowed).
@@ -121,6 +126,15 @@ pub const App = struct {
         if (zigui.napi.biometric.result()) |outcome| {
             app.auth_done = outcome == .success;
         }
+        if (zigui.napi.qr.result()) |outcome| switch (outcome) {
+            .text => |t| {
+                app.qr_read_len = copy(&app.qr_read, t);
+                app.qr_status = "Read:";
+            },
+            .cancelled => app.qr_status = "Closed without a code.",
+            .denied => app.qr_status = "Camera permission refused.",
+            .unavailable => app.qr_status = "No camera here.",
+        };
         if (zigui.napi.notification_listener.take(&app.notif)) |n| {
             app.notif_len = n.len;
         }
