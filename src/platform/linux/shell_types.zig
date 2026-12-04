@@ -87,3 +87,8 @@ pub const Error = error{
 };
 
 pub const ContentSize = extern struct { width: f64, height: f64 };
+
+// The clipboard target KDE Klipper and CopyQ read to keep a clip out of their history:
+// offered beside the text when the clip is a secret.
+pub const PASSWORD_HINT_MIME = "x-kde-passwordManagerHint";
+pub const PASSWORD_HINT_VALUE = "secret";

@@ -119,6 +119,7 @@ var g_atom_clipboard: u32 = 0;
 var g_atom_targets: u32 = 0;
 var g_atom_incr: u32 = 0;
 var g_atom_text: u32 = 0;
+var g_atom_password_hint: u32 = 0;
 var g_atom_clip_prop: u32 = 0;
 
 // ---- XDND (drag-and-drop of files onto the window) ----
@@ -151,6 +152,8 @@ const INCR_CHUNKS_MAX: u32 = 64;
 var g_own_active: bool = false;
 var g_own_text: [MAX_CLIPBOARD_BYTES]u8 = undefined;
 var g_own_len: usize = 0;
+// The owned clip is a secret: TARGETS also offers the password-manager hint.
+var g_own_secret: bool = false;
 var g_clipboard_seq: u32 = 0;
 var g_clipboard_seen: u32 = 0;
 var g_clipboard_own_seq: u32 = 0;
@@ -357,6 +360,7 @@ fn intern_atoms() void {
     g_atom_targets = xcb.intern_atom("TARGETS");
     g_atom_incr = xcb.intern_atom("INCR");
     g_atom_text = xcb.intern_atom("TEXT");
+    g_atom_password_hint = xcb.intern_atom(shell_types.PASSWORD_HINT_MIME);
     g_atom_clip_prop = xcb.intern_atom("ZIGUI_CLIP");
     g_atom_xdnd_aware = xcb.intern_atom("XdndAware");
     g_atom_xdnd_enter = xcb.intern_atom("XdndEnter");
@@ -1335,14 +1339,25 @@ fn ensure_blank_cursor() u32 {
 
 // ---- clipboard (the X CLIPBOARD selection) ----
 
-// Serves a selection request from the owned local copy: TARGETS, then the
-// text targets; anything else is refused with property None.
+// Serves a selection request from the owned local copy: TARGETS, the text targets,
+// and a secret's password-manager hint; anything else is refused with property None.
 fn on_selection_request(ev: *const xcb.SelectionRequestEvent) void {
     var granted_property: u32 = 0;
     if (g_own_active and ev.property != 0) {
         if (ev.target == g_atom_targets) {
-            const targets = [_]u32{ g_atom_targets, g_atom_utf8_string, xcb.ATOM_STRING };
-            xcb.change_property(ev.requestor, ev.property, xcb.ATOM_ATOM, 32, 3, &targets);
+            const targets = [_]u32{
+                g_atom_targets,
+                g_atom_utf8_string,
+                xcb.ATOM_STRING,
+                g_atom_password_hint,
+            };
+            const offered: u32 = if (g_own_secret and g_atom_password_hint != 0) 4 else 3;
+            std.debug.assert(offered <= targets.len);
+            xcb.change_property(ev.requestor, ev.property, xcb.ATOM_ATOM, 32, offered, &targets);
+            granted_property = ev.property;
+        } else if (g_own_secret and ev.target == g_atom_password_hint and ev.target != 0) {
+            const hint = shell_types.PASSWORD_HINT_VALUE;
+            xcb.change_property(ev.requestor, ev.property, ev.target, 8, hint.len, hint);
             granted_property = ev.property;
         } else if (is_text_target(ev.target)) {
             std.debug.assert(g_own_len <= MAX_CLIPBOARD_BYTES);
@@ -1379,11 +1394,22 @@ fn on_selection_clear(ev: *const xcb.SelectionClearEvent) void {
 }
 
 pub fn pasteboard_write_string(text: []const u8) void {
+    own_clipboard(text, false);
+}
+
+// A secret clip: the same text, plus the hint that keeps it out of clipboard history.
+pub fn pasteboard_write_secret(text: []const u8) void {
+    own_clipboard(text, true);
+}
+
+fn own_clipboard(text: []const u8, secret: bool) void {
     if (g_atom_clipboard == 0) return;
     const win = g_keyboard_focus orelse g_pointer_focus orelse first_window() orelse return;
     std.debug.assert(win.in_use);
     g_own_len = @min(text.len, MAX_CLIPBOARD_BYTES);
     @memcpy(g_own_text[0..g_own_len], text[0..g_own_len]);
+    std.debug.assert(g_own_len <= MAX_CLIPBOARD_BYTES);
+    g_own_secret = secret;
     g_own_active = true;
     g_own_echo_pending = true;
     xcb.set_selection_owner(win.window, g_atom_clipboard);

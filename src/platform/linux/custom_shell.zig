@@ -356,6 +356,13 @@ pub fn pasteboard_write_string(text: []const u8) void {
     }
 }
 
+pub fn pasteboard_write_secret(text: []const u8) void {
+    switch (backend.active) {
+        .wayland => wayland_shell.pasteboard_write_secret(text),
+        .x11 => x11_shell.pasteboard_write_secret(text),
+    }
+}
+
 pub fn clipboard_changed_external() bool {
     return switch (backend.active) {
         .wayland => wayland_shell.clipboard_changed_external(),
