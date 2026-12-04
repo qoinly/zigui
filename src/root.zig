@@ -637,9 +637,18 @@ pub const bottom_bar_height = kit.bottom_bar.height;
 // back request (Esc / Android Back / the app-bar chevron) and publishes the depth.
 pub fn handle_back(stack: *NavStack) void {
     const fc = frame_ctx.get();
-    fc.paint.nav_depth = @intCast(stack.depth);
     stack.back_ok = true; // no overlay holds Back this frame: nav_page may offer the swipe
-    if (fc.paint.take_back()) stack.pop();
+    // One more frame after a pop: an app mirroring its own layers onto a stack (a drawer, a
+    // page in a pane) re-syncs it there, so the depth published then is the one Back meets.
+    if (fc.paint.take_back()) {
+        stack.pop();
+        fc.paint.animating = true;
+    }
+    // After the pop, else a pop that draws no further frame would leave the next Back
+    // looking like one more page to close.
+    fc.paint.nav_depth = @intCast(stack.depth);
+    std.debug.assert(stack.depth >= 1);
+    std.debug.assert(stack.depth <= kit.navigator.DEPTH_MAX);
 }
 
 // The navigator's animated page slot: builds the current page, or - during a brief
