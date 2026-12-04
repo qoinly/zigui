@@ -292,6 +292,23 @@ zigui.adaptive.button(.{ .label = "Decline", .style = .plain, .size = .large, .f
 - `disabled`: faded to 40% and inert. A press darkens the fill (lightens it on a dark theme).
 - `cupertino.button` and `material.button` take the same options for one language only.
 
+## Android feature pages
+
+Android Settings opens a feature's page with its main switch and closes it with an "about"
+note; iOS opens one with a card instead (compose it from `cupertino.list_section`).
+
+```zig
+zigui.material.main_switch(.{ .title = "Auto-sync", .on = on, .on_click = flip, .ctx = app })
+zigui.material.footer_note("Your workspaces are end-to-end encrypted.")
+```
+
+- `material.main_switch`: a bar 24dp in from each side with 16dp above and below; its fill
+  is 74.9dp tall, radius 28, in the tint's container color whether on or off, the 20sp label
+  20dp inside it and the Material switch 20dp from its right edge. The whole bar takes the
+  tap. Measured on Android 16 Settings (Location, Dark theme).
+- `material.footer_note`: an info glyph (24dp, 16dp above it) and the 14sp note 4dp under it,
+  24dp from each side, both in the muted foreground.
+
 ## Sheets
 
 A modal bottom sheet: a panel that rises from the bottom edge over a dimmed page, sized to

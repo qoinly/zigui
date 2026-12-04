@@ -1394,6 +1394,7 @@ test {
     _ = @import("kit/textarea.zig"); // refAllDecls is non-recursive; pull kit/* tests in explicitly
     _ = @import("kit/qr_code.zig");
     _ = @import("kit/capsule_button.zig");
+    _ = @import("material/main_switch.zig");
     _ = @import("qr/qr.zig");
     _ = @import("platform/android/napi/utf8.zig"); // pure helper, host-testable
     _ = @import("background.zig");

@@ -217,3 +217,23 @@ pub fn button(o: Button) *node.Node {
     std.debug.assert(o.label.len > 0);
     return capsule_kit.view(fc.arena, fc.theme, .material, o);
 }
+
+const main_switch_kit = @import("main_switch.zig");
+pub const MainSwitch = main_switch_kit.Options;
+
+// Settings' feature switch bar (see main_switch.zig): a tinted, rounded bar holding the
+// feature's name and its switch, the whole bar taking the tap.
+pub fn main_switch(o: MainSwitch) *node.Node {
+    const fc = frame_ctx.get();
+    std.debug.assert(o.title.len > 0);
+    std.debug.assert(fc.theme.primary.a > 0);
+    return main_switch_kit.bar(fc.arena, fc.theme, o);
+}
+
+// A page's closing note under an info glyph, as Settings explains a feature at its foot.
+pub fn footer_note(text: []const u8) *node.Node {
+    const fc = frame_ctx.get();
+    std.debug.assert(text.len > 0);
+    std.debug.assert(fc.theme.muted_foreground.a > 0);
+    return main_switch_kit.footer_note(fc.arena, fc.theme, text);
+}
