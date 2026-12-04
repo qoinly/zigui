@@ -1530,6 +1530,8 @@ var g_selection_mime: TextMime = .none;
 var g_own_source: ?*wl.wl_proxy = null;
 var g_own_text: [MAX_CLIPBOARD_BYTES]u8 = undefined;
 var g_own_len: usize = 0;
+// The owned clip is a secret: the source also offers the password-manager hint.
+var g_own_secret: bool = false;
 // Selection generation counter, the windows GetClipboardSequenceNumber shape.
 var g_clipboard_seq: u32 = 0;
 var g_clipboard_seen: u32 = 0;
@@ -1780,10 +1782,16 @@ fn on_source_send(
     fd: i32,
 ) callconv(.c) void {
     _ = data;
-    _ = mime_z;
     std.debug.assert(fd >= 0);
     defer _ = close(fd);
     if (source != g_own_source) return;
+    std.debug.assert(g_own_len <= MAX_CLIPBOARD_BYTES);
+    const mime = std.mem.span(mime_z orelse return);
+    if (std.mem.eql(u8, mime, shell_types.PASSWORD_HINT_MIME)) {
+        // Only offered for a secret; a reader asking anyway gets nothing to keep.
+        if (g_own_secret) write_all(fd, shell_types.PASSWORD_HINT_VALUE);
+        return;
+    }
     write_all(fd, g_own_text[0..g_own_len]);
 }
 
@@ -1922,6 +1930,15 @@ pub fn pasteboard_read_into(buf: []u8) []const u8 {
 }
 
 pub fn pasteboard_write_string(text: []const u8) void {
+    own_selection(text, false);
+}
+
+// A secret clip: the same text, plus the hint that keeps it out of clipboard history.
+pub fn pasteboard_write_secret(text: []const u8) void {
+    own_selection(text, true);
+}
+
+fn own_selection(text: []const u8, secret: bool) void {
     const device = g_data_device orelse return;
     // A selection claim needs the serial of a real input event; without any
     // interaction yet there is nothing to anchor it to and compositors drop it.
@@ -1932,11 +1949,15 @@ pub fn pasteboard_write_string(text: []const u8) void {
     wl.data_source_offer(source, MIME_UTF8_PLAIN);
     wl.data_source_offer(source, MIME_UTF8_STRING);
     wl.data_source_offer(source, MIME_PLAIN);
+    if (secret) wl.data_source_offer(source, shell_types.PASSWORD_HINT_MIME);
     wl.data_device_set_selection(device, source, serial);
     if (g_own_source) |old| wl.data_source_destroy(old);
     g_own_source = source;
     g_own_len = @min(text.len, MAX_CLIPBOARD_BYTES);
     @memcpy(g_own_text[0..g_own_len], text[0..g_own_len]);
+    std.debug.assert(g_own_len <= MAX_CLIPBOARD_BYTES);
+    std.debug.assert(g_own_source == source);
+    g_own_secret = secret;
     g_own_echo_pending = true;
     wl.flush();
 }
