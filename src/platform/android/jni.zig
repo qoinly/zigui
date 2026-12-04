@@ -66,6 +66,9 @@ const GetArrayLengthFn = *const fn (JNIEnv, jobject) callconv(.c) jint;
 const GetObjectArrayElementFn = *const fn (JNIEnv, jobject, jint) callconv(.c) jobject;
 // Copies a span of a byte[] into a native buffer (start, len, dst).
 const GetByteArrayRegionFn = *const fn (JNIEnv, jobject, jint, jint, [*]u8) callconv(.c) void;
+// A direct java.nio.ByteBuffer's memory and size (a camera plane), without a copy.
+const DirectAddressFn = *const fn (JNIEnv, jobject) callconv(.c) ?[*]u8;
+const DirectCapacityFn = *const fn (JNIEnv, jobject) callconv(.c) i64;
 
 // Slot offsets are from jni.h's JNINativeInterface_; the padding-run lengths are
 // the gaps (in pointer-sized slots) between the entries we use.
@@ -127,6 +130,9 @@ pub const JNINativeInterface = extern struct {
     SetObjectArrayElement: SetObjectArrayElementFn, // 174
     _r17: [25]?*const anyopaque, // 175..199
     GetByteArrayRegion: GetByteArrayRegionFn, // 200
+    _r18: [29]?*const anyopaque, // 201..229
+    GetDirectBufferAddress: DirectAddressFn, // 230
+    GetDirectBufferCapacity: DirectCapacityFn, // 231
 };
 
 // The activity's JNIEnv + object, stored by app.zig on the main thread (where the

@@ -18,4 +18,5 @@ pub const notification_listener = @import("notification_listener.zig");
 pub const broadcast = @import("broadcast.zig");
 pub const sms = @import("sms.zig");
 pub const secure = @import("secure.zig");
+pub const qr = @import("qr.zig");
 pub const headless = @import("headless.zig");

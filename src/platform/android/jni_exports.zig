@@ -20,6 +20,7 @@ const biometric = @import("napi/biometric.zig");
 const notification_listener = @import("napi/notification_listener.zig");
 const broadcast = @import("napi/broadcast.zig");
 const accessibility = @import("napi/accessibility.zig");
+const qr = @import("napi/qr.zig");
 
 // ZiguiActivity's hidden EditText pushes every edit here (the erased env + String).
 export fn Java_io_qoinly_zigui_ZiguiActivity_nativeOnText(
@@ -150,6 +151,30 @@ export fn Java_io_qoinly_zigui_ZiguiActivity_nativeOnSave(
     picker.on_native_save(outcome);
 }
 
+// The scanner's camera thread hands each frame's luma plane (a direct ByteBuffer) here;
+// the jboolean is whether it held a QR code. Static methods get the class, not an object.
+fn on_qr_decode(
+    env: *anyopaque,
+    cls: *anyopaque,
+    buf: ?*anyopaque,
+    w: i32,
+    h: i32,
+    stride: i32,
+) callconv(.c) u8 {
+    _ = cls;
+    if (buf == null) return 0;
+    return @intFromBool(qr.on_native_decode(@ptrCast(@alignCast(env)), buf, w, h, stride));
+}
+
+// The scanner closed: 1 read (the bytes are native already), 2 cancelled, 3 denied,
+// 4 no camera.
+fn on_qr_result(env: *anyopaque, cls: *anyopaque, code: i32) callconv(.c) void {
+    _ = env;
+    _ = cls;
+    if (code < qr.TEXT or code > qr.UNAVAILABLE) return; // only the four outcomes bridge
+    qr.on_native_result(code);
+}
+
 // The BiometricPrompt callback forwards the terminal outcome (1 ok, 2 failed) here.
 fn on_biometric(env: *anyopaque, this: *anyopaque, result: i32) callconv(.c) void {
     _ = env;
@@ -221,5 +246,11 @@ comptime {
     });
     if (caps.accessibility) @export(&on_a11y_event, .{
         .name = "Java_io_qoinly_zigui_ZiguiAccessibilityService_nativeOnA11yEvent",
+    });
+    if (caps.qr_scanner) @export(&on_qr_decode, .{
+        .name = "Java_io_qoinly_zigui_ZiguiQrScanActivity_nativeDecode",
+    });
+    if (caps.qr_scanner) @export(&on_qr_result, .{
+        .name = "Java_io_qoinly_zigui_ZiguiQrScanActivity_nativeOnResult",
     });
 }

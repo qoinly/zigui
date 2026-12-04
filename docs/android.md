@@ -86,13 +86,14 @@ common fields (`name`, `manifest`, `package_name`, `out_name`, `activity`, the
 | `include_broadcast_receiver` | `false` | the static broadcast receiver (headless broadcasts) |
 | `include_biometric` | `false` | the biometric result-callback bridge (native) |
 | `include_secure_store` | `false` | the hardware-backed secret store (AndroidKeyStore), read via `napi.secure` |
+| `include_qr_scanner` | `false` | the camera QR scanner activity (Java + native decode bridge), for `napi.qr` |
 | `device` | `""` | the `adb` serial `zig build run` installs onto; empty = the single connected one |
 | `extra` | `null` | an `ExtraImports` hook: the app root's imports beyond `zigui` (see below) |
 
-The five `include_*` options are the capability opt-in. Each off (the default) means the
+The six `include_*` options are the capability opt-in. Each off (the default) means the
 app compiles **neither** the Java **nor** the native code for that capability - a
 minimal app carries zero accessibility / notification-listener / broadcast / biometric /
-secure-store code. The matching `napi.*` calls degrade to a safe no-op when the
+secure-store / QR-scanner code. The matching `napi.*` calls degrade to a safe no-op when the
 capability is not opted in.
 
 ### More modules in the app root
@@ -235,6 +236,7 @@ lookup fails, so a call is never a crash:
 | `napi.notification_listener` | observe posted notifications |
 | `napi.broadcast` | subscribe to system broadcasts; `take()` yields `Broadcast{action, extras}` |
 | `napi.sms` | read the inbox, send a message |
+| `napi.qr` | scan a QR code with the camera (see [QR scanner](#qr-scanner)) |
 
 The async results (a picked file, a biometric outcome, a forwarded notification)
 are read once per frame through a `take_*` poll, so a view stays a pure function of
@@ -361,6 +363,60 @@ Each service self-loads the app `.so` through its own `android.app.lib_name`
 meta-data, so the native callbacks resolve. The user still grants the service in
 system settings at runtime; `napi.accessibility.request_enable` and
 `napi.notification_listener.request_enable` open the right settings screen.
+
+## QR scanner
+
+`napi.qr.scan(prompt)` opens a full-screen camera scanner over the app; `napi.qr.result()`
+returns how it ended, once, on a later frame:
+
+```zig
+fn scan(app: *App) void {
+    zigui.napi.qr.scan("Scan the code on your other device");
+}
+
+// each frame:
+if (zigui.napi.qr.result()) |outcome| switch (outcome) {
+    .text => |bytes| app.join(bytes), // valid until the next scan; copy it to keep it
+    .cancelled => {}, // Back or the close button
+    .denied => app.toast("Camera access is off"),
+    .unavailable => app.toast("No camera"),
+};
+```
+
+The scanner is its own activity (`ZiguiQrScanActivity`): it asks for `CAMERA` on first
+use (a refusal ends the scan as `.denied`), stops the camera in `onPause`, and closes
+itself on the first code it reads. It uses Camera2 from the framework, with no library and
+no Play Services: a preview plus a small YUV stream (640x480 where the camera offers it),
+whose luma plane the pure-Zig decoder in `zigui.qr` reads on the camera thread. Frames are
+dropped while one decodes and at most ten a second are tried, so a scan never holds a
+core. The decoded bytes stay native (they need not be UTF-8). The `.so` grows by about
+22 KB and the dex by about 15 KB (ReleaseSmall).
+
+Opt in at the build and declare the activity and the permission:
+
+```zig
+zigui.androidApk(b, .{
+    // ...
+    .include_qr_scanner = true,
+});
+```
+
+```xml
+<uses-permission android:name="android.permission.CAMERA" />
+<uses-feature android:name="android.hardware.camera.any" android:required="false" />
+
+<activity
+    android:name="io.qoinly.zigui.ZiguiQrScanActivity"
+    android:exported="false"
+    android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+    android:theme="@android:style/Theme.Black.NoTitleBar" />
+```
+
+`configChanges` keeps the scanner, and its camera, open across a turn or a fold; without it
+the activity is recreated and opens the camera again, still counted as one scan.
+
+Without the option, `scan` reports `.unavailable`. To draw a code for another device to
+scan, see [`qr_code`](kit/display.md#qr_code).
 
 ## Limitations
 

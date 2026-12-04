@@ -147,6 +147,17 @@ or read OS drag-and-drop with `zigui.dropped_files()` ([Input](input.md#file-dro
 | `napi.sms.send(address, body)` | send an SMS (needs the SMS permission) |
 | `napi.sms.read(buf)` | read the inbox into `buf` (needs the read-SMS permission) |
 
+### QR scanner (A)
+
+| Call | What it does |
+|---|---|
+| `napi.qr.scan(prompt)` | open the camera scanner over the app (it asks for the camera itself) |
+| `napi.qr.result()` | `?Outcome` = `text` (the bytes, valid until the next scan), `cancelled`, `denied`, `unavailable`; read once |
+
+Android needs `include_qr_scanner` and a manifest entry (see
+[docs/android.md](android.md#qr-scanner)). iOS has none yet. To draw a code, and to read one
+from your own frames, see `zigui.qr` in [kit/display.md](kit/display.md#qr_code).
+
 ### Secret store (A, i)
 
 | Call | What it does |
