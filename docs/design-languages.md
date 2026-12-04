@@ -306,7 +306,7 @@ zigui.material.footer_note("Your workspaces are end-to-end encrypted.")
   is 74.9dp tall, radius 28, in the tint's container color whether on or off, the 20sp label
   20dp inside it and the Material switch 20dp from its right edge. The whole bar takes the
   tap. Measured on Android 16 Settings (Location, Dark theme).
-- `material.footer_note`: an info glyph (24dp, 16dp above it) and the 14sp note 4dp under it,
+- `material.footer_note`: an info glyph (24dp, 16dp above it) and the 14sp note 20dp under it,
   24dp from each side, both in the muted foreground.
 
 ## Sheets

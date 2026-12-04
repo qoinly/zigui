@@ -206,7 +206,8 @@ pub fn toggle(a: A, t: *const Theme, on: bool) *Node {
         .radius = SWITCH_H / 2,
         .shrink = 0,
         .bg = mix(t.background, t.foreground, 0.08),
-        .border = mix(t.background, t.foreground, 0.3),
+        // M3's outline token: dark enough to hold the track's edge on a tinted bar too.
+        .border = mix(t.background, t.foreground, 0.5),
         .border_width = 2,
         .cross = .center,
         .justify = .flex_start,

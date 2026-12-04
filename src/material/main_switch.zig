@@ -5,7 +5,7 @@
 //   bar      24 from each side, 16 above and below; the fill 74.9 tall, radius 28, in
 //            primaryContainer whether on or off; label 20sp regular in onPrimaryContainer, 20
 //            inside the fill; the switch 20 inside its right edge
-//   footer   an info glyph 24 at x24 with 16 above it, the text 4 under it: 14sp regular,
+//   footer   an info glyph 24 at x24 with 16 above it, the text 20 under it: 14sp regular,
 //            24 from each side, glyph and text in onSurfaceVariant
 
 const std = @import("std");
@@ -29,7 +29,7 @@ const INSIDE: f32 = 20;
 const LABEL: f32 = 20;
 const NOTE_TOP: f32 = 16;
 const NOTE_ICON: f32 = 24;
-const NOTE_GAP: f32 = 4;
+const NOTE_GAP: f32 = 20; // Settings sets its text 16dp under the glyph's 44dp frame
 const NOTE_TEXT: f32 = 14;
 
 pub const Options = struct {

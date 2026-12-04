@@ -215,7 +215,11 @@ pub const ButtonSize = capsule_kit.Size;
 pub fn button(o: Button) *node.Node {
     const fc = frame_ctx.get();
     std.debug.assert(o.label.len > 0);
-    return capsule_kit.view(fc.arena, fc.theme, .material, o);
+    // As zigui.button does: a tap with no context of its own gets the run state, which is
+    // what zigui.on handlers expect.
+    var oo = o;
+    oo.ctx = oo.ctx orelse fc.state;
+    return capsule_kit.view(fc.arena, fc.theme, .material, oo);
 }
 
 const main_switch_kit = @import("main_switch.zig");
