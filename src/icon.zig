@@ -141,6 +141,7 @@ pub const Icon = enum {
     menu,
     key,
     lock_open,
+    scan_qr,
 };
 
 pub const IconParams = struct {

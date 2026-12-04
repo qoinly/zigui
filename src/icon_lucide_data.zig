@@ -1341,6 +1341,38 @@ const @"lock-open" = [_]Cmd{
     .close,
 };
 
+const @"scan-qr-code" = [_]Cmd{
+    .{ .move = .{ 17, 12 } },
+    .{ .line = .{ 17, 16 } },
+    .{ .cubic = .{ 17, 16.552284, 16.552284, 17, 16, 17 } },
+    .{ .line = .{ 12, 17 } },
+    .{ .move = .{ 17, 3 } },
+    .{ .line = .{ 19, 3 } },
+    .{ .cubic = .{ 20.104568, 3, 21, 3.8954306, 21, 5 } },
+    .{ .line = .{ 21, 7 } },
+    .{ .move = .{ 17, 8 } },
+    .{ .line = .{ 17, 7 } },
+    .{ .move = .{ 21, 17 } },
+    .{ .line = .{ 21, 19 } },
+    .{ .cubic = .{ 21, 20.104568, 20.104568, 21, 19, 21 } },
+    .{ .line = .{ 17, 21 } },
+    .{ .move = .{ 3, 7 } },
+    .{ .line = .{ 3, 5 } },
+    .{ .cubic = .{ 2.9999998, 3.895431, 3.8954306, 3, 5, 3 } },
+    .{ .line = .{ 7, 3 } },
+    .{ .move = .{ 7, 17 } },
+    .{ .line = .{ 7.01, 17 } },
+    .{ .move = .{ 7, 21 } },
+    .{ .line = .{ 5, 21 } },
+    .{ .cubic = .{ 3.8954306, 21, 3.0000002, 20.104568, 3, 19 } },
+    .{ .line = .{ 3, 17 } },
+    .{ .move = .{ 7, 7 } },
+    .{ .line = .{ 12, 7 } },
+    .{ .line = .{ 12, 12 } },
+    .{ .line = .{ 7, 12 } },
+    .close,
+};
+
 pub fn for_icon(ic: Icon) ?[]const Cmd {
     return switch (ic) {
         .close => &x,
@@ -1440,6 +1472,7 @@ pub fn for_icon(ic: Icon) ?[]const Cmd {
         .menu => &menu,
         .key => &@"key-round",
         .lock_open => &@"lock-open",
+        .scan_qr => &@"scan-qr-code",
         .arrow_up_to_line => &@"arrow-up-to-line",
         else => null,
     };

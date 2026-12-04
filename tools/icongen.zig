@@ -443,6 +443,7 @@ const MAP = [_]Map{
     .{ .icon = "calendar", .lucide = "calendar" },
     .{ .icon = "lock", .lucide = "lock" },
     .{ .icon = "lock_open", .lucide = "lock-open" },
+    .{ .icon = "scan_qr", .lucide = "scan-qr-code" },
     .{ .icon = "key", .lucide = "key-round" },
     .{ .icon = "layers", .lucide = "layers" },
     .{ .icon = "square_terminal", .lucide = "square-terminal" },

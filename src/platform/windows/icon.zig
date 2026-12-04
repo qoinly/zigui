@@ -178,6 +178,7 @@ pub const WinIconSystem = struct {
             .menu => "\u{E700}", // GlobalNavigationButton
             .key => "\u{E8D7}", // Permissions (a key)
             .lock_open => "\u{E785}", // Unlock
+            .scan_qr => "\u{ED14}", // QRCode
             .arrow_up_to_line => "\u{E898}", // Upload
         };
     }
