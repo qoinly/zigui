@@ -214,6 +214,10 @@ pub const Renderer = struct {
     // reuses both instead of rendering and blurring the backdrop again.
     backdrop_key: u64 = 0,
     backdrop_cached: bool = false,
+    // Where the cached backdrop's instances end in the shared buffers. A frame that reuses
+    // the backdrop starts its own instances past them: the frame that drew the backdrop may
+    // still be on the GPU, and writing from 0 would rewrite what its backdrop pass reads.
+    backdrop_ends: [7]usize = .{ 0, 0, 0, 0, 0, 0, 0 },
     blur_v_pipeline_state: ?Id = null,
     offscreen_tex: ?Id = null,
     // Quarter-res ping-pong pair for the separable blur; blur_a ends up blurred.
@@ -830,12 +834,40 @@ pub const Renderer = struct {
     ) ?Id {
         std.debug.assert(split[0] <= scene[0].len);
         std.debug.assert(split[1] <= scene[1].len);
-        if (key) |k| if (self.backdrop_cached and k == self.backdrop_key) return self.blur_a_tex;
+        if (key) |k| if (self.backdrop_cached and k == self.backdrop_key) {
+            self.set_offsets(self.backdrop_ends);
+            return self.blur_a_tex;
+        };
         self.backdrop_cached = false; // the textures are being rewritten
         const enc1 = self.begin_pass(cmd, off, clear) orelse return null;
         self.encode_range(enc1, scene, .{ 0, 0, 0 }, split, atlases[0], atlases[1]);
         objc.msg_send(void, enc1, "endEncoding", .{});
+        self.backdrop_ends = self.offsets();
         return self.encode_blur_chain(cmd, off, clear);
+    }
+
+    // The instance-buffer write positions, in one array (quads, sprites, color sprites,
+    // polylines, lines, rings, frames).
+    fn offsets(self: *const Renderer) [7]usize {
+        std.debug.assert(self.quad_offset <= MAX_QUADS);
+        std.debug.assert(self.frame_offset <= MAX_FRAMES);
+        return .{
+            self.quad_offset,     self.sprite_offset, self.color_sprite_offset,
+            self.polyline_offset, self.line_offset,   self.ring_offset,
+            self.frame_offset,
+        };
+    }
+
+    fn set_offsets(self: *Renderer, o: [7]usize) void {
+        std.debug.assert(o[0] <= MAX_QUADS);
+        std.debug.assert(o[6] <= MAX_FRAMES);
+        self.quad_offset = o[0];
+        self.sprite_offset = o[1];
+        self.color_sprite_offset = o[2];
+        self.polyline_offset = o[3];
+        self.line_offset = o[4];
+        self.ring_offset = o[5];
+        self.frame_offset = o[6];
     }
 
     // In-flight command buffers retain what they reference, so releasing here at
