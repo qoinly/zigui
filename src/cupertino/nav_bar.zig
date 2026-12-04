@@ -81,6 +81,9 @@ pub const Options = struct {
     on_action: ?callbacks.ClickFn = null, // an optional circle glass action button, right
     action_icon: ?Icon = null, // the action button's glyph
     actions: []const Action = &.{}, // the trailing group (instead of on_action)
+    // Points kept clear at the bar's end, past the trailing group: room for a control the
+    // caller places there itself (adaptive.page's `trailing` beside its `actions`).
+    end_room: f32 = 0,
     ctx: ?*anyopaque = null,
     theme: *const Theme,
     paint: ?*custom_paint.PaintContext = null,
@@ -177,7 +180,7 @@ pub fn render(b: *RenderBuilder, x: f32, y: f32, w: f32, opts: Options) RenderEr
         const ax = x + w - IOS_EDGE - CIRCLE_D;
         if (opts.action_icon) |ic| try circle_button(b, ax, button_y, ic, cb, opts.ctx, opts);
     }
-    if (opts.actions.len > 0) try action_group(b, x + w - IOS_EDGE, button_y, opts);
+    if (opts.actions.len > 0) try action_group(b, x + w - IOS_EDGE - opts.end_room, button_y, opts);
     return SizeF.init(w, 0);
 }
 
@@ -195,7 +198,8 @@ fn title_room(x: f32, w: f32, opts: Options) [2]f32 {
     std.debug.assert(opts.actions.len <= MAX_ACTIONS);
     const has_back = opts.show_back or opts.on_back != null;
     const left = x + IOS_EDGE + (if (has_back) CIRCLE_D + TITLE_GAP else 0);
-    var right = x + w - IOS_EDGE;
+    std.debug.assert(opts.end_room >= 0);
+    var right = x + w - IOS_EDGE - opts.end_room;
     if (opts.actions.len > 0) right -= group_width(opts.actions.len) + TITLE_GAP;
     if (opts.on_action != null) right -= CIRCLE_D + TITLE_GAP;
     return .{ left, @max(right, left) };

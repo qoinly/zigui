@@ -41,6 +41,7 @@ pub const AppBarOptions = struct {
     show_back: bool = false,
     subtitle: []const u8 = "", // a line under the title (M3 Expressive's small bar subtitle)
     actions: []const Action = &.{}, // icon buttons at the end, in order
+    end_room: f32 = 0, // kept clear past the actions, for a control the caller places there
     paint: ?*custom_paint.PaintContext = null,
     // Make the title a menu trigger (e.g. a workspace or account switcher): a chevron
     // follows it and a tap on either fires this with title_ctx.
@@ -89,9 +90,10 @@ pub fn render(
     else
         y + (BAR_H - (m.ascent + m.descent)) / 2;
     const n_actions: f32 = @floatFromInt(opts.actions.len);
+    std.debug.assert(opts.end_room >= 0);
     const actions_w = if (opts.actions.len > 0) SLOT * n_actions + SLOT_INSET else 0;
     // Material keeps 16dp at the end when no action takes it.
-    const end_w = if (opts.actions.len > 0) actions_w else TITLE_X;
+    const end_w = opts.end_room + if (opts.actions.len > 0) actions_w else TITLE_X;
     if (opts.on_title) |cb| if (opts.paint) |p| {
         // Its wash and chevron center on the title's line, which a subtitle lifts.
         const mid = if (two) lines_top + TITLE_LINE / 2 else y + BAR_H / 2;
@@ -104,7 +106,7 @@ pub fn render(
         try subtitle_line(b, title_x, lines_top + TITLE_LINE, room, opts.subtitle, theme);
     }
     for (opts.actions, 0..) |a, i| {
-        const ax = x + w - actions_w + SLOT * @as(f32, @floatFromInt(i));
+        const ax = x + w - opts.end_room - actions_w + SLOT * @as(f32, @floatFromInt(i));
         try action_slot(b, ax, y + (BAR_H - SLOT) / 2, a, theme, opts);
     }
 }

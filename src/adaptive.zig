@@ -23,15 +23,25 @@ pub const Bar = struct {
     scroll: ?*node.ScrollState = null,
     show_back: bool = false, // raises the back request handle_back pops, on either bar
     trailing: ?*node.Node = null, // a control at the bar's end, centered in its row
-    actions: []const BarAction = &.{}, // bar buttons (at most 3; instead of `trailing`)
+    actions: []const BarAction = &.{}, // bar buttons (at most 3), before `trailing` if both
+    // The trailing control's width: with both set, the actions end this far (plus a gap)
+    // before the bar's end, so the two stand side by side instead of on top of each other.
+    trailing_width: f32 = 0,
 };
+
+// Between the actions and a trailing control beside them: on iOS two separate glass items with
+// a sliver of page between; material's 48dp slots carry their own spacing.
+const CUPERTINO_SPLIT: f32 = 8;
 
 // A page under its bar. Cupertino floats the bar over the body, which scrolls under it and
 // starts its content at body_inset; material stacks the bar above the body.
 pub fn page(f: anytype, bar: Bar, body: *node.Node) *node.Node {
     const fc = frame_ctx.get();
     std.debug.assert(bar.actions.len <= cupertino.nav_bar_max_actions);
-    if (bar.actions.len > 0) std.debug.assert(bar.trailing == null); // one trailing control set
+    // Both at once: the actions need the trailing control's width to step aside for it.
+    const both = bar.actions.len > 0 and bar.trailing != null;
+    if (both) std.debug.assert(bar.trailing_width > 0);
+    std.debug.assert(bar.trailing_width >= 0);
     if (comptime is_cupertino) {
         const nav = cupertino.nav_bar(bar.title, .{
             .subtitle = bar.subtitle,
@@ -39,6 +49,7 @@ pub fn page(f: anytype, bar: Bar, body: *node.Node) *node.Node {
             .scroll = bar.scroll,
             .show_back = bar.show_back,
             .actions = bar.actions,
+            .end_room = if (both) bar.trailing_width + CUPERTINO_SPLIT else 0,
         });
         const end = bar.trailing orelse return node.layers(fc.arena, &.{ body, nav });
         const top: f32 = f.body.origin.y;
@@ -50,6 +61,7 @@ pub fn page(f: anytype, bar: Bar, body: *node.Node) *node.Node {
         .show_back = bar.show_back,
         .subtitle = bar.subtitle,
         .actions = material_actions(fc.arena, bar.actions, fc.state),
+        .end_room = if (both) bar.trailing_width + material_edge else 0,
     });
     const head = if (bar.trailing) |end| node.layers(fc.arena, &.{
         app_bar,

@@ -22,6 +22,7 @@ pub const AppBar = struct {
     show_back: bool = false, // a back arrow raising the back request handle_back pops
     subtitle: []const u8 = "", // a line under the title
     actions: []const AppBarAction = &.{}, // icon buttons at the end; a null ctx: the run state
+    end_room: f32 = 0, // kept clear past the actions, for a control the caller places there
     on_title: ?callbacks.ClickFn = null, // a tappable title with a chevron (a switcher)
     title_ctx: ?*anyopaque = null, // defaults to the run state
 };
@@ -48,6 +49,7 @@ const AppBarSpec = struct {
             .show_back = self.o.show_back,
             .subtitle = self.o.subtitle,
             .actions = self.o.actions,
+            .end_room = self.o.end_room,
             .paint = self.paint,
             .on_title = self.o.on_title,
             .title_ctx = self.o.title_ctx,

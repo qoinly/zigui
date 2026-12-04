@@ -33,6 +33,7 @@ pub const NavBar = struct {
     on_action: ?callbacks.ClickFn = null,
     action_icon: ?nav_bar_kit.Icon = null,
     actions: []const nav_bar_kit.Action = &.{}, // the trailing group, one glass capsule
+    end_room: f32 = 0, // kept clear past the group, for a control the caller places there
     ctx: ?*anyopaque = null, // for on_back / on_action; defaults to the run state
 };
 
@@ -66,6 +67,7 @@ const NavBarSpec = struct {
             .on_action = self.o.on_action,
             .action_icon = self.o.action_icon,
             .actions = self.o.actions,
+            .end_room = self.o.end_room,
             .ctx = self.o.ctx,
             .theme = self.theme,
             .paint = self.paint,

@@ -43,7 +43,9 @@ fn inbox(f: *zigui.Frame, app: *App) *zigui.Node {
   material's small bar subtitle); `large` (iOS: a large title that collapses into the bar as
   `scroll` moves; material has one size); `scroll`; `show_back`; `trailing` (a control at the
   bar's end, centered in its row, 16pt from the edge on iOS); `actions` (up to 3 `BarAction`s:
-  `icon`, `on_click`, `ctx`, `rect_out`; instead of `trailing`). iOS sets one as the glass
+  `icon`, `on_click`, `ctx`, `rect_out`). With both, set `trailing_width` (the control's
+  width): the actions then end before it, 8pt apart on iOS, so the two stand side by side
+  (a search button beside an account avatar). iOS sets one as the glass
   circle and groups more in one glass capsule, as UIKit groups a navigation item's right bar
   buttons (iOS 27: glyph centers 23pt in from the ends and 54pt apart, so two make a 100pt
   capsule); material sets them as 24pt icons in 48pt targets at the app bar's end. `rect_out` is the
@@ -91,6 +93,7 @@ search)` and stacks the bar on top with `layers`.
   button at the right. `ctx` reaches `on_back` / `on_action` (default: the run state).
   `actions` (up to 3 `NavBarAction`s: `icon`, `on_click`, `ctx`, `rect_out`) is a trailing
   group instead: one is the glass circle, more share one glass capsule (see `adaptive.page`).
+  `end_room` keeps that many points clear past the group, for a control placed there by hand.
 - `frost` (default on) is the scroll edge: once `scroll` content runs under the bar, a frost
   band covers it down to 10pt below the nav row, closed by a one-pixel hairline, edge to edge
   in landscape too. At rest (offset 0) it is gone, so a pushed page needs `scroll` for it; a
@@ -126,6 +129,7 @@ background, a 1px bottom border, a 22pt regular title 16pt from the start,
 - `actions` (`AppBarAction`s: `icon`, `on_click`, `ctx`, `rect_out`) are 24pt icons in 48pt
   targets at the bar's end, 4pt in from it; a null `ctx` is the run state; the title
   truncates before them. `.ellipsis` draws as `.ellipsis_vertical`, Android's overflow.
+  `end_room` keeps that many points clear past them, for a control placed there by hand.
 
 ## Lists
 
