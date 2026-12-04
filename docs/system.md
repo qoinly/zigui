@@ -23,7 +23,7 @@ included):
 | Call | What it does |
 |---|---|
 | `napi.clipboard.write(text)` | write `text` (same as `zigui.set_clipboard`) |
-| `napi.clipboard.write_sensitive(text, expire_seconds)` | write a secret (a password, a recovery phrase): kept off other devices and clipboard history where the platform allows (macOS: current host only plus the nspasteboard.org concealed and transient markers; iOS: local only; Android: marked sensitive, hidden from the preview on API 33+), dropped by the system after `expire_seconds` on iOS; a plain `write` elsewhere, so still clear it yourself |
+| `napi.clipboard.write_sensitive(text, expire_seconds)` | write a secret (a password, a recovery phrase): kept off other devices and clipboard history where the platform allows (macOS: current host only plus the nspasteboard.org concealed and transient markers; iOS: local only; Android: marked sensitive, hidden from the preview on API 33+; Windows: the `ExcludeClipboardContentFromMonitorProcessing` marker and `CanIncludeInClipboardHistory`/`CanUploadToCloudClipboard` set to 0, so it stays out of Win+V history and the cloud clipboard), dropped by the system after `expire_seconds` on iOS; a plain `write` elsewhere, so still clear it yourself |
 | `napi.clipboard.read(buf)` | read the clipboard into `buf`, returns the slice |
 | `napi.clipboard.changed()` | true once when something *outside* this app changed it |
 

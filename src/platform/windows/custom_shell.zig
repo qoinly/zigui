@@ -1391,6 +1391,17 @@ pub fn pasteboard_read_into(buf: []u8) []const u8 {
 }
 
 pub fn pasteboard_write_string(text: []const u8) void {
+    write_text(text, false);
+}
+
+// A secret (a recovery phrase, an invite): the text plus the formats Windows and clipboard
+// managers read as "keep this out": no clipboard history (Win+V), no cloud clipboard, and
+// excluded from monitoring apps.
+pub fn pasteboard_write_sensitive(text: []const u8) void {
+    write_text(text, true);
+}
+
+fn write_text(text: []const u8, sensitive: bool) void {
     const wlen = std.unicode.calcUtf16LeLen(text) catch return;
     const bytes = (wlen + 1) * 2;
     const mem = win32.GlobalAlloc(win32.GMEM_MOVEABLE, bytes) orelse return;
@@ -1413,9 +1424,34 @@ pub fn pasteboard_write_string(text: []const u8) void {
     const emptied = win32.EmptyClipboard() != 0;
     if (emptied and win32.SetClipboardData(win32.CF_UNICODETEXT, mem) != null) {
         owned_by_clipboard = true;
+        if (sensitive) mark_sensitive();
     }
     _ = win32.CloseClipboard();
     if (emptied) g_clipboard_own = win32.GetClipboardSequenceNumber();
+}
+
+// With the clipboard open and the text set: each marker format holds a DWORD (0 means "no" for
+// the two Can* formats; the Exclude one only has to be present).
+fn mark_sensitive() void {
+    const names = [_][:0]const u16{
+        std.unicode.utf8ToUtf16LeStringLiteral("ExcludeClipboardContentFromMonitorProcessing"),
+        std.unicode.utf8ToUtf16LeStringLiteral("CanIncludeInClipboardHistory"),
+        std.unicode.utf8ToUtf16LeStringLiteral("CanUploadToCloudClipboard"),
+    };
+    for (names) |name| {
+        const format = win32.RegisterClipboardFormatW(name.ptr);
+        if (format == 0) continue;
+        const mem = win32.GlobalAlloc(win32.GMEM_MOVEABLE, 4) orelse continue;
+        const ptr = win32.GlobalLock(mem) orelse {
+            _ = win32.GlobalFree(mem);
+            continue;
+        };
+        const dword: *align(1) u32 = @ptrCast(ptr);
+        dword.* = 0;
+        _ = win32.GlobalUnlock(mem);
+        // On success the clipboard owns the memory; otherwise it is still ours to free.
+        if (win32.SetClipboardData(format, mem) == null) _ = win32.GlobalFree(mem);
+    }
 }
 
 pub fn clipboard_changed_external() bool {
