@@ -248,10 +248,11 @@ zigui.layers(&.{ page, zigui.adaptive.tab_bar(f, .{
 
 - `TabBar`: `items` (up to 8), `active`, `state` (the pill's motion, kept across frames),
   `on_select` + `ctx` (default: the run state), `room_width` (the width the bar takes or the
-  capsule centers in; default the window's, or pass a pane's), `in_pane` (material: a bar
-  set into a pane, a list beside a detail on an unfolded foldable, takes the pane's ground
-  under a one-pixel hairline instead of its surface, so it reads as the pane's foot; the
-  hairline sits above the 64dp row, which keeps its place).
+  capsule centers in; default the window's, or pass a pane's), `in_pane` (material: the bar
+  takes the ground of what it sits under, a phone's page or a list pane on an unfolded
+  foldable, under a one-pixel hairline instead of its surface, so it reads as that page's
+  foot, as WhatsApp sets its bar; the hairline sits above the 64dp row, which keeps its
+  place).
 - `tab_bar_docked`: true where the bar is docked (material), false where it floats
   (cupertino). A multi-pane layout puts its panes above a docked bar and lets a floating one
   sit over its list.

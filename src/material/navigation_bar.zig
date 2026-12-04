@@ -116,7 +116,7 @@ pub fn overlay(f: anytype, o: tab_kit.Options) *Node {
     return node.col(fc.arena, .{ .grow = 1, .justify = .flex_end }, &.{bar});
 }
 
-// The hairline over a bar set into a pane: one device pixel, as WhatsApp parts its list
+// The hairline over a bar on its page's ground: one device pixel, as WhatsApp parts its list
 // from its bar; a faint mix of ink, a touch less on a light ground, where it shows more.
 fn rule(fc: *frame_ctx.FrameCtx, on: bool) *Node {
     const t = fc.theme;
