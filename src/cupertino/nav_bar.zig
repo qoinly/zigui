@@ -81,7 +81,7 @@ pub const Options = struct {
     on_action: ?callbacks.ClickFn = null, // an optional circle glass action button, right
     action_icon: ?Icon = null, // the action button's glyph
     actions: []const Action = &.{}, // the trailing group (instead of on_action)
-    // Points kept clear at the bar's end, past the trailing group: room for a control the
+    // Points kept clear at the bar's end, past the trailing buttons: room for a control the
     // caller places there itself (adaptive.page's `trailing` beside its `actions`).
     end_room: f32 = 0,
     ctx: ?*anyopaque = null,
@@ -177,7 +177,7 @@ pub fn render(b: *RenderBuilder, x: f32, y: f32, w: f32, opts: Options) RenderEr
         try circle_button(b, back_x, button_y, .chevron_left, cb, opts.ctx, opts);
     }
     if (opts.on_action) |cb| {
-        const ax = x + w - IOS_EDGE - CIRCLE_D;
+        const ax = x + w - IOS_EDGE - opts.end_room - CIRCLE_D;
         if (opts.action_icon) |ic| try circle_button(b, ax, button_y, ic, cb, opts.ctx, opts);
     }
     if (opts.actions.len > 0) try action_group(b, x + w - IOS_EDGE - opts.end_room, button_y, opts);
