@@ -1,7 +1,7 @@
 # Display
 
 Read-only widgets: a label, a status chip, a glyph, a divider, a loading
-placeholder, a key cap, a progress bar, a spinner. All stateless - pass values,
+placeholder, a key cap, a progress bar, a spinner, a QR code. All stateless - pass values,
 get a `*Node`. No allocator, no theme, no context; the frame supplies them.
 
 - [badge](#badge)
@@ -13,6 +13,7 @@ get a `*Node`. No allocator, no theme, no context; the frame supplies them.
 - [kbd](#kbd)
 - [progress](#progress)
 - [spinner](#spinner)
+- [qr_code](#qr_code)
 
 ## badge
 
@@ -218,3 +219,54 @@ fn spinner(radius: f32, c: zigui.Rgba) *Node
 ```
 
 `radius` is the ring radius in points; `c` is the dot color. Pass a theme color.
+
+## qr_code
+
+A QR code, drawn as crisp filled rects. Encode the text once and keep the `Matrix`
+(encoding picks a mask by scoring all eight, so it is not free); the node only draws it.
+
+```zig
+const App = struct { invite: zigui.qr.Matrix = .{} };
+
+// once, when the payload changes:
+try zigui.qr.encode(payload, .{ .ecl = .m }, &app.invite);
+
+// in the view:
+zigui.qr_code(&app.invite, .{ .size = 240 })
+```
+
+```zig
+fn qr_code(matrix: *const zigui.qr.Matrix, opts: zigui.QrCodeOptions) *Node
+```
+
+| `QrCodeOptions` | Default | Meaning |
+|---|---|---|
+| `size` | `200` | the side in points, quiet zone included |
+| `quiet` | `4` | light modules around the code (scanners want 4) |
+| `fg` / `bg` | black / white | module and background colors |
+
+Each module takes the largest whole number of device pixels that fits `size`, so the
+drawn code can come out a little smaller than the box, centered in it. Keep it dark on
+light whatever the theme: many scanners fail on an inverted code.
+
+### zigui.qr
+
+Pure Zig, no dependency, the same on every platform. Versions 1 to 10 (up to 57
+modules a side): byte mode holds up to 271 bytes at level L, 213 at M.
+
+| Call | What it does |
+|---|---|
+| `encode(text, .{ .ecl, .mask }, *Matrix) !void` | one byte-mode segment, the smallest version that fits; `error.TooLong` past version 10 |
+| `capacity(ecl) usize` | the most bytes a level holds |
+| `decode(gray, work, out) ?[]u8` | the text of the QR code in a grayscale frame, or null |
+| `work_size(w, h) usize` | the scratch `decode` needs for a `w x h` frame |
+| `read(*const Matrix, out) ![]u8` | the text of an already-sampled module grid |
+
+`decode` takes a `Gray{ px, w, h, stride }` (a camera's luma plane as is), finds the
+three finder patterns, uses the bottom-right alignment pattern for perspective, and
+samples each module. It reads turned, tilted, mirrored, blurred and low-contrast codes;
+byte, alphanumeric and numeric segments come back as text (an ECI header is skipped).
+Every count in the symbol is checked against the room it claims, so a garbage frame
+returns null rather than panicking. A 640x480 frame takes about 1 to 2 ms on a desktop
+core. On Android, `napi.qr` runs it on camera frames for you (see
+[android.md](../android.md#qr-scanner)).

@@ -380,8 +380,14 @@ pub fn separator(orientation: kit.separator.Orientation) *node.Node {
     return kit_nodes.separator(fc.arena, fc.theme, orientation);
 }
 // QR codes, pure Zig: encode text into a Matrix (keep it; encoding every frame is waste),
-// and read one from a grayscale camera frame with qr.decode.
+// draw it with qr_code, and read one from a grayscale camera frame with qr.decode.
 pub const qr = @import("qr/qr.zig");
+pub const QrCodeOptions = qr_code_kit.Options;
+const qr_code_kit = @import("kit/qr_code.zig");
+pub fn qr_code(matrix: *const qr.Matrix, opts: QrCodeOptions) *node.Node {
+    const fc = frame_ctx.get();
+    return qr_code_kit.view(fc.arena, matrix, opts);
+}
 pub fn skeleton(w: f32, h: f32, radius: f32) *node.Node {
     const fc = frame_ctx.get();
     return kit_nodes.skeleton(fc.arena, fc.theme, w, h, radius);
@@ -1386,6 +1392,7 @@ pub const PolychromeSprite = primitives.PolychromeSprite;
 test {
     std.testing.refAllDecls(@This());
     _ = @import("kit/textarea.zig"); // refAllDecls is non-recursive; pull kit/* tests in explicitly
+    _ = @import("kit/qr_code.zig");
     _ = @import("qr/qr.zig");
     _ = @import("platform/android/napi/utf8.zig"); // pure helper, host-testable
     _ = @import("background.zig");

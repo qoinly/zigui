@@ -105,7 +105,7 @@ Everything else is stateless. (`input` is the plain stateless field - you pass
 
 - [Actions](actions.md) - button, toggle_button
 - [Inputs](inputs.md) - input, text_input, text_editable, textarea, checkbox, radio, toggle, toggle_group, slider, select
-- [Display](display.md) - text, badge, avatar, image, icon, separator, skeleton, kbd
+- [Display](display.md) - text, badge, avatar, image, icon, separator, skeleton, kbd, qr_code
 - [Feedback](feedback.md) - progress, progress_indeterminate, spinner, alert, toasts, tooltip_overlay
 - [Containers / overlays](containers.md) - card, tabs, sidebar, tabbar, bottom_bar, resize_handle, dialog, sheet, menu_overlay, select_overlay, popover_overlay, modal_backdrop
 - [Charts](charts.md) - line_chart, bar_chart, donut
