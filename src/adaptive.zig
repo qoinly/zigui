@@ -242,6 +242,19 @@ pub fn list_background() @import("color.zig").Rgba {
     return c;
 }
 
+pub const Button = cupertino.Button;
+pub const ButtonStyle = cupertino.ButtonStyle;
+pub const ButtonSize = cupertino.ButtonSize;
+
+// The platform's button: iOS 26's capsule (filled, gray, plain, destructive) or Material 3's
+// full-radius filled, tonal and text buttons, from the same options.
+pub fn button(o: Button) *node.Node {
+    std.debug.assert(o.label.len > 0);
+    std.debug.assert(o.on_click != null or o.disabled or o.ctx == null);
+    if (comptime is_cupertino) return cupertino.button(o);
+    return material.button(o);
+}
+
 // The platform switch, visual only: put it in a tile's `trailing`.
 pub fn toggle(on: bool) *node.Node {
     const n = if (comptime is_cupertino) cupertino.toggle(on) else material.toggle(on);

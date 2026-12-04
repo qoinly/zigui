@@ -273,6 +273,25 @@ zigui.layers(&.{ page, zigui.adaptive.tab_bar(f, .{
   system inset. `material.nav_pill_color(theme)` is the active pill's color, for an M3 rail.
 
 
+## Buttons
+
+The platform's own button: a capsule on both. `zigui.button` stays the desktop's (shadcn) button;
+on a phone screen use this one, so a sheet's or a form's action reads as the system's.
+
+```zig
+zigui.adaptive.button(.{ .label = "Continue", .size = .large, .fill = true, .on_click = go, .ctx = app })
+zigui.adaptive.button(.{ .label = "Decline", .style = .plain, .size = .large, .fill = true, .on_click = no })
+```
+
+- `style`: `.prominent` (filled with the tint, the default), `.gray` (iOS's gray fill under a
+  tinted label; M3's tonal button), `.plain` (the label alone; M3's text button),
+  `.destructive` (red: a light red fill on iOS, a red text button on Android).
+- `size`: `.regular` (iOS 34pt, 15pt semibold; M3 40dp, 14sp medium) or `.large` (iOS 50pt,
+  17pt semibold; M3 56dp, 16sp medium).
+- `fill`: as wide as its parent, as a sheet's main action is; otherwise it hugs its label.
+- `disabled`: faded to 40% and inert. A press darkens the fill (lightens it on a dark theme).
+- `cupertino.button` and `material.button` take the same options for one language only.
+
 ## Sheets
 
 A modal bottom sheet: a panel that rises from the bottom edge over a dimmed page, sized to

@@ -322,3 +322,15 @@ pub fn sheet_cover(st: *const SheetState) f32 {
     std.debug.assert(!std.math.isNan(c));
     return c;
 }
+
+const capsule_kit = @import("../kit/capsule_button.zig");
+pub const Button = capsule_kit.Options;
+pub const ButtonStyle = capsule_kit.Style;
+pub const ButtonSize = capsule_kit.Size;
+
+// The platform's capsule button (see kit/capsule_button.zig).
+pub fn button(o: Button) *node.Node {
+    const fc = frame_ctx.get();
+    std.debug.assert(o.label.len > 0);
+    return capsule_kit.view(fc.arena, fc.theme, .cupertino, o);
+}
