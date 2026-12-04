@@ -101,12 +101,21 @@ pub fn view(a: A, t: *const Theme, lang: Language, o: Options) *Node {
         // Sides only: zigui's pad is one value for all four, and a 40dp capsule has no room
         // for 24dp above and below its label.
         node.col(a, .{ .width = m.side, .shrink = 0 }, &.{}),
-        label,
+        // Roboto's line box sits its caps about 1dp low; a 2dp floor under the label lifts it
+        // onto the capsule's optical center (measured on the M3 regular size).
+        if (lang == .material) lifted(a, label) else label,
         node.col(a, .{ .width = m.side, .shrink = 0 }, &.{}),
     });
     std.debug.assert(m.height > m.text);
     // A column stretches its children: the row lets the capsule hug its label unless `fill`.
     return node.row(a, .{}, &.{capsule});
+}
+
+fn lifted(a: A, label: *Node) *Node {
+    std.debug.assert(label.kind == .text);
+    const floor = node.col(a, .{ .height = 2, .shrink = 0 }, &.{});
+    std.debug.assert(floor.children.len == 0);
+    return node.col(a, .{}, &.{ label, floor });
 }
 
 const testing = std.testing;
