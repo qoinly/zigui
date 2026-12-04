@@ -29,7 +29,7 @@ const INSIDE: f32 = 20;
 const LABEL: f32 = 20;
 const NOTE_TOP: f32 = 16;
 const NOTE_ICON: f32 = 24;
-const NOTE_GAP: f32 = 20; // Settings sets its text 16dp under the glyph's 44dp frame
+const NOTE_GAP: f32 = 21; // Settings sets its text 16dp under the glyph's 44dp frame
 const NOTE_TEXT: f32 = 14;
 
 pub const Options = struct {

@@ -61,6 +61,9 @@ pub const Field = struct {
     // The native editor's id; the clear also uses id + 1, so keep both free.
     id: u32,
     placeholder: []const u8 = "",
+    // A secret the user types or pastes (a recovery phrase, an invite): shown, but the keyboard
+    // treats it as a password, so it offers no suggestions and learns nothing from it.
+    secret: bool = false,
 };
 
 pub const Options = struct {
@@ -294,6 +297,8 @@ fn field_row(st: *pd.State, fd: Field, v: f32) *Node {
             .focused = live,
             .font_size = TITLE,
             .placeholder = fd.placeholder,
+            .kind = if (fd.secret) .password else .text,
+            .reveal = fd.secret,
             .paint = fc.paint,
         },
     )}));

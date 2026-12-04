@@ -306,7 +306,7 @@ zigui.material.footer_note("Your workspaces are end-to-end encrypted.")
   is 74.9dp tall, radius 28, in the tint's container color whether on or off, the 20sp label
   20dp inside it and the Material switch 20dp from its right edge. The whole bar takes the
   tap. Measured on Android 16 Settings (Location, Dark theme).
-- `material.footer_note`: an info glyph (24dp, 16dp above it) and the 14sp note 20dp under it,
+- `material.footer_note`: an info glyph (24dp, 16dp above it) and the 14sp note 21dp under it,
   24dp from each side, both in the muted foreground.
 
 ## Sheets
@@ -440,7 +440,9 @@ return zigui.cupertino.alert(f, .{
   leads to: a filled capsule in the theme's primary, run by Return), `disabled` (dimmed and
   inert); at most `alert_max`, at most one `.cancel`), `field`, `on_close` + `ctx`.
 - `field` (`AlertField`: `text`, a caller-owned `TextField`; `id`, the editor's id, with
-  `id + 1` also used; `placeholder`): a text field between the text and the actions, the
+  `id + 1` also used; `placeholder`; `secret`, for a phrase, code or link the user must not
+  have the keyboard suggest or learn: shown, but typed as a visible password): a text field
+  between the text and the actions, the
   iOS way to ask for one short value (a new name). It is focused while the alert is up,
   holds 17pt text and a clear button, and the alert sits above the keyboard. Return runs
   the preferred action and Escape the cancel one (iOS reports only Return; Escape comes from
