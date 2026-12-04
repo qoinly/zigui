@@ -30,6 +30,18 @@ There is one clipboard for the whole app. `changed()` fires once per change and
 your own writes don't count, so poll it once a frame. See
 `examples/clipboard_demo.zig`.
 
+On Android, `changed()` compares the clip's timestamp and never reads its content, so it
+shows no "pasted" toast. While the app is unfocused, Android 10 and up hide the clipboard
+from it; `changed()` then reports nothing, and a change made meanwhile shows on the first
+poll back in focus. A clear by another app is not reported. An app that clears its own
+clip after a delay should do it in focus, after checking `changed()`: unfocused, it cannot
+tell whether the clip is still its own.
+
+`write_sensitive` marks the clip with `EXTRA_IS_SENSITIVE`: from API 33
+the system preview hides it, and so do keyboards that honour the flag; older versions ignore
+it. Android has no per-clip expiry (13 and up clear the clipboard after about an hour), so
+`expire_seconds` is yours to act on.
+
 ## Fullscreen
 
 ```zig

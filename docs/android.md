@@ -224,7 +224,7 @@ lookup fails, so a call is never a crash:
 | Domain | Reaches |
 |---|---|
 | `napi.notifications` | post a notification, show a toast |
-| `napi.clipboard` | read / write the clipboard |
+| `napi.clipboard` | read / write the clipboard; see [system.md](system.md#clipboard) |
 | `napi.haptics` | the view's haptic feedback constants, vibrate |
 | `napi.device` | battery level, charging, connectivity |
 | `napi.display` | keep-awake, status-bar icons, immersive mode, orientation, brightness |
