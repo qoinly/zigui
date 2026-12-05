@@ -559,7 +559,8 @@ writes it once.
 
 - Android's dialog, measured on Android 15's AlertDialog (Settings, Device name): the card
   26.5dp in from the screen's sides (at most 560dp wide), 28dp corners, 24dp padding, a 20sp
-  title, a 14sp message, an 18sp field over an underline (2dp primary while typing), text
+  title, a 14sp message (each line its own paragraph, a blank line a line's height, as
+  TextView breaks it), an 18sp field over an underline (2dp primary while typing), text
   buttons on the trailing edge (14sp medium, at least 64dp wide, primary; destructive in
   the destructive color; disabled at 38%; stacked on the trailing edge, the confirming
   action on top, when their labels don't fit one row), the page dimmed 60%. It fades in

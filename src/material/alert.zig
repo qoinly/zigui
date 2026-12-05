@@ -26,6 +26,7 @@ const TOP: f32 = 20; // the card's top to the title's line box
 const TITLE: f32 = 20;
 const MESSAGE: f32 = 14;
 const GAP: f32 = 16; // between the title, the message and the field
+const MAX_LINES = 16; // message lines kept apart, blank ones included
 const FIELD_TEXT: f32 = 18;
 const FIELD_H: f32 = 44; // the field's line, its underline at the bottom
 const EDITOR_INSET = @import("../kit/input.zig").PAD; // where the kit's editor sets its text
@@ -106,7 +107,7 @@ fn card(o: Options, w: f32, v: f32, stack: bool) *Node {
         kids.add(node.col(fc.arena, .{ .height = GAP, .shrink = 0 }, &.{}));
         var quiet = t.foreground;
         quiet.a = 0.7 * v;
-        kids.add(padded(node.text(fc.arena, m, .{ .size = MESSAGE, .color = quiet })));
+        kids.add(paragraphs(m, quiet));
     }
     if (o.field) |fd| {
         kids.add(node.col(fc.arena, .{ .height = GAP / 2, .shrink = 0 }, &.{}));
@@ -133,6 +134,28 @@ fn ink(c: Rgba, v: f32) Rgba {
     var out = c;
     out.a *= v;
     return out;
+}
+
+// The message, a paragraph per line, as the platform's TextView breaks it: text wraps only at
+// spaces, so a line break drawn as one run joined a host to a path and clipped the path.
+fn paragraphs(m: []const u8, ink_c: Rgba) *Node {
+    const fc = frame_ctx.get();
+    std.debug.assert(m.len > 0);
+    std.debug.assert(ink_c.a >= 0);
+    var kids: Kids(MAX_LINES) = .{};
+    var it = std.mem.splitScalar(u8, m, '\n');
+    var start: usize = 0;
+    while (it.next()) |line| {
+        // At the cap the rest joins the last paragraph rather than being lost.
+        const last = kids.len + 1 == MAX_LINES;
+        const text = if (last) m[start..] else line;
+        start += line.len + 1;
+        // An empty line keeps a line of the message's own height, as TextView leaves it.
+        const shown = if (text.len == 0) " " else text;
+        kids.add(padded(node.text(fc.arena, shown, .{ .size = MESSAGE, .color = ink_c })));
+        if (last) break;
+    }
+    return node.col(fc.arena, .{ .shrink = 0 }, kids.slice());
 }
 
 // A line between the card's side paddings, wrapping there.
@@ -289,6 +312,26 @@ fn test_close(ctx: ?*anyopaque, picked: ?usize) void {
     _ = ctx;
     _ = picked;
     test_closed += 1;
+}
+
+test "material alert: each message line is its own block, a blank one included" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const theme = @import("../window/types.zig").Theme.default_light();
+    var pc: @import("../window/paint.zig").PaintContext = undefined; // the fields read only
+    pc.kbd_top_y = 1e9;
+    var fc = frame_ctx.FrameCtx{ .arena = arena_state.allocator(), .theme = &theme, .paint = &pc };
+    frame_ctx.enter(&fc);
+    defer frame_ctx.leave();
+    const msg = paragraphs("Send to host.\n/data/user/\n0/app\n\nRemembered.", theme.foreground);
+    try std.testing.expectEqual(@as(usize, 5), msg.children.len);
+    const blank = msg.children[3].children[1].children[0];
+    try std.testing.expectEqualStrings(" ", blank.text);
+    var many: [40]u8 = @splat('\n');
+    many[0] = 'a';
+    many[39] = 'z';
+    const capped = paragraphs(&many, theme.foreground);
+    try std.testing.expectEqual(@as(usize, MAX_LINES), capped.children.len);
 }
 
 test "material alert: title, message, field and buttons build; a pick closes it once" {
