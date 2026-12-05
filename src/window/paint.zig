@@ -1039,6 +1039,7 @@ pub const PaintContext = struct {
         }
         note_poll(self.animating, self.redraw_at, self.now_s);
         if (!self.renderer.dirty) return null;
+        self.text_system.next_frame(); // lines shaped from here on are this frame's
 
         self.prims.clearRetainingCapacity();
         self.sprites.clearRetainingCapacity();
