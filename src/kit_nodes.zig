@@ -1339,8 +1339,7 @@ const SelectOverlaySpec = struct {
             );
             if (shown) {
                 field_frames(pc);
-                var tmp: [256]u8 = undefined;
-                fld.set(pc.text_field_value(&tmp));
+                pull_value(pc, fld);
                 if (!custom_shell.text_field_native_paint) {
                     try draw_field_overlay(
                         b,
@@ -1781,9 +1780,20 @@ fn edit_begin(
     // Keep the whole box above a soft keyboard, not just the text line inside it.
     pc.focused_field_rect = .{ r.origin.x, r.origin.y, r.size.width, r.size.height };
     field_frames(pc);
-    var tmp: [256]u8 = undefined;
-    field.set(pc.text_field_value(&tmp));
+    pull_value(pc, field);
     return true;
+}
+
+// The editor is read while drawing, after the view was built from the old value. A changed
+// value asks for one more frame, so what the view derives from it (search results, a
+// filtered list) catches up now instead of at the next caret blink or input.
+fn pull_value(pc: *custom_paint.PaintContext, field: *TextField) void {
+    var tmp: [256]u8 = undefined;
+    const value = pc.text_field_value(&tmp);
+    std.debug.assert(value.len <= tmp.len);
+    std.debug.assert(field.len <= field.buf.len);
+    if (!std.mem.eql(u8, value, field.slice())) pc.request_redraw_after(0);
+    field.set(value);
 }
 
 // Draws what the editor shows over the box: the overlay's text and caret, or on a
