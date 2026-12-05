@@ -34,10 +34,14 @@ const ACTION_PAD: f32 = 12; // the action's tap area reaches this far past its i
 
 pub const HEIGHT_PLAIN: f32 = 44;
 pub const HEIGHT_DESC: f32 = 62;
-// A title too long for one line wraps onto a second, in the description's height.
-pub const HEIGHT_WRAP: f32 = 62;
+// A title too long for one line wraps, up to TITLE_LINES; each line past the first adds
+// HEIGHT_LINE, so two lines stand as tall as a description.
+pub const HEIGHT_LINE: f32 = 18;
+pub const TITLE_LINES = 3;
+pub const HEIGHT_MAX: f32 = HEIGHT_PLAIN + HEIGHT_LINE * (TITLE_LINES - 1);
 comptime {
-    std.debug.assert(HEIGHT_WRAP <= HEIGHT_DESC); // the tallest a toast gets is a description's
+    std.debug.assert(HEIGHT_PLAIN + HEIGHT_LINE == HEIGHT_DESC);
+    std.debug.assert(HEIGHT_MAX >= HEIGHT_DESC);
 }
 
 const PAD: f32 = 14;
@@ -62,8 +66,9 @@ fn action_style(theme: *const Theme, op: f32) label.Style {
 }
 
 // The text's room in a toast `w` wide: the left edge past the icon, the right edge short of
-// the action, and where an overlong title breaks onto its second line.
-const Layout = struct { tx: f32, right: f32, brk: ?usize, h: f32 };
+// the action, and where an overlong title breaks into lines (title[0..ends[0]], then each next
+// line from past the space that ended the one before).
+const Layout = struct { tx: f32, right: f32, ends: [TITLE_LINES]usize, lines: u8, h: f32 };
 
 fn layout(b: *RenderBuilder, x: f32, w: f32, opts: ToastOptions) Layout {
     std.debug.assert(w > 0);
@@ -73,12 +78,33 @@ fn layout(b: *RenderBuilder, x: f32, w: f32, opts: ToastOptions) Layout {
         const aw = label.measure(b, opts.action, action_style(opts.theme, 1)).width;
         right -= aw + ACTION_PAD;
     }
-    const has_desc = opts.description.len > 0;
+    var lay = Layout{ .tx = tx, .right = right, .ends = @splat(opts.title.len), .lines = 1, .h = HEIGHT_PLAIN };
+    if (opts.description.len > 0) {
+        lay.h = HEIGHT_DESC;
+        return lay;
+    }
     const sty = title_style(opts.theme, 1);
-    const brk = if (has_desc) null else wrap_at(b, opts.title, right - tx, sty);
-    const h: f32 = if (has_desc) HEIGHT_DESC else if (brk != null) HEIGHT_WRAP else HEIGHT_PLAIN;
-    std.debug.assert(h >= HEIGHT_PLAIN);
-    return .{ .tx = tx, .right = right, .brk = brk, .h = h };
+    var from: usize = 0;
+    while (lay.lines < TITLE_LINES) {
+        const rest = opts.title[from..];
+        const brk = wrap_at(b, rest, right - tx, sty) orelse break;
+        lay.ends[lay.lines - 1] = from + brk;
+        from += brk + 1;
+        lay.lines += 1;
+    }
+    std.debug.assert(lay.lines >= 1 and lay.lines <= TITLE_LINES);
+    lay.h = HEIGHT_PLAIN + HEIGHT_LINE * @as(f32, @floatFromInt(lay.lines - 1));
+    std.debug.assert(lay.h <= HEIGHT_MAX);
+    return lay;
+}
+
+// Line `i` of the title as laid out, its leading spaces dropped.
+fn title_line(title: []const u8, lay: *const Layout, i: usize) []const u8 {
+    std.debug.assert(i < lay.lines);
+    const start = if (i == 0) 0 else lay.ends[i - 1] + 1;
+    const end = if (i + 1 == lay.lines) title.len else lay.ends[i];
+    std.debug.assert(start <= end and end <= title.len);
+    return std.mem.trimStart(u8, title[start..end], " ");
 }
 
 // The space after the last word that still fits `max_w`, for a title wider than that; null
@@ -101,11 +127,12 @@ fn wrap_at(b: *RenderBuilder, text: []const u8, max_w: f32, sty: label.Style) ?u
     return best;
 }
 
-// The height a toast `w` wide takes with these options: one line, two, or a description.
+// The height a toast `w` wide takes with these options: one title line up to TITLE_LINES, or a
+// description.
 pub fn height(b: *RenderBuilder, w: f32, opts: ToastOptions) f32 {
     std.debug.assert(w > 0);
     const h = layout(b, 0, w, opts).h;
-    std.debug.assert(h <= HEIGHT_DESC);
+    std.debug.assert(h <= HEIGHT_MAX);
     return h;
 }
 
@@ -145,7 +172,7 @@ pub fn render(b: *RenderBuilder, x: f32, y: f32, w: f32, opts: ToastOptions) Ren
     const below_h: f32 = if (opts.description.len > 0) blk: {
         const dm = label.measure(b, opts.description, desc_sty);
         break :blk DESC_GAP + dm.ascent + dm.descent;
-    } else if (lay.brk != null) LINE_GAP + title_h else 0;
+    } else (LINE_GAP + title_h) * @as(f32, @floatFromInt(lay.lines - 1));
     const block_top = y + (h - title_h - below_h) / 2;
     // Icon and action center on the first line, not the block, so the glyph and its label
     // share one optical mid-line.
@@ -153,13 +180,11 @@ pub fn render(b: *RenderBuilder, x: f32, y: f32, w: f32, opts: ToastOptions) Ren
     try draw_edges(b, x, y, w, h, title_cy, opts);
 
     const max_w = lay.right - lay.tx;
-    const line1 = if (lay.brk) |k| opts.title[0..k] else opts.title;
-    _ = try label.render_clamped(b, lay.tx, block_top, line1, max_w, title_sty);
-    if (lay.brk) |k| {
-        const y2 = block_top + title_h + LINE_GAP;
-        const rest = std.mem.trimStart(u8, opts.title[k + 1 ..], " ");
-        _ = try label.render_clamped(b, lay.tx, y2, rest, max_w, title_sty);
-    } else if (opts.description.len > 0) {
+    for (0..lay.lines) |i| {
+        const ly = block_top + (title_h + LINE_GAP) * @as(f32, @floatFromInt(i));
+        _ = try label.render_clamped(b, lay.tx, ly, title_line(opts.title, &lay, i), max_w, title_sty);
+    }
+    if (opts.description.len > 0) {
         const y2 = block_top + title_h + DESC_GAP;
         _ = try label.render_clamped(b, lay.tx, y2, opts.description, max_w, desc_sty);
     }

@@ -52,8 +52,8 @@ whole stack; you own the slot array and push into it from a callback.
 | `slots` | `[]ToastSlot` | (required) | Caller-owned, cross-frame; one entry per concurrent toast |
 | `bottom_inset` | `f32` | `0` | Extra space reserved at the bottom of the hud, so the stack floats above a footer / status bar the hud draws over |
 
-Long lines don't overflow: a title too long for one line wraps onto a second at a word
-break, and the second line and the description are clamped to the card's inner width and
+Long lines don't overflow: a title too long for one line wraps at word breaks onto up to
+three lines, and the third line and the description are clamped to the card's inner width and
 ellipsized. Each toast in the stack takes its own height.
 
 `ToastSlot`:
