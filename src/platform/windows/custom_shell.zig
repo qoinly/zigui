@@ -1255,7 +1255,51 @@ fn ensure_edit(parent: win32.HWND) ?win32.HWND {
         instance,
         null,
     );
+    if (g_edit) |e| subclass_edit(e);
     return g_edit;
+}
+
+// The EDIT child's own procedure, kept to forward every message to.
+var g_edit_proc: ?win32.WNDPROC = null;
+
+// The kit draws the field, and redraws only when asked while it holds focus (at the caret's
+// blink edges), so every edit and caret move the EDIT child makes asks for a frame here.
+fn subclass_edit(edit: win32.HWND) void {
+    std.debug.assert(g_edit_proc == null);
+    const proc: isize = @bitCast(@intFromPtr(&edit_proc));
+    const prev = win32.SetWindowLongPtrW(edit, win32.GWLP_WNDPROC, proc);
+    if (prev == 0) return; // keep the plain EDIT: the field then updates on the next frame
+    g_edit_proc = @ptrFromInt(@as(usize, @bitCast(prev)));
+    std.debug.assert(g_edit_proc != null);
+}
+
+fn edit_proc(
+    hwnd: win32.HWND,
+    msg: win32.UINT,
+    w: win32.WPARAM,
+    l: win32.LPARAM,
+) callconv(.winapi) win32.LRESULT {
+    std.debug.assert(@intFromPtr(hwnd) != 0);
+    const prev = g_edit_proc orelse return win32.DefWindowProcW(hwnd, msg, w, l);
+    std.debug.assert(g_edit == null or g_edit.? == hwnd); // one EDIT child, reused
+    const r = win32.CallWindowProcW(prev, hwnd, msg, w, l);
+    // After these the EDIT child's text, selection or caret may differ.
+    switch (msg) {
+        win32.WM_KEYDOWN,
+        win32.WM_CHAR,
+        win32.WM_CUT,
+        win32.WM_PASTE,
+        win32.WM_CLEAR,
+        win32.WM_UNDO,
+        win32.WM_IME_COMPOSITION,
+        win32.WM_IME_ENDCOMPOSITION,
+        win32.WM_LBUTTONDOWN,
+        win32.WM_LBUTTONUP,
+        win32.WM_MOUSEMOVE,
+        => request_redraw(),
+        else => {},
+    }
+    return r;
 }
 
 pub fn show_text_field(

@@ -1121,7 +1121,10 @@ fn on_key_press(ev: *const xcb.InputDeviceEvent) void {
     // The visible editor is the windows EDIT child with focus: it consumes
     // every key; widget dispatch resumes when the field hides.
     if (field.consumes_key(g_keyboard_focus)) {
+        // The field edits its own buffer, so nothing else marks the frame dirty: ask for it,
+        // as the kit no longer redraws every refresh while a field holds focus.
         field.apply_key(event, field_clipboard);
+        request_redraw();
         return;
     }
     if (g_dispatch) |d| d.on_key(ctx_for(win, d.ctx), event);

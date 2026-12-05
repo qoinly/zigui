@@ -158,7 +158,8 @@ the parking off or sets that interval. On X11, Windows and on every display-link
 platform (macOS, iOS, Android) an idle window takes only those wakeups: the window's
 display link stops and restarts on input, keyboard or inset movement, a redraw
 request, a finished `background` job, a resize, a scheduled redraw or the idle
-interval.
+interval. A focused text field adds two wakeups a second, at its caret's blink edges;
+each edit, paste or caret move asks for its own frame, so typing never waits on them.
 
 ## Batching (why overlays mask glyphs)
 

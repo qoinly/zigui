@@ -268,6 +268,12 @@ pub const WM_NCMOUSELEAVE: UINT = 0x02A2;
 pub const WM_KEYDOWN: UINT = 0x0100;
 pub const WM_KEYUP: UINT = 0x0101;
 pub const WM_CHAR: UINT = 0x0102;
+pub const WM_CUT: UINT = 0x0300;
+pub const WM_PASTE: UINT = 0x0302;
+pub const WM_CLEAR: UINT = 0x0303;
+pub const WM_UNDO: UINT = 0x0304;
+pub const WM_IME_ENDCOMPOSITION: UINT = 0x010E;
+pub const WM_IME_COMPOSITION: UINT = 0x010F;
 pub const WM_SYSKEYDOWN: UINT = 0x0104;
 pub const WM_SYSKEYUP: UINT = 0x0105;
 pub const WM_DPICHANGED: UINT = 0x02E0;
@@ -535,6 +541,13 @@ pub extern "user32" fn SetWindowLongPtrW(
     value: isize,
 ) callconv(.winapi) isize;
 pub extern "user32" fn GetWindowLongPtrW(hwnd: HWND, index: i32) callconv(.winapi) isize;
+pub extern "user32" fn CallWindowProcW(
+    prev: WNDPROC,
+    hwnd: HWND,
+    msg: UINT,
+    w: WPARAM,
+    l: LPARAM,
+) callconv(.winapi) LRESULT;
 pub extern "user32" fn LoadCursorW(instance: ?HINSTANCE, name: LPCWSTR) callconv(.winapi) ?HCURSOR;
 pub extern "user32" fn SetCursor(cursor: ?HCURSOR) callconv(.winapi) ?HCURSOR;
 pub extern "user32" fn ShowCursor(show: BOOL) callconv(.winapi) i32;
