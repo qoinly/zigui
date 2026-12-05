@@ -81,6 +81,9 @@ pub const Node = struct {
     shadow: ?Shadow = null, // drawn under the box, in its shape
     // text (colour resolved at draw: explicit override, else muted/foreground)
     text: []const u8 = "",
+    // The text's family and weight, resolved once a frame by shape_text for every measure
+    // and the draw (null: not resolved, as in layout_rects).
+    font_id: ?text_system.FontId = null,
     color: ?Rgba = null,
     muted: bool = false,
     font_size: f32 = 14,
@@ -482,7 +485,7 @@ fn shape_text(b: *RenderBuilder, n: *Node, depth: u32) void {
     switch (n.kind) {
         // Text wraps to the width it is handed at layout, so the engine
         // MeasureFunc (register_tree) reports its size - nothing to pin here.
-        .text => {},
+        .text => n.font_id = b.text_system.get_font_id(text_family(n), n.weight),
         .leaf => if (n.leaf_measure) |m| {
             // A measured 0 on an axis = "fill this axis": leave it .auto so the
             // parent's cross-stretch (or the leaf's own flex_grow) sizes it, then
@@ -517,7 +520,7 @@ fn text_measure(ctx: *anyopaque, proposal: geometry.SizeProposal) geometry.Size(
     const n: *Node = @ptrCast(@alignCast(ctx));
     std.debug.assert(n.kind == .text);
     const b = measure_b orelse return approx_text(n, proposal);
-    var sty = label.Style{ .font_size = n.font_size, .weight = n.weight };
+    var sty = label.Style{ .font_size = n.font_size, .weight = n.weight, .font_id = n.font_id };
     if (n.font_family.len > 0) sty.font_family = n.font_family;
     // A truncating label is a single clamped line, never wrapped: report a
     // single-line height (so flex cross-centering keeps it vertically centered
@@ -712,6 +715,7 @@ fn draw_tree(
                 .font_size = n.font_size,
                 .weight = n.weight,
                 .color = text_color(theme, n),
+                .font_id = n.font_id,
             };
             if (n.font_family.len > 0) sty.font_family = n.font_family;
             const spr0 = b.sprites.items.len;
@@ -1388,4 +1392,12 @@ test "a scroll draws only the rows its viewport shows; culled rows keep rect_out
     try std.testing.expectEqual(@as(f32, (rows - 1) * 20), last_rect[1]);
     try std.testing.expectEqual(@as(u32, 1), probe.draws); // drawn, its quad dropped
     try std.testing.expect(g_cull == null); // the tree's rect does not leak to the next one
+}
+
+// The family a text node draws in: its own, or the label default.
+fn text_family(n: *const Node) []const u8 {
+    std.debug.assert(n.kind == .text);
+    const default = (label.Style{}).font_family;
+    std.debug.assert(default.len > 0);
+    return if (n.font_family.len > 0) n.font_family else default;
 }

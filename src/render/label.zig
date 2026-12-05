@@ -12,7 +12,14 @@ pub const Style = struct {
     weight: FontWeight = .normal,
     color: color.Rgba = .{ .r = 1.0, .g = 1.0, .b = 1.0, .a = 1.0 },
     font_family: []const u8 = ".AppleSystemUIFont",
+    // The family and weight resolved already (a text node does it once a frame): skips the
+    // lookup by family name that every measure and draw otherwise repeats.
+    font_id: ?text_system.FontId = null,
 };
+
+fn font_of(b: *RenderBuilder, style: Style) text_system.FontId {
+    return style.font_id orelse b.text_system.get_font_id(style.font_family, style.weight);
+}
 
 pub fn render(
     b: *RenderBuilder,
@@ -22,7 +29,7 @@ pub fn render(
     style: Style,
 ) RenderError!f32 {
     if (text.len == 0) return 0;
-    const fid = b.text_system.get_font_id(style.font_family, style.weight);
+    const fid = font_of(b, style);
     const line = b.text_system.shape_text(text, style.font_size, fid);
     try b.text_system.sprites_for_line(
         line,
@@ -95,7 +102,7 @@ pub fn centered_top(region_y: f32, region_h: f32, m: Size) f32 {
 
 pub fn measure(b: *RenderBuilder, text: []const u8, style: Style) Size {
     if (text.len == 0) return .{ .width = 0, .ascent = 0, .descent = 0 };
-    const fid = b.text_system.get_font_id(style.font_family, style.weight);
+    const fid = font_of(b, style);
     const line = b.text_system.shape_text(text, style.font_size, fid);
     return .{
         .width = line.width,
