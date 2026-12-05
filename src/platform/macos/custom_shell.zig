@@ -3,6 +3,7 @@ const objc = @import("objc.zig");
 const types = @import("../../window/types.zig");
 const input = @import("../../input.zig");
 const geometry = @import("../../geometry.zig");
+const display_link = @import("../../display_link.zig");
 
 const Id = objc.Id;
 const Sel = objc.Sel;
@@ -878,7 +879,13 @@ fn recenter_traffic_lights(window: Id) void {
     center_traffic_light(window, NSWindowZoomButton, g_traffic_light_y, dx);
 }
 
+// A link stopped while idle draws the window's new state now, not at the idle interval.
+fn window_wake_imp(_: Id, _: Sel, _: Id) callconv(.c) void {
+    display_link.wake_any();
+}
+
 fn window_did_resize_imp(_: Id, _: Sel, notif: Id) callconv(.c) void {
+    display_link.wake_any(); // a link stopped while idle draws the new size, not a stretched frame
     const win = objc.msg_send(Id, notif, "object", .{});
     if (@intFromPtr(win) != 0) recenter_traffic_lights(win);
 }
@@ -972,6 +979,11 @@ fn ensure_window_delegate() ?Id {
             @ptrCast(&window_occlusion_imp),
             "v@:@",
         );
+        // State a view reads each frame without an input event: the screen it is on, and
+        // whether it is the key window.
+        inline for (.{ "windowDidChangeScreen:", "windowDidBecomeKey:", "windowDidResignKey:" }) |name| {
+            _ = objc.class_addMethod(c, objc.sel(name), @ptrCast(&window_wake_imp), "v@:@");
+        }
         objc.objc_registerClassPair(c);
         g_window_delegate_class = c;
         break :blk c;

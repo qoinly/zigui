@@ -1436,9 +1436,9 @@ fn paint_tick_thunk(p: ?*anyopaque) callconv(.c) void {
             soonest_deadline_ms;
         windows_loop.publish_demand(@ptrCast(s), demand);
     };
-    // A mobile link that pauses while idle learns this tick's demand on every exit, read
+    // A link that pauses while idle learns this tick's demand on every exit, read
     // after the build: the view sets animating and its next redraw while it builds.
-    defer if (comptime display_link.pauses_when_idle) display_link.publish_demand(s.paint_ctx.demand_ms());
+    defer if (comptime display_link.pauses_when_idle) display_link.publish_demand(@ptrCast(s), s.paint_ctx.demand_ms());
     custom_shell.release_grab_if_blurred();
     const frame = s.paint_ctx.tick() orelse return;
     s.paint_ctx.cursor = .default; // consumer re-requests it while hovering an edge

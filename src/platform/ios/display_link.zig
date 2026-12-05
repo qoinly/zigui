@@ -113,7 +113,8 @@ pub const DisplayLink = struct {
 
 // Main thread, after each tick: 0 keeps vsync pacing, >0 is the next scheduled redraw
 // this many ms out, -1 is nothing scheduled.
-pub fn publish_demand(demand_ms: i32) void {
+pub fn publish_demand(ctx: *anyopaque, demand_ms: i32) void {
+    _ = ctx; // one surface, one link
     std.debug.assert(pthread_main_np() != 0);
     std.debug.assert(demand_ms >= -1);
     if (!g_slot.running) return;

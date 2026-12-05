@@ -1,5 +1,6 @@
 const std = @import("std");
 const objc = @import("objc.zig");
+const display_link = @import("../../display_link.zig");
 const types = @import("../../menu.zig");
 
 const Id = objc.Id;
@@ -194,6 +195,7 @@ fn menu_item_clicked_imp(_: Id, _: Sel, sender: Id) callconv(.c) void {
             stored.menu_action.dispatch_fn(stored.menu_action.action_ptr, app);
         }
     }
+    display_link.wake_any(); // the action's result draws now on a link stopped while idle
 }
 
 fn create_ns_string(str: []const u8) Id {

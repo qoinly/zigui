@@ -18,13 +18,14 @@ pub const PaintCallback = impl.dispatch_function_t;
 pub const DisplayId = impl.CGDirectDisplayID;
 pub const get_main_display_id = impl.get_main_display_id;
 
-// Idle pause on a mobile vsync link. A platform that has it pauses its link while the
-// paint loop reports no demand and resumes it on wake_any (callable from any thread);
-// elsewhere both are no-ops and the platform's own loop paces itself.
+// Idle pause on a display-link-driven platform. One that has it stops a window's link
+// while that window's paint loop reports no demand (publish_demand, keyed by the loop's
+// RunState) and restarts it on wake_any (callable from any thread); elsewhere both are
+// no-ops and the platform's own loop paces itself.
 pub const pauses_when_idle = @hasDecl(impl, "publish_demand");
 
-pub fn publish_demand(demand_ms: i32) void {
-    if (comptime pauses_when_idle) impl.publish_demand(demand_ms);
+pub fn publish_demand(ctx: *anyopaque, demand_ms: i32) void {
+    if (comptime pauses_when_idle) impl.publish_demand(ctx, demand_ms);
 }
 
 pub fn wake_any() void {
