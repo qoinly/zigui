@@ -53,8 +53,9 @@ For each region `render_at` runs three passes over the tree:
 3. **Draw** - walk top-down (parent before child, so z-order is correct),
    emitting quads, text, and sprites, and registering click hitboxes.
 
-Shaping is cached per string, size and font, under an 8 MiB budget
-(`SHAPE_CACHE_BYTES`, about four times what a 3,000-row table needs): a string not read
+Shaping is cached per string, size and font, under an 8 MiB budget that counts the lines
+and every slot of the cache's map (`SHAPE_CACHE_BYTES`, about three times what a 3,000-row
+table needs): a string not read
 for 120 frames is dropped first, then any the frame has not read, and a frame that alone
 fills the budget shapes the rest without keeping them.
 

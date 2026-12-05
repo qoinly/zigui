@@ -335,17 +335,19 @@ const ShapeCache = std.HashMap(
     ShapeKeyCtx,
     std.hash_map.default_max_load_percentage,
 );
-// The bytes shaped lines may hold (their slabs plus the map's share). Past it, a line not read
-// for EVICT_IDLE_FRAMES goes first, then any not read this frame; a frame whose own lines
-// fill the budget shapes the rest without keeping them. Measured on a dashboard of real rows:
-// 300 rows held 1,030 lines in 0.31 MB, 3,000 rows 6,430 lines in 1.95 MB; 8 MiB leaves four
-// times that. It replaced a clear-all at 4,096 lines, past which such a view re-shaped every
-// string every frame (layout 1.3 s a frame at 3,000 rows, 0.28 s after).
+// The bytes shaped lines may hold: their slabs plus every slot of the map, empty or not.
+// Past it, a line not read for EVICT_IDLE_FRAMES goes first, then any not read this frame;
+// a frame whose own lines fill the budget shapes the rest without keeping them. Measured on
+// a dashboard of real rows: 300 rows held 1,030 lines in 0.31 MB of slabs, 3,000 rows 6,430
+// lines in 1.95 MB; 8 MiB leaves about three times that with the map's slots. It replaced a
+// clear-all at 4,096 lines, past which such a view re-shaped every string every frame
+// (layout 1.3 s a frame at 3,000 rows, 0.28 s after).
 pub const SHAPE_CACHE_BYTES: usize = 8 * 1024 * 1024;
 const EVICT_IDLE_FRAMES: u32 = 120;
 const SLAB_ALIGN = @max(@alignOf(ShapedRun), @alignOf(ShapedGlyph));
-// A map slot's share of the budget, so ten thousand short strings count too.
-const ENTRY_OVERHEAD: usize = @sizeOf(ShapeKey) + @sizeOf(ShapeEntry) + 1;
+// One slot of the map (key, value, metadata byte): the map's capacity counts against the budget,
+// so ten thousand short strings count too, and a map grown once keeps counting.
+const SLOT_BYTES: usize = @sizeOf(ShapeKey) + @sizeOf(ShapeEntry) + 1;
 
 pub const TextSystem = struct {
     allocator: Allocator,
@@ -353,7 +355,7 @@ pub const TextSystem = struct {
     atlas: NativeAtlas,
     default_font_id: FontId = UNSET_FONT_ID,
     shape_cache: ShapeCache,
-    shape_bytes: usize = 0, // what the cached lines hold, against shape_budget
+    shape_bytes: usize = 0, // the lines' slabs; with the map's slots, held against shape_budget
     shape_budget: usize = SHAPE_CACHE_BYTES,
     frame: u32 = 1, // advanced by next_frame; entries remember the last one that read them
     swept: u32 = 0, // the frame of the last eviction sweep: at most one a frame
@@ -381,6 +383,23 @@ pub const TextSystem = struct {
         self.shape_bytes = 0;
     }
 
+    // The map's footprint once it holds `count` lines: its slots at the capacity it has, or
+    // the doubled one a put past the max load would grow it to.
+    fn map_bytes(self: *const TextSystem, count: usize) usize {
+        const cap: usize = self.shape_cache.capacity();
+        const load = std.hash_map.default_max_load_percentage;
+        const fits = count * 100 <= cap * load;
+        const grown = std.math.ceilPowerOfTwoAssert(usize, count * 100 / load + 1);
+        const slots = if (fits) cap else @max(8, grown);
+        std.debug.assert(slots >= cap);
+        return slots * SLOT_BYTES;
+    }
+
+    fn total_bytes(self: *const TextSystem, extra_slab: usize, extra_lines: usize) usize {
+        const lines = self.shape_cache.count() + extra_lines;
+        return self.shape_bytes + extra_slab + self.map_bytes(lines);
+    }
+
     // A new frame begins: lines read from now on are this frame's, and may not be evicted
     // until the next one.
     pub fn next_frame(self: *TextSystem) void {
@@ -390,22 +409,28 @@ pub const TextSystem = struct {
         std.debug.assert(self.frame != 0);
     }
 
-    // Frees cached lines until `need` more bytes fit: first those idle for EVICT_IDLE_FRAMES,
-    // then any this frame has not read. False when this frame's own lines fill the budget.
-    fn make_room(self: *TextSystem, need: usize) bool {
-        std.debug.assert(need > 0);
-        if (self.shape_bytes + need <= self.shape_budget) return true;
+    // Frees cached lines until a line of `slab` bytes fits: first those idle for
+    // EVICT_IDLE_FRAMES, then any this frame has not read. False when this frame's own lines
+    // fill the budget. A sweep that removed lines rehashes, since removal leaves tombstones and
+    // a map that only evicts never grows to clear them: lookups of missing strings would end
+    // up probing the whole table.
+    fn make_room(self: *TextSystem, slab: usize) bool {
+        std.debug.assert(slab > 0);
+        if (self.total_bytes(slab, 1) <= self.shape_budget) return true;
         if (self.swept == self.frame) return false; // one O(n) sweep a frame at most
         self.swept = self.frame;
+        var removed: usize = 0;
+        defer if (removed > 0) self.shape_cache.rehash();
         for ([_]u32{ EVICT_IDLE_FRAMES, 1 }) |idle| {
             var it = self.shape_cache.iterator();
             while (it.next()) |e| {
                 if (self.frame -% e.value_ptr.used < idle) continue;
-                self.shape_bytes -= e.value_ptr.slab.len + ENTRY_OVERHEAD;
+                self.shape_bytes -= e.value_ptr.slab.len;
                 self.allocator.free(e.value_ptr.slab);
                 self.shape_cache.removeByPtr(e.key_ptr);
+                removed += 1;
             }
-            if (self.shape_bytes + need <= self.shape_budget) return true;
+            if (self.total_bytes(slab, 1) <= self.shape_budget) return true;
         }
         std.debug.assert(self.shape_bytes <= self.shape_budget);
         return false;
@@ -478,7 +503,7 @@ pub const TextSystem = struct {
         const glyphs_at = std.mem.alignForward(usize, runs_end, @alignOf(ShapedGlyph));
         const text_at = glyphs_at + total * @sizeOf(ShapedGlyph);
         const size = text_at + text.len;
-        if (!self.make_room(size + ENTRY_OVERHEAD)) return error.OutOfMemory; // shaped, not kept
+        if (!self.make_room(size)) return error.OutOfMemory; // shaped, not kept
 
         const slab = try self.allocator.alignedAlloc(u8, .fromByteUnits(SLAB_ALIGN), size);
         errdefer self.allocator.free(slab);
@@ -508,8 +533,8 @@ pub const TextSystem = struct {
             .ink_descent = layout.ink_descent,
             .used = self.frame,
         });
-        self.shape_bytes += size + ENTRY_OVERHEAD;
-        std.debug.assert(self.shape_bytes <= self.shape_budget);
+        self.shape_bytes += size;
+        std.debug.assert(self.total_bytes(0, 0) <= self.shape_budget);
 
         return .{
             .text = owned_text,
@@ -718,4 +743,56 @@ test "the shape cache evicts idle lines under its byte budget, never one read th
     const fresh: ShapeKey = .{ .text = "a new one", .size = 13, .fid = 3 };
     try std.testing.expect(ts.shape_cache.getPtr(fresh) != null);
     try std.testing.expect(ts.shape_bytes <= ts.shape_budget);
+}
+
+test "a cache that keeps evicting stays fast for missing strings" {
+    const gpa = std.testing.allocator;
+    var ts = test_cache(gpa, 16 * 1024);
+    defer {
+        ts.clear_shape_cache();
+        ts.shape_cache.deinit();
+    }
+    var buf: [24]u8 = undefined;
+    var frame: u32 = 0;
+    while (frame < 2000) : (frame += 1) {
+        ts.next_frame();
+        var k: u32 = 0;
+        while (k < 8) : (k += 1) {
+            const t = try std.fmt.bufPrint(&buf, "f{d} s{d}", .{ frame, k });
+            _ = test_line(&ts, t) catch {};
+        }
+        // Rehashing after a sweep clears the tombstones its removals left, so the map keeps
+        // room within the budget and this frame's lines are still kept.
+        try std.testing.expect(free_slots(&ts.shape_cache) > 0);
+        try std.testing.expect(ts.total_bytes(0, 0) <= ts.shape_budget);
+        const last_text = try std.fmt.bufPrint(&buf, "f{d} s7", .{frame});
+        const last: ShapeKey = .{ .text = last_text, .size = 13, .fid = 3 };
+        try std.testing.expect(ts.shape_cache.getPtr(last) != null);
+    }
+    // A miss stays a short probe: 10k of them in well under the ~77 ms a full-table scan
+    // each would take (the tombstoned map measured ~7.7 us a miss).
+    const t0 = test_now_ns();
+    var miss: u32 = 0;
+    while (miss < 10_000) : (miss += 1) {
+        const t = try std.fmt.bufPrint(&buf, "absent {d}", .{miss});
+        try std.testing.expect(ts.shape_cache.getPtr(.{ .text = t, .size = 13, .fid = 3 }) == null);
+    }
+    try std.testing.expect(test_now_ns() - t0 < 40 * std.time.ns_per_ms);
+}
+
+// Slots neither holding a line nor a tombstone: a lookup that misses stops at the first one,
+// so with none left it probes the whole table.
+fn free_slots(map: *const ShapeCache) usize {
+    const meta = map.unmanaged.metadata orelse return 0;
+    var n: usize = 0;
+    for (meta[0..map.capacity()]) |m| {
+        if (m.isFree()) n += 1;
+    }
+    return n;
+}
+
+fn test_now_ns() u64 {
+    var ts: std.c.timespec = undefined;
+    _ = std.c.clock_gettime(.MONOTONIC, &ts);
+    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
 }
