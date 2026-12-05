@@ -1091,15 +1091,21 @@ pub fn display_fd() i32 {
 
 // The poll-loop read protocol: prepare_read fails while events are queued, so
 // drain first; the caller then polls the fd and finishes with read or cancel.
-pub fn prepare_read() bool {
+// Prepares to read the display fd, first dispatching what is already queued: events another
+// reader (Vulkan WSI, a clipboard roundtrip) pulled off the socket. Returns how many it
+// dispatched, so the loop can tick before it sleeps; null when the compositor hung up.
+pub fn prepare_read() ?u32 {
     std.debug.assert(g_loaded);
     const display = conn.display.?;
+    var dispatched: u32 = 0;
     var guard: u32 = 0;
     while (fns.wl_display_prepare_read(display) != 0) : (guard += 1) {
         std.debug.assert(guard < 1024);
-        if (fns.wl_display_dispatch_pending(display) < 0) return false;
+        const n = fns.wl_display_dispatch_pending(display);
+        if (n < 0) return null;
+        dispatched += @intCast(n);
     }
-    return true;
+    return dispatched;
 }
 
 pub fn read_events() void {

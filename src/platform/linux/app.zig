@@ -112,19 +112,28 @@ pub const App = struct {
     fn run_wayland() void {
         std.debug.assert(wl.conn.display != null);
         std.debug.assert(!wl.quit_requested);
+        const wake = loop.wake_fd();
         var timeout: c_int = 0; // render the first frame immediately
         while (!wl.quit_requested) {
             // prepare_read drains queued events first; quit is set by listeners
             // on this thread, so the flag is re-checked every iteration.
-            if (!wl.prepare_read()) break; // the compositor hung up: treat as quit
+            const dispatched = wl.prepare_read() orelse break; // the compositor hung up: quit
+            // Events another reader queued during the last tick were just handled; they may
+            // have asked for a frame, so tick again before sleeping.
+            if (dispatched > 0) timeout = 0;
             wl.flush();
-            var fds = [_]pollfd{.{ .fd = wl.display_fd(), .events = POLLIN, .revents = 0 }};
-            const rc = poll(&fds, 1, timeout);
+            var fds = [_]pollfd{
+                .{ .fd = wl.display_fd(), .events = POLLIN, .revents = 0 },
+                .{ .fd = wake, .events = POLLIN, .revents = 0 },
+            };
+            const count: c_ulong = if (wake >= 0) 2 else 1;
+            const rc = poll(&fds, count, timeout);
             if (rc > 0 and (fds[0].revents & POLLIN) != 0) {
                 wl.read_events();
             } else {
                 wl.cancel_read();
             }
+            if (wake >= 0 and (fds[1].revents & POLLIN) != 0) loop.drain_wake(wake);
             shell.tick_key_repeat();
             // As on X11: the render layer reports its wakeup needs during tick_all, and the
             // next sleep is sized from them, so an idle window wakes a few times a second.
@@ -138,11 +147,16 @@ pub const App = struct {
     fn run_x11() void {
         std.debug.assert(xcb.conn != null);
         std.debug.assert(!x11_shell.quit_requested);
+        const wake = loop.wake_fd();
         var timeout: c_int = 0; // render the first frame immediately
         while (!x11_shell.quit_requested) {
             xcb.flush();
-            var fds = [_]pollfd{.{ .fd = xcb.connection_fd(), .events = POLLIN, .revents = 0 }};
-            _ = poll(&fds, 1, timeout);
+            var fds = [_]pollfd{
+                .{ .fd = xcb.connection_fd(), .events = POLLIN, .revents = 0 },
+                .{ .fd = wake, .events = POLLIN, .revents = 0 },
+            };
+            _ = poll(&fds, if (wake >= 0) 2 else 1, timeout);
+            if (wake >= 0 and (fds[1].revents & POLLIN) != 0) loop.drain_wake(wake);
             x11_shell.process_events();
             shell.tick_key_repeat();
             // The render layer reports its wakeup needs during tick_all; reset the

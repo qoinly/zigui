@@ -20,16 +20,20 @@ const display_link = @import("display_link.zig");
 
 const MAX_INFLIGHT = 8; // bounded concurrency; past this a submit runs inline
 
-// The Windows vsync thread parks between frames while idle; a completion must
-// snap that wait or the render-and-poll would lag by the idle interval. The
-// other desktop loops poll took_completion within their own tick cadence.
+// The Windows vsync thread parks between frames while idle, and the X11 and Wayland loops
+// sleep up to the idle interval; a completion must snap that wait or the render-and-poll
+// would lag by the idle interval.
 const windows_loop = if (builtin.os.tag == .windows)
     @import("platform/windows/loop.zig")
 else
     struct {};
+// The X11 and Wayland loops sleep up to the idle interval; their wake fd snaps that sleep.
+const linux_desktop = builtin.os.tag == .linux and !builtin.abi.isAndroid();
+const linux_loop = if (linux_desktop) @import("platform/linux/loop.zig") else struct {};
 
 fn wake_render_loop() void {
     if (builtin.os.tag == .windows) windows_loop.wake_all();
+    if (linux_desktop) linux_loop.wake();
     display_link.wake_any(); // a mobile link paused while idle; no-op elsewhere
 }
 
