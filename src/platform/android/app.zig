@@ -207,9 +207,11 @@ fn notify_resized() void {
 // The content rect changes on rotation / bar show-hide; re-read the insets then.
 fn on_content_rect_changed(activity: *Activity, rect: *const native.ARect) callconv(.c) void {
     _ = activity;
-    _ = rect;
+    std.debug.assert(rect.right >= rect.left);
+    std.debug.assert(rect.bottom >= rect.top);
     refresh_insets();
     forget_display_extent();
+    display_link.wake_any(); // an idle-paused loop lays out the new insets now
     notify_resized();
 }
 

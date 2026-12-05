@@ -1351,9 +1351,9 @@ pub fn set_ligatures(enabled: bool) void {
 // sane floor). When on (the default), the loop sleeps up to `interval_ms` between
 // wakeups while nothing animates instead of running every vsync, so an idle window
 // costs far fewer wakeups. Effective on the X11 poll loop, the Windows vsync thread
-// and the iOS display link (paused while idle); a no-op where rendering is
-// display-link driven without a pause (macOS, Android for now) or on a compositor
-// with its own pacing. Safe to call at runtime (e.g. from a settings toggle), from
+// and the iOS and Android display links (paused while idle); a no-op where rendering
+// is display-link driven without a pause (macOS) or on a compositor with its own
+// pacing. Safe to call at runtime (e.g. from a settings toggle), from
 // the UI thread.
 const display_link_mod = @import("display_link.zig");
 pub fn set_idle_poll(enabled: bool, interval_ms: u32) void {

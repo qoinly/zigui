@@ -16,6 +16,7 @@
 const std = @import("std");
 const native = @import("native.zig");
 const custom_shell = @import("custom_shell.zig");
+const display_link = @import("display_link.zig");
 
 pub fn on_queue_created(queue: *native.AInputQueue) void {
     std.debug.assert(@intFromPtr(queue) != 0);
@@ -39,6 +40,7 @@ fn drain(fd: c_int, events: c_int, data: ?*anyopaque) callconv(.c) c_int {
     _ = fd;
     _ = events;
     const queue: *native.AInputQueue = @ptrCast(@alignCast(data orelse return 1));
+    display_link.wake_any(); // an idle-paused loop draws this input's frame
     var event: *native.AInputEvent = undefined;
     var guard: u32 = 0;
     while (native.AInputQueue_getEvent(queue, &event) >= 0) : (guard += 1) {
@@ -55,6 +57,7 @@ fn drain(fd: c_int, events: c_int, data: ?*anyopaque) callconv(.c) c_int {
         const handled = dispatch(event);
         native.AInputQueue_finishEvent(queue, event, @intFromBool(handled));
     }
+    std.debug.assert(guard <= MAX_DRAIN);
     return 1;
 }
 

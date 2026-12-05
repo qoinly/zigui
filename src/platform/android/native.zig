@@ -19,6 +19,14 @@ pub const FrameCallback = *const fn (frame_time_nanos: i64, data: ?*anyopaque) c
 
 pub extern fn AChoreographer_getInstance() ?*AChoreographer;
 pub extern fn AChoreographer_postFrameCallback(*AChoreographer, FrameCallback, ?*anyopaque) void;
+// API 24's delayed post (the 64-bit variant is API 29, past our floor): the callback fires on
+// the first vsync after delay_ms, which is how an idle-paused link wakes for its deadline.
+pub extern fn AChoreographer_postFrameCallbackDelayed(
+    *AChoreographer,
+    FrameCallback,
+    ?*anyopaque,
+    delay_ms: c_long,
+) void;
 
 // The framework calls the exported ANativeActivity_onCreate, then drives the
 // activity through these callbacks; we overwrite the slots we handle. Layout
@@ -72,6 +80,16 @@ pub const LooperCallback =
     *const fn (fd: c_int, events: c_int, data: ?*anyopaque) callconv(.c) c_int;
 
 pub extern fn ALooper_forThread() ?*ALooper;
+pub extern fn ALooper_addFd(
+    *ALooper,
+    fd: c_int,
+    ident: c_int,
+    events: c_int,
+    callback: LooperCallback,
+    data: ?*anyopaque,
+) c_int;
+pub const ALOOPER_POLL_CALLBACK: c_int = -2;
+pub const ALOOPER_EVENT_INPUT: c_int = 1;
 pub extern fn AInputQueue_attachLooper(
     *AInputQueue,
     *ALooper,

@@ -270,8 +270,8 @@ and a finished job nudges the loop to render so the poll fires. `request_cancel`
 sets a cooperative flag the job checks. The contract: a job is pure Zig / syscalls /
 sockets - it must NOT call `napi.*`. Off the UI thread napi refuses the call (a
 one-time logcat warning and a no-op), so a stray call degrades safely instead of
-touching a wrong-thread JNIEnv. The desktop idle-loop wake is a follow-up; the Android
-vsync loop needs none.
+touching a wrong-thread JNIEnv. A finished job also wakes the vsync loop when it is
+paused while idle, through an eventfd on the main looper.
 
 ## Background events (headless)
 

@@ -126,7 +126,10 @@ pub fn set_ime_moving(on: bool) void {
     std.debug.assert(g_ime_px >= 0);
     std.debug.assert(g_ime_px < IME_PX_MAX); // set_ime_inset holds it there
     g_ime_moving = on;
-    if (!on) request_redraw(); // one more frame lands everything at the end position
+    // A start builds a frame that sees the keyboard moving and keeps drawing (a loop paused
+    // while idle would otherwise wait for the first inset step); an end lands everything
+    // at the final position.
+    request_redraw();
 }
 // Whether the keyboard is animating: the loop draws each frame it reports.
 pub fn keyboard_moving() bool {

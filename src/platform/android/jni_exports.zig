@@ -124,7 +124,12 @@ export fn Java_io_qoinly_zigui_ZiguiActivity_nativeOnFold(
 ) callconv(.c) void {
     _ = env;
     _ = this;
-    @import("../../fold.zig").on_state(state);
+    std.debug.assert(state >= 0); // FoldingFeature.STATE_*, or 0 for no feature
+    const fold = @import("../../fold.zig");
+    fold.on_state(state);
+    std.debug.assert(fold.present());
+    // A half-open posture keeps the window size, so no resize would rebuild the layout.
+    custom_shell.request_redraw();
 }
 
 // A dismissed picker or a failed import: clear the in-flight flag.
