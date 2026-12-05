@@ -76,6 +76,15 @@ pub const LayoutEngine = struct {
     nodes: std.ArrayListUnmanaged(LayoutNode) = .empty,
     live: usize = 0,
     root: LayoutId = LayoutId.nil,
+    // Measurements taken during one compute(), by node index, kept beside `nodes`. A flex
+    // level measures each child for its intrinsic size and again to lay it out, so without
+    // them a node's measure ran once per proposal per ancestor level: 129 text measures a
+    // node a frame in a 3000-row table, 4 with them. Entries of an older compute are stale by
+    // their generation, so nothing is cleared between frames.
+    box_memo: std.ArrayListUnmanaged(BoxMemo) = .empty,
+    leaf_memo: std.ArrayListUnmanaged(LeafMemo) = .empty,
+    memo_gen: u32 = 0,
+    memo_enabled: bool = true, // off only in the test that checks the memo changes no rect
 
     pub fn init(allocator: std.mem.Allocator) LayoutEngine {
         return .{ .allocator = allocator };
@@ -86,6 +95,8 @@ pub const LayoutEngine = struct {
             node.deinit(self.allocator);
         }
         self.nodes.deinit(self.allocator);
+        self.box_memo.deinit(self.allocator);
+        self.leaf_memo.deinit(self.allocator);
     }
 
     pub fn clear(self: *LayoutEngine) void {
@@ -144,6 +155,7 @@ pub const LayoutEngine = struct {
 
     pub fn compute(self: *LayoutEngine, viewport: Size(f32)) void {
         if (self.root.is_nil()) return;
+        self.begin_memo();
         const root_bounds = Bounds(f32){ .origin = .{}, .size = viewport };
         self.layout_node(self.root, root_bounds, 0, null);
     }
@@ -364,8 +376,9 @@ pub const LayoutEngine = struct {
             if (style_cross == null and actual_main + 0.5 < base[idx].main) {
                 const aw = if (is_row) actual_main else cross_size;
                 const ah = if (is_row) cross_size else actual_main;
-                if (child.measure_fn) |mf| {
-                    const m = finite_size(mf(child.measure_ctx.?, .{ .width = aw, .height = ah }));
+                if (child.measure_fn != null) {
+                    const at_size: SizeProposal = .{ .width = aw, .height = ah };
+                    const m = finite_size(self.leaf_measure(child_id, at_size));
                     actual_cross = if (is_row) m.height else m.width;
                 } else if (child.children.items.len > 0) {
                     const intr = self.measure_intrinsic_size(child_id, aw, ah, depth + 1);
@@ -582,10 +595,10 @@ pub const LayoutEngine = struct {
             .auto => self.min_content_main(child_id, is_row, depth + 1),
             else => 0,
         } else 0;
-        if (child.measure_fn) |measure_fn| {
+        if (child.measure_fn != null) {
             const aw = if (is_row) main_size else cross_size;
             const ah = if (is_row) cross_size else main_size;
-            const m = finite_size(measure_fn(child.measure_ctx.?, .{ .width = aw, .height = ah }));
+            const m = finite_size(self.leaf_measure(child_id, .{ .width = aw, .height = ah }));
             child.content_size = m;
             const main = basis orelse (if (is_row) m.width else m.height);
             const cross = if (is_row) m.height else m.width;
@@ -968,7 +981,53 @@ pub const LayoutEngine = struct {
         return line_cross;
     }
 
+    // A new compute: older measurements no longer hold. The memo arrays grow with `nodes`;
+    // without the room the memo is off for this compute and layout measures as before.
+    fn begin_memo(self: *LayoutEngine) void {
+        self.memo_gen +%= 1;
+        if (self.memo_gen == 0) self.memo_gen = 1; // 0 marks an entry never written
+        const n = self.nodes.items.len;
+        const box_short = n -| self.box_memo.items.len;
+        if (box_short > 0) self.box_memo.appendNTimes(self.allocator, .{}, box_short) catch return;
+        const leaf_short = n -| self.leaf_memo.items.len;
+        if (leaf_short > 0)
+            self.leaf_memo.appendNTimes(self.allocator, .{}, leaf_short) catch return;
+        std.debug.assert(self.box_memo.items.len >= n);
+        std.debug.assert(self.leaf_memo.items.len >= n);
+    }
+
     fn measure_intrinsic_size(
+        self: *LayoutEngine,
+        id: LayoutId,
+        available_width: f32,
+        available_height: f32,
+        depth: u32,
+    ) Size(f32) {
+        const off = !self.memo_enabled or id.is_nil() or id.index >= self.box_memo.items.len;
+        if (off or depth > MAX_LAYOUT_DEPTH)
+            return self.measure_intrinsic_unmemoed(id, available_width, available_height, depth);
+        const key = [2]f32{ available_width, available_height };
+        if (self.box_memo.items[id.index].get(self.memo_gen, key)) |size| return size;
+        const size = self.measure_intrinsic_unmemoed(id, available_width, available_height, depth);
+        self.box_memo.items[id.index].put(self.memo_gen, key, size);
+        return size;
+    }
+
+    // A leaf's measure_fn for `proposal`, through the memo.
+    fn leaf_measure(self: *LayoutEngine, id: LayoutId, proposal: SizeProposal) Size(f32) {
+        const node = &self.nodes.items[id.index];
+        const measure_fn = node.measure_fn.?;
+        std.debug.assert(node.measure_ctx != null);
+        if (!self.memo_enabled or id.index >= self.leaf_memo.items.len)
+            return measure_fn(node.measure_ctx.?, proposal);
+        const memo = &self.leaf_memo.items[id.index];
+        if (memo.get(self.memo_gen, proposal)) |size| return size;
+        const size = measure_fn(node.measure_ctx.?, proposal);
+        memo.put(self.memo_gen, proposal, size);
+        return size;
+    }
+
+    fn measure_intrinsic_unmemoed(
         self: *LayoutEngine,
         id: LayoutId,
         available_width: f32,
@@ -1005,8 +1064,11 @@ pub const LayoutEngine = struct {
             var h: f32 = 0;
             for (node.children.items) |child_id| {
                 const child = &self.nodes.items[child_id.index];
-                const cs: Size(f32) = if (child.measure_fn) |measure_fn|
-                    finite_size(measure_fn(child.measure_ctx.?, .{ .width = content_width, .height = content_height }))
+                const cs: Size(f32) = if (child.measure_fn != null)
+                    finite_size(self.leaf_measure(child_id, .{
+                        .width = content_width,
+                        .height = content_height,
+                    }))
                 else if (child.children.items.len > 0)
                     self.measure_intrinsic_size(child_id, content_width, content_height, depth + 1)
                 else
@@ -1174,8 +1236,9 @@ pub const LayoutEngine = struct {
     // `content_width`). Records it as the child's content size, as layout expects.
     fn measure_child(self: *LayoutEngine, child_id: LayoutId, avail_w: f32, content_width: f32, content_height: f32, depth: u32) Size(f32) {
         const child = &self.nodes.items[child_id.index];
-        if (child.measure_fn) |measure_fn| {
-            const size = finite_size(measure_fn(child.measure_ctx.?, .{ .width = avail_w, .height = content_height }));
+        if (child.measure_fn != null) {
+            const proposal: SizeProposal = .{ .width = avail_w, .height = content_height };
+            const size = finite_size(self.leaf_measure(child_id, proposal));
             child.content_size = size;
             return size;
         }
@@ -1240,13 +1303,13 @@ pub const LayoutEngine = struct {
         const explicit_min = if (is_row) child.style.min_width else child.style.min_height;
         if (explicit_min != .auto) return self.resolve_length(explicit_min, 0) orelse 0;
 
-        if (child.measure_fn) |measure_fn| {
+        if (child.measure_fn != null) {
             if (is_row) {
-                const m = finite_size(measure_fn(child.measure_ctx.?, .{ .min_content = true }));
+                const m = finite_size(self.leaf_measure(child_id, .{ .min_content = true }));
                 return m.width;
             }
             // Column main axis: min-content height is the natural single-line height.
-            const m = finite_size(measure_fn(child.measure_ctx.?, .{}));
+            const m = finite_size(self.leaf_measure(child_id, .{}));
             return m.height;
         }
 
@@ -1936,4 +1999,80 @@ test "flex_basis overrides width as the main base" {
     eng.compute(.{ .width = 200, .height = 100 });
 
     try std.testing.expect(eng.get_bounds(a).size.width == 90);
+}
+
+// The slot counts come from a 3000-row dashboard: of the measures a box was asked for in one
+// compute, slots 0-3 caught 114k, 29, 210k and 90k repeats and slots 4-7 together 155; a leaf's
+// slots 0-2 caught 108k, 30k and 18k and the rest 40. Past the last slot, the newest proposal
+// replaces the last one.
+fn Memo(comptime Key: type, comptime slots: usize, comptime eql: fn (Key, Key) bool) type {
+    return struct {
+        gen: u32 = 0,
+        len: u8 = 0,
+        keys: [slots]Key = undefined,
+        sizes: [slots]Size(f32) = undefined,
+
+        const Self = @This();
+
+        fn get(self: *const Self, gen: u32, key: Key) ?Size(f32) {
+            std.debug.assert(gen != 0);
+            if (self.gen != gen) return null;
+            std.debug.assert(self.len <= slots);
+            for (self.keys[0..self.len], self.sizes[0..self.len]) |k, size| {
+                if (eql(k, key)) return size;
+            }
+            return null;
+        }
+
+        fn put(self: *Self, gen: u32, key: Key, size: Size(f32)) void {
+            std.debug.assert(gen != 0);
+            if (self.gen != gen) {
+                self.gen = gen;
+                self.len = 0;
+            }
+            const at: usize = if (self.len < slots) self.len else slots - 1;
+            self.keys[at] = key;
+            self.sizes[at] = size;
+            if (self.len < slots) self.len += 1;
+            std.debug.assert(self.len <= slots);
+        }
+    };
+}
+
+fn avail_eql(a: [2]f32, b: [2]f32) bool {
+    return a[0] == b[0] and a[1] == b[1];
+}
+
+fn proposal_eql(a: SizeProposal, b: SizeProposal) bool {
+    return std.meta.eql(a, b);
+}
+
+const BoxMemo = Memo([2]f32, 4, avail_eql);
+const LeafMemo = Memo(SizeProposal, 3, proposal_eql);
+
+test "a second compute measures again what the first measured with the same proposal" {
+    var eng = LayoutEngine.init(std.testing.allocator);
+    defer eng.deinit();
+    // A leaf whose content changes between computes while its proposal (the fixed 80px of
+    // its cell) does not: only the generation tells the memo the first size is stale.
+    const Note = struct {
+        lines: f32 = 1,
+        fn measure(ctx: *anyopaque, p: SizeProposal) Size(f32) {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            return .{ .width = p.width orelse 80, .height = 20 * self.lines };
+        }
+    };
+    var note: Note = .{};
+    for ([_]f32{ 1, 3 }) |lines| {
+        note.lines = lines;
+        eng.clear();
+        const col = try eng.add_node(.{ .flex_direction = .column });
+        const cell = try eng.add_node(.{ .flex_direction = .column, .width = .{ .px = 80 } });
+        try eng.add_child(col, cell);
+        const leaf = try eng.add_node_with_measure(.{}, Note.measure, &note);
+        try eng.add_child(cell, leaf);
+        eng.set_root(col);
+        eng.compute(.{ .width = 300, .height = 400 });
+        try std.testing.expectEqual(20 * lines, eng.get_bounds(cell).size.height);
+    }
 }

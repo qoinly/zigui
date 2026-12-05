@@ -49,7 +49,9 @@ For each region `render_at` runs three passes over the tree:
    measure hook; a kit leaf pins its measured extent (a measured 0 on an axis
    means "fill this axis" and stays auto for stretch).
 2. **Layout** - the flex engine computes bounds for the whole tree against the
-   region rect.
+   region rect. Within one pass a node is measured once per distinct proposal: the
+   engine keeps each measurement, so nested rows and columns no longer re-measure their
+   text at every level.
 3. **Draw** - walk top-down (parent before child, so z-order is correct),
    emitting quads, text, and sprites, and registering click hitboxes.
 

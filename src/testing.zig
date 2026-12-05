@@ -142,3 +142,97 @@ test "a badge hangs over the rim when the layers box is padded out (docs/layout.
     try expectEqual(disc.x + disc.w + out, badge.x + badge.w);
     try expectEqual(disc.y - out, badge.y);
 }
+
+// Nested rows and columns of wrapping text, grow and shrink: each level measures its
+// children with different proposals, the case the layout memo serves.
+fn memo_sample() *node.Node {
+    return memo_sample_of("The quick brown fox jumps over the lazy dog again and again");
+}
+
+fn memo_sample_of(words: []const u8) *node.Node {
+    std.debug.assert(words.len >= 20);
+    var rows: [6]*node.Node = undefined;
+    for (&rows, 0..) |*r, i| {
+        r.* = zigui.row(.{ .gap = .{ .px = 6 } }, &.{
+            zigui.col(.{ .grow = 1, .basis = 0, .min_width = 0 }, &.{
+                zigui.text(words[0 .. words.len * (3 + i) / 10], .{}),
+            }),
+            zigui.col(.{ .shrink = 1 }, &.{
+                zigui.row(.{}, &.{
+                    zigui.text("Label", .{}),
+                    zigui.col(.{ .grow = 1 }, &.{zigui.text(words, .{})}),
+                }),
+                zigui.text(words[0 .. words.len * (2 + i) / 8], .{}),
+            }),
+            zigui.col(.{ .width = 40, .shrink = 0 }, &.{zigui.text("fixed", .{})}),
+        });
+    }
+    return zigui.col(.{ .gap = .{ .px = 4 }, .pad = .{ .px = 8 } }, &rows);
+}
+
+fn memo_rects(gpa: std.mem.Allocator, width: f32, memo: bool, out: *std.ArrayList(Rect)) !void {
+    var t = Layout.init(gpa, width, 600);
+    defer t.deinit();
+    t.eng.memo_enabled = memo;
+    t.begin(null);
+    try t.layout(memo_sample());
+    out.clearRetainingCapacity();
+    try out.appendSlice(gpa, t.rects.items);
+}
+
+fn expect_same_rects(a: []const Rect, b: []const Rect) !void {
+    try expectEqual(a.len, b.len);
+    for (a, b) |ra, rb| {
+        try expectEqual(ra.x, rb.x);
+        try expectEqual(ra.y, rb.y);
+        try expectEqual(ra.w, rb.w);
+        try expectEqual(ra.h, rb.h);
+    }
+}
+
+test "the layout memo changes no rect of nested flex with wrapping text" {
+    const gpa = std.testing.allocator;
+    var on: std.ArrayList(Rect) = .empty;
+    defer on.deinit(gpa);
+    var off: std.ArrayList(Rect) = .empty;
+    defer off.deinit(gpa);
+    for ([_]f32{ 520, 360, 240 }) |w| {
+        try memo_rects(gpa, w, true, &on);
+        try memo_rects(gpa, w, false, &off);
+        try std.testing.expect(on.items.len > 30);
+        try expect_same_rects(on.items, off.items);
+    }
+}
+
+test "a new compute reads no measure of the last one, at another width or the same" {
+    const gpa = std.testing.allocator;
+    var t = Layout.init(gpa, 520, 600);
+    defer t.deinit();
+    t.begin(null);
+    try t.layout(memo_sample());
+    const wide_h = t.rects.items[0].h;
+    // Same engine, narrower: the wrapped text grows taller, which a stale memo would miss.
+    t.size.width = 240;
+    t.begin(null);
+    try t.layout(memo_sample());
+    try std.testing.expect(t.rects.items[0].h > wide_h);
+    var fresh: std.ArrayList(Rect) = .empty;
+    defer fresh.deinit(gpa);
+    try memo_rects(gpa, 240, false, &fresh);
+    try expect_same_rects(t.rects.items, fresh.items);
+    // Same width, so the same proposals, but longer words: only the generation tells the
+    // memo that the last compute's sizes are stale.
+    const long = "Antidisestablishmentarianism notwithstanding, extraordinarily verbose paragraphs";
+    t.begin(null);
+    try t.layout(memo_sample_of(long));
+    var plain = Layout.init(gpa, 240, 600);
+    defer plain.deinit();
+    plain.eng.memo_enabled = false;
+    plain.begin(null);
+    try plain.layout(memo_sample_of(long));
+    try expect_same_rects(t.rects.items, plain.rects.items);
+    // The longer words do change the layout, so a reused size would have shown.
+    var differs = false;
+    for (t.rects.items, fresh.items) |a, b| differs = differs or a.w != b.w or a.h != b.h;
+    try std.testing.expect(differs);
+}
