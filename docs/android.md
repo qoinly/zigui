@@ -74,7 +74,7 @@ common fields (`name`, `manifest`, `package_name`, `out_name`, `activity`, the
 | `source` | required | the app's root Zig source (imports the `zigui` module) |
 | `manifest` | required | the app's `AndroidManifest.xml` |
 | `package_name` | required | the app's `applicationId`, used by `zig build run` |
-| `optimize` | required | the optimize mode |
+| `optimize` | required | the optimize mode; every mode keeps frame pointers, so a release crash's stack walk names its callers (about 53 KB on arm64) |
 | `activity` | `io.qoinly.zigui.ZiguiActivity` | the launch activity (the shipped shell) |
 | `out_name` | `app.apk` | the installed APK file name under `zig-out/bin` |
 | `ndk_version` | `29.0.14206865` | NDK version under `$ANDROID_HOME/ndk` |

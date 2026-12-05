@@ -514,6 +514,7 @@ fn android_lib(
             .imports = root_imports(b, target, zigui, opts.extra),
         }),
     });
+    keep_frame_pointers(lib.root_module, 0);
     lib.setLibCFile(libc);
     lib.root_module.addLibraryPath(.{ .cwd_relative = lib_dir });
     lib.root_module.linkSystemLibrary("android", .{});
@@ -521,6 +522,17 @@ fn android_lib(
     lib.root_module.linkSystemLibrary("jnigraphics", .{});
     lib.root_module.link_libc = true;
     return lib;
+}
+
+// Every module in the app's graph keeps frame pointers, in release builds too: a panic's stack
+// walk and a tombstone's unwind follow them, so a release crash still names its callers. A
+// module already marked was reached through another import.
+fn keep_frame_pointers(m: *std.Build.Module, depth: u32) void {
+    std.debug.assert(depth < 64); // an import graph is far shallower
+    if (m.omit_frame_pointer == false) return;
+    m.omit_frame_pointer = false;
+    for (m.import_table.values()) |dep| keep_frame_pointers(dep, depth + 1);
+    std.debug.assert(m.omit_frame_pointer == false);
 }
 
 fn android_env(b: *std.Build, name: []const u8) ?[]const u8 {
