@@ -1283,7 +1283,8 @@ fn edit_proc(
     const prev = g_edit_proc orelse return win32.DefWindowProcW(hwnd, msg, w, l);
     std.debug.assert(g_edit == null or g_edit.? == hwnd); // one EDIT child, reused
     const r = win32.CallWindowProcW(prev, hwnd, msg, w, l);
-    // After these the EDIT child's text, selection or caret may differ.
+    // After these the EDIT child's text, selection or caret may differ. A plain hover changes
+    // nothing, so a pointer move counts only while it drags a selection.
     switch (msg) {
         win32.WM_KEYDOWN,
         win32.WM_CHAR,
@@ -1291,12 +1292,16 @@ fn edit_proc(
         win32.WM_PASTE,
         win32.WM_CLEAR,
         win32.WM_UNDO,
+        win32.WM_SETTEXT,
+        win32.EM_SETSEL,
+        win32.EM_REPLACESEL,
         win32.WM_IME_COMPOSITION,
         win32.WM_IME_ENDCOMPOSITION,
         win32.WM_LBUTTONDOWN,
+        win32.WM_LBUTTONDBLCLK,
         win32.WM_LBUTTONUP,
-        win32.WM_MOUSEMOVE,
         => request_redraw(),
+        win32.WM_MOUSEMOVE => if (w & win32.MK_LBUTTON != 0) request_redraw(),
         else => {},
     }
     return r;
