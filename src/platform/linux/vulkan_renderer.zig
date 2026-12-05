@@ -2007,7 +2007,9 @@ pub const Renderer = struct {
     };
 
     // Grows the quad and glyph buffers to hold this frame. The previous frame's fence has
-    // signalled, so no command buffer still reads them; a failed grow keeps the old size.
+    // signalled, so no command buffer still reads them; a failed grow keeps the old size, and
+    // a buffer a failed rebuild left without memory is built again next frame. Buffers never
+    // shrink: a view that needed the room once is likely to need it again.
     fn fit_buffers(
         self: *Renderer,
         prims: []const Primitive,
@@ -2017,16 +2019,18 @@ pub const Renderer = struct {
         for (prims) |p| {
             if (p == .quad) quads += 1;
         }
-        if (quads > self.quad_cap and self.quad_cap < QUAD_CEIL) self.grow_quads(quads);
+        const quads_short = quads > self.quad_cap and self.quad_cap < QUAD_CEIL;
+        if (quads_short or self.quad_buffer == vk.NULL_HANDLE) self.grow_quads(quads);
         const glyphs = sprites.len;
-        if (glyphs > self.sprite_cap and self.sprite_cap < SPRITE_CEIL) self.grow_sprites(glyphs);
+        const glyphs_short = glyphs > self.sprite_cap and self.sprite_cap < SPRITE_CEIL;
+        if (glyphs_short or self.sprite_buffer == vk.NULL_HANDLE) self.grow_sprites(glyphs);
         std.debug.assert(self.quad_cap >= MAX_QUADS and self.quad_cap <= QUAD_CEIL);
         std.debug.assert(self.sprite_cap >= MAX_SPRITES and self.sprite_cap <= SPRITE_CEIL);
     }
 
-    fn grown_cap(need: usize, ceil: u32) u32 {
-        std.debug.assert(need > 0);
-        const want = std.math.ceilPowerOfTwo(usize, need) catch ceil;
+    fn grown_cap(need: usize, floor: u32, ceil: u32) u32 {
+        std.debug.assert(floor <= ceil);
+        const want = std.math.ceilPowerOfTwo(usize, @max(need, floor)) catch ceil;
         const cap: u32 = @intCast(@min(want, ceil));
         std.debug.assert(cap <= ceil);
         return cap;
@@ -2035,10 +2039,10 @@ pub const Renderer = struct {
     fn grow_quads(self: *Renderer, need: usize) void {
         const device = self.device orelse return;
         const old = self.quad_cap;
-        std.debug.assert(need > old);
+        std.debug.assert(need > old or self.quad_buffer == vk.NULL_HANDLE);
         _ = self.dfns.vkDeviceWaitIdle(device); // the descriptor and buffer may not be in use
         self.free_quad_buffer(device);
-        self.quad_cap = grown_cap(need, QUAD_CEIL);
+        self.quad_cap = grown_cap(need, old, QUAD_CEIL);
         self.build_quad_buffer() catch {
             self.free_quad_buffer(device);
             self.quad_cap = old;
@@ -2052,10 +2056,10 @@ pub const Renderer = struct {
     fn grow_sprites(self: *Renderer, need: usize) void {
         const device = self.device orelse return;
         const old = self.sprite_cap;
-        std.debug.assert(need > old);
+        std.debug.assert(need > old or self.sprite_buffer == vk.NULL_HANDLE);
         _ = self.dfns.vkDeviceWaitIdle(device);
         self.free_sprite_buffer(device);
-        self.sprite_cap = grown_cap(need, SPRITE_CEIL);
+        self.sprite_cap = grown_cap(need, old, SPRITE_CEIL);
         self.build_sprite_buffer() catch {
             self.free_sprite_buffer(device);
             self.sprite_cap = old;
