@@ -1,5 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
+const display_link = @import("../../display_link.zig");
 const objc = @import("objc.zig");
 const primitives = @import("../../primitives.zig");
 const layers = @import("../../render/layers.zig");
@@ -568,6 +569,7 @@ pub const Renderer = struct {
 
     pub fn request_redraw(self: *Renderer) void {
         self.dirty = true;
+        display_link.wake_any(); // resume a mobile link paused while idle; no-op elsewhere
     }
 
     pub fn draw_frame(

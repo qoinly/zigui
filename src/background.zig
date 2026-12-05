@@ -16,6 +16,7 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
+const display_link = @import("display_link.zig");
 
 const MAX_INFLIGHT = 8; // bounded concurrency; past this a submit runs inline
 
@@ -29,6 +30,7 @@ else
 
 fn wake_render_loop() void {
     if (builtin.os.tag == .windows) windows_loop.wake_all();
+    display_link.wake_any(); // a mobile link paused while idle; no-op elsewhere
 }
 
 pub const Status = enum(u8) { idle, queued, running, done, cancelled };

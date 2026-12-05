@@ -12,6 +12,7 @@ const std = @import("std");
 const objc = @import("../macos/objc.zig");
 const native = @import("native.zig");
 const custom_shell = @import("custom_shell.zig");
+const display_link = @import("display_link.zig");
 
 const Id = objc.Id;
 
@@ -225,6 +226,25 @@ fn vc_orientations(_: Id, _: objc.Sel) callconv(.c) objc.NSUInteger {
     return g_orientation;
 }
 
+// The view resized or its safe area moved (an iPad rotation, Split View, Stage Manager):
+// a loop paused while idle draws the new size now, not a stretched old frame.
+// UIKit lays the view out for other reasons too (the native text field moving), so only a
+// real change asks for a frame: a redraw on every pass would keep the loop from idling.
+const Layout = struct { w: objc.CGFloat, h: objc.CGFloat, top: objc.CGFloat, left: objc.CGFloat, bottom: objc.CGFloat, right: objc.CGFloat };
+const EdgeInsets = extern struct { top: objc.CGFloat, left: objc.CGFloat, bottom: objc.CGFloat, right: objc.CGFloat };
+var g_layout: ?Layout = null;
+
+fn vc_did_layout(vc: Id, _: objc.Sel) callconv(.c) void {
+    const view = objc.msg_send(?Id, vc, "view", .{}) orelse return;
+    const b = objc.msg_send(native.CGRect, view, "bounds", .{});
+    const e = objc.msg_send(EdgeInsets, view, "safeAreaInsets", .{});
+    std.debug.assert(b.size.width >= 0 and b.size.height >= 0);
+    const now = Layout{ .w = b.size.width, .h = b.size.height, .top = e.top, .left = e.left, .bottom = e.bottom, .right = e.right };
+    if (g_layout) |was| if (std.meta.eql(was, now)) return;
+    g_layout = now;
+    custom_shell.request_redraw();
+}
+
 fn ensure_root_vc_class() ?objc.Class {
     if (g_root_vc_class) |c| return c;
     const UIViewController = objc.get_class("UIViewController") orelse return null;
@@ -233,6 +253,8 @@ fn ensure_root_vc_class() ?objc.Class {
     add_chrome_method(cls, "preferredStatusBarStyle", @ptrCast(&vc_status_style), "q@:");
     add_chrome_method(cls, "prefersStatusBarHidden", @ptrCast(&vc_status_hidden), "B@:");
     add_chrome_method(cls, "supportedInterfaceOrientations", @ptrCast(&vc_orientations), "Q@:");
+    // UIViewController's own viewDidLayoutSubviews does nothing, so no super call is owed.
+    add_chrome_method(cls, "viewDidLayoutSubviews", @ptrCast(&vc_did_layout), "v@:");
     objc.objc_registerClassPair(cls);
     g_root_vc_class = cls;
     return cls;
@@ -369,22 +391,26 @@ fn add_method(cls: objc.Class, name: [:0]const u8, imp: *const anyopaque) void {
 // the click on the matching up. iOS view coords are top-left, y-down - the same
 // space the engine hit-tests in - so the point passes through unscaled.
 fn touches_began(self: Id, _: objc.Sel, touches: Id, _: Id) callconv(.c) void {
+    display_link.wake_any(); // an idle-paused loop draws this touch's frame
     const p = touch_point(self, touches) orelse return;
     if (custom_shell.mouse_dispatch()) |d| d.on_down(d.ctx, @floatCast(p.x), @floatCast(p.y));
 }
 
 fn touches_moved(self: Id, _: objc.Sel, touches: Id, _: Id) callconv(.c) void {
+    display_link.wake_any(); // an idle-paused loop draws this touch's frame
     const p = touch_point(self, touches) orelse return;
     if (custom_shell.touch_move()) |tm| tm.cb(tm.ctx, @floatCast(p.x), @floatCast(p.y));
 }
 
 fn touches_ended(_: Id, _: objc.Sel, _: Id, _: Id) callconv(.c) void {
+    display_link.wake_any(); // an idle-paused loop draws this touch's frame
     const d = custom_shell.mouse_dispatch() orelse return;
     d.on_up(d.ctx);
     d.on_exit(d.ctx); // touch has no hover, so the release also clears pressed state
 }
 
 fn touches_cancelled(_: Id, _: objc.Sel, _: Id, _: Id) callconv(.c) void {
+    display_link.wake_any(); // an idle-paused loop draws this touch's frame
     const d = custom_shell.mouse_dispatch() orelse return;
     d.on_exit(d.ctx); // first, so the pending tap drops (a cancel is not a release)
     d.on_up(d.ctx);

@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
+const display_link = @import("../../display_link.zig");
 const vk = @import("vulkan.zig");
 // The renderer is shared by Linux and Android; the window-system seam
 // (surface + window accessors) is the one backend-specific piece, picked at
@@ -1925,6 +1926,7 @@ pub const Renderer = struct {
 
     pub fn request_redraw(self: *Renderer) void {
         self.dirty = true;
+        display_link.wake_any(); // resume a mobile link paused while idle; no-op elsewhere
     }
 
     pub fn draw_frame(

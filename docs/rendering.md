@@ -152,6 +152,14 @@ and re-arm it each frame; the loop parks in between. Pair it with
 zigui.request_redraw_after(1.0); // wake once a second to re-read the clock
 ```
 
+While the loop parks it still wakes at the idle interval (250 ms by default), so
+state your own threads change is picked up within it. `zigui.set_idle_poll` turns
+the parking off or sets that interval. On X11, Windows and iOS an idle window takes
+only those wakeups: iOS pauses its display link and resumes it on a touch, a key,
+a redraw request, a finished `background` job, a scheduled redraw or the idle
+interval. macOS and Android still run their display link every vsync and skip the
+frame when nothing changed.
+
 ## Batching (why overlays mask glyphs)
 
 Draw output is batched: all quads draw together, all text draws together, as

@@ -378,6 +378,18 @@ pub const PaintContext = struct {
         self.renderer.request_redraw();
     }
 
+    // What this window needs from its vsync link after a tick: 0 = the next frame (an
+    // animation, or a redraw still pending), >0 = a scheduled redraw this many ms out,
+    // -1 = nothing until input or a redraw request.
+    pub fn demand_ms(self: *const PaintContext) i32 {
+        if (self.animating or self.renderer.dirty) return 0;
+        const at = self.redraw_at orelse return -1;
+        const ms = @max(0.0, (at - (monotonic_seconds() - self.base_s)) * 1000.0);
+        const out: i32 = @intFromFloat(@min(ms, 3_600_000.0));
+        std.debug.assert(out >= 0);
+        return out;
+    }
+
     // Schedule one redraw ~seconds from now. Cheaper than animating every vsync
     // for a slow refresh (a clock, a resource meter); re-arm each frame to repeat.
     // The earliest request wins, so independent schedulers in one frame (e.g. a 1 s
@@ -1424,6 +1436,9 @@ fn paint_tick_thunk(p: ?*anyopaque) callconv(.c) void {
             soonest_deadline_ms;
         windows_loop.publish_demand(@ptrCast(s), demand);
     };
+    // A mobile link that pauses while idle learns this tick's demand on every exit, read
+    // after the build: the view sets animating and its next redraw while it builds.
+    defer if (comptime display_link.pauses_when_idle) display_link.publish_demand(s.paint_ctx.demand_ms());
     custom_shell.release_grab_if_blurred();
     const frame = s.paint_ctx.tick() orelse return;
     s.paint_ctx.cursor = .default; // consumer re-requests it while hovering an edge
