@@ -127,8 +127,13 @@ const MTLRegion = extern struct {
     size: extern struct { width: NSUInteger, height: NSUInteger, depth: NSUInteger },
 };
 
-const MAX_QUADS = 1024;
-const MAX_SPRITES = 4096;
+// Quads and glyphs a frame starts with room for. A frame that needs more grows its buffer to
+// the next power of two, up to the ceiling, instead of skipping a batch (which blanked a
+// large view); only past the ceiling does a batch still drop for the frame.
+const MAX_QUADS: u32 = 1024;
+const MAX_SPRITES: u32 = 4096;
+const QUAD_CEIL: u32 = 1 << 18; // 32 MiB of quads
+const SPRITE_CEIL: u32 = 1 << 20; // 64 MiB of glyphs
 const MAX_COLOR_SPRITES = 256;
 const MAX_POLYLINES = 1024;
 const MAX_LINES = 1024;
@@ -175,7 +180,9 @@ pub const Renderer = struct {
     last_drawable_width: objc.CGFloat = 0,
     last_drawable_height: objc.CGFloat = 0,
     quad_buffer: Id,
+    quad_cap: u32 = MAX_QUADS, // the quads quad_buffer holds; grows with fit_buffers
     sprite_buffer: Id,
+    sprite_cap: u32 = MAX_SPRITES, // the glyphs sprite_buffer holds; grows with fit_buffers
     color_sprite_buffer: Id,
     polyline_buffer: Id,
     line_buffer: Id,
@@ -721,6 +728,7 @@ pub const Renderer = struct {
         self.line_offset = 0;
         self.ring_offset = 0;
         self.frame_offset = 0;
+        self.fit_buffers(prims, sprites);
 
         const splits_ok = split_prims <= prims.len and split_sprites <= sprites.len and
             split_color <= color_sprites.len;
@@ -822,6 +830,61 @@ pub const Renderer = struct {
         self.backdrop_key = drawn_key orelse 0;
     }
 
+    // Grows the quad and glyph buffers to hold this frame. A committed command buffer retains
+    // the buffers it binds, so releasing the old one here never frees it under a frame still
+    // on the GPU; a failed allocation keeps the old buffer. Buffers never shrink: a view that
+    // needed the room once is likely to need it again.
+    fn fit_buffers(
+        self: *Renderer,
+        prims: []const Primitive,
+        sprites: []const MonochromeSprite,
+    ) void {
+        var quads: usize = 0;
+        for (prims) |p| {
+            if (p == .quad) quads += 1;
+        }
+        if (quads > self.quad_cap and self.quad_cap < QUAD_CEIL)
+            self.grow_buffer(&self.quad_buffer, &self.quad_cap, quads, QUAD_CEIL, @sizeOf(Quad));
+        const glyphs = sprites.len;
+        if (glyphs > self.sprite_cap and self.sprite_cap < SPRITE_CEIL) {
+            const stride = @sizeOf(MonochromeSprite);
+            self.grow_buffer(&self.sprite_buffer, &self.sprite_cap, glyphs, SPRITE_CEIL, stride);
+        }
+        std.debug.assert(self.quad_cap >= MAX_QUADS and self.quad_cap <= QUAD_CEIL);
+        std.debug.assert(self.sprite_cap >= MAX_SPRITES and self.sprite_cap <= SPRITE_CEIL);
+    }
+
+    fn grow_buffer(
+        self: *Renderer,
+        buffer: *Id,
+        cap: *u32,
+        need: usize,
+        ceil: u32,
+        stride: usize,
+    ) void {
+        std.debug.assert(need > cap.*);
+        std.debug.assert(cap.* < ceil);
+        const grown_cap = grown_capacity(need, cap.*, ceil);
+        const length: NSUInteger = @as(NSUInteger, grown_cap) * stride;
+        const grown = objc.msg_send(?Id, self.device, "newBufferWithLength:options:", .{
+            length,
+            MTLResourceOptions.StorageModeShared,
+        }) orelse return;
+        objc.msg_send(void, buffer.*, "release", .{});
+        buffer.* = grown;
+        cap.* = grown_cap;
+        std.debug.assert(cap.* <= ceil);
+    }
+
+    fn grown_capacity(need: usize, floor: u32, ceil: u32) u32 {
+        std.debug.assert(floor <= ceil);
+        const want = std.math.ceilPowerOfTwo(usize, @max(need, floor)) catch ceil;
+        const cap: u32 = @intCast(@min(want, ceil));
+        std.debug.assert(cap >= floor);
+        std.debug.assert(cap <= ceil);
+        return cap;
+    }
+
     // The blurred backdrop (blur_a) for this frame, with the crisp one in `off`: last frame's
     // when nothing under the glass changed, else rendered and blurred again.
     fn backdrop(
@@ -851,7 +914,7 @@ pub const Renderer = struct {
     // The instance-buffer write positions, in one array (quads, sprites, color sprites,
     // polylines, lines, rings, frames).
     fn offsets(self: *const Renderer) [7]usize {
-        std.debug.assert(self.quad_offset <= MAX_QUADS);
+        std.debug.assert(self.quad_offset <= self.quad_cap);
         std.debug.assert(self.frame_offset <= MAX_FRAMES);
         return .{
             self.quad_offset,     self.sprite_offset, self.color_sprite_offset,
@@ -861,7 +924,7 @@ pub const Renderer = struct {
     }
 
     fn set_offsets(self: *Renderer, o: [7]usize) void {
-        std.debug.assert(o[0] <= MAX_QUADS);
+        std.debug.assert(o[0] <= self.quad_cap);
         std.debug.assert(o[6] <= MAX_FRAMES);
         self.quad_offset = o[0];
         self.sprite_offset = o[1];
@@ -1337,8 +1400,9 @@ pub const Renderer = struct {
         pipeline: Id,
         batch: []const Primitive,
     ) void {
-        std.debug.assert(self.quad_offset + batch.len <= MAX_QUADS);
-        if (self.quad_offset + batch.len > MAX_QUADS) return;
+        std.debug.assert(batch.len > 0);
+        std.debug.assert(self.quad_offset <= self.quad_cap);
+        if (self.quad_offset + batch.len > self.quad_cap) return;
 
         objc.msg_send(void, encoder, "setRenderPipelineState:", .{pipeline});
 
@@ -1376,8 +1440,9 @@ pub const Renderer = struct {
         sprites: []const MonochromeSprite,
         atlas: Id,
     ) void {
-        std.debug.assert(self.sprite_offset + sprites.len <= MAX_SPRITES);
-        if (self.sprite_offset + sprites.len > MAX_SPRITES) return;
+        std.debug.assert(sprites.len > 0);
+        std.debug.assert(self.sprite_offset <= self.sprite_cap);
+        if (self.sprite_offset + sprites.len > self.sprite_cap) return;
 
         objc.msg_send(void, encoder, "setRenderPipelineState:", .{pipeline});
 
@@ -1422,7 +1487,8 @@ pub const Renderer = struct {
         sprites: []const PolychromeSprite,
         atlas: Id,
     ) void {
-        std.debug.assert(self.color_sprite_offset + sprites.len <= MAX_COLOR_SPRITES);
+        std.debug.assert(sprites.len > 0);
+        std.debug.assert(self.color_sprite_offset <= MAX_COLOR_SPRITES);
         if (self.color_sprite_offset + sprites.len > MAX_COLOR_SPRITES) return;
 
         objc.msg_send(void, encoder, "setRenderPipelineState:", .{pipeline});
@@ -1467,7 +1533,8 @@ pub const Renderer = struct {
         pipeline: Id,
         batch: []const Primitive,
     ) void {
-        std.debug.assert(self.polyline_offset + batch.len <= MAX_POLYLINES);
+        std.debug.assert(batch.len > 0);
+        std.debug.assert(self.polyline_offset <= MAX_POLYLINES);
         if (self.polyline_offset + batch.len > MAX_POLYLINES) return;
 
         objc.msg_send(void, encoder, "setRenderPipelineState:", .{pipeline});
@@ -1505,7 +1572,8 @@ pub const Renderer = struct {
         pipeline: Id,
         batch: []const Primitive,
     ) void {
-        std.debug.assert(self.line_offset + batch.len <= MAX_LINES);
+        std.debug.assert(batch.len > 0);
+        std.debug.assert(self.line_offset <= MAX_LINES);
         if (self.line_offset + batch.len > MAX_LINES) return;
 
         objc.msg_send(void, encoder, "setRenderPipelineState:", .{pipeline});
@@ -1543,7 +1611,8 @@ pub const Renderer = struct {
         pipeline: Id,
         batch: []const Primitive,
     ) void {
-        std.debug.assert(self.ring_offset + batch.len <= MAX_RINGS);
+        std.debug.assert(batch.len > 0);
+        std.debug.assert(self.ring_offset <= MAX_RINGS);
         if (self.ring_offset + batch.len > MAX_RINGS) return;
 
         objc.msg_send(void, encoder, "setRenderPipelineState:", .{pipeline});
