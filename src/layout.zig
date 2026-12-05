@@ -81,8 +81,7 @@ pub const LayoutEngine = struct {
     // them a node's measure ran once per proposal per ancestor level: 129 text measures a
     // node a frame in a 3000-row table, 4 with them. Entries of an older compute are stale by
     // their generation, so nothing is cleared between frames.
-    box_memo: std.ArrayListUnmanaged(BoxMemo) = .empty,
-    leaf_memo: std.ArrayListUnmanaged(LeafMemo) = .empty,
+    memo: std.ArrayListUnmanaged(MeasureMemo) = .empty, // one entry a node, leaf or box
     memo_gen: u32 = 0,
     memo_enabled: bool = true, // off only in the test that checks the memo changes no rect
 
@@ -95,8 +94,7 @@ pub const LayoutEngine = struct {
             node.deinit(self.allocator);
         }
         self.nodes.deinit(self.allocator);
-        self.box_memo.deinit(self.allocator);
-        self.leaf_memo.deinit(self.allocator);
+        self.memo.deinit(self.allocator);
     }
 
     pub fn clear(self: *LayoutEngine) void {
@@ -294,9 +292,9 @@ pub const LayoutEngine = struct {
         const total_gap = gap * @as(f32, @floatFromInt(gap_count));
 
         // Per-child base/grow/shrink/min on the main axis. child_base also stamps
-        // content_size (measured/intrinsic) as a side effect, which the placement
-        // loop below reads. Release-safe hard cap: the scratch is a fixed stack
-        // buffer, so children past MAX_FLEX_CHILDREN are dropped, not written OOB.
+        // content_size (measured/intrinsic), which nothing reads any more. Release-safe hard
+        // cap: the scratch is a fixed stack buffer, so children past MAX_FLEX_CHILDREN are
+        // dropped, not written OOB.
         std.debug.assert(child_count <= MAX_FLEX_CHILDREN);
         const n = @min(child_count, MAX_FLEX_CHILDREN);
         var base: [MAX_FLEX_CHILDREN]ChildBase = undefined;
@@ -981,19 +979,22 @@ pub const LayoutEngine = struct {
         return line_cross;
     }
 
-    // A new compute: older measurements no longer hold. The memo arrays grow with `nodes`;
+    // A new compute: older measurements no longer hold. The memo holds one entry a node, sized
+    // exactly (no doubling slack) and given back when the tree shrinks below a quarter of it;
     // without the room the memo is off for this compute and layout measures as before.
     fn begin_memo(self: *LayoutEngine) void {
         self.memo_gen +%= 1;
         if (self.memo_gen == 0) self.memo_gen = 1; // 0 marks an entry never written
-        const n = self.nodes.items.len;
-        const box_short = n -| self.box_memo.items.len;
-        if (box_short > 0) self.box_memo.appendNTimes(self.allocator, .{}, box_short) catch return;
-        const leaf_short = n -| self.leaf_memo.items.len;
-        if (leaf_short > 0)
-            self.leaf_memo.appendNTimes(self.allocator, .{}, leaf_short) catch return;
-        std.debug.assert(self.box_memo.items.len >= n);
-        std.debug.assert(self.leaf_memo.items.len >= n);
+        const n = self.live; // the nodes of this tree; the node pool itself never shrinks
+        if (self.memo.items.len > 64 and n < self.memo.items.len / 4) {
+            self.memo.shrinkAndFree(self.allocator, n);
+        }
+        if (self.memo.items.len < n) {
+            self.memo.ensureTotalCapacityPrecise(self.allocator, n) catch return;
+            self.memo.appendNTimesAssumeCapacity(.{}, n - self.memo.items.len);
+        }
+        std.debug.assert(self.memo.items.len >= n);
+        std.debug.assert(self.memo.items.len <= @max(64, 4 * n) or n == 0);
     }
 
     fn measure_intrinsic_size(
@@ -1003,13 +1004,15 @@ pub const LayoutEngine = struct {
         available_height: f32,
         depth: u32,
     ) Size(f32) {
-        const off = !self.memo_enabled or id.is_nil() or id.index >= self.box_memo.items.len;
+        const off = !self.memo_enabled or id.is_nil() or id.index >= self.memo.items.len;
         if (off or depth > MAX_LAYOUT_DEPTH)
             return self.measure_intrinsic_unmemoed(id, available_width, available_height, depth);
-        const key = [2]f32{ available_width, available_height };
-        if (self.box_memo.items[id.index].get(self.memo_gen, key)) |size| return size;
+        const key = pack_key(available_width, available_height);
+        const memo = &self.memo.items[id.index];
+        if (memo.get(self.memo_gen, key)) |size| return size;
+        // Only begin_memo resizes the array, so `memo` still points at this node's entry.
         const size = self.measure_intrinsic_unmemoed(id, available_width, available_height, depth);
-        self.box_memo.items[id.index].put(self.memo_gen, key, size);
+        memo.put(self.memo_gen, key, size);
         return size;
     }
 
@@ -1018,12 +1021,13 @@ pub const LayoutEngine = struct {
         const node = &self.nodes.items[id.index];
         const measure_fn = node.measure_fn.?;
         std.debug.assert(node.measure_ctx != null);
-        if (!self.memo_enabled or id.index >= self.leaf_memo.items.len)
+        if (!self.memo_enabled or id.index >= self.memo.items.len)
             return measure_fn(node.measure_ctx.?, proposal);
-        const memo = &self.leaf_memo.items[id.index];
-        if (memo.get(self.memo_gen, proposal)) |size| return size;
+        const key = proposal_key(proposal);
+        const memo = &self.memo.items[id.index];
+        if (memo.get(self.memo_gen, key)) |size| return size;
         const size = measure_fn(node.measure_ctx.?, proposal);
-        memo.put(self.memo_gen, proposal, size);
+        memo.put(self.memo_gen, key, size);
         return size;
     }
 
@@ -2001,54 +2005,76 @@ test "flex_basis overrides width as the main base" {
     try std.testing.expect(eng.get_bounds(a).size.width == 90);
 }
 
-// The slot counts come from a 3000-row dashboard: of the measures a box was asked for in one
-// compute, slots 0-3 caught 114k, 29, 210k and 90k repeats and slots 4-7 together 155; a leaf's
-// slots 0-2 caught 108k, 30k and 18k and the rest 40. Past the last slot, the newest proposal
-// replaces the last one.
-fn Memo(comptime Key: type, comptime slots: usize, comptime eql: fn (Key, Key) bool) type {
-    return struct {
-        gen: u32 = 0,
-        len: u8 = 0,
-        keys: [slots]Key = undefined,
-        sizes: [slots]Size(f32) = undefined,
+// One node's measurements this compute, by packed proposal (pack_key). Four slots: on a 3000-row
+// dashboard a box's slots 0-3 caught 114k, 29, 210k and 90k repeats and slots 4-7 together
+// 155; a leaf needs three (108k, 30k, 18k; then 40). Past the last slot the newest replaces it.
+// 72 bytes a node.
+const MeasureMemo = struct {
+    gen: u32 = 0,
+    len: u8 = 0,
+    keys: [SLOTS]u64 = undefined,
+    sizes: [SLOTS][2]f32 = undefined,
 
-        const Self = @This();
+    const SLOTS = 4;
 
-        fn get(self: *const Self, gen: u32, key: Key) ?Size(f32) {
-            std.debug.assert(gen != 0);
-            if (self.gen != gen) return null;
-            std.debug.assert(self.len <= slots);
-            for (self.keys[0..self.len], self.sizes[0..self.len]) |k, size| {
-                if (eql(k, key)) return size;
-            }
-            return null;
+    fn get(self: *const MeasureMemo, gen: u32, key: u64) ?Size(f32) {
+        std.debug.assert(gen != 0);
+        if (self.gen != gen) return null;
+        std.debug.assert(self.len <= SLOTS);
+        for (self.keys[0..self.len], self.sizes[0..self.len]) |k, size| {
+            if (k == key) return .{ .width = size[0], .height = size[1] };
         }
+        return null;
+    }
 
-        fn put(self: *Self, gen: u32, key: Key, size: Size(f32)) void {
-            std.debug.assert(gen != 0);
-            if (self.gen != gen) {
-                self.gen = gen;
-                self.len = 0;
-            }
-            const at: usize = if (self.len < slots) self.len else slots - 1;
-            self.keys[at] = key;
-            self.sizes[at] = size;
-            if (self.len < slots) self.len += 1;
-            std.debug.assert(self.len <= slots);
+    fn put(self: *MeasureMemo, gen: u32, key: u64, size: Size(f32)) void {
+        std.debug.assert(gen != 0);
+        if (self.gen != gen) {
+            self.gen = gen;
+            self.len = 0;
         }
-    };
+        const at: usize = if (self.len < SLOTS) self.len else SLOTS - 1;
+        self.keys[at] = key;
+        self.sizes[at] = .{ size.width, size.height };
+        if (self.len < SLOTS) self.len += 1;
+        std.debug.assert(self.len <= SLOTS);
+    }
+};
+
+// Two quiet NaNs no arithmetic produces stand for an absent axis and for the min-content
+// probe; any NaN measured in is folded to a third, and -0 to +0, so equal proposals pack to
+// equal keys.
+const KEY_NULL: u32 = 0x7fc0_0a11;
+const KEY_MIN_CONTENT: u32 = 0x7fc0_0b22;
+const KEY_NAN: u32 = 0x7fc0_0000;
+
+fn axis_bits(v: ?f32) u32 {
+    const x = v orelse return KEY_NULL;
+    if (std.math.isNan(x)) return KEY_NAN;
+    const bits: u32 = @bitCast(if (x == 0) @as(f32, 0) else x);
+    std.debug.assert(bits != KEY_NULL and bits != KEY_MIN_CONTENT);
+    return bits;
 }
 
-fn avail_eql(a: [2]f32, b: [2]f32) bool {
-    return a[0] == b[0] and a[1] == b[1];
+fn pack_key(w: ?f32, h: ?f32) u64 {
+    return @as(u64, axis_bits(w)) << 32 | axis_bits(h);
 }
 
-fn proposal_eql(a: SizeProposal, b: SizeProposal) bool {
-    return std.meta.eql(a, b);
+fn proposal_key(p: SizeProposal) u64 {
+    if (p.min_content) return @as(u64, KEY_MIN_CONTENT) << 32 | KEY_MIN_CONTENT;
+    return pack_key(p.width, p.height);
 }
 
-const BoxMemo = Memo([2]f32, 4, avail_eql);
-const LeafMemo = Memo(SizeProposal, 3, proposal_eql);
+test "a packed proposal key tells null, min-content, zero and NaN apart" {
+    try std.testing.expect(pack_key(null, 10) != pack_key(0, 10));
+    try std.testing.expect(pack_key(1, 2) != pack_key(1, 3));
+    try std.testing.expect(pack_key(1, 2) != pack_key(2, 2));
+    try std.testing.expect(pack_key(-0.0, 1) == pack_key(0, 1));
+    try std.testing.expect(pack_key(std.math.nan(f32), 1) == pack_key(-std.math.nan(f32), 1));
+    try std.testing.expect(proposal_key(.{ .min_content = true }) != proposal_key(.{}));
+    try std.testing.expect(proposal_key(.{ .width = 5 }) != proposal_key(.{ .height = 5 }));
+    try std.testing.expectEqual(@as(usize, 72), @sizeOf(MeasureMemo));
+}
 
 test "a second compute measures again what the first measured with the same proposal" {
     var eng = LayoutEngine.init(std.testing.allocator);
@@ -2075,4 +2101,26 @@ test "a second compute measures again what the first measured with the same prop
         eng.compute(.{ .width = 300, .height = 400 });
         try std.testing.expectEqual(20 * lines, eng.get_bounds(cell).size.height);
     }
+}
+
+test "the memo gives back its room when the tree shrinks" {
+    var eng = LayoutEngine.init(std.testing.allocator);
+    defer eng.deinit();
+    // 4 groups of 100 rows (a flex box lays out at most MAX_FLEX_CHILDREN), then 1 group of 9.
+    for ([_]usize{ 4, 1 }) |groups| {
+        eng.clear();
+        const root = try eng.add_node(.{ .flex_direction = .column });
+        for (0..groups) |_| {
+            const group = try eng.add_node(.{ .flex_direction = .column });
+            try eng.add_child(root, group);
+            const rows: usize = if (groups == 1) 9 else 100;
+            for (0..rows) |_| try eng.add_child(group, try eng.add_node(.{ .height = .{ .px = 1 } }));
+        }
+        eng.set_root(root);
+        eng.compute(.{ .width = 100, .height = 1000 });
+        try std.testing.expect(eng.memo.items.len >= eng.live);
+    }
+    // The node pool keeps its 405 slots; the memo follows the 11-node tree back down.
+    try std.testing.expect(eng.nodes.items.len >= 405);
+    try std.testing.expectEqual(@as(usize, 11), eng.memo.capacity);
 }
