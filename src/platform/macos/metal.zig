@@ -100,9 +100,7 @@ comptime {
     std.debug.assert(@sizeOf(FrostUniform) == 48);
 }
 
-// The frosted regions a frame holds: a nav bg + its circle buttons + a tab bar, and an
-// overlay's glass over them, each group drawn where it falls in the draw order.
-const MAX_FROST = 6;
+const MAX_FROST = layers.MAX_FROST;
 
 pub const MTLClearColor = extern struct {
     red: f64,
@@ -648,6 +646,7 @@ pub const Renderer = struct {
 
     // Like draw_frame, but frosts the backdrop under a capsule at `frost` (x, y, w, h
     // in points): the content behind it blurs, the bar's items draw crisp on top.
+    // Frosts past MAX_FROST are dropped.
     pub fn draw_frame_frost(
         self: *Renderer,
         clear_color: MTLClearColor,
@@ -673,7 +672,7 @@ pub const Renderer = struct {
             split_sprites,
             split_color,
             0,
-            frosts,
+            frosts[0..@min(frosts.len, MAX_FROST)],
         );
     }
 

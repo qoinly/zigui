@@ -6,6 +6,9 @@
 const std = @import("std");
 
 pub const MAX = 8;
+// The frosted regions a frame holds: a nav bg + its circle buttons + a tab bar, and an
+// overlay's glass over them, each drawn where it falls in the draw order.
+pub const MAX_FROST = 6;
 pub const Mark = [3]u32; // the counts of prims, mono sprites and color sprites at the cut
 
 pub const Range = struct {

@@ -246,10 +246,10 @@ pub const PaintContext = struct {
     // The iOS frosted bars: each is x, y, w, h, corner in points the kit marks; the
     // backdrop (up to the backdrop_* split) blurs under them, items crisp on top. Holds
     // a nav bar + a tab bar in one frame.
-    frost_rects: [6][6]f32 = undefined,
+    frost_rects: [layers.MAX_FROST][6]f32 = undefined,
     // Where each frost falls in the frame's draw order: it covers what was drawn before it
     // (a bar under an open menu), not only the backdrop.
-    frost_marks: [6]layers.Mark = undefined,
+    frost_marks: [layers.MAX_FROST]layers.Mark = undefined,
     frost_count: u32 = 0,
     // Z-order cuts this frame (see render/layers.zig): an overlay that must cover the text
     // drawn before it marks one. Past the cap a mark is dropped and text may show through.
