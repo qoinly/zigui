@@ -202,7 +202,7 @@ fn content(f: anytype, o: Options, w: f32, v: f32) *Node {
     var kids: Kids(9) = .{};
     kids.add(node.col(fc.arena, .{ .height = TOP, .shrink = 0 }, &.{}));
     // An empty message is no message: no gap is left for it, and the title centers.
-    const msg = if (o.message) |m| (if (m.len > 0) m else null) else null;
+    const msg = message_body(o.message);
     const title = node.text(fc.arena, o.title, .{
         .size = TITLE,
         .weight = .semi_bold,
@@ -227,6 +227,24 @@ fn content(f: anytype, o: Options, w: f32, v: f32) *Node {
     }, kids.slice());
 }
 
+// The message without its trailing line breaks, which would leave an empty last line, or null
+// when nothing else is left. Shared with the Android alert.
+pub fn message_body(message: ?[]const u8) ?[]const u8 {
+    const m = message orelse return null;
+    const body = std.mem.trimEnd(u8, m, "\r\n");
+    std.debug.assert(body.len <= m.len);
+    std.debug.assert(body.len == 0 or body[body.len - 1] != '\n');
+    return if (body.len > 0) body else null;
+}
+
+// One message line as drawn: a CRLF text keeps its "\r" after the split.
+pub fn line_text(line: []const u8) []const u8 {
+    const out = if (std.mem.endsWith(u8, line, "\r")) line[0 .. line.len - 1] else line;
+    std.debug.assert(out.len + 1 >= line.len);
+    std.debug.assert(out.len <= line.len);
+    return out;
+}
+
 // The message, a paragraph per line: a blank line between them leaves a gap.
 fn paragraphs(m: []const u8, ink: Rgba) *Node {
     const fc = frame_ctx.get();
@@ -238,7 +256,7 @@ fn paragraphs(m: []const u8, ink: Rgba) *Node {
     while (it.next()) |line| {
         // At the cap the rest joins the last paragraph rather than being lost.
         const last = kids.len + 1 == MAX_LINES;
-        const text = if (last) m[start..] else line;
+        const text = line_text(if (last) m[start..] else line);
         start += line.len + 1;
         kids.add(if (text.len == 0)
             node.col(fc.arena, .{ .height = PARA_GAP, .shrink = 0 }, &.{})
@@ -539,6 +557,13 @@ test "alert: Cancel leads a pair and ends a stack, a tap on the page keeps it, a
         .on_close = test_close,
     };
     try std.testing.expect(paragraphs(o.message.?, theme.foreground).children.len == 3);
+    // CRLF and a trailing break: the same three paragraphs, no "\r" drawn, no empty last line.
+    const crlf = message_body("It goes.\r\n\r\nFor good.\r\n").?;
+    const crlf_lines = paragraphs(crlf, theme.foreground);
+    try std.testing.expect(crlf_lines.children.len == 3);
+    const first = crlf_lines.children[0].children[1].children[0];
+    try std.testing.expectEqualStrings("It goes.", first.text);
+    try std.testing.expect(message_body("\n\n") == null);
     var bare = o;
     bare.message = "";
     try std.testing.expect(content(f, bare, W, 1).children.len == 5);

@@ -439,7 +439,8 @@ return zigui.cupertino.alert(f, .{
 ```
 
 - `Alert`: `state`, `title`, `message` (optional, empty is none; each line its own
-  paragraph, a blank line a gap; without one the title centers), `actions` (`AlertAction`:
+  paragraph, a blank line a gap, a CRLF line break the same, trailing breaks dropped;
+  without one the title centers), `actions` (`AlertAction`:
   `label`, `style` `.default` / `.cancel` / `.destructive`, `preferred` (the one the alert
   leads to: a filled capsule in the theme's primary, run by Return), `disabled` (dimmed and
   inert); at most `alert_max`, at most one `.cancel`), `field`, `on_close` + `ctx`.

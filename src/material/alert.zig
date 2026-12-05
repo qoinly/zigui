@@ -102,7 +102,7 @@ fn card(o: Options, w: f32, v: f32, stack: bool) *Node {
     kids.add(node.col(fc.arena, .{ .height = TOP, .shrink = 0 }, &.{}));
     const title = node.text(fc.arena, o.title, .{ .size = TITLE, .color = ink(t.foreground, v) });
     kids.add(padded(title));
-    const msg = if (o.message) |m| (if (m.len > 0) m else null) else null;
+    const msg = ca.message_body(o.message);
     if (msg) |m| {
         kids.add(node.col(fc.arena, .{ .height = GAP, .shrink = 0 }, &.{}));
         var quiet = t.foreground;
@@ -148,7 +148,7 @@ fn paragraphs(m: []const u8, ink_c: Rgba) *Node {
     while (it.next()) |line| {
         // At the cap the rest joins the last paragraph rather than being lost.
         const last = kids.len + 1 == MAX_LINES;
-        const text = if (last) m[start..] else line;
+        const text = ca.line_text(if (last) m[start..] else line);
         start += line.len + 1;
         // An empty line keeps a line of the message's own height, as TextView leaves it.
         const shown = if (text.len == 0) " " else text;
@@ -332,6 +332,13 @@ test "material alert: each message line is its own block, a blank one included" 
     many[39] = 'z';
     const capped = paragraphs(&many, theme.foreground);
     try std.testing.expectEqual(@as(usize, MAX_LINES), capped.children.len);
+    const body = ca.message_body("Send to host.\r\n\r\nRemembered.\n").?;
+    const crlf = paragraphs(body, theme.foreground);
+    try std.testing.expectEqual(@as(usize, 3), crlf.children.len);
+    const head = crlf.children[0].children[1].children[0];
+    try std.testing.expectEqualStrings("Send to host.", head.text);
+    const tail = crlf.children[2].children[1].children[0];
+    try std.testing.expectEqualStrings("Remembered.", tail.text);
 }
 
 test "material alert: title, message, field and buttons build; a pick closes it once" {
