@@ -83,6 +83,12 @@ pub const LayoutEngine = struct {
     // their generation, so nothing is cleared between frames.
     memo: std.ArrayListUnmanaged(MeasureMemo) = .empty, // one entry a node, leaf or box
     memo_gen: u32 = 0,
+    // Hysteresis for giving the memo back: one window computes its titlebar, body, overlay
+    // and hud trees in turn, so a small tree right after a big one is normal. The memo shrinks
+    // only after MEMO_SHRINK_RUNS computes in a row all used under a quarter of it, to the
+    // largest of them.
+    memo_small_runs: u32 = 0,
+    memo_small_peak: usize = 0,
     memo_enabled: bool = true, // off only in the test that checks the memo changes no rect
 
     pub fn init(allocator: std.mem.Allocator) LayoutEngine {
@@ -980,21 +986,36 @@ pub const LayoutEngine = struct {
     }
 
     // A new compute: older measurements no longer hold. The memo holds one entry a node, sized
-    // exactly (no doubling slack) and given back when the tree shrinks below a quarter of it;
-    // without the room the memo is off for this compute and layout measures as before.
+    // exactly (no doubling slack) and given back when trees stay below a quarter of it (see
+    // memo_small_runs); without the room the memo is off for this compute and layout measures
+    // as before.
     fn begin_memo(self: *LayoutEngine) void {
         self.memo_gen +%= 1;
         if (self.memo_gen == 0) self.memo_gen = 1; // 0 marks an entry never written
         const n = self.live; // the nodes of this tree; the node pool itself never shrinks
-        if (self.memo.items.len > 64 and n < self.memo.items.len / 4) {
-            self.memo.shrinkAndFree(self.allocator, n);
-        }
+        self.note_memo_use(n);
         if (self.memo.items.len < n) {
             self.memo.ensureTotalCapacityPrecise(self.allocator, n) catch return;
             self.memo.appendNTimesAssumeCapacity(.{}, n - self.memo.items.len);
         }
         std.debug.assert(self.memo.items.len >= n);
-        std.debug.assert(self.memo.items.len <= @max(64, 4 * n) or n == 0);
+        std.debug.assert(self.memo_small_runs < MEMO_SHRINK_RUNS);
+    }
+
+    fn note_memo_use(self: *LayoutEngine, n: usize) void {
+        const len = self.memo.items.len;
+        if (len <= 64 or n >= len / 4) {
+            self.memo_small_runs = 0;
+            self.memo_small_peak = 0;
+            return;
+        }
+        self.memo_small_runs += 1;
+        self.memo_small_peak = @max(self.memo_small_peak, n);
+        if (self.memo_small_runs < MEMO_SHRINK_RUNS) return;
+        self.memo.shrinkAndFree(self.allocator, self.memo_small_peak);
+        std.debug.assert(self.memo.items.len >= n);
+        self.memo_small_runs = 0;
+        self.memo_small_peak = 0;
     }
 
     fn measure_intrinsic_size(
@@ -2044,6 +2065,10 @@ const MeasureMemo = struct {
 // Two quiet NaNs no arithmetic produces stand for an absent axis and for the min-content
 // probe; any NaN measured in is folded to a third, and -0 to +0, so equal proposals pack to
 // equal keys.
+// Computes in a row that use under a quarter of the memo before it is given back: about a
+// second at 60 Hz with one tree, half that with a titlebar and a body.
+const MEMO_SHRINK_RUNS: u32 = 120;
+
 const KEY_NULL: u32 = 0x7fc0_0a11;
 const KEY_MIN_CONTENT: u32 = 0x7fc0_0b22;
 const KEY_NAN: u32 = 0x7fc0_0000;
@@ -2103,24 +2128,33 @@ test "a second compute measures again what the first measured with the same prop
     }
 }
 
-test "the memo gives back its room when the tree shrinks" {
+fn memo_tree(eng: *LayoutEngine, groups: usize, rows: usize) !void {
+    std.debug.assert(rows <= LayoutEngine.MAX_FLEX_CHILDREN);
+    eng.clear();
+    const root = try eng.add_node(.{ .flex_direction = .column });
+    for (0..groups) |_| {
+        const group = try eng.add_node(.{ .flex_direction = .column });
+        try eng.add_child(root, group);
+        for (0..rows) |_| {
+            const row = try eng.add_node(.{ .height = .{ .px = 1 } });
+            try eng.add_child(group, row);
+        }
+    }
+    eng.set_root(root);
+    eng.compute(.{ .width = 100, .height = 1000 });
+}
+
+test "the memo keeps its room across a small and a big tree each frame, and gives it back later" {
     var eng = LayoutEngine.init(std.testing.allocator);
     defer eng.deinit();
-    // 4 groups of 100 rows (a flex box lays out at most MAX_FLEX_CHILDREN), then 1 group of 9.
-    for ([_]usize{ 4, 1 }) |groups| {
-        eng.clear();
-        const root = try eng.add_node(.{ .flex_direction = .column });
-        for (0..groups) |_| {
-            const group = try eng.add_node(.{ .flex_direction = .column });
-            try eng.add_child(root, group);
-            const rows: usize = if (groups == 1) 9 else 100;
-            for (0..rows) |_| try eng.add_child(group, try eng.add_node(.{ .height = .{ .px = 1 } }));
-        }
-        eng.set_root(root);
-        eng.compute(.{ .width = 100, .height = 1000 });
-        try std.testing.expect(eng.memo.items.len >= eng.live);
+    // A titlebar (a 10-node tree) then a body (405 nodes), frame after frame: no shrink.
+    for (0..2 * MEMO_SHRINK_RUNS) |_| {
+        try memo_tree(&eng, 1, 8);
+        try memo_tree(&eng, 4, 100);
+        try std.testing.expectEqual(@as(usize, 405), eng.memo.capacity);
     }
-    // The node pool keeps its 405 slots; the memo follows the 11-node tree back down.
-    try std.testing.expect(eng.nodes.items.len >= 405);
-    try std.testing.expectEqual(@as(usize, 11), eng.memo.capacity);
+    // Only the small tree from now on: the memo follows it down once, after the run.
+    for (0..MEMO_SHRINK_RUNS) |_| try memo_tree(&eng, 1, 8);
+    try std.testing.expectEqual(@as(usize, 10), eng.memo.capacity);
+    try std.testing.expect(eng.nodes.items.len >= 405); // the node pool keeps its slots
 }
