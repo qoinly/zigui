@@ -318,14 +318,15 @@ const ShapeKeyCtx = struct {
 };
 
 const ShapeEntry = struct {
-    text: []u8, // owned; also the key's text backing
-    runs: []ShapedRun, // owned
-    glyphs: []ShapedGlyph, // owned backing for every run's glyph slice
+    slab: []align(SLAB_ALIGN) u8, // the one allocation: runs, then glyphs, then the text
+    text: []const u8, // in the slab; also the key's text backing
+    runs: []ShapedRun, // in the slab
     width: f32,
     ascent: f32,
     descent: f32,
     ink_ascent: f32,
     ink_descent: f32,
+    used: u32, // the frame that last read it; a line handed out this frame is never evicted
 };
 
 const ShapeCache = std.HashMap(
@@ -334,9 +335,17 @@ const ShapeCache = std.HashMap(
     ShapeKeyCtx,
     std.hash_map.default_max_load_percentage,
 );
-// Clear wholesale past this many unique strings; dynamic text like counters
-// would otherwise grow the cache without limit.
-const SHAPE_CACHE_CAP: usize = 4096;
+// The bytes shaped lines may hold (their slabs plus the map's share). Past it, a line not read
+// for EVICT_IDLE_FRAMES goes first, then any not read this frame; a frame whose own lines
+// fill the budget shapes the rest without keeping them. Measured on a dashboard of real rows:
+// 300 rows held 1,030 lines in 0.31 MB, 3,000 rows 6,430 lines in 1.95 MB; 8 MiB leaves four
+// times that. It replaced a clear-all at 4,096 lines, past which such a view re-shaped every
+// string every frame (layout 1.3 s a frame at 3,000 rows, 0.28 s after).
+pub const SHAPE_CACHE_BYTES: usize = 8 * 1024 * 1024;
+const EVICT_IDLE_FRAMES: u32 = 120;
+const SLAB_ALIGN = @max(@alignOf(ShapedRun), @alignOf(ShapedGlyph));
+// A map slot's share of the budget, so ten thousand short strings count too.
+const ENTRY_OVERHEAD: usize = @sizeOf(ShapeKey) + @sizeOf(ShapeEntry) + 1;
 
 pub const TextSystem = struct {
     allocator: Allocator,
@@ -344,6 +353,10 @@ pub const TextSystem = struct {
     atlas: NativeAtlas,
     default_font_id: FontId = UNSET_FONT_ID,
     shape_cache: ShapeCache,
+    shape_bytes: usize = 0, // what the cached lines hold, against shape_budget
+    shape_budget: usize = SHAPE_CACHE_BYTES,
+    frame: u32 = 1, // advanced by next_frame; entries remember the last one that read them
+    swept: u32 = 0, // the frame of the last eviction sweep: at most one a frame
 
     pub fn init(allocator: Allocator, device: *anyopaque) TextSystem {
         return .{
@@ -363,12 +376,39 @@ pub const TextSystem = struct {
 
     fn clear_shape_cache(self: *TextSystem) void {
         var it = self.shape_cache.iterator();
-        while (it.next()) |e| {
-            self.allocator.free(e.value_ptr.glyphs);
-            self.allocator.free(e.value_ptr.runs);
-            self.allocator.free(e.value_ptr.text);
-        }
+        while (it.next()) |e| self.allocator.free(e.value_ptr.slab);
         self.shape_cache.clearRetainingCapacity();
+        self.shape_bytes = 0;
+    }
+
+    // A new frame begins: lines read from now on are this frame's, and may not be evicted
+    // until the next one.
+    pub fn next_frame(self: *TextSystem) void {
+        std.debug.assert(self.shape_bytes <= self.shape_budget);
+        self.frame +%= 1;
+        if (self.frame == 0) self.frame = 1; // 0 never names a frame
+        std.debug.assert(self.frame != 0);
+    }
+
+    // Frees cached lines until `need` more bytes fit: first those idle for EVICT_IDLE_FRAMES,
+    // then any this frame has not read. False when this frame's own lines fill the budget.
+    fn make_room(self: *TextSystem, need: usize) bool {
+        std.debug.assert(need > 0);
+        if (self.shape_bytes + need <= self.shape_budget) return true;
+        if (self.swept == self.frame) return false; // one O(n) sweep a frame at most
+        self.swept = self.frame;
+        for ([_]u32{ EVICT_IDLE_FRAMES, 1 }) |idle| {
+            var it = self.shape_cache.iterator();
+            while (it.next()) |e| {
+                if (self.frame -% e.value_ptr.used < idle) continue;
+                self.shape_bytes -= e.value_ptr.slab.len + ENTRY_OVERHEAD;
+                self.allocator.free(e.value_ptr.slab);
+                self.shape_cache.removeByPtr(e.key_ptr);
+            }
+            if (self.shape_bytes + need <= self.shape_budget) return true;
+        }
+        std.debug.assert(self.shape_bytes <= self.shape_budget);
+        return false;
     }
 
     pub fn platform(self: *TextSystem) PlatformTextSystem {
@@ -392,6 +432,7 @@ pub const TextSystem = struct {
         const fid = font_id orelse self.default_font_id;
 
         if (self.shape_cache.getPtr(.{ .text = text, .size = font_size, .fid = fid })) |e| {
+            e.used = self.frame;
             return .{
                 .text = e.text,
                 .font_size = font_size,
@@ -430,17 +471,22 @@ pub const TextSystem = struct {
         fid: FontId,
         layout: LineLayout,
     ) !ShapedLine {
-        if (self.shape_cache.count() >= SHAPE_CACHE_CAP) self.clear_shape_cache();
-
         var total: usize = 0;
         for (layout.runs) |r| total += r.glyphs.len;
+        // One slab per line: its runs, its glyphs (aligned after them), then its text.
+        const runs_end = layout.runs.len * @sizeOf(ShapedRun);
+        const glyphs_at = std.mem.alignForward(usize, runs_end, @alignOf(ShapedGlyph));
+        const text_at = glyphs_at + total * @sizeOf(ShapedGlyph);
+        const size = text_at + text.len;
+        if (!self.make_room(size + ENTRY_OVERHEAD)) return error.OutOfMemory; // shaped, not kept
 
-        const glyphs = try self.allocator.alloc(ShapedGlyph, total);
-        errdefer self.allocator.free(glyphs);
-        const runs = try self.allocator.alloc(ShapedRun, layout.runs.len);
-        errdefer self.allocator.free(runs);
-        const owned_text = try self.allocator.dupe(u8, text);
-        errdefer self.allocator.free(owned_text);
+        const slab = try self.allocator.alignedAlloc(u8, .fromByteUnits(SLAB_ALIGN), size);
+        errdefer self.allocator.free(slab);
+        const runs: []ShapedRun = @alignCast(std.mem.bytesAsSlice(ShapedRun, slab[0..runs_end]));
+        const glyph_bytes = slab[glyphs_at..text_at];
+        const glyphs: []ShapedGlyph = @alignCast(std.mem.bytesAsSlice(ShapedGlyph, glyph_bytes));
+        const owned_text = slab[text_at..];
+        @memcpy(owned_text, text);
 
         var gi: usize = 0;
         for (layout.runs, 0..) |r, i| {
@@ -452,15 +498,18 @@ pub const TextSystem = struct {
         std.debug.assert(gi == total);
 
         try self.shape_cache.put(.{ .text = owned_text, .size = font_size, .fid = fid }, .{
+            .slab = slab,
             .text = owned_text,
             .runs = runs,
-            .glyphs = glyphs,
             .width = layout.width,
             .ascent = layout.ascent,
             .descent = layout.descent,
             .ink_ascent = layout.ink_ascent,
             .ink_descent = layout.ink_descent,
+            .used = self.frame,
         });
+        self.shape_bytes += size + ENTRY_OVERHEAD;
+        std.debug.assert(self.shape_bytes <= self.shape_budget);
 
         return .{
             .text = owned_text,
@@ -607,4 +656,66 @@ test "GlyphKey.fromParams bit-casts font_size" {
     const key = GlyphKey.from_params(params);
     try std.testing.expect(key.font_id == 1 and key.glyph_id == 42);
     try std.testing.expect(key.font_size_bits == @as(u32, @bitCast(@as(f32, 32.0))));
+}
+
+// A cache over native text it never calls: cache_line and the lookup are all a test needs.
+fn test_cache(gpa: Allocator, budget: usize) TextSystem {
+    return .{
+        .allocator = gpa,
+        .native = undefined,
+        .atlas = undefined,
+        .shape_cache = ShapeCache.init(gpa),
+        .shape_budget = budget,
+    };
+}
+
+fn test_line(ts: *TextSystem, text: []const u8) !ShapedLine {
+    const glyphs = [_]ShapedGlyph{
+        .{ .id = 1, .position = .{ .x = 0, .y = 0 }, .index = 0 },
+        .{ .id = 2, .position = .{ .x = 7, .y = 0 }, .index = 1 },
+    };
+    const runs = [_]ShapedRun{.{ .font_id = 3, .glyphs = &glyphs }};
+    const layout: LineLayout = .{
+        .width = 14,
+        .ascent = 10,
+        .descent = 3,
+        .ink_ascent = 9,
+        .ink_descent = 2,
+        .runs = &runs,
+    };
+    return ts.cache_line(text, 13, 3, layout);
+}
+
+test "the shape cache evicts idle lines under its byte budget, never one read this frame" {
+    const gpa = std.testing.allocator;
+    var ts = test_cache(gpa, 4096);
+    defer {
+        ts.clear_shape_cache();
+        ts.shape_cache.deinit();
+    }
+    // One slab per line holds its runs, glyphs and text, and the line points into it.
+    const first = try test_line(&ts, "alpha");
+    try std.testing.expectEqualStrings("alpha", first.text);
+    try std.testing.expectEqual(@as(usize, 2), first.runs[0].glyphs.len);
+    try std.testing.expectEqual(@as(f32, 7), first.runs[0].glyphs[1].position.x);
+    // Fill the budget within one frame: past it, lines shape but are not kept.
+    var buf: [16]u8 = undefined;
+    var kept: usize = 1;
+    var i: usize = 0;
+    while (i < 200) : (i += 1) {
+        const t = try std.fmt.bufPrint(&buf, "line {d}", .{i});
+        if (test_line(&ts, t)) |_| kept += 1 else |_| {}
+    }
+    try std.testing.expect(kept < 200);
+    try std.testing.expect(ts.shape_bytes <= ts.shape_budget);
+    try std.testing.expectEqual(kept, ts.shape_cache.count()); // nothing read this frame went
+    // A later frame keeps what it reads and makes room by dropping the rest.
+    ts.next_frame();
+    const alpha: ShapeKey = .{ .text = "alpha", .size = 13, .fid = 3 };
+    ts.shape_cache.getPtr(alpha).?.used = ts.frame; // read this frame, as shape_text marks it
+    _ = try test_line(&ts, "a new one");
+    try std.testing.expect(ts.shape_cache.getPtr(alpha) != null);
+    const fresh: ShapeKey = .{ .text = "a new one", .size = 13, .fid = 3 };
+    try std.testing.expect(ts.shape_cache.getPtr(fresh) != null);
+    try std.testing.expect(ts.shape_bytes <= ts.shape_budget);
 }
