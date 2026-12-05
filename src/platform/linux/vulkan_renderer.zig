@@ -31,8 +31,13 @@ const RingChart = primitives.RingChart;
 pub const max_frames_in_flight: u32 = 3;
 const FENCE_WAIT_NS: u64 = 250 * std.time.ns_per_ms;
 
+// Quads and glyphs a frame starts with room for. A frame that needs more grows its buffer to
+// the next power of two, up to the ceiling, instead of skipping a batch (which blanked a
+// large view); only past the ceiling does a batch still drop for the frame.
 const MAX_QUADS: u32 = 1024;
 const MAX_SPRITES: u32 = 4096;
+const QUAD_CEIL: u32 = 1 << 18; // 28 MiB of quads
+const SPRITE_CEIL: u32 = 1 << 20;
 const MAX_COLOR_SPRITES: u32 = 256;
 const MAX_POLYLINES: u32 = 1024;
 const MAX_LINES: u32 = 1024;
@@ -392,6 +397,7 @@ pub const Renderer = struct {
     quad_buffer: vk.Buffer = vk.NULL_HANDLE,
     quad_memory: vk.DeviceMemory = vk.NULL_HANDLE,
     quad_mapped: ?[*]Quad = null,
+    quad_cap: u32 = MAX_QUADS, // the quads quad_buffer holds; grows with fit_buffers
 
     text_pipeline_layout: vk.PipelineLayout = vk.NULL_HANDLE,
     text_pipeline: vk.Pipeline = vk.NULL_HANDLE,
@@ -400,6 +406,7 @@ pub const Renderer = struct {
     sprite_buffer: vk.Buffer = vk.NULL_HANDLE,
     sprite_memory: vk.DeviceMemory = vk.NULL_HANDLE,
     sprite_mapped: ?[*]MonochromeSprite = null,
+    sprite_cap: u32 = MAX_SPRITES, // the glyphs sprite_buffer holds; grows with fit_buffers
     sampler: vk.Sampler = vk.NULL_HANDLE,
     bound_atlas_view: vk.ImageView = vk.NULL_HANDLE,
     bound_color_view: vk.ImageView = vk.NULL_HANDLE,
@@ -1150,7 +1157,7 @@ pub const Renderer = struct {
     fn build_quad_buffer(self: *Renderer) Error!void {
         std.debug.assert(self.device != null);
         std.debug.assert(self.quad_buffer == vk.NULL_HANDLE);
-        const size: vk.DeviceSize = @sizeOf(Quad) * MAX_QUADS;
+        const size: vk.DeviceSize = @sizeOf(Quad) * @as(vk.DeviceSize, self.quad_cap);
         const info = vk.BufferCreateInfo{
             .size = size,
             .usage = vk.BUFFER_USAGE_STORAGE_BUFFER_BIT,
@@ -1240,12 +1247,22 @@ pub const Renderer = struct {
             @ptrCast(&self.quad_dset),
         );
         if (set_rc != vk.SUCCESS) return error.PipelineCreateFailed;
-        const buffer_info = vk.DescriptorBufferInfo{
-            .buffer = self.quad_buffer,
-            .range = @sizeOf(Quad) * MAX_QUADS,
-        };
+        const range = @sizeOf(Quad) * @as(vk.DeviceSize, self.quad_cap);
+        self.write_buffer_descriptor(self.quad_dset, self.quad_buffer, range);
+    }
+
+    // Points binding 0 of `set` (the instance storage buffer) at `buffer`.
+    fn write_buffer_descriptor(
+        self: *Renderer,
+        set: vk.DescriptorSet,
+        buffer: vk.Buffer,
+        range: vk.DeviceSize,
+    ) void {
+        std.debug.assert(buffer != vk.NULL_HANDLE);
+        std.debug.assert(range > 0);
+        const buffer_info = vk.DescriptorBufferInfo{ .buffer = buffer, .range = range };
         const write = vk.WriteDescriptorSet{
-            .dst_set = self.quad_dset,
+            .dst_set = set,
             .dst_binding = 0,
             .descriptor_type = vk.DESCRIPTOR_TYPE_STORAGE_BUFFER,
             .buffer_info = @ptrCast(&buffer_info),
@@ -1286,7 +1303,7 @@ pub const Renderer = struct {
     fn build_sprite_buffer(self: *Renderer) Error!void {
         std.debug.assert(self.device != null);
         std.debug.assert(self.sprite_buffer == vk.NULL_HANDLE);
-        const size: vk.DeviceSize = @sizeOf(MonochromeSprite) * MAX_SPRITES;
+        const size: vk.DeviceSize = @sizeOf(MonochromeSprite) * @as(vk.DeviceSize, self.sprite_cap);
         const info = vk.BufferCreateInfo{
             .size = size,
             .usage = vk.BUFFER_USAGE_STORAGE_BUFFER_BIT,
@@ -1347,17 +1364,8 @@ pub const Renderer = struct {
             @ptrCast(&self.text_dset),
         );
         if (set_rc != vk.SUCCESS) return error.PipelineCreateFailed;
-        const buffer_info = vk.DescriptorBufferInfo{
-            .buffer = self.sprite_buffer,
-            .range = @sizeOf(MonochromeSprite) * MAX_SPRITES,
-        };
-        const write = vk.WriteDescriptorSet{
-            .dst_set = self.text_dset,
-            .dst_binding = 0,
-            .descriptor_type = vk.DESCRIPTOR_TYPE_STORAGE_BUFFER,
-            .buffer_info = @ptrCast(&buffer_info),
-        };
-        self.dfns.vkUpdateDescriptorSets(self.device.?, 1, @ptrCast(&write), 0, null);
+        const range = @sizeOf(MonochromeSprite) * @as(vk.DeviceSize, self.sprite_cap);
+        self.write_buffer_descriptor(self.text_dset, self.sprite_buffer, range);
     }
 
     fn build_text_pipeline(self: *Renderer) Error!void {
@@ -1998,6 +2006,86 @@ pub const Renderer = struct {
         frosts: []const [6]f32 = &.{},
     };
 
+    // Grows the quad and glyph buffers to hold this frame. The previous frame's fence has
+    // signalled, so no command buffer still reads them; a failed grow keeps the old size.
+    fn fit_buffers(
+        self: *Renderer,
+        prims: []const Primitive,
+        sprites: []const MonochromeSprite,
+    ) void {
+        var quads: usize = 0;
+        for (prims) |p| {
+            if (p == .quad) quads += 1;
+        }
+        if (quads > self.quad_cap and self.quad_cap < QUAD_CEIL) self.grow_quads(quads);
+        const glyphs = sprites.len;
+        if (glyphs > self.sprite_cap and self.sprite_cap < SPRITE_CEIL) self.grow_sprites(glyphs);
+        std.debug.assert(self.quad_cap >= MAX_QUADS and self.quad_cap <= QUAD_CEIL);
+        std.debug.assert(self.sprite_cap >= MAX_SPRITES and self.sprite_cap <= SPRITE_CEIL);
+    }
+
+    fn grown_cap(need: usize, ceil: u32) u32 {
+        std.debug.assert(need > 0);
+        const want = std.math.ceilPowerOfTwo(usize, need) catch ceil;
+        const cap: u32 = @intCast(@min(want, ceil));
+        std.debug.assert(cap <= ceil);
+        return cap;
+    }
+
+    fn grow_quads(self: *Renderer, need: usize) void {
+        const device = self.device orelse return;
+        const old = self.quad_cap;
+        std.debug.assert(need > old);
+        _ = self.dfns.vkDeviceWaitIdle(device); // the descriptor and buffer may not be in use
+        self.free_quad_buffer(device);
+        self.quad_cap = grown_cap(need, QUAD_CEIL);
+        self.build_quad_buffer() catch {
+            self.free_quad_buffer(device);
+            self.quad_cap = old;
+            self.build_quad_buffer() catch return self.free_quad_buffer(device); // draws no quads
+        };
+        const range = @sizeOf(Quad) * @as(vk.DeviceSize, self.quad_cap);
+        self.write_buffer_descriptor(self.quad_dset, self.quad_buffer, range);
+        std.debug.assert(self.quad_cap >= old);
+    }
+
+    fn grow_sprites(self: *Renderer, need: usize) void {
+        const device = self.device orelse return;
+        const old = self.sprite_cap;
+        std.debug.assert(need > old);
+        _ = self.dfns.vkDeviceWaitIdle(device);
+        self.free_sprite_buffer(device);
+        self.sprite_cap = grown_cap(need, SPRITE_CEIL);
+        self.build_sprite_buffer() catch {
+            self.free_sprite_buffer(device);
+            self.sprite_cap = old;
+            self.build_sprite_buffer() catch return self.free_sprite_buffer(device); // no glyphs
+        };
+        const range = @sizeOf(MonochromeSprite) * @as(vk.DeviceSize, self.sprite_cap);
+        self.write_buffer_descriptor(self.text_dset, self.sprite_buffer, range);
+        std.debug.assert(self.sprite_cap >= old);
+    }
+
+    fn free_quad_buffer(self: *Renderer, device: *vk.Device) void {
+        if (self.quad_buffer != vk.NULL_HANDLE)
+            self.dfns.vkDestroyBuffer(device, self.quad_buffer, null);
+        if (self.quad_memory != vk.NULL_HANDLE)
+            self.dfns.vkFreeMemory(device, self.quad_memory, null);
+        self.quad_buffer = vk.NULL_HANDLE;
+        self.quad_memory = vk.NULL_HANDLE;
+        self.quad_mapped = null; // freeing the memory unmapped it
+    }
+
+    fn free_sprite_buffer(self: *Renderer, device: *vk.Device) void {
+        if (self.sprite_buffer != vk.NULL_HANDLE)
+            self.dfns.vkDestroyBuffer(device, self.sprite_buffer, null);
+        if (self.sprite_memory != vk.NULL_HANDLE)
+            self.dfns.vkFreeMemory(device, self.sprite_memory, null);
+        self.sprite_buffer = vk.NULL_HANDLE;
+        self.sprite_memory = vk.NULL_HANDLE;
+        self.sprite_mapped = null;
+    }
+
     fn draw_frame_impl(
         self: *Renderer,
         clear: ClearColor,
@@ -2046,6 +2134,7 @@ pub const Renderer = struct {
         const image_index = self.acquire_image() orelse return;
         std.debug.assert(image_index < self.image_count);
         _ = self.dfns.vkResetFences(device, 1, @ptrCast(&self.in_flight));
+        self.fit_buffers(prims, sprites);
 
         self.bind_atlas(mono_atlas);
         self.bind_color_atlas(color_atlas);
@@ -2525,7 +2614,6 @@ pub const Renderer = struct {
         prims: []const Primitive,
         offsets: *EncodeOffsets,
     ) void {
-        std.debug.assert(prims.len <= MAX_QUADS * 8); // sane per-frame ceiling
         var i: usize = 0;
         while (i < prims.len) {
             const start = i;
@@ -2805,7 +2893,7 @@ pub const Renderer = struct {
         const mapped = self.quad_mapped orelse return;
         // The cap is a soft budget: a batch that does not fit is skipped whole
         // for this frame, the same trade-off as the macOS/Windows encoders.
-        if (quad_offset.* + batch.len > MAX_QUADS) return;
+        if (quad_offset.* + batch.len > self.quad_cap) return;
         const first = quad_offset.*;
         for (batch, 0..) |prim, index| mapped[first + index] = prim.quad;
         quad_offset.* = first + @as(u32, @intCast(batch.len));
@@ -2843,7 +2931,7 @@ pub const Renderer = struct {
         const mapped = self.sprite_mapped orelse return;
         // Same soft budget as the other encoders: an over-cap batch is skipped
         // whole for the frame.
-        if (offset.* + sprites.len > MAX_SPRITES) return;
+        if (offset.* + sprites.len > self.sprite_cap) return;
         const first = offset.*;
         @memcpy(mapped[first .. first + sprites.len], sprites);
         offset.* = first + @as(u32, @intCast(sprites.len));
