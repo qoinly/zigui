@@ -150,7 +150,9 @@ The viewport draws only what it shows (and 64 px past each edge, for shadows): r
 scrolled away cost their layout but no quads or glyphs. They still report a `rect_out`
 box where they are, and a custom leaf among them still runs its draw with the output
 dropped, so a focused field keeps its editor. The same holds inside a slide's pages and
-through nested scrolls. A debug layout dump lists only the drawn nodes.
+through nested scrolls. A debug layout dump lists only the drawn nodes. One limit: a
+node whose children spill out of its own box (without `.clip`) by more than 64 px loses
+the spilled part when the node itself is culled; clip it or keep the spill smaller.
 
 `snap_top: f32` (default `0`, iOS only): a scroll that comes to rest inside
 `(0, snap_top)` springs to whichever end is nearer, so it never stops part-way through a

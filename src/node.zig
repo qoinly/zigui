@@ -1020,8 +1020,6 @@ fn kbd_line(p: *const paint.PaintContext) f32 {
     return p.kbd_top_y - p.kbd_riders_last;
 }
 
-// The child kept its natural height (flex_shrink 0), so its laid-out height is
-// the real content extent to clamp the scroll against.
 // Culling: a scroll (or slide) draws only the children its viewport shows. Its content can
 // be thousands of rows; drawing them all and clipping on the GPU emitted every quad and glyph
 // each frame (15k quads and 100k glyphs for 3000 table rows, past the renderer's per-frame
@@ -1083,6 +1081,8 @@ fn draw_culled(
     for (n.children) |child| try draw_culled(b, eng, child, depth + 1, cx, cy, pc);
 }
 
+// The child kept its natural height (flex_shrink 0), so its laid-out height is
+// the real content extent to clamp the scroll against.
 fn draw_scroll(
     b: *RenderBuilder,
     eng: *LayoutEngine,
@@ -1326,14 +1326,17 @@ fn json_text(buf: []u8, s: []const u8) []const u8 {
 const CullProbe = struct {
     draws: u32 = 0,
     fn measure(b: *RenderBuilder, ctx: *anyopaque) SizeF {
-        _ = b;
-        _ = ctx;
+        std.debug.assert(@intFromPtr(b) != 0);
+        std.debug.assert(@intFromPtr(ctx) != 0);
         return SizeF.init(10, 10);
     }
     fn draw(b: *RenderBuilder, ctx: *anyopaque, r: BoundsF) RenderError!void {
+        std.debug.assert(r.size.width >= 0);
+        std.debug.assert(r.size.height >= 0);
         const self: *CullProbe = @ptrCast(@alignCast(ctx));
         self.draws += 1;
-        try b.append_quad(primitives.Quad.init(r.origin.x, r.origin.y, r.size.width, r.size.height));
+        const q = primitives.Quad.init(r.origin.x, r.origin.y, r.size.width, r.size.height);
+        try b.append_quad(q);
     }
 };
 
@@ -1374,7 +1377,10 @@ test "a scroll draws only the rows its viewport shows; culled rows keep rect_out
         .scale_factor = 2,
     };
     const theme = Theme.default_light();
-    const body: BoundsF = .{ .origin = .{ .x = 0, .y = 0 }, .size = .{ .width = 300, .height = 200 } };
+    const body: BoundsF = .{
+        .origin = .{ .x = 0, .y = 0 },
+        .size = .{ .width = 300, .height = 200 },
+    };
     try render_at(&eng, &b, &theme, root, body, null);
     // About 200/20 rows plus the margin each side, not 2000.
     try std.testing.expect(prims.items.len < 40);
