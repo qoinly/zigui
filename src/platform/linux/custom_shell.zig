@@ -402,3 +402,11 @@ pub fn tick_key_repeat() void {
         .x11 => x11_shell.tick_key_repeat(),
     }
 }
+
+// The wait until a client-side key repeat is due (Wayland); X11's server repeats on its own.
+pub fn key_repeat_wait_ms() ?i64 {
+    return switch (backend.active) {
+        .wayland => wayland_shell.key_repeat_wait_ms(),
+        .x11 => null,
+    };
+}

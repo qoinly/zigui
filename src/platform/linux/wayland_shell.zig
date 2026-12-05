@@ -1319,6 +1319,16 @@ fn arm_key_repeat(key: u32) void {
     g_repeat_next_ms = now_ms() + g_repeat_delay;
 }
 
+// How long until the held key's next repeat is due, or null when no key repeats: the loop
+// sleeps no longer than this, since Wayland leaves key repeat to the client.
+pub fn key_repeat_wait_ms() ?i64 {
+    if (g_repeat_key == 0) return null;
+    std.debug.assert(g_repeat_next_ms > 0); // armed with a deadline
+    const wait = @max(g_repeat_next_ms - now_ms(), 0);
+    std.debug.assert(wait >= 0);
+    return wait;
+}
+
 pub fn tick_key_repeat() void {
     if (g_repeat_key == 0) return;
     if (g_repeat_rate <= 0 or g_grabbed or g_keyboard_focus == null) {

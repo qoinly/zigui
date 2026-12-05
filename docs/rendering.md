@@ -154,7 +154,7 @@ zigui.request_redraw_after(1.0); // wake once a second to re-read the clock
 
 While the loop parks it still wakes at the idle interval (250 ms by default), so
 state your own threads change is picked up within it. `zigui.set_idle_poll` turns
-the parking off or sets that interval. On X11, Windows and on every display-link
+the parking off or sets that interval. On X11, Wayland, Windows and on every display-link
 platform (macOS, iOS, Android) an idle window takes only those wakeups: the window's
 display link stops and restarts on input, keyboard or inset movement, a redraw
 request, a finished `background` job, a resize, a scheduled redraw or the idle

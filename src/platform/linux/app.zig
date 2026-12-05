@@ -19,12 +19,13 @@ const POLLIN: i16 = 1;
 // swapchain paces real presents to the refresh rate.
 const TICK_MS: c_int = 8;
 
-// Adaptive idle poll (X11). When enabled (default) the loop sleeps up to
+// Adaptive idle poll (X11 and Wayland). When enabled (default) the loop sleeps up to
 // `g_idle_cap_ms` between wakeups while nothing animates, instead of the fixed
 // TICK_MS — cutting idle wakeups from ~125/s to a few/s. An active animation still
 // polls at TICK_MS for vsync-rate frames, and a scheduled redraw (caret blink,
 // resource meter) is honoured within the cap. X11 autorepeat is server-side, so a
-// held key still wakes the poll via its fd. Runtime-settable via set_idle_poll; the
+// held key still wakes the poll via its fd; Wayland's is the client's, so the
+// sleep is cut short at the next repeat (wayland_timeout). Runtime-settable via set_idle_poll; the
 // interval is floored so it can never be tuned into a busy-spin.
 const IDLE_CAP_FLOOR_MS: c_int = 32;
 const IDLE_CAP_CEIL_MS: c_int = 10_000;
@@ -47,6 +48,16 @@ fn adaptive_timeout() c_int {
     if (paint.wants_fast_poll) return TICK_MS;
     if (paint.soonest_deadline_ms < 0) return g_idle_cap_ms;
     return std.math.clamp(@as(c_int, paint.soonest_deadline_ms), TICK_MS, g_idle_cap_ms);
+}
+
+// The adaptive timeout, cut short while a held key is due to repeat: Wayland leaves key
+// repeat to the client, so the loop must wake for it.
+fn wayland_timeout() c_int {
+    const t = adaptive_timeout();
+    std.debug.assert(t >= 0);
+    const wait = shell.key_repeat_wait_ms() orelse return t;
+    std.debug.assert(wait >= 0);
+    return @min(t, @as(c_int, @intCast(@min(wait, std.math.maxInt(c_int)))));
 }
 
 pub const ActivationPolicy = enum { regular, accessory, prohibited };
@@ -101,20 +112,26 @@ pub const App = struct {
     fn run_wayland() void {
         std.debug.assert(wl.conn.display != null);
         std.debug.assert(!wl.quit_requested);
+        var timeout: c_int = 0; // render the first frame immediately
         while (!wl.quit_requested) {
             // prepare_read drains queued events first; quit is set by listeners
             // on this thread, so the flag is re-checked every iteration.
             if (!wl.prepare_read()) break; // the compositor hung up: treat as quit
             wl.flush();
             var fds = [_]pollfd{.{ .fd = wl.display_fd(), .events = POLLIN, .revents = 0 }};
-            const rc = poll(&fds, 1, TICK_MS);
+            const rc = poll(&fds, 1, timeout);
             if (rc > 0 and (fds[0].revents & POLLIN) != 0) {
                 wl.read_events();
             } else {
                 wl.cancel_read();
             }
             shell.tick_key_repeat();
+            // As on X11: the render layer reports its wakeup needs during tick_all, and the
+            // next sleep is sized from them, so an idle window wakes a few times a second.
+            paint.wants_fast_poll = false;
+            paint.soonest_deadline_ms = -1;
             loop.tick_all();
+            timeout = wayland_timeout();
         }
     }
 
