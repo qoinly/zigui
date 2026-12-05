@@ -146,6 +146,12 @@ to the `y .. y + viewport_h` slice (real rows for what's visible, a spacer for t
 rest) instead of building nodes the clip would discard - it keeps you under the
 layout children cap.
 
+The viewport draws only what it shows (and 64 px past each edge, for shadows): rows
+scrolled away cost their layout but no quads or glyphs. They still report a `rect_out`
+box where they are, and a custom leaf among them still runs its draw with the output
+dropped, so a focused field keeps its editor. The same holds inside a slide's pages and
+through nested scrolls. A debug layout dump lists only the drawn nodes.
+
 `snap_top: f32` (default `0`, iOS only): a scroll that comes to rest inside
 `(0, snap_top)` springs to whichever end is nearer, so it never stops part-way through a
 collapsing header. `cupertino.nav_bar`'s `.large` style sets it to its title row (52pt) on

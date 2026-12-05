@@ -647,6 +647,9 @@ fn draw_tree(
     const r = eng.get_bounds(n.id);
     const x = r.origin.x + ox;
     const y = r.origin.y + oy;
+    if (g_cull) |c| if (!cull_overlaps(c, .{ x, y, r.size.width, r.size.height })) {
+        return draw_culled(b, eng, n, depth, ox, oy, pc);
+    };
     // For a backdrop-masking box: everything in the sprite buffer now is "behind"
     // (the body); after this node's subtree draws, hide those sprites under its rect.
     const mask_from: usize = if (n.backdrop_mask) b.sprites.items.len else 0;
@@ -854,7 +857,9 @@ fn draw_slide(
     const prim0 = b.prims.items.len;
     const spr0 = b.sprites.items.len;
     const cspr0 = b.color_sprites.items.len;
+    const prev_cull = cull_push(view);
     for (n.children) |child| try draw_tree(b, eng, theme, child, depth + 1, ox + dx, oy, null);
+    g_cull = prev_cull;
     clip_since(b, view, prim0, spr0, cspr0);
 }
 
@@ -1017,6 +1022,67 @@ fn kbd_line(p: *const paint.PaintContext) f32 {
 
 // The child kept its natural height (flex_shrink 0), so its laid-out height is
 // the real content extent to clamp the scroll against.
+// Culling: a scroll (or slide) draws only the children its viewport shows. Its content can
+// be thousands of rows; drawing them all and clipping on the GPU emitted every quad and glyph
+// each frame (15k quads and 100k glyphs for 3000 table rows, past the renderer's per-frame
+// budget). The rect is the viewport, intersected through nested scrolls.
+var g_cull: ?[4]f32 = null;
+
+// How far past the viewport a subtree still draws: a shadow or a hover outline spills out of
+// its box, and one cut at the edge would show.
+const CULL_MARGIN: f32 = 64;
+
+fn cull_push(view: [4]f32) ?[4]f32 {
+    std.debug.assert(view[2] >= 0);
+    std.debug.assert(view[3] >= 0);
+    const prev = g_cull;
+    g_cull = if (prev) |c| clip_isect(c, view) else view;
+    return prev;
+}
+
+fn cull_overlaps(c: [4]f32, rect: [4]f32) bool {
+    std.debug.assert(rect[2] >= 0);
+    std.debug.assert(rect[3] >= 0);
+    return rect[0] + rect[2] >= c[0] - CULL_MARGIN and rect[0] <= c[0] + c[2] + CULL_MARGIN and
+        rect[1] + rect[3] >= c[1] - CULL_MARGIN and rect[1] <= c[1] + c[3] + CULL_MARGIN;
+}
+
+// A subtree outside the viewport: nothing of it is seen, but what it tells the app still
+// holds. Its rect_out boxes are written, so an overlay anchored to a row scrolled away keeps
+// following it; a custom leaf still draws, so a focused field keeps its editor and an
+// animation its frames, but its geometry is dropped. Boxes and text, the bulk, are skipped.
+fn draw_culled(
+    b: *RenderBuilder,
+    eng: *LayoutEngine,
+    n: *Node,
+    depth: u32,
+    ox: f32,
+    oy: f32,
+    pc: ?*paint.PaintContext,
+) RenderError!void {
+    std.debug.assert(depth <= MAX_DEPTH);
+    std.debug.assert(g_cull != null);
+    if (depth > MAX_DEPTH) return;
+    const r = eng.get_bounds(n.id);
+    const x = r.origin.x + ox;
+    const y = r.origin.y + oy;
+    if (n.rect_out) |ro| ro.* = .{ x, y, r.size.width, r.size.height };
+    if (n.kind == .leaf) if (n.leaf_draw) |d| {
+        const prims = b.prims.items.len;
+        const sprites = b.sprites.items.len;
+        const colors = b.color_sprites.items.len;
+        try d(b, n.leaf_ctx, .{ .origin = .{ .x = x, .y = y }, .size = r.size });
+        b.prims.shrinkRetainingCapacity(prims);
+        b.sprites.shrinkRetainingCapacity(sprites);
+        b.color_sprites.shrinkRetainingCapacity(colors);
+    };
+    // The children sit where draw_tree would put them: a scroll's under its offset, a
+    // slide's beside its page. A parallax's depend on its clock, so they keep the box's.
+    const cx = ox + (n.slide_px orelse 0);
+    const cy = oy - if (n.scroll) |st| st.y else 0;
+    for (n.children) |child| try draw_culled(b, eng, child, depth + 1, cx, cy, pc);
+}
+
 fn draw_scroll(
     b: *RenderBuilder,
     eng: *LayoutEngine,
@@ -1091,7 +1157,9 @@ fn draw_scroll(
     const spr0 = b.sprites.items.len;
     const cspr0 = b.color_sprites.items.len;
     const prev_clip = if (pc) |p| p.push_hit_clip(view) else null;
+    const prev_cull = cull_push(view);
     for (n.children) |child| try draw_tree(b, eng, theme, child, depth + 1, ox, oy - st.y, pc);
+    g_cull = prev_cull;
     if (pc) |p| p.pop_hit_clip(prev_clip);
     for (b.prims.items[prim0..]) |*p| switch (p.*) {
         inline else => |*v| {
@@ -1163,6 +1231,9 @@ pub fn render_at(
     if (comptime builtin.mode == .debug) {
         if (debug.any_on()) dbg_n = 0;
     }
+    const prev_cull = g_cull;
+    g_cull = null; // a tree starts unculled; only a scroll or slide viewport narrows it
+    defer g_cull = prev_cull;
     shape_text(b, root, 0);
     try register_tree(eng, root, 0);
     eng.set_root(root.id);
@@ -1250,4 +1321,65 @@ fn json_text(buf: []u8, s: []const u8) []const u8 {
         };
     }
     return buf[0..n];
+}
+
+const CullProbe = struct {
+    draws: u32 = 0,
+    fn measure(b: *RenderBuilder, ctx: *anyopaque) SizeF {
+        _ = b;
+        _ = ctx;
+        return SizeF.init(10, 10);
+    }
+    fn draw(b: *RenderBuilder, ctx: *anyopaque, r: BoundsF) RenderError!void {
+        const self: *CullProbe = @ptrCast(@alignCast(ctx));
+        self.draws += 1;
+        try b.append_quad(primitives.Quad.init(r.origin.x, r.origin.y, r.size.width, r.size.height));
+    }
+};
+
+test "a scroll draws only the rows its viewport shows; culled rows keep rect_out and leaves" {
+    const gpa = std.testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const rows = 2000;
+    var kids: [rows]*Node = undefined;
+    var last_rect: [4]f32 = .{ -1, -1, -1, -1 };
+    var probe: CullProbe = .{};
+    for (&kids, 0..) |*k, i| {
+        const fill = Rgba{ .r = 0.5, .g = 0.5, .b = 0.5, .a = 1 };
+        const ro: ?*[4]f32 = if (i == rows - 1) &last_rect else null;
+        k.* = col(a, .{ .height = 20, .bg = fill, .rect_out = ro }, &.{});
+    }
+    // The last row holds a leaf, as a focused field would: far below the viewport.
+    kids[rows - 1].children = &.{leaf(a, CullProbe.measure, CullProbe.draw, &probe)};
+    // A flex container lays out at most MAX_FLEX_CHILDREN: groups of 100, as an app nests them.
+    var groups: [rows / 100]*Node = undefined;
+    for (&groups, 0..) |*g, i| g.* = col(a, .{}, kids[i * 100 ..][0..100]);
+    var st: ScrollState = .{};
+    const root = scroll(a, &st, .{ .height = 200, .width = 300 }, col(a, .{}, &groups));
+    var eng = LayoutEngine.init(gpa);
+    defer eng.deinit();
+    var prims: std.ArrayListUnmanaged(primitives.Primitive) = .empty;
+    defer prims.deinit(gpa);
+    var sprites: std.ArrayListUnmanaged(primitives.MonochromeSprite) = .empty;
+    var colors: std.ArrayListUnmanaged(primitives.PolychromeSprite) = .empty;
+    var b = RenderBuilder{
+        .prims = &prims,
+        .sprites = &sprites,
+        .color_sprites = &colors,
+        .color_atlas = undefined, // boxes only: no text is shaped or drawn
+        .text_system = undefined,
+        .allocator = gpa,
+        .scale_factor = 2,
+    };
+    const theme = Theme.default_light();
+    const body: BoundsF = .{ .origin = .{ .x = 0, .y = 0 }, .size = .{ .width = 300, .height = 200 } };
+    try render_at(&eng, &b, &theme, root, body, null);
+    // About 200/20 rows plus the margin each side, not 2000.
+    try std.testing.expect(prims.items.len < 40);
+    try std.testing.expect(prims.items.len >= 10);
+    try std.testing.expectEqual(@as(f32, (rows - 1) * 20), last_rect[1]);
+    try std.testing.expectEqual(@as(u32, 1), probe.draws); // drawn, its quad dropped
+    try std.testing.expect(g_cull == null); // the tree's rect does not leak to the next one
 }
