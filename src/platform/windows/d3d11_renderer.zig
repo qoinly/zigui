@@ -60,12 +60,23 @@ const Pipeline = struct {
     ps: ?*anyopaque = null,
 };
 
+// An instance buffer starts at its MAX_* and grows to hold the largest batch it is handed,
+// to the next power of two up to `ceil`, instead of skipping that batch (each batch maps it
+// WRITE_DISCARD from 0, so the largest batch, not the frame, is what it must hold). It never
+// shrinks. A failed grow keeps the old buffer and waits GROW_RETRY_FRAMES before trying again.
 const InstanceBuffer = struct {
     buffer: ?*anyopaque = null,
     srv: ?*anyopaque = null,
     stride: u32 = 0,
     capacity: u32 = 0,
+    ceil: u32 = 0,
+    retry_frame: u64 = 0,
 };
+
+const GROW_RETRY_FRAMES: u64 = 60; // about a second
+const QUAD_CEIL: u32 = 1 << 18;
+const SPRITE_CEIL: u32 = 1 << 20;
+const PRIM_CEIL: u32 = 1 << 16; // color sprites, polylines, lines and rings
 
 const FrameSurfaceState = struct {
     tex: ?*anyopaque = null,
@@ -306,6 +317,7 @@ pub const Renderer = struct {
     frame_pipeline: Pipeline = .{},
     frame_nv12_pipeline: Pipeline = .{},
 
+    frame_no: u64 = 0, // frames drawn: the clock a failed buffer grow waits on
     quad_buffer: InstanceBuffer = .{},
     sprite_buffer: InstanceBuffer = .{},
     color_sprite_buffer: InstanceBuffer = .{},
@@ -1392,6 +1404,7 @@ pub const Renderer = struct {
         color_atlas: ?*anyopaque,
         modal: ?Modal,
     ) void {
+        self.frame_no +%= 1;
         var rect: win32.RECT = undefined;
         _ = win32.GetClientRect(self.hwnd, &rect);
         const w: u32 = @intCast(@max(rect.right - rect.left, 1));
@@ -1822,10 +1835,9 @@ pub const Renderer = struct {
         pipeline: Pipeline,
         batch: []const Primitive,
     ) void {
-        // The MAX_* caps are a soft budget, not a caller contract. A batch over the
-        // cap is skipped whole for this frame (no clamp), so a dense scene loses
-        // that primitive class - same trade-off as the macOS batch encoders.
-        if (batch.len == 0 or batch.len > ib.capacity) return;
+        // The buffer grows to the batch (fit_instance); only past its ceiling, or while a
+        // failed grow waits to retry, is the batch skipped whole for this frame.
+        if (batch.len == 0 or !self.fit_instance(ib, batch.len)) return;
         const buffer = ib.buffer orelse return;
 
         var mapped: d3d11.D3D11_MAPPED_SUBRESOURCE = undefined;
@@ -1846,7 +1858,7 @@ pub const Renderer = struct {
         sprites: []const T,
         atlas: *anyopaque,
     ) void {
-        if (sprites.len == 0 or sprites.len > ib.capacity) return;
+        if (sprites.len == 0 or !self.fit_instance(ib, sprites.len)) return;
         const buffer = ib.buffer orelse return;
 
         var mapped: d3d11.D3D11_MAPPED_SUBRESOURCE = undefined;
@@ -2005,6 +2017,11 @@ pub const Renderer = struct {
         self.polyline_buffer = try self.make_instance_buffer(@sizeOf(Polyline), MAX_POLYLINES);
         self.line_buffer = try self.make_instance_buffer(@sizeOf(LineSegment), MAX_LINES);
         self.ring_buffer = try self.make_instance_buffer(@sizeOf(RingChart), MAX_RINGS);
+        self.quad_buffer.ceil = QUAD_CEIL;
+        self.sprite_buffer.ceil = SPRITE_CEIL;
+        for ([_]*InstanceBuffer{
+            &self.color_sprite_buffer, &self.polyline_buffer, &self.line_buffer, &self.ring_buffer,
+        }) |ib| ib.ceil = PRIM_CEIL;
 
         // The viewport constant buffer holds [w, h, pad, pad] in points.
         const cb_desc = d3d11.D3D11_BUFFER_DESC{
@@ -2060,10 +2077,34 @@ pub const Renderer = struct {
             .u1 = capacity,
         };
         var srv: ?*anyopaque = null;
-        if (com.failed(self.device.create_srv(buffer.?, &srv_desc, &srv)))
+        if (com.failed(self.device.create_srv(buffer.?, &srv_desc, &srv))) {
+            com.release(&buffer);
             return error.BufferCreateFailed;
+        }
 
         return .{ .buffer = buffer, .srv = srv, .stride = stride, .capacity = capacity };
+    }
+
+    // Makes `ib` hold `need` instances, growing it if it can; false when the batch must be
+    // skipped (past the ceiling, or a grow failed and is waiting to retry).
+    fn fit_instance(self: *Renderer, ib: *InstanceBuffer, need: usize) bool {
+        std.debug.assert(ib.stride > 0);
+        if (need <= ib.capacity) return true;
+        if (ib.capacity >= ib.ceil or self.frame_no < ib.retry_frame) return false;
+        const want = std.math.ceilPowerOfTwo(usize, need) catch ib.ceil;
+        const cap: u32 = @intCast(@min(want, ib.ceil));
+        // The new buffer first: the old one stays if this fails. A draw already queued on the
+        // old buffer holds its own reference, so releasing it here is safe.
+        var grown = self.make_instance_buffer(ib.stride, cap) catch {
+            ib.retry_frame = self.frame_no + GROW_RETRY_FRAMES;
+            return false;
+        };
+        com.release(&ib.srv);
+        com.release(&ib.buffer);
+        grown.ceil = ib.ceil;
+        ib.* = grown;
+        std.debug.assert(ib.capacity == cap);
+        return need <= ib.capacity;
     }
 
     fn build_states(self: *Renderer) Error!void {
