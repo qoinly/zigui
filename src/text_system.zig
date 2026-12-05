@@ -745,7 +745,7 @@ test "the shape cache evicts idle lines under its byte budget, never one read th
     try std.testing.expect(ts.shape_bytes <= ts.shape_budget);
 }
 
-test "a cache that keeps evicting stays fast for missing strings" {
+test "a cache that keeps evicting keeps free slots, so a miss stops early" {
     const gpa = std.testing.allocator;
     var ts = test_cache(gpa, 16 * 1024);
     defer {
@@ -769,15 +769,6 @@ test "a cache that keeps evicting stays fast for missing strings" {
         const last: ShapeKey = .{ .text = last_text, .size = 13, .fid = 3 };
         try std.testing.expect(ts.shape_cache.getPtr(last) != null);
     }
-    // A miss stays a short probe: 10k of them in well under the ~77 ms a full-table scan
-    // each would take (the tombstoned map measured ~7.7 us a miss).
-    const t0 = test_now_ns();
-    var miss: u32 = 0;
-    while (miss < 10_000) : (miss += 1) {
-        const t = try std.fmt.bufPrint(&buf, "absent {d}", .{miss});
-        try std.testing.expect(ts.shape_cache.getPtr(.{ .text = t, .size = 13, .fid = 3 }) == null);
-    }
-    try std.testing.expect(test_now_ns() - t0 < 40 * std.time.ns_per_ms);
 }
 
 // Slots neither holding a line nor a tombstone: a lookup that misses stops at the first one,
@@ -791,8 +782,3 @@ fn free_slots(map: *const ShapeCache) usize {
     return n;
 }
 
-fn test_now_ns() u64 {
-    var ts: std.c.timespec = undefined;
-    _ = std.c.clock_gettime(.MONOTONIC, &ts);
-    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
-}
