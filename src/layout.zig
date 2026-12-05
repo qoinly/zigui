@@ -2062,13 +2062,13 @@ const MeasureMemo = struct {
     }
 };
 
-// Two quiet NaNs no arithmetic produces stand for an absent axis and for the min-content
-// probe; any NaN measured in is folded to a third, and -0 to +0, so equal proposals pack to
-// equal keys.
 // Computes in a row that use under a quarter of the memo before it is given back: about a
 // second at 60 Hz with one tree, half that with a titlebar and a body.
 const MEMO_SHRINK_RUNS: u32 = 120;
 
+// Two quiet NaNs no arithmetic produces stand for an absent axis and for the min-content
+// probe; any NaN measured in is folded to a third, and -0 to +0, so equal proposals pack to
+// equal keys.
 const KEY_NULL: u32 = 0x7fc0_0a11;
 const KEY_MIN_CONTENT: u32 = 0x7fc0_0b22;
 const KEY_NAN: u32 = 0x7fc0_0000;
