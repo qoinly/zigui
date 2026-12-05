@@ -69,6 +69,17 @@ pub extern "c" fn object_getClass(obj: ?*anyopaque) ?Class;
 
 pub extern "c" fn objc_msgSend() void;
 
+// Hangs `value` off `object` under the address `key`; a no-capture block reads it back from
+// the object it is handed (Metal's completion handler gets its command buffer).
+pub const OBJC_ASSOCIATION_RETAIN_NONATOMIC: usize = 1;
+pub extern "c" fn objc_setAssociatedObject(
+    object: Id,
+    key: *const anyopaque,
+    value: ?Id,
+    policy: usize,
+) void;
+pub extern "c" fn objc_getAssociatedObject(object: Id, key: *const anyopaque) ?Id;
+
 // Minimal Blocks-runtime support for a no-capture global block: _NSConcreteGlobalBlock is
 // the global-block isa, and the layout matches clang's emission so an objc method can call
 // block.invoke(&block, args...). Lets napi callbacks (e.g. biometric's reply) be a block.

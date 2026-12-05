@@ -132,8 +132,10 @@ const MTLRegion = extern struct {
 // large view); only past the ceiling does a batch still drop for the frame.
 const MAX_QUADS: u32 = 1024;
 const MAX_SPRITES: u32 = 4096;
-const QUAD_CEIL: u32 = 1 << 18; // 32 MiB of quads
-const SPRITE_CEIL: u32 = 1 << 20; // 64 MiB of glyphs
+// Per frame in flight. A phone gets a quarter: two sets at the desktop ceilings would be
+// 192 MiB of instances, past what iOS lets a foreground app keep.
+const QUAD_CEIL: u32 = if (builtin.os.tag == .ios) 1 << 16 else 1 << 18; // 8 or 32 MiB
+const SPRITE_CEIL: u32 = if (builtin.os.tag == .ios) 1 << 18 else 1 << 20; // 16 or 64 MiB
 const MAX_COLOR_SPRITES = 256;
 const MAX_POLYLINES = 1024;
 const MAX_LINES = 1024;
@@ -146,6 +148,92 @@ const MAX_FRAMES = 8;
 // 2, not 3: rendering is dirty-gated (sparse frames), so double buffering saves a
 // full-window drawable (~15 MB at 1200x800@2x) and nextDrawable rarely contends.
 pub const max_frames_in_flight: NSUInteger = 2;
+
+// How long a frame waits for the GPU to hand back its instance set before it is dropped and
+// retried on the next vsync (still dirty), so a hung GPU never parks the main thread.
+const FRAME_WAIT_NS: i64 = 250 * std.time.ns_per_ms;
+
+// One frame's instance buffers. Each frame in flight writes its own set, so the CPU never
+// rewrites what a frame still on the GPU reads.
+const InstanceSet = struct {
+    quads: Id,
+    sprites: Id,
+    color_sprites: Id,
+    polylines: Id,
+    lines: Id,
+    rings: Id,
+    viewport: Id,
+    frames: Id,
+    quad_cap: u32 = MAX_QUADS, // the quads `quads` holds; grows with fit_buffers
+    sprite_cap: u32 = MAX_SPRITES, // the glyphs `sprites` holds; grows with fit_buffers
+
+    const lengths = [8]NSUInteger{
+        MAX_QUADS * @sizeOf(Quad),
+        MAX_SPRITES * @sizeOf(MonochromeSprite),
+        MAX_COLOR_SPRITES * @sizeOf(PolychromeSprite),
+        MAX_POLYLINES * @sizeOf(Polyline),
+        MAX_LINES * @sizeOf(LineSegment),
+        MAX_RINGS * @sizeOf(RingChart),
+        @sizeOf([2]f32),
+        MAX_FRAMES * @sizeOf(FrameGpu),
+    };
+
+    fn init(device: Id) error{FailedToCreateBuffer}!InstanceSet {
+        var buffers: [lengths.len]Id = undefined;
+        for (lengths, 0..) |length, i| {
+            buffers[i] = new_shared_buffer(device, length) orelse {
+                for (buffers[0..i]) |buffer| objc.msg_send(void, buffer, "release", .{});
+                return error.FailedToCreateBuffer;
+            };
+        }
+        const set = InstanceSet{
+            .quads = buffers[0],
+            .sprites = buffers[1],
+            .color_sprites = buffers[2],
+            .polylines = buffers[3],
+            .lines = buffers[4],
+            .rings = buffers[5],
+            .viewport = buffers[6],
+            .frames = buffers[7],
+        };
+        std.debug.assert(set.quad_cap == MAX_QUADS);
+        std.debug.assert(set.sprite_cap == MAX_SPRITES);
+        return set;
+    }
+
+    fn deinit(self: *const InstanceSet) void {
+        std.debug.assert(self.quad_cap >= MAX_QUADS);
+        std.debug.assert(self.sprite_cap >= MAX_SPRITES);
+        const buffers = [lengths.len]Id{
+            self.quads, self.sprites, self.color_sprites, self.polylines,
+            self.lines, self.rings,   self.viewport,      self.frames,
+        };
+        for (buffers) |buffer| objc.msg_send(void, buffer, "release", .{});
+    }
+};
+
+fn new_shared_buffer(device: Id, length: NSUInteger) ?Id {
+    std.debug.assert(length > 0);
+    return objc.msg_send(?Id, device, "newBufferWithLength:options:", .{
+        length,
+        MTLResourceOptions.StorageModeShared,
+    });
+}
+
+// Its address keys the frame semaphore a command buffer carries to its completion handler.
+var frame_semaphore_key: u8 = 0;
+const frame_completed_desc = objc.BlockDescriptor{ .size = @sizeOf(objc.Block) };
+const frame_completed_block = objc.global_block(@ptrCast(&frame_completed), &frame_completed_desc);
+
+// Runs on a Metal thread once the GPU is done with a frame: its instance set is free again.
+fn frame_completed(block: *const objc.Block, command_buffer: Id) callconv(.c) void {
+    std.debug.assert(block == &frame_completed_block);
+    const key: *const anyopaque = &frame_semaphore_key;
+    const semaphore = objc.objc_getAssociatedObject(command_buffer, key);
+    // Returning quietly would strand a set: every later frame would wait out the timeout.
+    if (semaphore == null) @panic("a completed command buffer lost its frame semaphore");
+    _ = dispatch_semaphore_signal(semaphore.?);
+}
 
 // CPU->GPU uniform for one external-frame draw; mirrors FrameUniform in
 // shaders.metal. 96 bytes (multiple of 16) so each element stays float4-aligned at
@@ -179,16 +267,11 @@ pub const Renderer = struct {
     viewport_size: [2]f32,
     last_drawable_width: objc.CGFloat = 0,
     last_drawable_height: objc.CGFloat = 0,
-    quad_buffer: Id,
-    quad_cap: u32 = MAX_QUADS, // the quads quad_buffer holds; grows with fit_buffers
-    sprite_buffer: Id,
-    sprite_cap: u32 = MAX_SPRITES, // the glyphs sprite_buffer holds; grows with fit_buffers
-    color_sprite_buffer: Id,
-    polyline_buffer: Id,
-    line_buffer: Id,
-    ring_buffer: Id,
-    viewport_buffer: Id,
-    frame_buffer: Id,
+    sets: [max_frames_in_flight]InstanceSet,
+    set_index: u32 = 0, // the set this frame writes; turns over on each commit
+    // Counts the free instance sets: taken before a frame writes one, given back when the
+    // GPU completes that frame.
+    frame_semaphore: Id,
     sampler_state: ?Id,
     quad_offset: usize = 0,
     sprite_offset: usize = 0,
@@ -222,10 +305,6 @@ pub const Renderer = struct {
     // reuses both instead of rendering and blurring the backdrop again.
     backdrop_key: u64 = 0,
     backdrop_cached: bool = false,
-    // Where the cached backdrop's instances end in the shared buffers. A frame that reuses
-    // the backdrop starts its own instances past them: the frame that drew the backdrop may
-    // still be on the GPU, and writing from 0 would rewrite what its backdrop pass reads.
-    backdrop_ends: [7]usize = .{ 0, 0, 0, 0, 0, 0, 0 },
     blur_v_pipeline_state: ?Id = null,
     offscreen_tex: ?Id = null,
     // Quarter-res ping-pong pair for the separable blur; blur_a ends up blurred.
@@ -238,13 +317,17 @@ pub const Renderer = struct {
     pub const Error = error{
         NoMetalDevice,
         FailedToCreateCommandQueue,
+        FailedToCreateBuffer,
+        FailedToCreateSemaphore,
     };
 
     pub fn init(metal_layer: Id) Error!Renderer {
         const device = MTLCreateSystemDefaultDevice() orelse return error.NoMetalDevice;
+        errdefer objc.msg_send(void, device, "release", .{});
 
-        const command_queue = objc.msg_send(Id, device, "newCommandQueue", .{});
-        if (@intFromPtr(command_queue) == 0) return error.FailedToCreateCommandQueue;
+        const command_queue = objc.msg_send(?Id, device, "newCommandQueue", .{}) orelse
+            return error.FailedToCreateCommandQueue;
+        errdefer objc.msg_send(void, command_queue, "release", .{});
 
         objc.msg_send(void, metal_layer, "setDevice:", .{device});
         objc.msg_send(void, metal_layer, "setPixelFormat:", .{
@@ -254,7 +337,7 @@ pub const Renderer = struct {
         objc.msg_send(void, metal_layer, "setMaximumDrawableCount:", .{max_frames_in_flight});
 
         const unit_vertex_buffer = objc.msg_send(
-            Id,
+            ?Id,
             device,
             "newBufferWithBytes:length:options:",
             .{
@@ -262,47 +345,19 @@ pub const Renderer = struct {
                 @as(NSUInteger, @sizeOf(@TypeOf(primitives.quad_vertices))),
                 MTLResourceOptions.StorageModeShared,
             },
-        );
+        ) orelse return error.FailedToCreateBuffer;
+        errdefer objc.msg_send(void, unit_vertex_buffer, "release", .{});
 
-        const quad_buffer = objc.msg_send(Id, device, "newBufferWithLength:options:", .{
-            @as(NSUInteger, MAX_QUADS * @sizeOf(Quad)),
-            MTLResourceOptions.StorageModeShared,
-        });
-
-        const sprite_buffer = objc.msg_send(Id, device, "newBufferWithLength:options:", .{
-            @as(NSUInteger, MAX_SPRITES * @sizeOf(MonochromeSprite)),
-            MTLResourceOptions.StorageModeShared,
-        });
-
-        const color_sprite_buffer = objc.msg_send(Id, device, "newBufferWithLength:options:", .{
-            @as(NSUInteger, MAX_COLOR_SPRITES * @sizeOf(PolychromeSprite)),
-            MTLResourceOptions.StorageModeShared,
-        });
-
-        const polyline_buffer = objc.msg_send(Id, device, "newBufferWithLength:options:", .{
-            @as(NSUInteger, MAX_POLYLINES * @sizeOf(Polyline)),
-            MTLResourceOptions.StorageModeShared,
-        });
-
-        const line_buffer = objc.msg_send(Id, device, "newBufferWithLength:options:", .{
-            @as(NSUInteger, MAX_LINES * @sizeOf(LineSegment)),
-            MTLResourceOptions.StorageModeShared,
-        });
-
-        const ring_buffer = objc.msg_send(Id, device, "newBufferWithLength:options:", .{
-            @as(NSUInteger, MAX_RINGS * @sizeOf(RingChart)),
-            MTLResourceOptions.StorageModeShared,
-        });
-
-        const viewport_buffer = objc.msg_send(Id, device, "newBufferWithLength:options:", .{
-            @as(NSUInteger, @sizeOf([2]f32)),
-            MTLResourceOptions.StorageModeShared,
-        });
-
-        const frame_buffer = objc.msg_send(Id, device, "newBufferWithLength:options:", .{
-            @as(NSUInteger, MAX_FRAMES * @sizeOf(FrameGpu)),
-            MTLResourceOptions.StorageModeShared,
-        });
+        var sets: [max_frames_in_flight]InstanceSet = undefined;
+        for (&sets, 0..) |*set, i| {
+            set.* = InstanceSet.init(device) catch |err| {
+                for (sets[0..i]) |*built| built.deinit();
+                return err;
+            };
+        }
+        errdefer for (&sets) |*set| set.deinit();
+        const frame_semaphore = dispatch_semaphore_create(@intCast(max_frames_in_flight)) orelse
+            return error.FailedToCreateSemaphore;
 
         var renderer = Renderer{
             .device = device,
@@ -316,14 +371,8 @@ pub const Renderer = struct {
             .ring_pipeline_state = null,
             .unit_vertex_buffer = unit_vertex_buffer,
             .viewport_size = .{ 800, 600 },
-            .quad_buffer = quad_buffer,
-            .sprite_buffer = sprite_buffer,
-            .color_sprite_buffer = color_sprite_buffer,
-            .polyline_buffer = polyline_buffer,
-            .line_buffer = line_buffer,
-            .ring_buffer = ring_buffer,
-            .viewport_buffer = viewport_buffer,
-            .frame_buffer = frame_buffer,
+            .sets = sets,
+            .frame_semaphore = frame_semaphore,
             .sampler_state = null,
         };
 
@@ -538,19 +587,12 @@ pub const Renderer = struct {
     // came back +1 from a new*/Create call, so release exactly once; device last,
     // after the buffers/textures/pipelines built from it.
     pub fn deinit(self: *Renderer) void {
-        const owned = [_]Id{
-            self.command_queue,
-            self.unit_vertex_buffer,
-            self.quad_buffer,
-            self.sprite_buffer,
-            self.color_sprite_buffer,
-            self.polyline_buffer,
-            self.line_buffer,
-            self.ring_buffer,
-            self.viewport_buffer,
-            self.frame_buffer,
-        };
+        const owned = [_]Id{ self.command_queue, self.unit_vertex_buffer };
         for (owned) |obj| objc.msg_send(void, obj, "release", .{});
+        for (&self.sets) |*set| set.deinit();
+        // A frame still on the GPU holds the semaphore through its command buffer, so this
+        // release never disposes it below its initial value.
+        objc.msg_send(void, self.frame_semaphore, "release", .{});
         const optional = [_]?Id{
             self.quad_pipeline_state,
             self.text_pipeline_state,
@@ -707,6 +749,13 @@ pub const Renderer = struct {
 
         if (!self.dirty) return;
 
+        const wait_until = dispatch_time(DISPATCH_TIME_NOW, FRAME_WAIT_NS);
+        if (dispatch_semaphore_wait(self.frame_semaphore, wait_until) != 0) return;
+        var committed = false;
+        defer if (!committed) {
+            _ = dispatch_semaphore_signal(self.frame_semaphore);
+        };
+
         // Drawable starvation: drop this frame, retry on next vsync.
         const drawable = objc.msg_send(?Id, self.layer, "nextDrawable", .{}) orelse return;
         const texture = objc.msg_send(Id, drawable, "texture", .{});
@@ -715,12 +764,13 @@ pub const Renderer = struct {
 
         const command_buffer = objc.msg_send(Id, self.command_queue, "commandBuffer", .{});
 
-        const viewport_ptr = objc.msg_send(*anyopaque, self.viewport_buffer, "contents", .{});
+        const set = self.instance_set();
+        const viewport_ptr = objc.msg_send(*anyopaque, set.viewport, "contents", .{});
         const viewport_contents: *[2]f32 = @ptrCast(@alignCast(viewport_ptr));
         viewport_contents.* = self.viewport_size;
 
         // Instance-buffer offsets stay continuous across both passes (same
-        // shared buffers), so reset only once per frame.
+        // instance set), so reset only once per frame.
         self.quad_offset = 0;
         self.sprite_offset = 0;
         self.color_sprite_offset = 0;
@@ -822,36 +872,56 @@ pub const Renderer = struct {
             if (self.offscreen_idle_frames == OFFSCREEN_IDLE_FRAMES) self.release_offscreen();
         }
 
+        const semaphore_key: *const anyopaque = &frame_semaphore_key;
+        objc.objc_setAssociatedObject(
+            command_buffer,
+            semaphore_key,
+            self.frame_semaphore,
+            objc.OBJC_ASSOCIATION_RETAIN_NONATOMIC,
+        );
+        objc.msg_send(void, command_buffer, "addCompletedHandler:", .{&frame_completed_block});
         objc.msg_send(void, command_buffer, "presentDrawable:", .{drawable});
         objc.msg_send(void, command_buffer, "commit", .{});
+        committed = true;
+        self.set_index = (self.set_index + 1) % @as(u32, max_frames_in_flight);
         self.dirty = false;
         // Only a committed frame's backdrop is in the textures: an abandoned one leaves no cache.
         self.backdrop_cached = drawn_key != null;
         self.backdrop_key = drawn_key orelse 0;
     }
 
-    // Grows the quad and glyph buffers to hold this frame. A committed command buffer retains
-    // the buffers it binds, so releasing the old one here never frees it under a frame still
-    // on the GPU; a failed allocation keeps the old buffer. Buffers never shrink: a view that
-    // needed the room once is likely to need it again.
+    // The instance set this frame writes. The frame semaphore was taken for it, so no frame
+    // still on the GPU reads it.
+    fn instance_set(self: *Renderer) *InstanceSet {
+        std.debug.assert(self.set_index < max_frames_in_flight);
+        const set = &self.sets[self.set_index];
+        std.debug.assert(set.quad_cap >= MAX_QUADS);
+        return set;
+    }
+
+    // Grows this frame's quad and glyph buffers to hold it; the other sets grow on their own
+    // turn. No frame on the GPU reads this set, and a committed command buffer retains what
+    // it binds anyway, so the old buffer is released at once; a failed allocation keeps it.
+    // Buffers never shrink: a view that needed the room once is likely to need it again.
     fn fit_buffers(
         self: *Renderer,
         prims: []const Primitive,
         sprites: []const MonochromeSprite,
     ) void {
+        const set = self.instance_set();
         var quads: usize = 0;
         for (prims) |p| {
             if (p == .quad) quads += 1;
         }
-        if (quads > self.quad_cap and self.quad_cap < QUAD_CEIL)
-            self.grow_buffer(&self.quad_buffer, &self.quad_cap, quads, QUAD_CEIL, @sizeOf(Quad));
+        if (quads > set.quad_cap and set.quad_cap < QUAD_CEIL)
+            self.grow_buffer(&set.quads, &set.quad_cap, quads, QUAD_CEIL, @sizeOf(Quad));
         const glyphs = sprites.len;
-        if (glyphs > self.sprite_cap and self.sprite_cap < SPRITE_CEIL) {
+        if (glyphs > set.sprite_cap and set.sprite_cap < SPRITE_CEIL) {
             const stride = @sizeOf(MonochromeSprite);
-            self.grow_buffer(&self.sprite_buffer, &self.sprite_cap, glyphs, SPRITE_CEIL, stride);
+            self.grow_buffer(&set.sprites, &set.sprite_cap, glyphs, SPRITE_CEIL, stride);
         }
-        std.debug.assert(self.quad_cap >= MAX_QUADS and self.quad_cap <= QUAD_CEIL);
-        std.debug.assert(self.sprite_cap >= MAX_SPRITES and self.sprite_cap <= SPRITE_CEIL);
+        std.debug.assert(set.quad_cap >= MAX_QUADS and set.quad_cap <= QUAD_CEIL);
+        std.debug.assert(set.sprite_cap >= MAX_SPRITES and set.sprite_cap <= SPRITE_CEIL);
     }
 
     fn grow_buffer(
@@ -866,10 +936,7 @@ pub const Renderer = struct {
         std.debug.assert(cap.* < ceil);
         const grown_cap = grown_capacity(need, cap.*, ceil);
         const length: NSUInteger = @as(NSUInteger, grown_cap) * stride;
-        const grown = objc.msg_send(?Id, self.device, "newBufferWithLength:options:", .{
-            length,
-            MTLResourceOptions.StorageModeShared,
-        }) orelse return;
+        const grown = new_shared_buffer(self.device, length) orelse return;
         objc.msg_send(void, buffer.*, "release", .{});
         buffer.* = grown;
         cap.* = grown_cap;
@@ -899,40 +966,12 @@ pub const Renderer = struct {
     ) ?Id {
         std.debug.assert(split[0] <= scene[0].len);
         std.debug.assert(split[1] <= scene[1].len);
-        if (key) |k| if (self.backdrop_cached and k == self.backdrop_key) {
-            self.set_offsets(self.backdrop_ends);
-            return self.blur_a_tex;
-        };
+        if (key) |k| if (self.backdrop_cached and k == self.backdrop_key) return self.blur_a_tex;
         self.backdrop_cached = false; // the textures are being rewritten
         const enc1 = self.begin_pass(cmd, off, clear) orelse return null;
         self.encode_range(enc1, scene, .{ 0, 0, 0 }, split, atlases[0], atlases[1]);
         objc.msg_send(void, enc1, "endEncoding", .{});
-        self.backdrop_ends = self.offsets();
         return self.encode_blur_chain(cmd, off, clear);
-    }
-
-    // The instance-buffer write positions, in one array (quads, sprites, color sprites,
-    // polylines, lines, rings, frames).
-    fn offsets(self: *const Renderer) [7]usize {
-        std.debug.assert(self.quad_offset <= self.quad_cap);
-        std.debug.assert(self.frame_offset <= MAX_FRAMES);
-        return .{
-            self.quad_offset,     self.sprite_offset, self.color_sprite_offset,
-            self.polyline_offset, self.line_offset,   self.ring_offset,
-            self.frame_offset,
-        };
-    }
-
-    fn set_offsets(self: *Renderer, o: [7]usize) void {
-        std.debug.assert(o[0] <= self.quad_cap);
-        std.debug.assert(o[6] <= MAX_FRAMES);
-        self.quad_offset = o[0];
-        self.sprite_offset = o[1];
-        self.color_sprite_offset = o[2];
-        self.polyline_offset = o[3];
-        self.line_offset = o[4];
-        self.ring_offset = o[5];
-        self.frame_offset = o[6];
     }
 
     // In-flight command buffers retain what they reference, so releasing here at
@@ -1179,7 +1218,8 @@ pub const Renderer = struct {
     // instanced draw - bind + draw one per primitive. The pipeline is chosen per
     // frame (BGRA vs NV12), so a mixed batch is fine. Bounded by MAX_FRAMES.
     fn encode_frame_batch(self: *Renderer, encoder: Id, batch: []const Primitive) void {
-        const ptr = objc.msg_send(*anyopaque, self.frame_buffer, "contents", .{});
+        const set = self.instance_set();
+        const ptr = objc.msg_send(*anyopaque, set.frames, "contents", .{});
         const frames: [*]FrameGpu = @ptrCast(@alignCast(ptr));
         for (batch) |prim| {
             const f = prim.frame;
@@ -1201,10 +1241,10 @@ pub const Renderer = struct {
                 self.unit_vertex_buffer, @as(NSUInteger, 0), @as(NSUInteger, 0),
             });
             objc.msg_send(void, encoder, "setVertexBuffer:offset:atIndex:", .{
-                self.frame_buffer, @as(NSUInteger, off), @as(NSUInteger, 1),
+                set.frames, @as(NSUInteger, off), @as(NSUInteger, 1),
             });
             objc.msg_send(void, encoder, "setVertexBuffer:offset:atIndex:", .{
-                self.viewport_buffer, @as(NSUInteger, 0), @as(NSUInteger, 2),
+                set.viewport, @as(NSUInteger, 0), @as(NSUInteger, 2),
             });
             objc.msg_send(void, encoder, "setFragmentTexture:atIndex:", .{
                 @as(Id, @ptrCast(tex)), @as(NSUInteger, 0),
@@ -1213,7 +1253,7 @@ pub const Renderer = struct {
                 // Only NV12 needs the csc uniform and the second plane in the
                 // fragment stage; the BGRA pipeline binds neither.
                 objc.msg_send(void, encoder, "setFragmentBuffer:offset:atIndex:", .{
-                    self.frame_buffer, @as(NSUInteger, off), @as(NSUInteger, 0),
+                    set.frames, @as(NSUInteger, off), @as(NSUInteger, 0),
                 });
                 objc.msg_send(void, encoder, "setFragmentTexture:atIndex:", .{
                     @as(Id, @ptrCast(chroma)), @as(NSUInteger, 1),
@@ -1400,13 +1440,14 @@ pub const Renderer = struct {
         pipeline: Id,
         batch: []const Primitive,
     ) void {
+        const set = self.instance_set();
         std.debug.assert(batch.len > 0);
-        std.debug.assert(self.quad_offset <= self.quad_cap);
-        if (self.quad_offset + batch.len > self.quad_cap) return;
+        std.debug.assert(self.quad_offset <= set.quad_cap);
+        if (self.quad_offset + batch.len > set.quad_cap) return;
 
         objc.msg_send(void, encoder, "setRenderPipelineState:", .{pipeline});
 
-        const quad_ptr = objc.msg_send(*anyopaque, self.quad_buffer, "contents", .{});
+        const quad_ptr = objc.msg_send(*anyopaque, set.quads, "contents", .{});
         const quad_contents: [*]Quad = @ptrCast(@alignCast(quad_ptr));
         for (batch, 0..) |prim, idx| {
             quad_contents[self.quad_offset + idx] = prim.quad;
@@ -1417,10 +1458,10 @@ pub const Renderer = struct {
             self.unit_vertex_buffer, @as(NSUInteger, 0), @as(NSUInteger, 0),
         });
         objc.msg_send(void, encoder, "setVertexBuffer:offset:atIndex:", .{
-            self.quad_buffer, @as(NSUInteger, buffer_offset), @as(NSUInteger, 1),
+            set.quads, @as(NSUInteger, buffer_offset), @as(NSUInteger, 1),
         });
         objc.msg_send(void, encoder, "setVertexBuffer:offset:atIndex:", .{
-            self.viewport_buffer, @as(NSUInteger, 0), @as(NSUInteger, 2),
+            set.viewport, @as(NSUInteger, 0), @as(NSUInteger, 2),
         });
 
         objc.msg_send(void, encoder, "drawPrimitives:vertexStart:vertexCount:instanceCount:", .{
@@ -1440,13 +1481,14 @@ pub const Renderer = struct {
         sprites: []const MonochromeSprite,
         atlas: Id,
     ) void {
+        const set = self.instance_set();
         std.debug.assert(sprites.len > 0);
-        std.debug.assert(self.sprite_offset <= self.sprite_cap);
-        if (self.sprite_offset + sprites.len > self.sprite_cap) return;
+        std.debug.assert(self.sprite_offset <= set.sprite_cap);
+        if (self.sprite_offset + sprites.len > set.sprite_cap) return;
 
         objc.msg_send(void, encoder, "setRenderPipelineState:", .{pipeline});
 
-        const sprite_ptr = objc.msg_send(*anyopaque, self.sprite_buffer, "contents", .{});
+        const sprite_ptr = objc.msg_send(*anyopaque, set.sprites, "contents", .{});
         const sprite_contents: [*]MonochromeSprite = @ptrCast(@alignCast(sprite_ptr));
         @memcpy(sprite_contents[self.sprite_offset..][0..sprites.len], sprites);
 
@@ -1455,10 +1497,10 @@ pub const Renderer = struct {
             self.unit_vertex_buffer, @as(NSUInteger, 0), @as(NSUInteger, 0),
         });
         objc.msg_send(void, encoder, "setVertexBuffer:offset:atIndex:", .{
-            self.sprite_buffer, @as(NSUInteger, buffer_offset), @as(NSUInteger, 1),
+            set.sprites, @as(NSUInteger, buffer_offset), @as(NSUInteger, 1),
         });
         objc.msg_send(void, encoder, "setVertexBuffer:offset:atIndex:", .{
-            self.viewport_buffer, @as(NSUInteger, 0), @as(NSUInteger, 2),
+            set.viewport, @as(NSUInteger, 0), @as(NSUInteger, 2),
         });
 
         objc.msg_send(void, encoder, "setFragmentTexture:atIndex:", .{ atlas, @as(NSUInteger, 0) });
@@ -1487,13 +1529,14 @@ pub const Renderer = struct {
         sprites: []const PolychromeSprite,
         atlas: Id,
     ) void {
+        const set = self.instance_set();
         std.debug.assert(sprites.len > 0);
         std.debug.assert(self.color_sprite_offset <= MAX_COLOR_SPRITES);
         if (self.color_sprite_offset + sprites.len > MAX_COLOR_SPRITES) return;
 
         objc.msg_send(void, encoder, "setRenderPipelineState:", .{pipeline});
 
-        const contents_ptr = objc.msg_send(*anyopaque, self.color_sprite_buffer, "contents", .{});
+        const contents_ptr = objc.msg_send(*anyopaque, set.color_sprites, "contents", .{});
         const contents: [*]PolychromeSprite = @ptrCast(@alignCast(contents_ptr));
         @memcpy(contents[self.color_sprite_offset..][0..sprites.len], sprites);
 
@@ -1502,10 +1545,10 @@ pub const Renderer = struct {
             self.unit_vertex_buffer, @as(NSUInteger, 0), @as(NSUInteger, 0),
         });
         objc.msg_send(void, encoder, "setVertexBuffer:offset:atIndex:", .{
-            self.color_sprite_buffer, @as(NSUInteger, buffer_offset), @as(NSUInteger, 1),
+            set.color_sprites, @as(NSUInteger, buffer_offset), @as(NSUInteger, 1),
         });
         objc.msg_send(void, encoder, "setVertexBuffer:offset:atIndex:", .{
-            self.viewport_buffer, @as(NSUInteger, 0), @as(NSUInteger, 2),
+            set.viewport, @as(NSUInteger, 0), @as(NSUInteger, 2),
         });
 
         objc.msg_send(void, encoder, "setFragmentTexture:atIndex:", .{ atlas, @as(NSUInteger, 0) });
@@ -1533,13 +1576,14 @@ pub const Renderer = struct {
         pipeline: Id,
         batch: []const Primitive,
     ) void {
+        const set = self.instance_set();
         std.debug.assert(batch.len > 0);
         std.debug.assert(self.polyline_offset <= MAX_POLYLINES);
         if (self.polyline_offset + batch.len > MAX_POLYLINES) return;
 
         objc.msg_send(void, encoder, "setRenderPipelineState:", .{pipeline});
 
-        const contents_ptr = objc.msg_send(*anyopaque, self.polyline_buffer, "contents", .{});
+        const contents_ptr = objc.msg_send(*anyopaque, set.polylines, "contents", .{});
         const contents: [*]Polyline = @ptrCast(@alignCast(contents_ptr));
         for (batch, 0..) |prim, idx| {
             contents[self.polyline_offset + idx] = prim.polyline;
@@ -1550,10 +1594,10 @@ pub const Renderer = struct {
             self.unit_vertex_buffer, @as(NSUInteger, 0), @as(NSUInteger, 0),
         });
         objc.msg_send(void, encoder, "setVertexBuffer:offset:atIndex:", .{
-            self.polyline_buffer, @as(NSUInteger, buffer_offset), @as(NSUInteger, 1),
+            set.polylines, @as(NSUInteger, buffer_offset), @as(NSUInteger, 1),
         });
         objc.msg_send(void, encoder, "setVertexBuffer:offset:atIndex:", .{
-            self.viewport_buffer, @as(NSUInteger, 0), @as(NSUInteger, 2),
+            set.viewport, @as(NSUInteger, 0), @as(NSUInteger, 2),
         });
 
         objc.msg_send(void, encoder, "drawPrimitives:vertexStart:vertexCount:instanceCount:", .{
@@ -1572,13 +1616,14 @@ pub const Renderer = struct {
         pipeline: Id,
         batch: []const Primitive,
     ) void {
+        const set = self.instance_set();
         std.debug.assert(batch.len > 0);
         std.debug.assert(self.line_offset <= MAX_LINES);
         if (self.line_offset + batch.len > MAX_LINES) return;
 
         objc.msg_send(void, encoder, "setRenderPipelineState:", .{pipeline});
 
-        const contents_ptr = objc.msg_send(*anyopaque, self.line_buffer, "contents", .{});
+        const contents_ptr = objc.msg_send(*anyopaque, set.lines, "contents", .{});
         const contents: [*]LineSegment = @ptrCast(@alignCast(contents_ptr));
         for (batch, 0..) |prim, idx| {
             contents[self.line_offset + idx] = prim.line_segment;
@@ -1589,10 +1634,10 @@ pub const Renderer = struct {
             self.unit_vertex_buffer, @as(NSUInteger, 0), @as(NSUInteger, 0),
         });
         objc.msg_send(void, encoder, "setVertexBuffer:offset:atIndex:", .{
-            self.line_buffer, @as(NSUInteger, buffer_offset), @as(NSUInteger, 1),
+            set.lines, @as(NSUInteger, buffer_offset), @as(NSUInteger, 1),
         });
         objc.msg_send(void, encoder, "setVertexBuffer:offset:atIndex:", .{
-            self.viewport_buffer, @as(NSUInteger, 0), @as(NSUInteger, 2),
+            set.viewport, @as(NSUInteger, 0), @as(NSUInteger, 2),
         });
 
         objc.msg_send(void, encoder, "drawPrimitives:vertexStart:vertexCount:instanceCount:", .{
@@ -1611,13 +1656,14 @@ pub const Renderer = struct {
         pipeline: Id,
         batch: []const Primitive,
     ) void {
+        const set = self.instance_set();
         std.debug.assert(batch.len > 0);
         std.debug.assert(self.ring_offset <= MAX_RINGS);
         if (self.ring_offset + batch.len > MAX_RINGS) return;
 
         objc.msg_send(void, encoder, "setRenderPipelineState:", .{pipeline});
 
-        const contents_ptr = objc.msg_send(*anyopaque, self.ring_buffer, "contents", .{});
+        const contents_ptr = objc.msg_send(*anyopaque, set.rings, "contents", .{});
         const contents: [*]RingChart = @ptrCast(@alignCast(contents_ptr));
         for (batch, 0..) |prim, idx| {
             contents[self.ring_offset + idx] = prim.ring_chart;
@@ -1628,10 +1674,10 @@ pub const Renderer = struct {
             self.unit_vertex_buffer, @as(NSUInteger, 0), @as(NSUInteger, 0),
         });
         objc.msg_send(void, encoder, "setVertexBuffer:offset:atIndex:", .{
-            self.ring_buffer, @as(NSUInteger, buffer_offset), @as(NSUInteger, 1),
+            set.rings, @as(NSUInteger, buffer_offset), @as(NSUInteger, 1),
         });
         objc.msg_send(void, encoder, "setVertexBuffer:offset:atIndex:", .{
-            self.viewport_buffer, @as(NSUInteger, 0), @as(NSUInteger, 2),
+            set.viewport, @as(NSUInteger, 0), @as(NSUInteger, 2),
         });
 
         objc.msg_send(void, encoder, "drawPrimitives:vertexStart:vertexCount:instanceCount:", .{
@@ -1677,3 +1723,9 @@ extern "CoreVideo" fn CVPixelBufferGetHeight(pixel_buffer: ?*anyopaque) usize;
 extern "CoreVideo" fn CVBufferRetain(buffer: ?*anyopaque) ?*anyopaque;
 extern "CoreVideo" fn CVBufferRelease(buffer: ?*anyopaque) void;
 extern "CoreFoundation" fn CFRelease(cf: ?*anyopaque) void;
+
+const DISPATCH_TIME_NOW: u64 = 0;
+extern "c" fn dispatch_semaphore_create(value: isize) ?Id;
+extern "c" fn dispatch_semaphore_wait(semaphore: Id, timeout: u64) isize;
+extern "c" fn dispatch_semaphore_signal(semaphore: Id) isize;
+extern "c" fn dispatch_time(when: u64, delta: i64) u64;

@@ -36,7 +36,7 @@ const FENCE_WAIT_NS: u64 = 250 * std.time.ns_per_ms;
 // large view); only past the ceiling does a batch still drop for the frame.
 const MAX_QUADS: u32 = 1024;
 const MAX_SPRITES: u32 = 4096;
-const QUAD_CEIL: u32 = 1 << 18; // 28 MiB of quads
+const QUAD_CEIL: u32 = 1 << 18; // 32 MiB of quads
 const SPRITE_CEIL: u32 = 1 << 20;
 const MAX_COLOR_SPRITES: u32 = 256;
 const MAX_POLYLINES: u32 = 1024;
