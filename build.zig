@@ -514,7 +514,8 @@ fn android_lib(
             .imports = root_imports(b, target, zigui, opts.extra),
         }),
     });
-    keep_frame_pointers(lib.root_module, 0);
+    var seen: FpSeen = .{};
+    keep_frame_pointers(lib.root_module, &seen);
     lib.setLibCFile(libc);
     lib.root_module.addLibraryPath(.{ .cwd_relative = lib_dir });
     lib.root_module.linkSystemLibrary("android", .{});
@@ -525,14 +526,27 @@ fn android_lib(
 }
 
 // Every module in the app's graph keeps frame pointers, in release builds too: a panic's stack
-// walk and a tombstone's unwind follow them, so a release crash still names its callers. A
-// module already marked was reached through another import.
-fn keep_frame_pointers(m: *std.Build.Module, depth: u32) void {
-    std.debug.assert(depth < 64); // an import graph is far shallower
-    if (m.omit_frame_pointer == false) return;
+// walk and a tombstone's unwind follow them, so a release crash still names its callers. The
+// seen list, not the flag, marks a module visited, so one already set false still has its
+// imports walked.
+const FpSeen = struct {
+    mods: [256]*std.Build.Module = undefined,
+    len: usize = 0,
+
+    fn has(self: *const FpSeen, m: *std.Build.Module) bool {
+        for (self.mods[0..self.len]) |s| if (s == m) return true;
+        return false;
+    }
+};
+
+fn keep_frame_pointers(m: *std.Build.Module, seen: *FpSeen) void {
+    if (seen.has(m)) return;
+    std.debug.assert(seen.len < seen.mods.len); // an app's graph has far fewer modules
+    seen.mods[seen.len] = m;
+    seen.len += 1;
     m.omit_frame_pointer = false;
-    for (m.import_table.values()) |dep| keep_frame_pointers(dep, depth + 1);
-    std.debug.assert(m.omit_frame_pointer == false);
+    for (m.import_table.values()) |dep| keep_frame_pointers(dep, seen);
+    std.debug.assert(seen.has(m));
 }
 
 fn android_env(b: *std.Build, name: []const u8) ?[]const u8 {
