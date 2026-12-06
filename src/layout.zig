@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const geometry = @import("geometry.zig");
 const styles = @import("style.zig");
 
@@ -93,6 +94,7 @@ pub const LayoutEngine = struct {
     memo_small_runs: u32 = 0,
     memo_small_peak: usize = 0,
     memo_enabled: bool = true, // off only in the test that checks the memo changes no rect
+    min_content_runs: u32 = 0, // min-content walks of a node, counted in tests only
 
     pub fn init(allocator: std.mem.Allocator) LayoutEngine {
         return .{ .allocator = allocator };
@@ -1339,9 +1341,26 @@ pub const LayoutEngine = struct {
     // main=0 (text => its widest word); a container sums children on its own main
     // axis (no_wrap), else takes the max (cross axis or wrap). Feeds the CSS flex
     // auto-min shrink floor in child_base, which caps it at the child's base extent.
+    // A node's min-content main size, once per axis per compute: every flex level above a
+    // node asks for it, and each answer walks the node's whole subtree, so without the memo a
+    // node deep in a table was walked once per ancestor level.
     fn min_content_main(self: *LayoutEngine, child_id: LayoutId, is_row: bool, depth: u32) f32 {
+        std.debug.assert(child_id.index < self.nodes.items.len);
+        const off = !self.memo_enabled or child_id.index >= self.memo.items.len;
+        if (off or depth > MAX_LAYOUT_DEPTH)
+            return self.min_content_unmemoed(child_id, is_row, depth);
+        const memo = &self.memo.items[child_id.index];
+        if (memo.get_min_content(self.memo_gen, is_row)) |v| return v;
+        // Only begin_memo resizes the array, so `memo` still points at this node's entry.
+        const v = self.min_content_unmemoed(child_id, is_row, depth);
+        memo.put_min_content(self.memo_gen, is_row, v);
+        return v;
+    }
+
+    fn min_content_unmemoed(self: *LayoutEngine, child_id: LayoutId, is_row: bool, depth: u32) f32 {
         if (depth > MAX_LAYOUT_DEPTH) return 0;
         std.debug.assert(child_id.index < self.nodes.items.len);
+        if (builtin.is_test) self.min_content_runs += 1;
         const child = &self.nodes.items[child_id.index];
 
         // An explicit min on the main axis overrides the automatic min-content probe
@@ -1364,7 +1383,7 @@ pub const LayoutEngine = struct {
         const kids = self.kids_of(child);
         if (kids.len == 0) return 0;
 
-        const style = child.style;
+        const style = &child.style;
         const same_axis = style.flex_direction.is_row() == is_row;
         const sums = same_axis and style.flex_wrap == .no_wrap and !style.layers;
         const pad_main = if (is_row)
@@ -2052,14 +2071,43 @@ test "flex_basis overrides width as the main base" {
 // One node's measurements this compute, by packed proposal (pack_key). Four slots: on a 3000-row
 // dashboard a box's slots 0-3 caught 114k, 29, 210k and 90k repeats and slots 4-7 together
 // 155; a leaf needs three (108k, 30k, 18k; then 40). Past the last slot the newest replaces it.
-// 72 bytes a node.
+// With the min-content pair, 80 bytes a node.
 const MeasureMemo = struct {
     gen: u32 = 0,
     len: u8 = 0,
+    // The min-content main size on each axis (bit 0: row, bit 1: column), kept apart from the
+    // measure slots so asking for it never pushes a measurement out. Fills the padding byte.
+    min_content_have: u8 = 0,
     keys: [SLOTS]u64 = undefined,
     sizes: [SLOTS][2]f32 = undefined,
+    min_content: [2]f32 = undefined,
 
     const SLOTS = 4;
+
+    fn get_min_content(self: *const MeasureMemo, gen: u32, is_row: bool) ?f32 {
+        std.debug.assert(gen != 0);
+        if (self.gen != gen) return null;
+        std.debug.assert(self.min_content_have <= 3);
+        const bit: u8 = if (is_row) 1 else 2;
+        if (self.min_content_have & bit == 0) return null;
+        return self.min_content[@intFromBool(!is_row)];
+    }
+
+    fn put_min_content(self: *MeasureMemo, gen: u32, is_row: bool, v: f32) void {
+        std.debug.assert(gen != 0);
+        self.renew(gen);
+        self.min_content_have |= if (is_row) 1 else 2;
+        self.min_content[@intFromBool(!is_row)] = v;
+        std.debug.assert(self.min_content_have <= 3);
+    }
+
+    // An entry from an older compute holds nothing for this one.
+    fn renew(self: *MeasureMemo, gen: u32) void {
+        if (self.gen == gen) return;
+        self.gen = gen;
+        self.len = 0;
+        self.min_content_have = 0;
+    }
 
     fn get(self: *const MeasureMemo, gen: u32, key: u64) ?Size(f32) {
         std.debug.assert(gen != 0);
@@ -2073,10 +2121,7 @@ const MeasureMemo = struct {
 
     fn put(self: *MeasureMemo, gen: u32, key: u64, size: Size(f32)) void {
         std.debug.assert(gen != 0);
-        if (self.gen != gen) {
-            self.gen = gen;
-            self.len = 0;
-        }
+        self.renew(gen);
         const at: usize = if (self.len < SLOTS) self.len else SLOTS - 1;
         self.keys[at] = key;
         self.sizes[at] = .{ size.width, size.height };
@@ -2121,7 +2166,7 @@ test "a packed proposal key tells null, min-content, zero and NaN apart" {
     try std.testing.expect(pack_key(std.math.nan(f32), 1) == pack_key(-std.math.nan(f32), 1));
     try std.testing.expect(proposal_key(.{ .min_content = true }) != proposal_key(.{}));
     try std.testing.expect(proposal_key(.{ .width = 5 }) != proposal_key(.{ .height = 5 }));
-    try std.testing.expectEqual(@as(usize, 72), @sizeOf(MeasureMemo));
+    try std.testing.expectEqual(@as(usize, 80), @sizeOf(MeasureMemo));
 }
 
 test "a second compute measures again what the first measured with the same proposal" {
@@ -2246,4 +2291,39 @@ test "children added a node at a time take one run each, and lay out as added in
     }
     by_runs.clear();
     try std.testing.expectEqual(@as(usize, 0), by_runs.kids.items.len);
+}
+
+// A column of `depth` nested rows, the innermost holding a shrinkable fixed box: every row
+// asks its child for an automatic min, which is the min-content of the whole chain below it.
+fn nested_rows(eng: *LayoutEngine, depth: usize) !LayoutId {
+    std.debug.assert(depth > 0 and depth < MAX_LAYOUT_DEPTH);
+    eng.clear();
+    const root = try eng.add_node(.{ .flex_direction = .row, .width = .{ .px = 50 } });
+    var parent = root;
+    for (0..depth) |_| {
+        const row = try eng.add_node(.{ .flex_direction = .row });
+        try eng.add_child(parent, row);
+        parent = row;
+    }
+    const leaf = try eng.add_node(.{ .width = .{ .px = 80 }, .height = .{ .px = 10 } });
+    try eng.add_child(parent, leaf);
+    eng.set_root(root);
+    eng.compute(.{ .width = 200, .height = 200 });
+    return leaf;
+}
+
+test "each node's min-content is walked once a compute, not once per level above it" {
+    var eng = LayoutEngine.init(std.testing.allocator);
+    defer eng.deinit();
+    const depth = 10;
+    _ = try nested_rows(&eng, depth);
+    // One walk a node on the row axis at most, where the levels above would make it ~depth^2/2.
+    try std.testing.expect(eng.min_content_runs <= depth + 1);
+    try std.testing.expect(eng.min_content_runs > 0);
+    const with_memo = eng.get_bounds(eng.root);
+    eng.memo_enabled = false;
+    eng.min_content_runs = 0;
+    _ = try nested_rows(&eng, depth);
+    try std.testing.expect(eng.min_content_runs > 4 * (depth + 1));
+    try std.testing.expectEqual(with_memo, eng.get_bounds(eng.root));
 }
