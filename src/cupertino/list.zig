@@ -79,6 +79,9 @@ pub const Tile = struct {
     // row's frame so the menu can lift the row out of the page.
     on_long_press: ?callbacks.ClickFn = null,
     rect_out: ?*[4]f32 = null,
+    // The record this row stands for (its id), for screen readers: an action held on the row
+    // keeps its target when rows are inserted. 0: keyed by the title.
+    key: u64 = 0,
     ctx: ?*anyopaque = null,
 };
 
@@ -120,7 +123,7 @@ pub fn tile(a: A, t: *const Theme, o: Tile) *Node {
         .on_long_press = o.on_long_press,
         .click_ctx = o.ctx,
         .rect_out = o.rect_out,
-        .semantics = &.{ .key = semantics.key_of(o.title) },
+        .semantics = &.{ .key = if (o.key != 0) o.key else semantics.key_of(o.title) },
     }, kids.slice());
 }
 

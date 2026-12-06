@@ -157,6 +157,9 @@ pub const ListTile = struct {
     on_click: ?@import("callbacks.zig").ClickFn = null,
     on_long_press: ?@import("callbacks.zig").ClickFn = null, // the row's context menu
     rect_out: ?*[4]f32 = null, // the row's frame, where that menu anchors
+    // The record this row stands for (its id), for screen readers: an action held on the row
+    // keeps its target when rows are inserted. 0: keyed by the title.
+    key: u64 = 0,
     ctx: ?*anyopaque = null,
 };
 
@@ -214,6 +217,7 @@ pub fn list_tile(o: ListTile) *node.Node {
         .on_click = o.on_click,
         .on_long_press = o.on_long_press,
         .rect_out = o.rect_out,
+        .key = o.key,
         .ctx = o.ctx,
     });
     const shown = if (o.switch_state != null) material.toggle(o.switch_on) else o.trailing;
@@ -228,6 +232,7 @@ pub fn list_tile(o: ListTile) *node.Node {
         .on_click = o.on_click,
         .on_long_press = o.on_long_press,
         .rect_out = o.rect_out,
+        .key = o.key,
         .ctx = o.ctx,
     });
 }

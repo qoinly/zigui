@@ -2118,3 +2118,39 @@ test "a kit button keyed by its label keeps its id when another is inserted befo
     try std.testing.expectEqual(cancel, id_of(s, "Cancel").?);
     try std.testing.expect(id_of(s, "Delete").? != cancel);
 }
+
+fn tiles(with_new: bool) *Node {
+    const ad = zigui.adaptive;
+    const click = zigui.on(Tap, Tap.hit);
+    var kids: [3]*Node = undefined;
+    var n: usize = 0;
+    if (with_new) {
+        kids[n] = ad.list_tile(.{ .title = "Invoice", .key = 41, .on_click = click });
+        n += 1;
+    }
+    kids[n] = ad.list_tile(.{ .title = "Invoice", .key = 42, .on_click = click });
+    kids[n + 1] = ad.list_tile(.{ .title = "Invoice", .key = 43, .on_click = click });
+    return zigui.col(.{}, kids[0 .. n + 2]);
+}
+
+test "list tiles with one title, keyed by their record, keep their ids across an insert" {
+    if (comptime !enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 400, 400);
+    defer t.deinit();
+    var tap: Tap = .{};
+    t.begin(&tap);
+    try t.layout(tiles(false));
+    _ = try t.collect_semantics();
+    const before = t.semantics_state.snapshot().?.elements[0];
+    _ = t.arena.reset(.retain_capacity);
+    t.rects = .empty;
+    t.eng.clear();
+    t.begin(&tap);
+    try t.layout(tiles(true));
+    _ = try t.collect_semantics();
+    const after = t.semantics_state.find(before.id).?;
+    try std.testing.expectEqual(before.identity, after.identity);
+    try std.testing.expect(perform(&t.semantics_state, before.id, .activate, before.identity));
+    try std.testing.expectEqual(@as(u32, 1), tap.hits);
+    try std.testing.expect(t.semantics_state.snapshot().?.elements[0].id != before.id);
+}

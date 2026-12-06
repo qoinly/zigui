@@ -175,7 +175,9 @@ zigui.col(.{ .grow = 1, .bg = list.list_background() }, &.{
   slides back over or off it, as an iOS list's does; pass `NavStack.above()`'s `shown` when
   that page is this row's; material ignores it); `on_click` + `ctx` (default: the run state);
   `on_long_press` (the row's context menu, same `ctx`) + `rect_out` (the row's frame, where
-  that menu anchors and lifts the row from). On cupertino the subtitle keeps to one line,
+  that menu anchors and lifts the row from); `key` (the id of the record the row stands for:
+  a screen reader's action held on the row keeps its target when rows are inserted; 0 keys it
+  by its title, see [Screen readers](semantics.md)). On cupertino the subtitle keeps to one line,
   truncated; on material the subtitle or summary wraps and the row grows past 72dp, as
   M3's three-line item.
 - A setting row: give the tile `switch_state` (a `zigui.adaptive.SwitchState` kept across
