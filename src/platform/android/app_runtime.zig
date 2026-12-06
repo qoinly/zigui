@@ -43,7 +43,7 @@ pub const App = struct {
     pub fn init(opts: Options) !*App {
         std.debug.assert(opts.size[0] > 0);
         std.debug.assert(opts.size[1] > 0);
-        const alloc = std.heap.page_allocator;
+        const alloc = app_runtime.gpa; // see there for why not the page allocator
         const self = try alloc.create(App);
         errdefer alloc.destroy(self);
         self.* = .{ .rt = try android_app.App.init(), .alloc = alloc, .opts = opts };

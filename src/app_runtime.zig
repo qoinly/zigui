@@ -148,6 +148,12 @@ pub var pending_theme: ?types.Theme = null;
 // when the app returns from the background) keeps it instead of the launch theme.
 pub var applied_theme: ?types.Theme = null;
 
+// The allocator of every window's layout engine, frame arena and text system. The page
+// allocator gave each small block (a node's children list, a shaped line) a page of its own and
+// an mmap call: 136 MB of children lists and 26 MB of shaped lines at 3,000 table rows, where the
+// data is a tenth of that. Pure Zig and thread-safe, so the same on every OS, Windows included.
+pub const gpa = std.heap.smp_allocator;
+
 // The per-frame render bridge for one window, specialized on the view set. The
 // display link hands back the *Window as its context, so every callback drives
 // exactly the window it belongs to (no shared current-window global). Public so
@@ -299,7 +305,7 @@ pub const App = struct {
     pub fn init(opts: Options) !*App {
         std.debug.assert(opts.size[0] > 0);
         std.debug.assert(opts.size[1] > 0);
-        const alloc = std.heap.page_allocator;
+        const alloc = gpa;
         const self = try alloc.create(App);
         errdefer alloc.destroy(self);
 
