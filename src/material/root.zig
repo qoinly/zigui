@@ -241,3 +241,45 @@ pub fn footer_note(text: []const u8) *node.Node {
     std.debug.assert(fc.theme.muted_foreground.a > 0);
     return main_switch_kit.footer_note(fc.arena, fc.theme, text);
 }
+
+const RADIO: f32 = 20;
+const RADIO_DOT: f32 = 10;
+
+// The Material 3 radio button, visual only: a 20dp ring at 2dp, filled at its center when
+// chosen. The card or row it sits in takes the tap.
+pub fn radio(selected: bool, disabled: bool) *node.Node {
+    const fc = frame_ctx.get();
+    const t = fc.theme;
+    std.debug.assert(t.primary.a > 0);
+    std.debug.assert(RADIO > RADIO_DOT);
+    const tr = @import("../kit/theme_resolve.zig");
+    const a: f32 = if (disabled) tr.DISABLED_ALPHA else 1;
+    const ring = tr.fade(if (selected) t.primary else t.muted_foreground, a);
+    return node.col(fc.arena, .{
+        .width = RADIO,
+        .height = RADIO,
+        .shrink = 0,
+        .radius = RADIO / 2,
+        .border = ring,
+        .border_width = 2,
+        .justify = .center,
+        .cross = .center,
+    }, &.{
+        node.col(fc.arena, .{
+            .width = RADIO_DOT,
+            .height = RADIO_DOT,
+            .radius = RADIO_DOT / 2,
+            .bg = if (selected) ring else null,
+        }, &.{}),
+    });
+}
+
+const segmented_button_kit = @import("segmented_button.zig");
+pub const SegmentedButton = segmented_button_kit.Options;
+
+// The M3 segmented button, single select (see segmented_button.zig).
+pub fn segmented_button(o: SegmentedButton) *node.Node {
+    std.debug.assert(o.items.len >= 2);
+    std.debug.assert(o.selected < o.items.len);
+    return segmented_button_kit.view(o);
+}

@@ -338,3 +338,34 @@ pub fn button(o: Button) *node.Node {
     oo.ctx = oo.ctx orelse fc.state;
     return capsule_kit.view(fc.arena, fc.theme, .cupertino, oo);
 }
+
+const CHOICE: f32 = 22;
+const CHOICE_CHECK: f32 = 14;
+
+// The mark of a choosable card or row, as iOS pickers draw it: a filled accent circle holding
+// a check when chosen, an empty gray ring when not. The card or row takes the tap.
+pub fn choice(selected: bool, disabled: bool) *node.Node {
+    const fc = frame_ctx.get();
+    const t = fc.theme;
+    std.debug.assert(t.primary.a > 0);
+    std.debug.assert(CHOICE > CHOICE_CHECK);
+    const fade = @import("../kit/theme_resolve.zig").fade;
+    const a: f32 = if (disabled) @import("../kit/theme_resolve.zig").DISABLED_ALPHA else 1;
+    const kit_nodes = @import("../kit_nodes.zig");
+    const ink = fade(t.primary_foreground, a);
+    const mark: []const *node.Node = if (selected)
+        &.{kit_nodes.icon(fc.arena, .check, .{ .size = CHOICE_CHECK, .color = ink })}
+    else
+        &.{};
+    return node.col(fc.arena, .{
+        .width = CHOICE,
+        .height = CHOICE,
+        .shrink = 0,
+        .radius = CHOICE / 2,
+        .bg = if (selected) fade(t.primary, a) else null,
+        .border = if (selected) null else fade(t.muted_foreground, 0.6 * a),
+        .border_width = 1.5,
+        .justify = .center,
+        .cross = .center,
+    }, mark);
+}

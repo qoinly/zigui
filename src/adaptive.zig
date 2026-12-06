@@ -342,3 +342,35 @@ pub fn alert(f: anytype, o: Alert) *node.Node {
     if (comptime is_cupertino) return cupertino.alert(f, o);
     return material.alert(f, o);
 }
+
+pub const Segmented = cupertino.Segmented;
+pub const Segment = cupertino.Segment;
+pub const SegmentedState = cupertino.SegmentedState;
+pub const segmented_max = cupertino.segmented_max;
+
+// The platform's single-select segments: the iOS segmented control (a sliding thumb) or the
+// Material 3 segmented button (an outlined pill, the chosen segment filled and checked).
+pub fn segmented(f: anytype, o: Segmented) *node.Node {
+    std.debug.assert(o.items.len >= 2);
+    std.debug.assert(o.selected < o.items.len);
+    if (comptime is_cupertino) return cupertino.segmented(f, o);
+    return material.segmented_button(o);
+}
+
+pub const Choice = struct {
+    selected: bool,
+    disabled: bool = false,
+};
+
+// The mark that shows whether a card or row among several is the chosen one: iOS's filled
+// checkmark circle (an empty ring when not), or the Material 3 radio button. Visual only;
+// the card or row takes the tap.
+pub fn choice(o: Choice) *node.Node {
+    const n = if (comptime is_cupertino)
+        cupertino.choice(o.selected, o.disabled)
+    else
+        material.radio(o.selected, o.disabled);
+    std.debug.assert(n.kind == .box);
+    std.debug.assert(n.radius > 0);
+    return n;
+}

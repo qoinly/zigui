@@ -502,7 +502,8 @@ in 0.3s. A tap picks a segment as the finger lifts. A press on the thumb turns i
 glass lens that follows the finger along the track; let go, it settles into the segment
 under it. A flick up or down in the first 0.15s scrolls the list instead, and a finger let
 go 44pt above or below the track picks nothing. The caller owns the selection and passes
-it back as `selected`. It fills the width it is given. Material has no counterpart yet.
+it back as `selected`. It fills the width it is given. `zigui.adaptive.segmented` takes the
+same options and draws this control on iOS and the Material 3 segmented button elsewhere.
 
 ```zig
 var filter_seg: zigui.cupertino.SegmentedState = .{}; // lives as long as the screen
@@ -525,6 +526,54 @@ return zigui.cupertino.segmented(f, .{
   theme, 11% on a dark one), segments 2pt in from it and 4pt apart, a 28pt thumb (white on
   a light theme) that grows 11pt across and 8.5pt up and down into a clear lens while held,
   13pt labels in the foreground color, the selected one semibold.
+
+### adaptive.segmented
+
+`zigui.adaptive.segmented(f, .{ ... })` is one call for single-select segments: the iOS
+segmented control above on iOS, the Material 3 segmented button elsewhere. The options are
+`Segmented` (the same as `cupertino.Segmented`), so a screen shared with Android carries no
+platform branch.
+
+```zig
+var period_seg: zigui.adaptive.SegmentedState = .{}; // lives as long as the screen
+return zigui.adaptive.segmented(f, .{
+    .state = &period_seg,
+    .items = &.{ .{ .label = "Monthly" }, .{ .label = "Yearly" } },
+    .selected = app.period,
+    .on_select = zigui.on_index(App, pick_period),
+});
+```
+
+- The Material look: a 40dp pill outlined at 1dp, segments split by the outline and equal
+  in width, labels 14sp medium in the foreground color. The selected segment is filled with
+  `secondary`, its label in `secondary_foreground`, led by an 18dp check. A tap picks a
+  segment; the selected one takes no tap. `detail` shows after the label in the muted
+  color, `dot` as a 6dp accent dot.
+- The state is the iOS control's; the Material button reads nothing from it.
+- `zigui.material.segmented_button` draws the Material one alone.
+
+## Choice marks
+
+`zigui.adaptive.choice(.{ .selected = on })` is the mark that says which card or row among
+several is the chosen one, such as a plan card on a paywall. It is visual only: the card or
+row around it takes the tap and keeps the selection.
+
+```zig
+zigui.row(.{ .pad = .{ .px = 16 }, .gap = .{ .px = 14 }, .cross = .center, .on_click = pick }, &.{
+    zigui.adaptive.choice(.{ .selected = app.plan == .solo }),
+    zigui.text("Solo", .{ .size = 17, .weight = .semi_bold }),
+})
+```
+
+- iOS: a 22pt circle filled with `primary` holding a 14pt check in `primary_foreground` when
+  chosen, an empty 1.5pt ring in the muted color when not.
+- Material: the Material 3 radio button, a 20dp ring at 2dp in `primary` (the muted color
+  when not chosen) with a 10dp dot at its center when chosen.
+- `disabled` fades the mark to half.
+- `zigui.cupertino.choice` and `zigui.material.radio` draw one language only.
+
+`zig build adaptive-demo` shows both controls on a light and a dark theme on the desktop
+(the Material look); the iOS example's Kit tab shows the cupertino one.
 
 ## Banners
 
