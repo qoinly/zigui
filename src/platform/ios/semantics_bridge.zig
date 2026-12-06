@@ -55,6 +55,9 @@ const scroll_next: isize = 5;
 const scroll_down: isize = 4;
 const scroll_previous: isize = 6;
 const id_ivar = "zigui_id";
+// What the element was when VoiceOver last read it (semantics Element.identity): handed back to
+// perform, which refuses if the id has since moved onto another control.
+const identity_ivar = "zigui_identity";
 
 // One window on iOS: the state of the window whose view this is.
 var g_state: ?*State = null;
@@ -199,10 +202,12 @@ fn rebuild(view: Id, s: *const semantics.Snapshot, field: ?Id) void {
         if (!readable(e)) continue;
         std.debug.assert(n < semantics.max_elements);
         if (e.role == .text_field and e.flags.focused) if (field) |f| {
+            // One UITextField serves every field: it reads as the one it now edits.
+            objc.msg_send(void, f, "setAccessibilityLabel:", .{ns_string(s.string(e.label))});
             objc.msg_send(void, list, "addObject:", .{f});
             continue;
         };
-        const obj = take_pooled(e.id) orelse make_element(view, e.id) orelse continue;
+        const obj = take_pooled(e.id) orelse make_element(view, e) orelse continue;
         ids[n] = e.id;
         objects[n] = obj;
         n += 1;
@@ -261,11 +266,12 @@ fn element_object(id: u32) ?Id {
 
 // ---- ZiguiSemanticsElement ---------------------------------------------------------------
 
-fn make_element(view: Id, id: u32) ?Id {
-    std.debug.assert(id != 0);
+fn make_element(view: Id, e: *const Element) ?Id {
+    std.debug.assert(e.id != 0);
     const cls = element_class() orelse return null;
     const obj = objc.msg_send(Id, objc.alloc(cls), "initWithAccessibilityContainer:", .{view});
-    objc.set_ivar(obj, id_ivar, @as(?*anyopaque, @ptrFromInt(id)));
+    objc.set_ivar(obj, id_ivar, @as(?*anyopaque, @ptrFromInt(e.id)));
+    remember_identity(obj, e);
     objc.msg_send(void, obj, "setIsAccessibilityElement:", .{objc.YES});
     return obj;
 }
@@ -274,7 +280,9 @@ fn element_class() ?objc.Class {
     if (g_element_class) |c| return c;
     const Base = objc.get_class("UIAccessibilityElement") orelse return null;
     const cls = objc.objc_allocateClassPair(Base, "ZiguiSemanticsElement", 0) orelse return null;
-    _ = objc.class_addIvar(cls, id_ivar, @sizeOf(usize), @ctz(@as(usize, @alignOf(usize))), "^v");
+    const word_align = @ctz(@as(usize, @alignOf(usize)));
+    _ = objc.class_addIvar(cls, id_ivar, @sizeOf(usize), word_align, "^v");
+    _ = objc.class_addIvar(cls, identity_ivar, @sizeOf(usize), word_align, "^v");
     add(cls, "accessibilityLabel", &get_label, "@@:");
     add(cls, "accessibilityValue", &get_value, "@@:");
     add(cls, "accessibilityHint", &get_hint, "@@:");
@@ -311,8 +319,22 @@ fn lookup(self: Id) ?*const Element {
     return st.find(element_id(self));
 }
 
+fn remember_identity(self: Id, e: *const Element) void {
+    std.debug.assert(e.id != 0);
+    objc.set_ivar(self, identity_ivar, @as(?*anyopaque, @ptrFromInt(@as(usize, e.identity) + 1)));
+}
+
+fn recalled_identity(self: Id) u32 {
+    var value: ?*anyopaque = null;
+    _ = objc.object_getInstanceVariable(self, identity_ivar, &value);
+    const stored = @intFromPtr(value);
+    std.debug.assert(stored != 0); // make_element stored one
+    return @truncate(stored - 1);
+}
+
 fn get_label(self: Id, _: Sel) callconv(.c) ?Id {
     const e = lookup(self) orelse return null;
+    remember_identity(self, e);
     return ns_string(g_state.?.snapshot().?.string(e.label));
 }
 
@@ -345,6 +367,7 @@ fn get_hint(self: Id, _: Sel) callconv(.c) ?Id {
 
 fn get_traits(self: Id, _: Sel) callconv(.c) u64 {
     const e = lookup(self) orelse return 0;
+    remember_identity(self, e);
     return traits(e);
 }
 
@@ -409,24 +432,22 @@ fn get_frame(self: Id, _: Sel) callconv(.c) objc.NSRect {
     const zero = objc.NSRect{ .origin = .{ .x = 0, .y = 0 }, .size = .{ .width = 0, .height = 0 } };
     const e = lookup(self) orelse return zero;
     const view = objc.msg_send(?Id, self, "accessibilityContainer", .{}) orelse return zero;
-    // Rects are window points: the view must sit at the window's origin for them to be its own.
-    const placed = objc.msg_send(objc.NSRect, view, "frame", .{}).origin;
-    std.debug.assert(placed.x == 0);
-    std.debug.assert(placed.y == 0);
+    const window = objc.msg_send(?Id, view, "window", .{}) orelse return zero;
     const r = if (e.visible()) e.clip else e.rect;
+    // zigui lays out in the Metal view's own points; the view need not sit at the window origin.
     const local = objc.NSRect{
         .origin = .{ .x = r[0], .y = r[1] },
         .size = .{ .width = r[2], .height = r[3] },
     };
-    return UIAccessibilityConvertFrameToScreenCoordinates(local, view);
+    const nothing: ?Id = null;
+    const in_window = objc.msg_send(objc.NSRect, view, "convertRect:toView:", .{ local, nothing });
+    return UIAccessibilityConvertFrameToScreenCoordinates(in_window, window);
 }
 
 fn act(self: Id, action: semantics.Action) bool {
     std.debug.assert(@intFromPtr(self) != 0);
     const st = g_state orelse return false;
-    const id = element_id(self);
-    const e = st.find(id) orelse return false;
-    const done = semantics.perform(st, id, action, e.identity);
+    const done = semantics.perform(st, element_id(self), action, recalled_identity(self));
     if (done) wake();
     return done;
 }
