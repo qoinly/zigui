@@ -310,7 +310,9 @@ const UNSET_FONT_ID: FontId = std.math.maxInt(FontId);
 // layout_line returns runs/glyphs in reused scratch buffers, so this cache
 // must own copies. Most labels are static across frames, so caching turns
 // near-all per-frame reshaping into a hash hit.
-const ShapeKey = struct { text: []const u8, size: f32, fid: FontId };
+// `epoch` is shaping_epoch() when the line was shaped: a line shaped before ligatures were
+// switched has other glyphs and widths, so it must not answer for the line after.
+const ShapeKey = struct { text: []const u8, size: f32, fid: FontId, epoch: u32 };
 
 const ShapeKeyCtx = struct {
     pub fn hash(_: ShapeKeyCtx, k: ShapeKey) u64 {
@@ -318,10 +320,12 @@ const ShapeKeyCtx = struct {
         h.update(k.text);
         h.update(std.mem.asBytes(&k.size));
         h.update(std.mem.asBytes(&k.fid));
+        h.update(std.mem.asBytes(&k.epoch));
         return h.final();
     }
     pub fn eql(_: ShapeKeyCtx, a: ShapeKey, b: ShapeKey) bool {
-        return a.fid == b.fid and a.size == b.size and std.mem.eql(u8, a.text, b.text);
+        return a.fid == b.fid and a.size == b.size and a.epoch == b.epoch and
+            std.mem.eql(u8, a.text, b.text);
     }
 };
 
@@ -464,19 +468,8 @@ pub const TextSystem = struct {
         self.ensure_default_font();
         const fid = font_id orelse self.default_font_id;
 
-        if (self.shape_cache.getPtr(.{ .text = text, .size = font_size, .fid = fid })) |e| {
-            e.used = self.frame;
-            return .{
-                .text = e.text,
-                .font_size = font_size,
-                .width = e.width,
-                .ascent = e.ascent,
-                .descent = e.descent,
-                .ink_ascent = e.ink_ascent,
-                .ink_descent = e.ink_descent,
-                .runs = e.runs,
-            };
-        }
+        std.debug.assert(std.math.isFinite(font_size)); // a key of NaN would never match
+        if (self.lookup_line(text, font_size, fid)) |line| return line;
 
         const layout = self.platform().layout_line(text, font_size, fid);
 
@@ -495,6 +488,26 @@ pub const TextSystem = struct {
             };
         };
         return cached;
+    }
+
+    // The line as shaped earlier at this size, font and shaping setting, marked read.
+    fn lookup_line(self: *TextSystem, text: []const u8, font_size: f32, fid: FontId) ?ShapedLine {
+        std.debug.assert(font_size > 0);
+        const epoch = shaping_epoch();
+        const key: ShapeKey = .{ .text = text, .size = font_size, .fid = fid, .epoch = epoch };
+        const e = self.shape_cache.getPtr(key) orelse return null;
+        e.used = self.frame;
+        std.debug.assert(e.text.len == text.len);
+        return .{
+            .text = e.text,
+            .font_size = font_size,
+            .width = e.width,
+            .ascent = e.ascent,
+            .descent = e.descent,
+            .ink_ascent = e.ink_ascent,
+            .ink_descent = e.ink_descent,
+            .runs = e.runs,
+        };
     }
 
     fn cache_line(
@@ -530,7 +543,13 @@ pub const TextSystem = struct {
         }
         std.debug.assert(gi == total);
 
-        try self.shape_cache.put(.{ .text = owned_text, .size = font_size, .fid = fid }, .{
+        const key: ShapeKey = .{
+            .text = owned_text,
+            .size = font_size,
+            .fid = fid,
+            .epoch = shaping_epoch(),
+        };
+        try self.shape_cache.put(key, .{
             .slab = slab,
             .text = owned_text,
             .runs = runs,
@@ -702,6 +721,10 @@ fn test_cache(gpa: Allocator, budget: usize) TextSystem {
     };
 }
 
+fn ts_epoch() u32 {
+    return shaping_epoch();
+}
+
 fn test_line(ts: *TextSystem, text: []const u8) !ShapedLine {
     const glyphs = [_]ShapedGlyph{
         .{ .id = 1, .position = .{ .x = 0, .y = 0 }, .index = 0 },
@@ -744,11 +767,11 @@ test "the shape cache evicts idle lines under its byte budget, never one read th
     try std.testing.expectEqual(kept, ts.shape_cache.count()); // nothing read this frame went
     // A later frame keeps what it reads and makes room by dropping the rest.
     ts.next_frame();
-    const alpha: ShapeKey = .{ .text = "alpha", .size = 13, .fid = 3 };
+    const alpha: ShapeKey = .{ .text = "alpha", .size = 13, .fid = 3, .epoch = ts_epoch() };
     ts.shape_cache.getPtr(alpha).?.used = ts.frame; // read this frame, as shape_text marks it
     _ = try test_line(&ts, "a new one");
     try std.testing.expect(ts.shape_cache.getPtr(alpha) != null);
-    const fresh: ShapeKey = .{ .text = "a new one", .size = 13, .fid = 3 };
+    const fresh: ShapeKey = .{ .text = "a new one", .size = 13, .fid = 3, .epoch = ts_epoch() };
     try std.testing.expect(ts.shape_cache.getPtr(fresh) != null);
     try std.testing.expect(ts.shape_bytes <= ts.shape_budget);
 }
@@ -774,7 +797,7 @@ test "a cache that keeps evicting keeps free slots, so a miss stops early" {
         try std.testing.expect(free_slots(&ts.shape_cache) > 0);
         try std.testing.expect(ts.total_bytes(0, 0) <= ts.shape_budget);
         const last_text = try std.fmt.bufPrint(&buf, "f{d} s7", .{frame});
-        const last: ShapeKey = .{ .text = last_text, .size = 13, .fid = 3 };
+        const last: ShapeKey = .{ .text = last_text, .size = 13, .fid = 3, .epoch = ts_epoch() };
         try std.testing.expect(ts.shape_cache.getPtr(last) != null);
     }
 }
@@ -788,4 +811,31 @@ fn free_slots(map: *const ShapeCache) usize {
         if (m.isFree()) n += 1;
     }
     return n;
+}
+
+test "a line shaped before ligatures were switched is not the line after" {
+    const gpa = std.testing.allocator;
+    var ts = test_cache(gpa, 64 * 1024);
+    defer {
+        ts.clear_shape_cache();
+        ts.shape_cache.deinit();
+    }
+    _ = try test_line(&ts, "a => b"); // 14 wide, as shaped now
+    try std.testing.expectEqual(@as(f32, 14), ts.lookup_line("a => b", 13, 3).?.width);
+    set_ligatures(true); // the default, so the native shaping stays as it was
+    // The width shaped before the switch no longer answers: the next shape_text shapes anew.
+    try std.testing.expect(ts.lookup_line("a => b", 13, 3) == null);
+    const glyphs = [_]ShapedGlyph{.{ .id = 9, .position = .{ .x = 0, .y = 0 }, .index = 0 }};
+    const runs = [_]ShapedRun{.{ .font_id = 3, .glyphs = &glyphs }};
+    const one_glyph: LineLayout = .{
+        .width = 20,
+        .ascent = 10,
+        .descent = 3,
+        .ink_ascent = 9,
+        .ink_descent = 2,
+        .runs = &runs,
+    };
+    _ = try ts.cache_line("a => b", 13, 3, one_glyph);
+    try std.testing.expectEqual(@as(f32, 20), ts.lookup_line("a => b", 13, 3).?.width);
+    try std.testing.expectEqual(@as(usize, 2), ts.shape_cache.count()); // the old one ages out
 }
