@@ -282,6 +282,7 @@ pub fn open(opts: types.NativeShellOptions) Error!CustomShellHandle {
     apply_title(win.window, opts.title);
     apply_delete_protocol(win.window);
     apply_owner(win.window);
+    apply_class(win.window, opts.app_id);
     apply_xdnd_aware(win.window);
     apply_size_hints(
         win.window,
@@ -419,6 +420,38 @@ fn apply_owner(window: u32) void {
     const pid: u32 = @intCast(std.c.getpid());
     xcb.change_property(window, g_atom_client_machine, xcb.ATOM_STRING, 8, host_len, &host);
     xcb.change_property(window, g_atom_net_wm_pid, xcb.ATOM_CARDINAL, 32, 1, &pid);
+}
+
+// WM_CLASS from the app id, as both res_name and res_class, so a dock matches the window to the
+// .desktop file of that name (or its StartupWMClass), as Wayland does by app id.
+fn apply_class(window: u32, app_id: []const u8) void {
+    std.debug.assert(window != 0);
+    var buf: [2 * (types.MAX_APP_ID + 1)]u8 = undefined;
+    const value = wm_class_value(app_id, &buf);
+    const len: u32 = @intCast(value.len);
+    xcb.change_property(window, xcb.ATOM_WM_CLASS, xcb.ATOM_STRING, 8, len, value.ptr);
+}
+
+// "<id>\0<id>\0": the instance and class names WM_CLASS holds, each NUL-terminated; the id cut
+// to MAX_APP_ID, and "zigui" when empty.
+fn wm_class_value(app_id: []const u8, buf: *[2 * (types.MAX_APP_ID + 1)]u8) []const u8 {
+    const id = if (app_id.len == 0) "zigui" else app_id[0..@min(app_id.len, types.MAX_APP_ID)];
+    @memcpy(buf[0..id.len], id);
+    buf[id.len] = 0;
+    @memcpy(buf[id.len + 1 ..][0..id.len], id);
+    buf[2 * id.len + 1] = 0;
+    std.debug.assert(id.len > 0);
+    std.debug.assert(2 * id.len + 2 <= buf.len);
+    return buf[0 .. 2 * id.len + 2];
+}
+
+test "WM_CLASS holds the app id as instance and class, each NUL-terminated" {
+    var buf: [2 * (types.MAX_APP_ID + 1)]u8 = undefined;
+    const named = wm_class_value("app.usedover.dover", &buf);
+    try std.testing.expectEqualStrings("app.usedover.dover\x00app.usedover.dover\x00", named);
+    try std.testing.expectEqualStrings("zigui\x00zigui\x00", wm_class_value("", &buf));
+    const long: [types.MAX_APP_ID + 9]u8 = @splat('y');
+    try std.testing.expectEqual(2 * types.MAX_APP_ID + 2, wm_class_value(&long, &buf).len);
 }
 
 fn apply_delete_protocol(window: u32) void {

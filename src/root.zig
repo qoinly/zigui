@@ -1418,6 +1418,7 @@ test {
     _ = @import("platform/android/napi/utf8.zig"); // pure helper, host-testable
     if (builtin.os.tag == .linux and builtin.abi != .android) {
         _ = @import("platform/linux/wayland_shell.zig");
+        _ = @import("platform/linux/x11_shell.zig");
     }
     _ = @import("background.zig");
     _ = @import("cupertino/list.zig");

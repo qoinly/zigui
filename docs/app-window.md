@@ -27,7 +27,9 @@ On Wayland a compositor finds a window's icon and groups its windows by the topl
 matched to the `.desktop` file of the same name. Set `app_id` to that file's name without
 `.desktop` (for `app.example.notes.desktop`, `.app_id = "app.example.notes"`), or the dock shows
 a generic icon. Windows opened later with `open_window` carry the same id. It is cut to 128
-bytes; an empty one stays `"zigui"`. X11 and the other platforms don't read it.
+bytes; an empty one stays `"zigui"`. On X11 the same id is the window's `WM_CLASS` (instance
+and class), which docks match to the `.desktop` file's name or its `StartupWMClass`. macOS,
+Windows and the phones don't read it.
 
 On desktop, `size` is the whole window, and that includes the title band zigui
 draws at the top (37 points unless you set `titlebar_height`). Your body is laid

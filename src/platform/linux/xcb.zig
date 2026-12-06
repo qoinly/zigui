@@ -238,6 +238,7 @@ pub const ATOM_ATOM: u32 = 4;
 pub const ATOM_CARDINAL: u32 = 6;
 pub const ATOM_STRING: u32 = 31;
 pub const ATOM_WM_NAME: u32 = 39;
+pub const ATOM_WM_CLASS: u32 = 67;
 pub const ATOM_WM_NORMAL_HINTS: u32 = 40; // predefined; carries WM_SIZE_HINTS
 pub const ATOM_WM_SIZE_HINTS: u32 = 41; // the type of the WM_NORMAL_HINTS property
 
