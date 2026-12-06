@@ -639,8 +639,11 @@ fn on_toplevel_configure(
     }
     const zoomed = win.maximized or win.fullscreen;
     if (zoomed and !was_zoomed) {
-        win.saved_w = win.width_pt;
-        win.saved_h = win.height_pt;
+        // A resize held earlier in this batch is the floating size to restore,
+        // not the older acked one.
+        const held = win.ack_serial != null;
+        win.saved_w = if (held and win.ack_w > 0) win.ack_w else win.width_pt;
+        win.saved_h = if (held and win.ack_h > 0) win.ack_h else win.height_pt;
     }
     // Leaving a zoomed state with a size-free configure: the compositor lets
     // the client pick, so restore the remembered floating size - otherwise
@@ -1396,6 +1399,26 @@ test "a held configure moves the size only when it is taken, newest serial and s
     try std.testing.expectEqual(@as(u32, 9), take_configure(&win));
     try std.testing.expectEqual(@as(i32, 640), win.width_pt);
     try std.testing.expectEqual(@as(i32, 900), win.height_pt);
+}
+
+test "a maximize after a held resize in one batch restores the held size" {
+    var win: ShellWindow = .{ .in_use = true, .renderer_owned = true };
+    win.width_pt = 800;
+    win.height_pt = 600;
+    const toplevel: *wl.wl_proxy = @ptrFromInt(@alignOf(usize)); // never dereferenced
+    on_toplevel_configure(&win, toplevel, 1200, 900, null);
+    hold_configure(&win, 7);
+    var states = [_]u32{XDG_TOPLEVEL_STATE_MAXIMIZED};
+    var array: wl.wl_array = .{ .size = 4, .alloc = 4, .data = &states };
+    on_toplevel_configure(&win, toplevel, 1920, 1080, &array);
+    hold_configure(&win, 8);
+    try std.testing.expect(win.maximized);
+    try std.testing.expectEqual(@as(i32, 1200), win.saved_w);
+    try std.testing.expectEqual(@as(i32, 900), win.saved_h);
+    _ = take_configure(&win);
+    on_toplevel_configure(&win, toplevel, 0, 0, null); // un-maximize, size-free
+    try std.testing.expectEqual(@as(i32, 1200), win.pending_w);
+    try std.testing.expectEqual(@as(i32, 900), win.pending_h);
 }
 
 pub fn tick_key_repeat() void {
