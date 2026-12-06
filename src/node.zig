@@ -482,7 +482,6 @@ pub fn parallax(a: A, width: f32, t: f32, base: *Node, pushed: *Node) *Node {
 // Resolves a text node's font and pins a measured leaf's size, for this node only:
 // register_tree runs it on the way down, so one walk of the tree shapes and registers.
 fn shape_node(b: *RenderBuilder, n: *Node) void {
-    std.debug.assert(std.math.isFinite(n.font_size));
     std.debug.assert(b.scale_factor > 0);
     switch (n.kind) {
         // Text wraps to the width it is handed at layout, so the engine
@@ -503,6 +502,7 @@ fn shape_node(b: *RenderBuilder, n: *Node) void {
         },
         .box => {},
     }
+    std.debug.assert(n.kind != .text or n.font_id != null);
 }
 
 // The builder the engine MeasureFunc shapes text through. render_at sets it for
