@@ -40,12 +40,20 @@ pub fn call(class: []const u8, method: []const u8, arg: []const u8) bool {
     return true;
 }
 
-fn post(channel: [*]const u8, channel_len: usize, body: [*]const u8, body_len: usize) callconv(.c) void {
+// Swift's withUTF8 hands over a null pointer for an empty string.
+fn post(channel: ?[*]const u8, channel_len: usize, body: ?[*]const u8, body_len: usize) callconv(.c) void {
     if (!g_inbox.admits(channel_len, body_len)) return log_drop(.too_big);
+    const name = channel orelse return log_drop(g_inbox.record(.too_big));
     const gpa = std.heap.c_allocator;
     const copy = gpa.alloc(u8, body_len) catch return log_drop(g_inbox.record(.out_of_memory));
-    @memcpy(copy, body[0..body_len]);
-    if (g_inbox.post_owned(gpa, channel[0..channel_len], copy)) |why| return log_drop(why);
+    if (body_len > 0) {
+        const bytes = body orelse {
+            gpa.free(copy);
+            return log_drop(g_inbox.record(.too_big));
+        };
+        @memcpy(copy, bytes[0..body_len]);
+    }
+    if (g_inbox.post_owned(gpa, name[0..channel_len], copy)) |why| return log_drop(why);
     background.nudge();
 }
 
