@@ -14,7 +14,7 @@ var impact_gens: [3]?Id = .{ null, null, null }; // light, medium, heavy
 var notice_gen: ?Id = null;
 
 pub fn feedback(kind: Feedback) void {
-    std.debug.assert(@intFromEnum(kind) <= @intFromEnum(Feedback.failure));
+    std.debug.assert(@backingInt(kind) <= @backingInt(Feedback.failure));
     std.debug.assert(impact_gens.len == 3);
     switch (kind) {
         .selection => {
@@ -22,7 +22,7 @@ pub fn feedback(kind: Feedback) void {
             objc.msg_send(void, gen, "selectionChanged", .{});
         },
         .light, .medium, .heavy => {
-            const i: usize = @intFromEnum(kind) - @intFromEnum(Feedback.light);
+            const i: usize = @backingInt(kind) - @backingInt(Feedback.light);
             const style: objc.NSInteger = @intCast(i); // UIImpactFeedbackStyleLight = 0
             const gen = cached(&impact_gens[i], "UIImpactFeedbackGenerator", style) orelse return;
             objc.msg_send(void, gen, "impactOccurred", .{});
@@ -30,7 +30,7 @@ pub fn feedback(kind: Feedback) void {
         .success, .warning, .failure => {
             const gen = cached(&notice_gen, "UINotificationFeedbackGenerator", null) orelse return;
             // UINotificationFeedbackTypeSuccess = 0, Warning = 1, Error = 2.
-            const t: objc.NSInteger = @intCast(@intFromEnum(kind) - @intFromEnum(Feedback.success));
+            const t: objc.NSInteger = @intCast(@backingInt(kind) - @backingInt(Feedback.success));
             objc.msg_send(void, gen, "notificationOccurred:", .{t});
         },
     }

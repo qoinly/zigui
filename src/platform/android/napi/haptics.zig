@@ -18,7 +18,7 @@ const REJECT: i32 = 17; // API 30
 var sdk_int: i32 = 0; // Build.VERSION.SDK_INT, read once
 
 pub fn feedback(kind: Feedback) void {
-    std.debug.assert(@intFromEnum(kind) <= @intFromEnum(Feedback.failure));
+    std.debug.assert(@backingInt(kind) <= @backingInt(Feedback.failure));
     const c = util.ctx() orelse return;
     std.debug.assert(c.activity != null);
     // Below API 30 an unknown constant plays nothing, so the outcomes fall back to taps.

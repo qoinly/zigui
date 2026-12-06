@@ -102,7 +102,7 @@ fn on_close(app: *App) void {
     app.sel.open = null;
 }
 fn on_pick(app: *App, id: []const u8) void {
-    if (app.sel.open) |k| app.sel.vals[@intFromEnum(k)] = id; // id is a literal
+    if (app.sel.open) |k| app.sel.vals[@backingInt(k)] = id; // id is a literal
     app.sel.open = null;
 }
 fn on_step(app: *App, delta: f32) void {
@@ -110,7 +110,7 @@ fn on_step(app: *App, delta: f32) void {
 }
 
 fn trig(app: *App, kind: SelKind, on_click: zigui.ClickFn) *Node {
-    const i = @intFromEnum(kind);
+    const i = @backingInt(kind);
     return page.sized(240, zigui.select(sel_label(kind, app.sel.vals[i]), .{
         .open = app.sel.open == kind,
         .on_click = on_click,
@@ -142,7 +142,7 @@ pub fn view(f: *Frame, app: *App) *Node {
 pub fn overlay(f: *Frame, app: *App) ?*Node {
     _ = f;
     const kind = app.sel.open orelse return null;
-    const i = @intFromEnum(kind);
+    const i = @backingInt(kind);
     const search = kind == .search;
     const groups = if (search) filtered_groups(app) else groups_for(kind);
     return zigui.select_overlay(.{

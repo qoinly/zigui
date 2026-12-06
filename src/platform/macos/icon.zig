@@ -192,7 +192,7 @@ pub const MacIconSystem = struct {
             .{
                 @as(CGFloat, params.point_size),
                 @as(CGFloat, weight_to_ns_font_weight(params.weight)),
-                @as(objc.NSInteger, @intCast(@intFromEnum(params.scale))),
+                @as(objc.NSInteger, @intCast(@backingInt(params.scale))),
             },
         );
         const cfg = config orelse return null;

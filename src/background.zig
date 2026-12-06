@@ -57,13 +57,13 @@ pub fn Task(comptime T: type) type {
         const Self = @This();
         pub const Result = T;
 
-        status: std.atomic.Value(u8) = std.atomic.Value(u8).init(@intFromEnum(Status.idle)),
+        status: std.atomic.Value(u8) = std.atomic.Value(u8).init(@backingInt(Status.idle)),
         result: T = undefined,
         cancel: Cancel = .{},
         ctx: ?*anyopaque = null,
 
         pub fn state(self: *Self) Status {
-            return @enumFromInt(self.status.load(.acquire));
+            return @fromBackingInt(@intCast(self.status.load(.acquire)));
         }
 
         // The app must not re-submit while a job is in flight; this gates that.
@@ -77,7 +77,7 @@ pub fn Task(comptime T: type) type {
         pub fn poll(self: *Self) ?T {
             if (self.state() != .done) return null;
             const out = self.result;
-            self.status.store(@intFromEnum(Status.idle), .release);
+            self.status.store(@backingInt(Status.idle), .release);
             return out;
         }
 
@@ -109,12 +109,12 @@ pub fn submit(
         fn run(arg: *anyopaque) void {
             const t: *TaskT = @ptrCast(@alignCast(arg));
             const c: Ctx = @ptrCast(@alignCast(t.ctx.?));
-            t.status.store(@intFromEnum(Status.running), .release);
+            t.status.store(@backingInt(Status.running), .release);
             if (work(c, &t.cancel)) |val| {
                 t.result = val;
-                t.status.store(@intFromEnum(Status.done), .release); // publishes result
+                t.status.store(@backingInt(Status.done), .release); // publishes result
             } else {
-                t.status.store(@intFromEnum(Status.cancelled), .release);
+                t.status.store(@backingInt(Status.cancelled), .release);
             }
             g_completion.store(true, .release); // nudge the loop to render + poll
             wake_render_loop();
@@ -125,7 +125,7 @@ pub fn submit(
             _ = g_inflight.fetchSub(1, .release);
         }
     };
-    task.status.store(@intFromEnum(Status.queued), .release);
+    task.status.store(@backingInt(Status.queued), .release);
 
     // Claim an in-flight slot; over the cap or on a spawn failure, run inline so the
     // job is never dropped (it just costs the calling thread this once).

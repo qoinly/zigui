@@ -242,7 +242,7 @@ pub const AndroidTextSystem = struct {
     // Select a registered app Typeface by family + weight, or 0 (the system font).
     fn font_id_impl(ptr: *anyopaque, family: []const u8, weight: ts.FontWeight) ts.FontId {
         _ = ptr;
-        return find_app_font(family, @intFromEnum(weight) >= @intFromEnum(ts.FontWeight.semi_bold));
+        return find_app_font(family, @backingInt(weight) >= @backingInt(ts.FontWeight.semi_bold));
     }
 
     // Bind the Paint to the font_id's Typeface (or the system default for 0) so the

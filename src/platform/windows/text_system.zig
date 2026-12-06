@@ -417,7 +417,7 @@ pub const WinTextSystem = struct {
         const key = std.fmt.bufPrint(
             &key_buf,
             "{s}:{d}",
-            .{ lookup, @intFromEnum(weight) },
+            .{ lookup, @backingInt(weight) },
         ) catch unreachable;
         if (self.font_cache.get(key)) |id| return id;
 
@@ -462,7 +462,7 @@ pub const WinTextSystem = struct {
 
         var font_obj: ?*dwrite.IDWriteFont = null;
         if (com.failed(fam.get_first_matching_font(
-            @intFromEnum(weight),
+            @backingInt(weight),
             dwrite.DWRITE_FONT_STRETCH_NORMAL,
             dwrite.DWRITE_FONT_STYLE_NORMAL,
             &font_obj,

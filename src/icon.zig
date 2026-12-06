@@ -164,8 +164,8 @@ const IconKey = struct {
         return .{
             .name_hash = std.hash.Wyhash.hash(0x10C0FFEE, params.name),
             .point_size_bits = @bitCast(px),
-            .weight = @intFromEnum(params.weight),
-            .scale = @intFromEnum(params.scale),
+            .weight = @backingInt(params.weight),
+            .scale = @backingInt(params.scale),
         };
     }
 
@@ -230,8 +230,8 @@ pub const IconSystem = struct {
     // a *_fill member under .bundled (Lucide is stroke-only), or a native symbol
     // absent on this OS version.
     fn warn_missing(self: *IconSystem, ic: Icon, source: IconSource) void {
-        const si: usize = @intFromEnum(source);
-        const idx: usize = @intFromEnum(ic);
+        const si: usize = @backingInt(source);
+        const idx: usize = @backingInt(ic);
         if (self.warned[si].isSet(idx)) return;
         self.warned[si].set(idx);
         std.log.warn("zigui: icon .{s} has no {s} glyph", .{ @tagName(ic), @tagName(source) });
@@ -280,7 +280,7 @@ pub const IconSystem = struct {
 
     fn bundled_tile(self: *IconSystem, ic: Icon, params: IconParams) ?AtlasTile {
         const px: u32 = @intFromFloat(@ceil(params.point_size * params.scale_factor));
-        const e: u32 = @intFromEnum(ic);
+        const e: u32 = @backingInt(ic);
         // seed 2 = bundled-icon domain (native uses IconKey, glyphs use 0/1)
         var h = std.hash.Wyhash.init(2);
         h.update(std.mem.asBytes(&e));

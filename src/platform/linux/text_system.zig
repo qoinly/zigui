@@ -117,7 +117,7 @@ pub const LinuxTextSystem = struct {
         const key = std.fmt.bufPrint(
             &key_buf,
             "{s}:{d}",
-            .{ lookup, @intFromEnum(weight) },
+            .{ lookup, @backingInt(weight) },
         ) catch unreachable;
         if (self.font_cache.get(key)) |id| return id;
 
@@ -142,7 +142,7 @@ pub const LinuxTextSystem = struct {
         @memcpy(family_z[0..family.len], family);
         family_z[family.len] = 0;
 
-        const matched = fc.match(@ptrCast(&family_z), @intFromEnum(weight)) orelse return null;
+        const matched = fc.match(@ptrCast(&family_z), @backingInt(weight)) orelse return null;
         defer matched.deinit();
 
         const ft_face = ft.new_face(matched.path.ptr, matched.index) orelse return null;

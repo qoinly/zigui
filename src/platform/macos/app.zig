@@ -29,7 +29,7 @@ pub const App = struct {
     }
 
     pub fn set_activation_policy(self: App, policy: ActivationPolicy) void {
-        objc.msg_send(void, self.handle, "setActivationPolicy:", .{@as(i64, @intFromEnum(policy))});
+        objc.msg_send(void, self.handle, "setActivationPolicy:", .{@as(i64, @backingInt(policy))});
     }
 
     pub fn activate(self: App, ignore_others: bool) void {

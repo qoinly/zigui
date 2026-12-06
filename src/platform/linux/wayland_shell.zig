@@ -1741,7 +1741,7 @@ fn on_offer_mime(
         .plain
     else
         return;
-    if (@intFromEnum(rank) > @intFromEnum(g_pending_mime)) g_pending_mime = rank;
+    if (@backingInt(rank) > @backingInt(g_pending_mime)) g_pending_mime = rank;
 }
 
 fn on_offer_source_actions(

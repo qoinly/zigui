@@ -702,7 +702,7 @@ pub fn open_panel(opts: PanelOptions) Error!PanelHandle {
     if (panel_event_view_class) |pec| _ = objc.object_setClass(visual_effect, pec);
 
     objc.msg_send(void, visual_effect, "setMaterial:", .{
-        @as(NSUInteger, @intFromEnum(opts.material)),
+        @as(NSUInteger, @backingInt(opts.material)),
     });
     objc.msg_send(void, visual_effect, "setBlendingMode:", .{
         NSVisualEffectBlendingModeBehindWindow,
@@ -2601,7 +2601,7 @@ pub fn run_alert(opts: AlertOptions) usize {
     const alloc = objc.alloc(NSAlert);
     const alert = objc.msg_send(Id, alloc, "init", .{});
 
-    objc.msg_send(void, alert, "setAlertStyle:", .{@as(NSInteger, @intFromEnum(opts.style))});
+    objc.msg_send(void, alert, "setAlertStyle:", .{@as(NSInteger, @backingInt(opts.style))});
 
     var title_buf: [MAX_NSSTRING_BYTES]u8 = undefined;
     objc.msg_send(void, alert, "setMessageText:", .{nsstring_from_stack(&title_buf, opts.title)});
@@ -2669,7 +2669,7 @@ pub fn open_native_shell(opts: NativeShellOptions) Error!NativeShellHandle {
     objc.msg_send(void, window, "setTitle:", .{nsstring_from_stack(&title_buf, opts.title)});
     objc.msg_send(void, window, "setTitleVisibility:", .{NSWindowTitleVisible});
     objc.msg_send(void, window, "setTitlebarSeparatorStyle:", .{
-        @intFromEnum(opts.toolbar_separator),
+        @backingInt(opts.toolbar_separator),
     });
     // Transparent titlebar lets the NSVisualEffectView canvas reach
     // edge-to-edge across toolbar + sidebar + body.

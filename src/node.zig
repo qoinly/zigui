@@ -603,7 +603,7 @@ fn collect(eng: *LayoutEngine, a: A, n: *Node, depth: u32, out: *std.ArrayList(R
     const r = eng.get_bounds(n.id);
     try out.append(a, .{
         .name = n.name,
-        .kind = kind_name(@intFromEnum(n.kind)),
+        .kind = kind_name(@backingInt(n.kind)),
         .text = n.text,
         .depth = depth,
         .x = r.origin.x,
@@ -681,7 +681,7 @@ fn draw_tree(
     if (n.frost) if (pc) |p| frost(p, b, n, .{ x, y, r.size.width, r.size.height });
     if (comptime builtin.mode == .debug) {
         if (debug.any_on() and dbg_n < dbg_buf.len) {
-            dbg_buf[dbg_n] = .{ .x = x, .y = y, .w = r.size.width, .h = r.size.height, .depth = @intCast(@min(depth, 65535)), .kind = @intFromEnum(n.kind), .text = n.text, .name = n.name };
+            dbg_buf[dbg_n] = .{ .x = x, .y = y, .w = r.size.width, .h = r.size.height, .depth = @intCast(@min(depth, 65535)), .kind = @backingInt(n.kind), .text = n.text, .name = n.name };
             dbg_n += 1;
         }
     }
@@ -1307,7 +1307,7 @@ fn dump_layout(recs: []const DbgRec, region: BoundsF) void {
 }
 
 fn kind_name(k: u8) []const u8 {
-    return switch (@as(Kind, @enumFromInt(k))) {
+    return switch (@as(Kind, @fromBackingInt(@intCast(k)))) {
         .box => "box",
         .text => "text",
         .leaf => "leaf",

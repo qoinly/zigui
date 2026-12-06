@@ -27,8 +27,8 @@ const Raw = struct {
             raw.lflag.ECHO = false; // no key echo - we render the selection ourselves
             raw.lflag.ICANON = false; // byte at a time, not line at a time
             raw.lflag.ISIG = false; // Ctrl-C is a byte we handle, not a signal that skips cleanup
-            raw.cc[@intFromEnum(std.posix.V.MIN)] = 1;
-            raw.cc[@intFromEnum(std.posix.V.TIME)] = 0;
+            raw.cc[@backingInt(std.posix.V.MIN)] = 1;
+            raw.cc[@backingInt(std.posix.V.TIME)] = 0;
             try std.posix.tcsetattr(fd_in, .FLUSH, raw);
             return .{ .saved = saved };
         }

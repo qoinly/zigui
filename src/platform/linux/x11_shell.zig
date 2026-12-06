@@ -1024,7 +1024,7 @@ fn set_cursor_image(win: *X11Window, kind: CursorKind) void {
 }
 
 fn ensure_cursor(kind: CursorKind) ?u32 {
-    const index: usize = @intFromEnum(kind);
+    const index: usize = @backingInt(kind);
     std.debug.assert(index < g_cursors.len);
     if (g_cursors[index] != 0) return g_cursors[index];
     if (xcb.conn == null) return null;

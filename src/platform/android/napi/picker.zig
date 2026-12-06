@@ -174,10 +174,10 @@ pub fn save_result() ?bool {
 pub fn on_native_save(outcome: i32) void {
     // Not asserting a pending save: the app may have been restarted while the picker was up.
     std.debug.assert(outcome >= 0);
-    std.debug.assert(outcome <= @intFromEnum(SaveOutcome.failed));
+    std.debug.assert(outcome <= @backingInt(SaveOutcome.failed));
     g_save_outcome = switch (outcome) {
-        @intFromEnum(SaveOutcome.saved) => .saved,
-        @intFromEnum(SaveOutcome.cancelled) => .cancelled,
+        @backingInt(SaveOutcome.saved) => .saved,
+        @backingInt(SaveOutcome.cancelled) => .cancelled,
         else => .failed,
     };
     g_save_pending = false;

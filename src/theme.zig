@@ -38,13 +38,13 @@ pub const Width = struct {
     pub fn at(self: Width) Breakpoint {
         var b: Breakpoint = .base;
         inline for (.{ Breakpoint.sm, Breakpoint.md, Breakpoint.lg, Breakpoint.xl }) |cand| {
-            if (self.px >= BP_PX[@intFromEnum(cand)]) b = cand;
+            if (self.px >= BP_PX[@backingInt(cand)]) b = cand;
         }
         return b;
     }
 
     pub fn ge(self: Width, b: Breakpoint) bool {
-        return self.px >= BP_PX[@intFromEnum(b)];
+        return self.px >= BP_PX[@backingInt(b)];
     }
 
     pub fn lt(self: Width, b: Breakpoint) bool {
@@ -70,16 +70,16 @@ pub const GridCols = struct {
     // so 0 would be a div-by-zero / non-terminating step.
     pub fn resolve(self: GridCols, width: f32) u8 {
         var cols = self.base;
-        if (self.sm) |v| if (width >= BP_PX[@intFromEnum(Breakpoint.sm)]) {
+        if (self.sm) |v| if (width >= BP_PX[@backingInt(Breakpoint.sm)]) {
             cols = v;
         };
-        if (self.md) |v| if (width >= BP_PX[@intFromEnum(Breakpoint.md)]) {
+        if (self.md) |v| if (width >= BP_PX[@backingInt(Breakpoint.md)]) {
             cols = v;
         };
-        if (self.lg) |v| if (width >= BP_PX[@intFromEnum(Breakpoint.lg)]) {
+        if (self.lg) |v| if (width >= BP_PX[@backingInt(Breakpoint.lg)]) {
             cols = v;
         };
-        if (self.xl) |v| if (width >= BP_PX[@intFromEnum(Breakpoint.xl)]) {
+        if (self.xl) |v| if (width >= BP_PX[@backingInt(Breakpoint.xl)]) {
             cols = v;
         };
         const out = @max(cols, 1);

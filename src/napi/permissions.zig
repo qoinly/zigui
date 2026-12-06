@@ -12,7 +12,7 @@ pub fn granted(name: []const u8) bool {
     p.unsupported("permissions.granted");
 }
 pub fn status(name: []const u8) Status {
-    if (@hasDecl(impl, "status_code")) return @enumFromInt(impl.status_code(name));
+    if (@hasDecl(impl, "status_code")) return @fromBackingInt(@intCast(impl.status_code(name)));
     p.unsupported("permissions.status");
 }
 pub fn request(name: []const u8) void {

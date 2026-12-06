@@ -23,7 +23,7 @@ pub const FontWeight = enum(u16) {
     black = 900,
 
     pub fn to_f32(self: FontWeight) f32 {
-        return @floatFromInt(@intFromEnum(self));
+        return @floatFromInt(@backingInt(self));
     }
 };
 
@@ -781,4 +781,3 @@ fn free_slots(map: *const ShapeCache) usize {
     }
     return n;
 }
-

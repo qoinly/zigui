@@ -393,7 +393,7 @@ pub const LayoutEngine = struct {
             var child_cross_offset = cross_offset;
 
             const aligns = if (child.style.align_self != .auto)
-                @as(AlignItems, @enumFromInt(@intFromEnum(child.style.align_self) - 1))
+                @as(AlignItems, @fromBackingInt(@intCast(@backingInt(child.style.align_self) - 1)))
             else
                 style.align_items;
 
@@ -936,7 +936,7 @@ pub const LayoutEngine = struct {
             var cross_in_line: f32 = 0;
 
             const aligns = if (child.style.align_self != .auto)
-                @as(AlignItems, @enumFromInt(@intFromEnum(child.style.align_self) - 1))
+                @as(AlignItems, @fromBackingInt(@intCast(@backingInt(child.style.align_self) - 1)))
             else
                 style.align_items;
             switch (aligns) {

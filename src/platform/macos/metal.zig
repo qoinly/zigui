@@ -1044,7 +1044,7 @@ pub const Renderer = struct {
         for (scene[0][0..split[0]]) |*p| switch (p.*) {
             .frame => return null,
             inline else => |*v, tag| {
-                h.update(&[_]u8{@intFromEnum(tag)});
+                h.update(&[_]u8{@backingInt(tag)});
                 h.update(std.mem.asBytes(v)); // extern payloads: no stray padding bytes
             },
         };

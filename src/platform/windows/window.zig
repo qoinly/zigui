@@ -329,4 +329,3 @@ fn build_filter(buf: []u16, exts: []const []const u8) [*:0]const u16 {
     buf[n + 1] = 0;
     return @ptrCast(buf.ptr);
 }
-

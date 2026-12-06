@@ -25,7 +25,7 @@ pub fn online() bool {
 }
 // The active network's transport, or .none when offline.
 pub fn network() Network {
-    if (@hasDecl(impl, "network_code")) return @enumFromInt(impl.network_code());
+    if (@hasDecl(impl, "network_code")) return @fromBackingInt(@intCast(impl.network_code()));
     p.unsupported("device.network");
 }
 // The running app's own version string (iOS CFBundleShortVersionString, Android

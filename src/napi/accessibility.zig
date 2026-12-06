@@ -57,7 +57,7 @@ pub fn read(buf: []u8) ?[]const u8 {
 // for take_event. Opt-in and filtered - nothing is forwarded until you subscribe.
 pub fn subscribe_event(event: Event) void {
     if (@hasDecl(impl, "subscribe_event")) {
-        impl.subscribe_event(@intFromEnum(event));
+        impl.subscribe_event(@backingInt(event));
     } else p.unsupported("accessibility.subscribe_event");
 }
 // The latest subscribed event as "type\tpackage\ttext" into buf, read once; null
