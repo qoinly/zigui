@@ -141,10 +141,47 @@ zigui.scroll(&app.body, .{ .grow = 1 }, content)
 | `bar` | `ScrollBar` | `.hidden` | `.hidden` = wheel only; `.auto` = thumb when overflowing |
 
 `ScrollState` also carries `viewport_h: f32` - the viewport height laid out last
-frame (`0` until the first draw). Building thousands of uniform rows? Window them
-to the `y .. y + viewport_h` slice (real rows for what's visible, a spacer for the
-rest) instead of building nodes the clip would discard - it keeps you under the
-layout children cap.
+frame (`0` until the first draw). Building thousands of uniform rows? Use
+`virtual_list` below, which windows them to that slice for you.
+
+### virtual_list
+
+A scroll viewport that builds only the rows it shows (plus `overscan_px` each side),
+with spacers for the rest, so a frame costs the visible rows whatever the count:
+
+```zig
+const App = struct { list: zigui.VirtualListState = .{}, items: []const Item };
+
+fn row(app: *App, i: usize) *zigui.Node {
+    return zigui.text(app.items[i].name, .{});
+}
+
+zigui.virtual_list(&app.list, .{ .count = app.items.len, .row_height = 32 }, app, row)
+```
+
+The row builder is called during the build with your context and the row's index; it
+returns that row's node, which is held to `row_height` and clipped. Keep per-row state
+(selection, expansion) in your own struct by index or key, never in the node: a row
+scrolled away is simply not built. A row that must stay alive off screen - a focused
+field, a menu anchored to it - goes in `keep`; it is built at its place between split
+spacers. Indices in `keep` past `count` or repeated are ignored.
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `count` | `usize` | required | number of rows |
+| `row_height` | `f32` | required | every row's height |
+| `overscan_px` | `f32` | `200` | rows built past each edge, in points |
+| `keep` | `[]const usize` | `&.{}` | rows always built |
+| `grow`, `height`, `bar`, `bg` | | | as `ScrollOpts` |
+
+`zigui.virtual_ensure_visible(&state, index, row_height)` scrolls just enough to show a
+row (for arrow keys); `zigui.virtual_index_at(&state, count, row_height, y)` maps a point in
+the viewport to a row. The state holds only the scroll: nothing per row. At most 1024 rows
+plus the `keep` ones are built a frame. Rows are chosen from the scroll offset, so a frame
+that moves it (a wheel step, a resize) asks for one more frame to build the rows it now
+shows; a list at rest draws no extra frames. A row height of 0 builds nothing. Offsets
+are `f32`, so past about 16 million points (500,000 rows of 32) a row's position is only
+exact to a point or two.
 
 The viewport draws only what it shows (and 64 px past each edge, for shadows): rows
 scrolled away cost their layout but no quads or glyphs. They still report a `rect_out`

@@ -21,6 +21,7 @@ const node = @import("node.zig");
 const kit_nodes = @import("kit_nodes.zig");
 const window = @import("window.zig");
 const frame_ctx = @import("frame_ctx.zig");
+const virtual_list_mod = @import("virtual_list.zig");
 const frame_mod = @import("frame.zig");
 const image_source = @import("image_source.zig");
 const input_mod = @import("input.zig");
@@ -79,6 +80,11 @@ pub fn scroll(state: *node.ScrollState, o: node.ScrollOpts, child: *node.Node) *
 pub const ScrollState = node.ScrollState;
 pub const ScrollOpts = node.ScrollOpts;
 pub const ScrollBar = node.ScrollBar;
+pub const VirtualListState = virtual_list_mod.VirtualListState;
+pub const VirtualListOpts = virtual_list_mod.VirtualListOpts;
+pub const virtual_list = virtual_list_mod.virtual_list;
+pub const virtual_ensure_visible = virtual_list_mod.ensure_visible;
+pub const virtual_index_at = virtual_list_mod.index_at;
 
 // Keep the render loop ticking next frame. Call it from a view that animates
 // (a loading spinner, a toast countdown) - otherwise the loop idles after a
@@ -1416,6 +1422,7 @@ test {
     _ = @import("cupertino/list.zig");
     _ = @import("material/list.zig");
     _ = @import("kit/kids.zig");
+    _ = @import("virtual_list.zig");
     _ = @import("kit/navigator.zig");
     _ = @import("cupertino/switch.zig");
     _ = @import("cupertino/pull_down.zig");

@@ -236,3 +236,66 @@ test "a new compute reads no measure of the last one, at another width or the sa
     for (t.rects.items, fresh.items) |a, b| differs = differs or a.w != b.w or a.h != b.h;
     try std.testing.expect(differs);
 }
+
+const ListRows = struct {
+    fn row(_: void, i: usize) *node.Node {
+        // Odd rows carry a different name, so the test can tell which were built.
+        return zigui.col(.{ .name = if (i % 2 == 0) "even" else "odd", .grow = 1 }, &.{});
+    }
+};
+
+test "a virtual list of a million rows builds the visible slice at its place" {
+    var l = Layout.init(std.testing.allocator, 300, 200);
+    defer l.deinit();
+    l.begin(null);
+    var st: zigui.VirtualListState = .{};
+    st.scroll.viewport_h = 200;
+    st.scroll.y = 20 * 1000; // row 1000 at the top
+    const keep = [_]usize{3};
+    const root = zigui.virtual_list(&st, .{
+        .count = 1_000_000,
+        .row_height = 20,
+        .overscan_px = 0,
+        .keep = &keep,
+    }, {}, ListRows.row);
+    try l.layout(root);
+    var built: usize = 0;
+    var first_y: f32 = std.math.inf(f32);
+    for (l.rects.items) |r| {
+        if (!std.mem.eql(u8, r.name, "even") and !std.mem.eql(u8, r.name, "odd")) continue;
+        built += 1;
+        if (r.y > 100) first_y = @min(first_y, r.y);
+    }
+    // Rows 1000..1010 for the 200 px view, and kept row 3: no others.
+    try expectEqual(@as(usize, 12), built);
+    // Positions ignore the scroll offset: row 1000 sits 20000 down the content.
+    try expectEqual(@as(f32, 20_000), first_y);
+    try expectEqual(@as(f32, 60), (try l.get("odd")).y); // row 3, where it belongs
+    try std.testing.expect(l.rects.items.len < 40);
+}
+
+test "a virtual list building more rows than a box holds nests them and keeps their places" {
+    var l = Layout.init(std.testing.allocator, 300, 1500);
+    defer l.deinit();
+    l.begin(null);
+    var st: zigui.VirtualListState = .{};
+    st.scroll.viewport_h = 1500;
+    const root = zigui.virtual_list(&st, .{
+        .count = 1000,
+        .row_height = 10,
+        .overscan_px = 0,
+    }, {}, ListRows.row);
+    try l.layout(root);
+    var built: usize = 0;
+    var last_y: f32 = 0;
+    for (l.rects.items) |r| {
+        if (!std.mem.eql(u8, r.name, "even") and !std.mem.eql(u8, r.name, "odd")) continue;
+        built += 1;
+        last_y = @max(last_y, r.y);
+        try std.testing.expectEqual(@as(f32, 10), r.h);
+        try std.testing.expectEqual(@as(f32, 300), r.w); // stretched across, nested or not
+    }
+    // Rows 0..150 (151 of them, past one box's 128) at 10 apart.
+    try expectEqual(@as(usize, 151), built);
+    try expectEqual(@as(f32, 1500), last_y);
+}

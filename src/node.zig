@@ -460,6 +460,9 @@ pub const ScrollState = struct {
     // iOS: a resting scroll inside (0, snap_top) settles to whichever end is nearer, as a
     // large title never stops half collapsed. cupertino.nav_bar's .large style sets it.
     snap_top: f32 = 0,
+    // Set by virtual_list: the content was built for last frame's offset, so a frame that
+    // moves the offset or resizes the viewport asks for one more to build the rows now shown.
+    windowed: bool = false,
 };
 
 // hidden: wheel-scrollable but no thumb drawn. auto: thumb shows while overflowing.
@@ -1210,6 +1213,24 @@ fn needs_cull_walk(n: *const Node) bool {
     return false;
 }
 
+// Whether a windowed scroll moved or resized this frame and so needs one more frame: its
+// rows were built for the old offset. One frame per change, never more: once the offset
+// and the viewport hold, it stops.
+fn windowed_moved(st: *const ScrollState, was_y: f32, was_vh: f32) bool {
+    std.debug.assert(st.viewport_h >= 0);
+    std.debug.assert(was_vh >= 0);
+    return st.windowed and (st.y != was_y or st.viewport_h != was_vh);
+}
+
+test "a windowed scroll asks for a frame only when its offset or viewport changed" {
+    var st: ScrollState = .{ .y = 40, .viewport_h = 200 };
+    try std.testing.expect(!windowed_moved(&st, 0, 200)); // not windowed: never
+    st.windowed = true;
+    try std.testing.expect(windowed_moved(&st, 0, 200)); // scrolled
+    try std.testing.expect(windowed_moved(&st, 40, 100)); // resized
+    try std.testing.expect(!windowed_moved(&st, 40, 200)); // settled: no more frames
+}
+
 // The child kept its natural height (flex_shrink 0), so its laid-out height is
 // the real content extent to clamp the scroll against.
 fn draw_scroll(
@@ -1244,6 +1265,8 @@ fn draw_scroll(
             eff_max_y = @max(0, content_h - usable);
         }
     }
+    const was_y = st.y;
+    const was_vh = st.viewport_h;
     st.viewport_h = vh;
     if (builtin.os.tag == .ios) {
         if (pc) |p| scroll_step_ios(p, st, eff_max_y, vh, view);
@@ -1253,6 +1276,9 @@ fn draw_scroll(
         };
         st.y = std.math.clamp(st.y, 0, eff_max_y);
     }
+    if (windowed_moved(st, was_y, was_vh)) if (pc) |p| {
+        p.animating = true;
+    };
     // Keyboard-aware scroll: when a text field is focused and the soft keyboard would cover
     // it (its bottom is below the keyboard line), nudge this scroll so the field sits just
     // above the keyboard - once per focus, so it never fights the user's own scrolling. The
