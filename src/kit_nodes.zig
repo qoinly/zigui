@@ -2563,9 +2563,12 @@ pub fn toast_visible_s(t: *const ToastSlot) f64 {
 // its one redraw for then instead of copying the timing.
 pub fn toast_end_s(t: *const ToastSlot) ?f64 {
     if (!t.active or !t.started) return null;
-    const end = t.start_s + TOAST_ENTER + toast_visible_s(t) + TOAST_EXIT;
-    std.debug.assert(end > t.start_s);
-    std.debug.assert(end - t.start_s <= TOAST_ENTER + TOAST_VIS_ACTION + TOAST_EXIT);
+    const vis = toast_visible_s(t);
+    // Bounds on the inputs, not on `end - start_s`: summing onto a large start_s rounds, so that
+    // difference can land an ulp past the exact sum.
+    std.debug.assert(vis <= TOAST_VIS_ACTION);
+    const end = t.start_s + TOAST_ENTER + vis + TOAST_EXIT;
+    std.debug.assert(end >= t.start_s);
     return end;
 }
 
@@ -2578,6 +2581,23 @@ test "a toast ends after its fade in, its time up and its fade out" {
     try std.testing.expectEqual(@as(?f64, with_action), toast_end_s(&t));
     t.started = false; // queued, not drawn yet: no end to wait for
     try std.testing.expectEqual(@as(?f64, null), toast_end_s(&t));
+}
+
+// The frame clock runs from boot, so start_s may be anything from 0 to days of uptime: every
+// toast, plain or with an action, has an end, after it started, within its fade and time up.
+test "toast_end_s holds for start times across the clock's range" {
+    var prng = std.Random.DefaultPrng.init(0x70A57);
+    const rng = prng.random();
+    for (0..20_000) |i| {
+        // Up to 1 s, 10 s, ... 10^7 s (about four months).
+        const start = rng.float(f64) * std.math.pow(f64, 10, @floatFromInt(i % 8));
+        var t: ToastSlot = .{ .active = true, .started = true, .start_s = start, .text = "Saved" };
+        if (i % 2 == 0) t.on_action = fire_toast_action; // the 6 s toasts the auditor saw fail
+        const end = toast_end_s(&t).?;
+        try std.testing.expect(end > start);
+        const slack = end * std.math.floatEps(f64) * 4; // three roundings, each half an ulp of end
+        try std.testing.expect(end - start <= TOAST_ENTER + TOAST_VIS_ACTION + TOAST_EXIT + slack);
+    }
 }
 
 // The slot is caller-owned and lives across frames, so it is a stable click context.
