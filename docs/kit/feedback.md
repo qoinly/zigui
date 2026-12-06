@@ -77,6 +77,11 @@ message has time to be read; a toast with an action stays up for 6 seconds, so t
 to reach it. The iOS banner holds by the same rule (`toast_visible_s`). The title is clamped
 so it never runs under the action.
 
+`zigui.toast_end_s(&slot) ?f64` is when a toast that is up has left the screen, its fade out
+done, on the frame clock (`paint.now_s`); null for a slot not up yet. Something drawn around
+the stack (a panel that rises over it) can schedule one redraw for that moment with
+`request_redraw_after` instead of copying the timing.
+
 ### Wiring
 
 The slot array lives in your state, sized to the max concurrent toasts. A

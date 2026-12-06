@@ -2558,6 +2558,28 @@ pub fn toast_visible_s(t: *const ToastSlot) f64 {
     return s;
 }
 
+// When a toast that is up has gone from the screen, its fade out done, on the frame clock
+// (paint.now_s); null for a slot that is not up. An app drawing around the stack schedules
+// its one redraw for then instead of copying the timing.
+pub fn toast_end_s(t: *const ToastSlot) ?f64 {
+    if (!t.active or !t.started) return null;
+    const end = t.start_s + TOAST_ENTER + toast_visible_s(t) + TOAST_EXIT;
+    std.debug.assert(end > t.start_s);
+    std.debug.assert(end - t.start_s <= TOAST_ENTER + TOAST_VIS_ACTION + TOAST_EXIT);
+    return end;
+}
+
+test "a toast ends after its fade in, its time up and its fade out" {
+    var t: ToastSlot = .{ .active = true, .started = true, .start_s = 10, .text = "Saved" };
+    const plain: f64 = 10 + TOAST_ENTER + TOAST_VIS + TOAST_EXIT;
+    try std.testing.expectEqual(@as(?f64, plain), toast_end_s(&t));
+    t.on_action = fire_toast_action; // an action keeps it up longer
+    const with_action: f64 = 10 + TOAST_ENTER + TOAST_VIS_ACTION + TOAST_EXIT;
+    try std.testing.expectEqual(@as(?f64, with_action), toast_end_s(&t));
+    t.started = false; // queued, not drawn yet: no end to wait for
+    try std.testing.expectEqual(@as(?f64, null), toast_end_s(&t));
+}
+
 // The slot is caller-owned and lives across frames, so it is a stable click context.
 fn fire_toast_action(ctx: ?*anyopaque) void {
     const t: *ToastSlot = @ptrCast(@alignCast(ctx.?));

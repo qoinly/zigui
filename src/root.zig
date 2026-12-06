@@ -1121,6 +1121,7 @@ pub fn toasts(o: kit_nodes.Toasts) *node.Node {
 }
 pub const ToastsOpts = kit_nodes.Toasts;
 pub const ToastSlot = kit_nodes.ToastSlot;
+pub const toast_end_s = kit_nodes.toast_end_s;
 pub const ToastVariant = kit.toast.ToastVariant;
 
 // A hover hint: put it in the non-modal hud region. Anchored above the trigger's
