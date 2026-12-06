@@ -154,6 +154,21 @@ pub var applied_theme: ?types.Theme = null;
 // data is a tenth of that. Pure Zig and thread-safe, so the same on every OS, Windows included.
 pub const gpa = std.heap.smp_allocator;
 
+// Keeps the arena's capacity, or after the engine shrank its pool to `ratio` of it, shrinks
+// the arena alike, with room to spare (the arena also holds the frame's strings and lists,
+// which need not track the node count exactly; too little only costs one more grow).
+fn reset_frame_arena(arena: *std.heap.ArenaAllocator, ratio: ?f32) void {
+    const r = ratio orelse {
+        _ = arena.reset(.retain_capacity);
+        return;
+    };
+    std.debug.assert(r >= 0 and r < 1);
+    const cap: f32 = @floatFromInt(arena.queryCapacity());
+    const limit: usize = @intFromFloat(@min(cap, cap * r * 1.5));
+    _ = arena.reset(.{ .retain_with_limit = @max(limit, 1) });
+    std.debug.assert(arena.queryCapacity() <= @max(limit, 1));
+}
+
 // The per-frame render bridge for one window, specialized on the view set. The
 // display link hands back the *Window as its context, so every callback drives
 // exactly the window it belongs to (no shared current-window global). Public so
@@ -179,9 +194,11 @@ pub fn WindowRunner(comptime State: type, comptime views: Views(State)) type {
                 applied_theme = th;
                 pending_theme = null;
             }
-            // High-water pool: reset both before building this frame's tree.
+            // High-water pools: reset both before building this frame's tree. When the
+            // engine has given back most of its pool (a big tree left a while ago), the frame
+            // arena, which holds the views' nodes, gives back as much.
             w.eng.clear();
-            _ = w.arena.reset(.retain_capacity);
+            reset_frame_arena(&w.arena, w.eng.trimmed);
             pc.blur_modal = false; // an overlay re-arms it each frame while open
             pc.frost_count = 0; // the bars append their frost rects each frame
             pc.layer_count = 0; // so do the overlays their layer marks
@@ -511,4 +528,17 @@ fn keyboard_frame_start(pc: *paint.PaintContext, height: f32) void {
     // A redraw asked for mid-build is cleared by draw_frame, so a moving keyboard
     // keeps the loop going this way instead.
     if (custom_shell.keyboard_moving()) pc.animating = true;
+}
+
+test "the frame arena keeps its room, or shrinks as far as the engine's pool did" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    _ = try arena.allocator().alloc(u8, 1 << 20);
+    reset_frame_arena(&arena, null);
+    const full = arena.queryCapacity();
+    try std.testing.expect(full >= 1 << 20);
+    _ = try arena.allocator().alloc(u8, 1 << 20);
+    reset_frame_arena(&arena, 0.1);
+    try std.testing.expect(arena.queryCapacity() <= full * 15 / 100 + 1);
+    try std.testing.expect(arena.queryCapacity() > 0);
 }

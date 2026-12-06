@@ -85,12 +85,6 @@ pub const LayoutEngine = struct {
     // their generation, so nothing is cleared between frames.
     memo: std.ArrayListUnmanaged(MeasureMemo) = .empty, // one entry a node, leaf or box
     memo_gen: u32 = 0,
-    // Hysteresis for giving the memo back: one window computes its titlebar, body, overlay
-    // and hud trees in turn, so a small tree right after a big one is normal. The memo shrinks
-    // only after MEMO_SHRINK_RUNS computes in a row all used under a quarter of it, to the
-    // largest of them.
-    memo_small_runs: u32 = 0,
-    memo_small_peak: usize = 0,
     memo_enabled: bool = true, // off only in the test that checks the memo changes no rect
     min_content_runs: u32 = 0, // min-content walks of a node, counted in tests only
     // A compute whose inputs all equal those of the same compute last frame keeps last
@@ -110,6 +104,14 @@ pub const LayoutEngine = struct {
     inputs_changed: bool = false, // since the last compute
     next_region: Region = .{}, // where the next compute's nodes, kids and inputs start
     computes_skipped: u64 = 0,
+    // Giving memory back: frames in a row whose tree used under a quarter of the node pool,
+    // and the most any of them used. A window computes several trees a frame, so the test is
+    // on the frame's total, never one compute's.
+    trim_runs: u32 = 0,
+    trim_peak: Usage = .{},
+    // The node pool's new/old size when the last clear() trimmed it, else null: the frame
+    // arena, which holds the views' nodes, follows it (see app_runtime).
+    trimmed: ?f32 = null,
     // Tests recompute every skipped compute and check the rects match.
     verify_skips: bool = builtin.is_test,
 
@@ -131,6 +133,11 @@ pub const LayoutEngine = struct {
 
     // A new frame: this frame's tree becomes the one the next computes compare against.
     pub fn clear(self: *LayoutEngine) void {
+        const used: Usage = .{
+            .nodes = self.live,
+            .kids = self.kids.items.len,
+            .inputs = self.inputs.items.len,
+        };
         std.mem.swap(std.ArrayListUnmanaged(LayoutId), &self.kids, &self.prev_kids);
         std.mem.swap(std.ArrayListUnmanaged(u8), &self.inputs, &self.prev_inputs);
         self.kids.clearRetainingCapacity();
@@ -143,7 +150,47 @@ pub const LayoutEngine = struct {
         self.root = LayoutId.nil;
         self.inputs_changed = false;
         self.next_region = .{};
+        self.trimmed = self.note_frame_use(used);
         std.debug.assert(self.kids.items.len == 0 and self.inputs.items.len == 0);
+        std.debug.assert(self.prev_live <= self.nodes.items.len);
+    }
+
+    // After TRIM_RUNS frames in a row that used under a quarter of the node pool, the pool
+    // and the arrays sized by it shrink to the most those frames used. Returns the pool's
+    // new/old size when it shrank.
+    fn note_frame_use(self: *LayoutEngine, used: Usage) ?f32 {
+        const cap = self.nodes.items.len;
+        if (cap <= TRIM_MIN_NODES or used.nodes >= cap / 4) {
+            self.trim_runs = 0;
+            self.trim_peak = .{};
+            return null;
+        }
+        self.trim_runs += 1;
+        self.trim_peak = self.trim_peak.max(used);
+        if (self.trim_runs < TRIM_RUNS) return null;
+        const keep = self.trim_peak;
+        self.trim_runs = 0;
+        self.trim_peak = .{};
+        self.trim_to(keep);
+        std.debug.assert(self.nodes.items.len == keep.nodes);
+        return @as(f32, @floatFromInt(keep.nodes)) / @as(f32, @floatFromInt(cap));
+    }
+
+    // Shrinks to `keep`, freeing whole blocks (the allocator gives back only big ones). This
+    // frame's copies (prev_*) stay, since the next frame compares against them.
+    fn trim_to(self: *LayoutEngine, keep: Usage) void {
+        std.debug.assert(keep.nodes >= self.prev_live);
+        std.debug.assert(keep.kids >= self.prev_kids.items.len);
+        self.nodes.shrinkAndFree(self.allocator, keep.nodes);
+        self.memo.shrinkAndFree(self.allocator, @min(self.memo.items.len, keep.nodes));
+        self.prev_runs.shrinkAndFree(self.allocator, @min(self.prev_runs.items.len, keep.nodes));
+        self.prev_kids.shrinkAndFree(self.allocator, self.prev_kids.items.len);
+        self.prev_inputs.shrinkAndFree(self.allocator, self.prev_inputs.items.len);
+        self.kids.clearAndFree(self.allocator);
+        self.inputs.clearAndFree(self.allocator);
+        // Room for the frames that set the peak, so the next ones do not grow again at once.
+        self.kids.ensureTotalCapacityPrecise(self.allocator, keep.kids) catch {};
+        self.inputs.ensureTotalCapacityPrecise(self.allocator, keep.inputs) catch {};
     }
 
     fn reuse_or_append(
@@ -1188,36 +1235,19 @@ pub const LayoutEngine = struct {
     }
 
     // A new compute: older measurements no longer hold. The memo holds one entry a node, sized
-    // exactly (no doubling slack) and given back when trees stay below a quarter of it (see
-    // memo_small_runs); without the room the memo is off for this compute and layout measures
-    // as before.
+    // exactly (no doubling slack) and given back with the node pool (note_frame_use): a skipped
+    // compute never gets here, so counting computes here would never see a quiet window.
+    // Without the room the memo is off for this compute and layout measures as before.
     fn begin_memo(self: *LayoutEngine) void {
         self.memo_gen +%= 1;
         if (self.memo_gen == 0) self.memo_gen = 1; // 0 marks an entry never written
-        const n = self.live; // the nodes of this tree; the node pool itself never shrinks
-        self.note_memo_use(n);
+        const n = self.live; // the nodes of this frame so far
         if (self.memo.items.len < n) {
             self.memo.ensureTotalCapacityPrecise(self.allocator, n) catch return;
             self.memo.appendNTimesAssumeCapacity(.{}, n - self.memo.items.len);
         }
         std.debug.assert(self.memo.items.len >= n);
-        std.debug.assert(self.memo_small_runs < MEMO_SHRINK_RUNS);
-    }
-
-    fn note_memo_use(self: *LayoutEngine, n: usize) void {
-        const len = self.memo.items.len;
-        if (len <= 64 or n >= len / 4) {
-            self.memo_small_runs = 0;
-            self.memo_small_peak = 0;
-            return;
-        }
-        self.memo_small_runs += 1;
-        self.memo_small_peak = @max(self.memo_small_peak, n);
-        if (self.memo_small_runs < MEMO_SHRINK_RUNS) return;
-        self.memo.shrinkAndFree(self.allocator, self.memo_small_peak);
-        std.debug.assert(self.memo.items.len >= n);
-        self.memo_small_runs = 0;
-        self.memo_small_peak = 0;
+        std.debug.assert(self.memo_gen != 0);
     }
 
     fn measure_intrinsic_size(
@@ -2245,6 +2275,26 @@ test "flex_basis overrides width as the main base" {
 // One node's measurements this compute, by packed proposal (pack_key). Four slots: on a 3000-row
 // dashboard a box's slots 0-3 caught 114k, 29, 210k and 90k repeats and slots 4-7 together
 // 155; a leaf needs three (108k, 30k, 18k; then 40). Past the last slot the newest replaces it.
+// What one frame put in the engine, for trimming it.
+const Usage = struct {
+    nodes: usize = 0,
+    kids: usize = 0,
+    inputs: usize = 0,
+
+    fn max(a: Usage, b: Usage) Usage {
+        return .{
+            .nodes = @max(a.nodes, b.nodes),
+            .kids = @max(a.kids, b.kids),
+            .inputs = @max(a.inputs, b.inputs),
+        };
+    }
+};
+
+// Frames in a row under a quarter of the pool before it shrinks: two seconds at 60 Hz, so
+// switching between a big page and a small one does not free and regrow it each time.
+const TRIM_RUNS: u32 = 120;
+const TRIM_MIN_NODES: usize = 1024; // below this the pool is small enough to keep
+
 // One compute's share of the engine: the nodes, kids and input bytes added since the compute
 // before it in the frame, its root and its viewport (as bits, so equal means equal).
 const Region = struct {
@@ -2316,10 +2366,6 @@ const MeasureMemo = struct {
         std.debug.assert(self.len <= SLOTS);
     }
 };
-
-// Computes in a row that use under a quarter of the memo before it is given back: about a
-// second at 60 Hz with one tree, half that with a titlebar and a body.
-const MEMO_SHRINK_RUNS: u32 = 120;
 
 // Two quiet NaNs no arithmetic produces stand for an absent axis and for the min-content
 // probe; any NaN measured in is folded to a third, and -0 to +0, so equal proposals pack to
@@ -2397,21 +2443,6 @@ fn memo_tree(eng: *LayoutEngine, groups: usize, rows: usize) !void {
     }
     eng.set_root(root);
     eng.compute(.{ .width = 100, .height = 1000 });
-}
-
-test "the memo keeps its room across a small and a big tree each frame, and gives it back later" {
-    var eng = LayoutEngine.init(std.testing.allocator);
-    defer eng.deinit();
-    // A titlebar (a 10-node tree) then a body (405 nodes), frame after frame: no shrink.
-    for (0..2 * MEMO_SHRINK_RUNS) |_| {
-        try memo_tree(&eng, 1, 8);
-        try memo_tree(&eng, 4, 100);
-        try std.testing.expectEqual(@as(usize, 405), eng.memo.capacity);
-    }
-    // Only the small tree from now on: the memo follows it down once, after the run.
-    for (0..MEMO_SHRINK_RUNS) |_| try memo_tree(&eng, 1, 8);
-    try std.testing.expectEqual(@as(usize, 10), eng.memo.capacity);
-    try std.testing.expect(eng.nodes.items.len >= 405); // the node pool keeps its slots
 }
 
 test "children added in turns to two parents stay each parent's own run, in order" {
@@ -2682,4 +2713,53 @@ test "a node's style and its engine slot hold the flex fields only" {
     // are 69,000 slots. 304 and 368 bytes before the unread fields went.
     try std.testing.expect(@sizeOf(Style) <= 136);
     try std.testing.expect(@sizeOf(LayoutNode) <= 184);
+}
+
+// One frame: a titlebar compute of 3 nodes, then a body compute of `rows` rows.
+fn bar_and_body(eng: *LayoutEngine, rows: usize) !void {
+    std.debug.assert(rows <= LayoutEngine.MAX_FLEX_CHILDREN * LayoutEngine.MAX_FLEX_CHILDREN);
+    eng.clear();
+    const bar = try eng.add_node(.{ .flex_direction = .row });
+    for (0..2) |_| try eng.add_child(bar, try eng.add_node(.{ .width = .{ .px = 10 } }));
+    eng.set_root(bar);
+    eng.compute(.{ .width = 100, .height = 20 });
+    const body = try eng.add_node(.{ .flex_direction = .column });
+    var left = rows;
+    var groups: [LayoutEngine.MAX_FLEX_CHILDREN]LayoutId = undefined;
+    var n: usize = 0;
+    while (left > 0) : (n += 1) {
+        const k = @min(left, LayoutEngine.MAX_FLEX_CHILDREN);
+        groups[n] = try eng.add_node(.{ .flex_direction = .column });
+        for (0..k) |_| try eng.add_child(groups[n], try eng.add_node(.{ .height = .{ .px = 1 } }));
+        left -= k;
+    }
+    for (groups[0..n]) |g| try eng.add_child(body, g);
+    eng.set_root(body);
+    eng.compute(.{ .width = 100, .height = 1000 });
+}
+
+test "the pool keeps its room while each frame's trees are big, and gives it back later" {
+    var eng = LayoutEngine.init(std.testing.allocator);
+    defer eng.deinit();
+    // A small titlebar before a big body every frame: the frame's total is big, so no trim.
+    // Literal counts, not TRIM_RUNS: two seconds of frames at 60 Hz is the promise.
+    for (0..240) |_| try bar_and_body(&eng, 4000);
+    const big = eng.nodes.items.len;
+    try std.testing.expect(big > 4000);
+    try std.testing.expect(eng.memo.items.len > 4000);
+    try std.testing.expect(eng.trimmed == null);
+    // Small frames, one big frame in their midst starting the count again.
+    for (0..119) |_| try bar_and_body(&eng, 100);
+    try bar_and_body(&eng, 4000);
+    for (0..119) |_| try bar_and_body(&eng, 100);
+    try std.testing.expectEqual(big, eng.nodes.items.len);
+    try bar_and_body(&eng, 100); // the 120th small frame in a row (cleared on the next)
+    eng.clear();
+    try std.testing.expect(eng.trimmed != null);
+    try std.testing.expectEqual(@as(usize, 3 + 1 + 1 + 100), eng.nodes.items.len);
+    try std.testing.expect(eng.trimmed.? < 0.05);
+    try std.testing.expect(eng.memo.capacity <= 105); // the memo goes with the pool
+    try bar_and_body(&eng, 100); // and lays out (and skips) as before
+    try std.testing.expect(eng.trimmed == null);
+    try std.testing.expectEqual(@as(f32, 100), eng.get_bounds(eng.root).size.height);
 }
