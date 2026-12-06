@@ -65,7 +65,10 @@ walk that registers the tree with the layout engine:
    parts (the count and each length are kept, so parts never run together); a node added
    with `add_node_with_measure` keeps its region laid out every frame. `set_ligatures`
    counts as a text input too, so switching it lays the text out again (call it on the
-   UI thread).
+   UI thread). Text also keeps its one-line size from frame to frame while those inputs
+   hold: when the width changes (a resize) and a text still has room for its line, its
+   size comes from that instead of a new measure. A custom measure that likewise stops
+   changing at its max-content width can opt in with `add_width_bounded_node`.
 3. **Draw** - walk top-down (parent before child, so z-order is correct),
    emitting quads, text, and sprites, and registering click hitboxes.
 

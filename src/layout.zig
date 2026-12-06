@@ -86,6 +86,11 @@ pub const LayoutEngine = struct {
     // their generation, so nothing is cleared between frames.
     memo: std.ArrayListUnmanaged(MeasureMemo) = .empty, // one entry a node, leaf or box
     memo_gen: u32 = 0,
+    // A width-bounded node's max-content size, kept across frames by node index while the
+    // bytes its measure reads stay the same: a resize offers every text a new width, and
+    // one at or past its max-content measures to that same size, so it skips the measure.
+    natural: std.ArrayListUnmanaged(Natural) = .empty,
+    frame: u32 = 0, // counts clear(); a Natural is good only one frame after it was noted
     memo_enabled: bool = true, // off only in the test that checks the memo changes no rect
     min_content_runs: u32 = 0, // min-content walks of a node, counted in tests only
     // A compute whose inputs all equal those of the same compute last frame keeps last
@@ -131,6 +136,7 @@ pub const LayoutEngine = struct {
         self.nodes.deinit(self.allocator);
         self.kids.deinit(self.allocator);
         self.memo.deinit(self.allocator);
+        self.natural.deinit(self.allocator);
         self.prev_kids.deinit(self.allocator);
         self.prev_runs.deinit(self.allocator);
         self.inputs.deinit(self.allocator);
@@ -156,6 +162,7 @@ pub const LayoutEngine = struct {
         self.root = LayoutId.nil;
         self.inputs_changed = false;
         self.next_region = .{};
+        self.frame +%= 1;
         self.trimmed = self.note_frame_use(used);
         std.debug.assert(self.kids.items.len == 0 and self.inputs.items.len == 0);
         std.debug.assert(self.prev_live <= self.nodes.items.len);
@@ -203,6 +210,7 @@ pub const LayoutEngine = struct {
         std.debug.assert(keep.kids >= self.prev_kids.items.len);
         self.nodes.shrinkAndFree(self.allocator, keep.nodes);
         self.memo.shrinkAndFree(self.allocator, @min(self.memo.items.len, keep.nodes));
+        self.natural.shrinkAndFree(self.allocator, @min(self.natural.items.len, keep.nodes));
         self.prev_runs.shrinkAndFree(self.allocator, @min(self.prev_runs.items.len, keep.nodes));
         self.prev_kids.shrinkAndFree(self.allocator, self.prev_kids.items.len);
         self.prev_inputs.shrinkAndFree(self.allocator, self.prev_inputs.items.len);
@@ -273,12 +281,80 @@ pub const LayoutEngine = struct {
         const index: u32 = @intCast(self.live);
         try self.reuse_or_append(style, measure_fn);
         self.nodes.items[index].measure_ctx = measure_ctx;
+        const start = self.inputs.items.len;
         self.add_input(inputs) catch |err| {
             self.inputs_changed = true; // no copy to compare next frame: run this one in full
+            if (index < self.natural.items.len) self.natural.items[index] = .{};
             return err;
         };
+        self.note_inputs(index, start, false);
         std.debug.assert(self.nodes.items[index].measure_fn != null);
+        std.debug.assert(index < self.live);
         return .{ .index = index };
+    }
+
+    // add_measured_node for a measure that, at its max-content width or wider, returns its
+    // max-content size whatever the width (a single line of text, wrapped or clamped). The
+    // engine keeps that size across frames while `inputs` hold the same bytes, and answers
+    // a proposal at least that wide from it without calling the measure. The size is taken
+    // with an empty proposal, so the measure must ignore the height when the width is null
+    // or past max-content, as text does.
+    pub fn add_width_bounded_node(
+        self: *LayoutEngine,
+        style: Style,
+        measure_fn: MeasureFunc,
+        measure_ctx: *anyopaque,
+        inputs: []const []const u8,
+    ) std.mem.Allocator.Error!LayoutId {
+        const id = try self.add_measured_node(style, measure_fn, measure_ctx, inputs);
+        if (id.index < self.natural.items.len) self.natural.items[id.index].bounded = true;
+        std.debug.assert(self.nodes.items[id.index].measure_fn != null);
+        std.debug.assert(id.index < self.live);
+        return id;
+    }
+
+    // Moves a node's Natural to this frame's input bytes: kept when they equal what it was
+    // noted from last frame, dropped otherwise. Bytes are all a measure reads, so equal bytes
+    // measure equal, whatever node held them.
+    fn note_inputs(self: *LayoutEngine, index: u32, start: usize, bounded: bool) void {
+        const end = self.inputs.items.len;
+        std.debug.assert(start <= end);
+        if (index >= self.natural.items.len) {
+            // Every new slot starts empty: one left undefined could match by chance.
+            const more = index + 1 - self.natural.items.len;
+            self.natural.appendNTimes(self.allocator, .{}, more) catch return;
+        }
+        const n = &self.natural.items[index];
+        const last = n.frame +% 1 == self.frame and n.end <= self.prev_inputs.items.len;
+        const same = last and std.mem.eql(
+            u8,
+            self.prev_inputs.items[n.start..n.end],
+            self.inputs.items[start..end],
+        );
+        n.* = .{
+            .start = @intCast(start),
+            .end = @intCast(end),
+            .frame = self.frame,
+            .have = same and n.have,
+            .size = n.size,
+            .bounded = bounded,
+        };
+        std.debug.assert(!n.have or same);
+    }
+
+    // A width-bounded node's max-content size, measured once while its inputs hold.
+    fn natural_size(self: *LayoutEngine, index: u32, node: *const LayoutNode) ?Size(f32) {
+        if (index >= self.natural.items.len) return null;
+        const n = &self.natural.items[index];
+        if (!n.bounded or n.frame != self.frame) return null;
+        std.debug.assert(node.measure_fn != null);
+        if (!n.have) {
+            const m = finite_size(node.measure_fn.?(node.measure_ctx.?, .{}));
+            n.size = .{ m.width, m.height };
+            n.have = true;
+        }
+        std.debug.assert(n.have);
+        return .{ .width = n.size[0], .height = n.size[1] };
     }
 
     // A measured node's inputs as bytes: how many parts, then each part with its length, so
@@ -1294,8 +1370,12 @@ pub const LayoutEngine = struct {
         const node = &self.nodes.items[id.index];
         const measure_fn = node.measure_fn.?;
         std.debug.assert(node.measure_ctx != null);
+        std.debug.assert(id.index < self.live);
         if (!self.memo_enabled or id.index >= self.memo.items.len)
             return measure_fn(node.measure_ctx.?, proposal);
+        if (!proposal.min_content) if (self.natural_size(id.index, node)) |nat| {
+            if (proposal.width == null or proposal.width.? >= nat.width) return nat;
+        };
         const key = proposal_key(proposal);
         const memo = &self.memo.items[id.index];
         if (memo.get(self.memo_gen, key)) |size| return size;
@@ -2377,6 +2457,16 @@ const Region = struct {
     viewport: [2]u32 = .{ 0, 0 },
 };
 
+// A node's max-content size and the input bytes (this frame's offsets) it was measured from.
+const Natural = struct {
+    start: u32 = 0,
+    end: u32 = 0,
+    frame: u32 = 0,
+    size: [2]f32 = .{ 0, 0 },
+    have: bool = false,
+    bounded: bool = false,
+};
+
 // With the min-content pair, 80 bytes a node.
 const MeasureMemo = struct {
     gen: u32 = 0,
@@ -2881,4 +2971,66 @@ test "without a clock only the frame count trims" {
     for (0..10) |_| try bar_and_body(&eng, 100);
     try std.testing.expectEqual(big, eng.nodes.items.len);
     try std.testing.expect(eng.trim_due_in() == null);
+}
+
+// A line of text 60 wide: as wide or wider it stays one line, narrower it wraps to two.
+const Line = struct {
+    natural: f32 = 60,
+    calls: u32 = 0,
+    input: u8 = 1,
+
+    fn measure(ctx: *anyopaque, p: SizeProposal) Size(f32) {
+        const l: *Line = @ptrCast(@alignCast(ctx));
+        l.calls += 1;
+        if (p.min_content) return .{ .width = 30, .height = 20 };
+        const w = p.width orelse l.natural;
+        if (w >= l.natural) return .{ .width = l.natural, .height = 10 };
+        return .{ .width = w, .height = 20 };
+    }
+};
+
+fn line_frame(eng: *LayoutEngine, l: *Line, width: f32, bounded: bool) !LayoutId {
+    eng.clear();
+    const root = try eng.add_node(.{ .flex_direction = .column, .width = .{ .px = width } });
+    const in = [_][]const u8{std.mem.asBytes(&l.input)};
+    const t = if (bounded)
+        try eng.add_width_bounded_node(.{}, Line.measure, l, &in)
+    else
+        try eng.add_measured_node(.{}, Line.measure, l, &in);
+    try eng.add_child(root, t);
+    eng.set_root(root);
+    eng.compute(.{ .width = 500, .height = 500 });
+    return t;
+}
+
+test "a width-bounded measure at or past its max-content width runs once across frames" {
+    var eng = LayoutEngine.init(std.testing.allocator);
+    defer eng.deinit();
+    var l: Line = .{};
+    _ = try line_frame(&eng, &l, 300, true);
+    const first = l.calls;
+    try std.testing.expect(first > 0);
+    // A resize: a new width, still past 60, so no measure runs at all.
+    var t = try line_frame(&eng, &l, 280, true);
+    try std.testing.expectEqual(first, l.calls);
+    try std.testing.expectEqual(@as(f32, 10), eng.get_bounds(t).size.height);
+    // Narrower than the line: measured, and it wraps.
+    t = try line_frame(&eng, &l, 40, true);
+    try std.testing.expect(l.calls > first);
+    try std.testing.expectEqual(@as(f32, 20), eng.get_bounds(t).size.height);
+    // Other input bytes: the kept size is dropped and the measure runs again.
+    const before = l.calls;
+    l.input = 2;
+    _ = try line_frame(&eng, &l, 300, true);
+    try std.testing.expect(l.calls > before);
+}
+
+test "a plain measured node is measured again at every new width" {
+    var eng = LayoutEngine.init(std.testing.allocator);
+    defer eng.deinit();
+    var l: Line = .{};
+    _ = try line_frame(&eng, &l, 300, false);
+    const first = l.calls;
+    _ = try line_frame(&eng, &l, 280, false);
+    try std.testing.expect(l.calls > first);
 }

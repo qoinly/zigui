@@ -695,7 +695,8 @@ fn register_tree(eng: *LayoutEngine, b: ?*RenderBuilder, n: *Node, depth: u32) R
     if (n.kind == .text and n.text.len > 0) {
         const in = text_inputs(n);
         const parts = [_][]const u8{ std.mem.asBytes(&in), n.text, n.ext().font_family };
-        n.id = try eng.add_measured_node(n.style, text_measure, n, &parts);
+        // At its one-line width or wider, text measures to that line whatever the width.
+        n.id = try eng.add_width_bounded_node(n.style, text_measure, n, &parts);
     } else {
         n.id = try eng.add_node(n.style);
     }
