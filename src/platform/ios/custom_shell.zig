@@ -584,6 +584,13 @@ fn seed_field(
     objc.msg_send(void, f, "setText:", .{ns_string_stack(&buf, initial)});
 }
 
+// The UITextField while it edits a field, for VoiceOver to read and edit in that field's place.
+pub fn native_field() ?objc.Id {
+    std.debug.assert(!g_visible or g_field != null);
+    if (!g_visible) return null;
+    return g_field;
+}
+
 pub fn hide_text_field(handle: CustomShellHandle) void {
     _ = handle;
     if (g_delta) {

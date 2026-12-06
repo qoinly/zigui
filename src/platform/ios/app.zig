@@ -13,6 +13,8 @@ const objc = @import("../macos/objc.zig");
 const native = @import("native.zig");
 const custom_shell = @import("custom_shell.zig");
 const display_link = @import("display_link.zig");
+const semantics = @import("../../semantics.zig");
+const semantics_bridge = @import("semantics_bridge.zig");
 
 const Id = objc.Id;
 
@@ -341,6 +343,7 @@ fn ensure_metal_view_class() ?objc.Class {
     const meta = objc.object_getClass(@ptrCast(cls)) orelse return null;
     _ = objc.class_addMethod(meta, objc.sel("layerClass"), @ptrCast(&metal_layer_class), "#@:");
     add_touch_methods(cls);
+    if (comptime semantics.enabled) semantics_bridge.add_view_methods(cls);
     // Light/dark switched (Control Center, a schedule): repaint so the app can follow.
     _ = objc.class_addMethod(
         cls,

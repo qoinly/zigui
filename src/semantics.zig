@@ -317,7 +317,7 @@ pub const State = struct {
     announce_text: [announce_bytes]u8 = undefined,
     announce_len: u16 = 0,
     announce_live: Live = .polite,
-    // The bridge's own per-window object (iOS: the element cache), typed by the bridge.
+    // A per-window object the bridge may keep, typed by the bridge.
     bridge_ctx: ?*anyopaque = null,
     oom_logged: bool = false,
 
@@ -349,7 +349,10 @@ const announce_bytes = 256;
 
 // The platform side: attach(st), publish(st, change), detach(st). A platform without one yet
 // collects nothing unless the debug overlay asks (no signal, no query).
-const bridge = no_bridge;
+const bridge = if (!enabled) no_bridge else switch (builtin.os.tag) {
+    .ios => @import("platform/ios/semantics_bridge.zig"),
+    else => no_bridge,
+};
 
 const no_bridge = struct {
     fn attach(st: *State) void {
@@ -1557,6 +1560,10 @@ test "the id map finds what it holds and refuses a taken id" {
 }
 
 const testing_layout = @import("testing.zig");
+
+test {
+    _ = @import("platform/ios/semantics_bridge.zig"); // its role table is pure: test it anywhere
+}
 
 const zigui = @import("root.zig");
 

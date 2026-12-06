@@ -261,6 +261,12 @@ while (zigui.napi.swift.take("store", &buf)) |body| handle(body);
   `UIApplication.shared.connectedScenes`: the app has one scene and one key window.
 - `examples/ios-app` calls a Swift class from its Native tab.
 
+## VoiceOver
+
+VoiceOver, Switch Control and Voice Control read the app through its semantics tree: kit
+widgets and clickable boxes need nothing, icon-only buttons need a label. See
+[Screen readers](semantics.md). The tree costs nothing while none of them runs.
+
 ## Limitations
 
 - Simulator only - no real-device build (code signing + `devicectl`) yet.
