@@ -597,7 +597,10 @@ fn android_link(
 // The res dir is staged through a WriteFile first: a directory argument is cached by its path
 // alone, so an edited resource would leave res.zip, R and the APK stale.
 fn aapt2_compile(b: *std.Build, tools: AndroidTools, dir: std.Build.LazyPath) std.Build.LazyPath {
-    const staged = b.addWriteFiles().addCopyDirectory(dir, "", .{});
+    const staged = b.addWriteFiles().addCopyDirectory(dir, "", .{
+        // Files an OS or editor leaves in a folder; aapt2 stops on some (a backup~).
+        .exclude_extensions = &.{ ".DS_Store", "Thumbs.db", "desktop.ini", "~", ".swp" },
+    });
     const compile_res = b.addSystemCommand(&.{ tools.aapt2, "compile", "--dir" });
     compile_res.addDirectoryArg(staged);
     compile_res.addArg("-o");
@@ -624,6 +627,7 @@ fn android_dex(
     std.debug.assert(opts.extra_jars.len <= android_extra_max);
     std.debug.assert(opts.pg_confs.len <= android_extra_max);
     std.debug.assert(opts.shrink or opts.pg_confs.len == 0);
+    // Stays bash 3.2 compatible: macOS's /bin/bash has no mapfile.
     const dex_script =
         \\set -e; JAVAC="$1"; LIB="$2"; D8="$3"; JAVA="$4"; R8="$5"; MIN="$6"; OUT="$7"; shift 7
         \\CL="$OUT.cls"; rm -rf "$CL"; mkdir -p "$CL" "$OUT"
@@ -632,9 +636,11 @@ fn android_dex(
         \\  case "$1" in -src) SRC+=("$2");; -jar) CP="$CP:$2"; JARS+=("$2");;
         \\  -pg) PG+=(--pg-conf "$2");; esac; shift 2
         \\done
-        \\mapfile -t JAVA_SRC < <(find "${SRC[@]}" -name '*.java')
+        \\JAVA_SRC=()
+        \\while IFS= read -r f; do JAVA_SRC+=("$f"); done < <(find "${SRC[@]}" -name '*.java')
         \\"$JAVAC" -nowarn -cp "$CP" -d "$CL" "${JAVA_SRC[@]}"
-        \\mapfile -t CLASSES < <(find "$CL" -name '*.class')
+        \\CLASSES=()
+        \\while IFS= read -r f; do CLASSES+=("$f"); done < <(find "$CL" -name '*.class')
         \\if [ -z "$R8" ]; then
         \\  "$D8" --lib "$LIB" --min-api "$MIN" --output "$OUT" "${CLASSES[@]}" "${JARS[@]}"
         \\else
