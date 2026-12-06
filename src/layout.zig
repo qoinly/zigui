@@ -110,6 +110,11 @@ pub const LayoutEngine = struct {
     // on the frame's total, never one compute's.
     trim_runs: u32 = 0,
     trim_peak: Usage = .{},
+    // Seconds on the caller's clock, set before clear() (null: count frames only). A window
+    // that went idle draws rarely, so after TRIM_SECONDS under a quarter it trims on the next
+    // frame however few came in between; trim_due_in tells the caller when that is.
+    clock_s: ?f64 = null,
+    trim_since: f64 = 0,
     // The node pool's new/old size when the last clear() trimmed it, else null: the frame
     // arena, which holds the views' nodes, follows it (see app_runtime).
     trimmed: ?f32 = null,
@@ -166,15 +171,29 @@ pub const LayoutEngine = struct {
             self.trim_peak = .{};
             return null;
         }
+        if (self.trim_runs == 0) self.trim_since = self.clock_s orelse 0;
         self.trim_runs += 1;
         self.trim_peak = self.trim_peak.max(used);
-        if (self.trim_runs < TRIM_RUNS) return null;
+        const waited = if (self.clock_s) |now| now - self.trim_since >= TRIM_SECONDS else false;
+        if (self.trim_runs < TRIM_RUNS and !(waited and self.trim_runs >= 2)) return null;
         const keep = self.trim_peak;
         self.trim_runs = 0;
         self.trim_peak = .{};
         self.trim_to(keep);
         std.debug.assert(self.nodes.items.len == keep.nodes);
         return @as(f32, @floatFromInt(keep.nodes)) / @as(f32, @floatFromInt(cap));
+    }
+
+    // Seconds until a quiet window's frame would trim (see clock_s), null when none is due:
+    // the caller schedules one frame then, so an idle window gives memory back without a
+    // periodic wakeup.
+    pub fn trim_due_in(self: *const LayoutEngine) ?f64 {
+        const now = self.clock_s orelse return null;
+        if (self.trim_runs == 0) return null;
+        std.debug.assert(now >= self.trim_since);
+        const left = @max(self.trim_since + TRIM_SECONDS - now, 0);
+        std.debug.assert(left <= TRIM_SECONDS);
+        return left;
     }
 
     // Shrinks to `keep`, freeing whole blocks (the allocator gives back only big ones). This
@@ -2343,6 +2362,7 @@ const Usage = struct {
 // switching between a big page and a small one does not free and regrow it each time.
 const TRIM_RUNS: u32 = 120;
 const TRIM_MIN_NODES: usize = 1024; // below this the pool is small enough to keep
+const TRIM_SECONDS: f64 = 2; // or this long under a quarter, for a window that went idle
 
 // One compute's share of the engine: the nodes, kids and input bytes added since the compute
 // before it in the frame, its root and its viewport (as bits, so equal means equal).
@@ -2827,4 +2847,38 @@ test "intrinsic sizing of a bad style gives a number, not a crash" {
     eng.compute(.{ .width = 100, .height = 100 });
     _ = eng.measure_intrinsic_unmemoed(root, 100, 100, 0);
     try std.testing.expect(eng.live == 2);
+}
+
+test "a window that went quiet trims after two seconds, however few frames it drew" {
+    var eng = LayoutEngine.init(std.testing.allocator);
+    defer eng.deinit();
+    // clear() weighs the frame that just ended, so each call below judges the one before.
+    eng.clock_s = 0;
+    try bar_and_body(&eng, 4000);
+    const big = eng.nodes.items.len;
+    eng.clock_s = 0.5;
+    try bar_and_body(&eng, 100); // weighs the big frame: no quiet spell yet
+    try std.testing.expect(eng.trim_due_in() == null);
+    eng.clock_s = 1.0;
+    try bar_and_body(&eng, 100); // the first small frame: the spell starts now
+    try std.testing.expectEqual(@as(?f64, 2), eng.trim_due_in());
+    eng.clock_s = 2.5;
+    try bar_and_body(&eng, 100);
+    try std.testing.expectEqual(big, eng.nodes.items.len);
+    try std.testing.expectEqual(@as(?f64, 0.5), eng.trim_due_in());
+    eng.clock_s = 3.05; // the one deferred frame
+    eng.clear();
+    try std.testing.expect(eng.trimmed != null);
+    try std.testing.expect(eng.nodes.items.len < big / 4);
+    try std.testing.expect(eng.trim_due_in() == null);
+}
+
+test "without a clock only the frame count trims" {
+    var eng = LayoutEngine.init(std.testing.allocator);
+    defer eng.deinit();
+    try bar_and_body(&eng, 4000);
+    const big = eng.nodes.items.len;
+    for (0..10) |_| try bar_and_body(&eng, 100);
+    try std.testing.expectEqual(big, eng.nodes.items.len);
+    try std.testing.expect(eng.trim_due_in() == null);
 }

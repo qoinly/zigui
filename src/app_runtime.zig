@@ -211,13 +211,16 @@ pub fn WindowRunner(comptime State: type, comptime views: Views(State)) type {
             // High-water pools: reset both before building this frame's tree. When the
             // engine has given back most of its pool (a big tree left a while ago), the frame
             // arena, which holds the views' nodes, gives back as much.
+            w.eng.clock_s = pc.now_s;
             w.eng.clear();
             // A held press, back swipe or focused field keeps a ctx pointer across frames,
             // which may point into the arena: shrink it only once none is held.
             const held = pc.drag_ctx != null or pc.back_swipe_ctx != null or
                 pc.text_focus_ctx != null;
             reset_frame_arena(&w.arena, arena_ratio(&w.arena_trim, w.eng.trimmed, held));
-
+            // An idle window draws rarely: one frame when its quiet spell has lasted long
+            // enough lets it trim (no periodic wakeup).
+            if (w.eng.trim_due_in()) |s| pc.request_redraw_after(s + 0.05);
             pc.blur_modal = false; // an overlay re-arms it each frame while open
             pc.frost_count = 0; // the bars append their frost rects each frame
             pc.layer_count = 0; // so do the overlays their layer marks
