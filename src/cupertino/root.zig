@@ -158,7 +158,11 @@ pub fn switch_control(o: Switch) *node.Node {
 pub fn toggle(on: bool) *node.Node {
     const fc = frame_ctx.get();
     std.debug.assert(fc.theme.primary.a >= 0);
-    return list_kit.toggle(fc.arena, fc.theme, on);
+    const n = list_kit.toggle(fc.arena, fc.theme, on);
+    return node.with_semantics(fc.arena, n, &.{
+        .role = .switch_,
+        .flags = .{ .checked = if (on) .on else .off },
+    });
 }
 
 const tab_kit = @import("../kit/floating_tab_bar.zig");
@@ -367,5 +371,9 @@ pub fn choice(selected: bool, disabled: bool) *node.Node {
         .border_width = 1.5,
         .justify = .center,
         .cross = .center,
+        .semantics = &.{
+            .role = .radio,
+            .flags = .{ .selected = selected, .disabled = disabled },
+        },
     }, mark);
 }

@@ -151,6 +151,7 @@ fn capsule(f: anytype, m: Metrics, o: Options, room_w: f32) *Node {
         .frost = true,
         .on_click = swallow,
         .click_ctx = o.state,
+        .semantics = &.{ .role = .tab_bar, .merge = false },
     }, &.{node.layers(fc.arena, &.{ pill_row, items_row })});
 }
 
@@ -191,6 +192,7 @@ fn cells(m: Metrics, o: Options, ws: []const f32, pos: f32, out: *Kids(MAX_TABS)
             .justify = .center,
             .on_click = tap,
             .click_ctx = p,
+            .semantics = &.{ .role = .tab, .flags = .{ .selected = i == o.active } },
         }, &.{
             // The label's line box keeps room for descenders it never draws; this evens the ink.
             node.col(fc.arena, .{ .height = 3, .shrink = 0 }, &.{}),

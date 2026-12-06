@@ -284,6 +284,11 @@ fn labels(o: Options, fill: ?Rgba) *Node {
             .gap = .{ .px = 4 },
             .bg = if (i == o.selected) fill else null,
             .radius = THUMB_H / 2,
+            .semantics = &.{
+                .role = .tab,
+                .merge = true,
+                .flags = .{ .selected = i == o.selected },
+            },
         }, segment(it, i == bold)));
     }
     const pad = node.Cfg{ .grow = 1, .cross = .center, .pad = .{ .px = INSET } };

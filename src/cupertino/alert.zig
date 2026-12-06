@@ -104,6 +104,7 @@ pub fn overlay(f: anytype, o: Options) *Node {
         // The page under it is inert, and a tap on it leaves the alert open.
         .on_click = pd.swallow,
         .click_ctx = st,
+        .semantics = &.{ .role = .dialog, .merge = false, .flags = .{ .modal = true } },
     }, &.{
         node.col(fc.arena, .{ .height = @max(f.body.origin.y, 0), .shrink = 0 }, &.{}),
         node.col(fc.arena, .{ .grow = 1, .justify = .center, .cross = .center }, &.{
@@ -113,7 +114,12 @@ pub fn overlay(f: anytype, o: Options) *Node {
     });
     if (st.phase != .closing and st.phase != .closed) return page;
     // Leaving: a second tap on an action must not act.
-    const block = node.col(fc.arena, .{ .grow = 1, .on_click = pd.swallow, .click_ctx = st }, &.{});
+    const block = node.col(fc.arena, .{
+        .grow = 1,
+        .on_click = pd.swallow,
+        .click_ctx = st,
+        .semantics = &.{ .hidden = true },
+    }, &.{});
     return node.layers(fc.arena, &.{ page, block });
 }
 
@@ -183,6 +189,7 @@ fn card(f: anytype, o: Options, w: f32, v: f32) *Node {
         .on_click = pd.swallow,
         .click_ctx = o.state,
         .name = "alert",
+        .semantics = &.{ .role = .none },
     }, &.{
         node.col(fc.arena, .{ .height = pad_y, .shrink = 0 }, &.{}),
         content(f, o, w, v),
@@ -465,6 +472,7 @@ fn capsule(o: Options, i: usize, v: f32, width: f32) *Node {
         .radius = BTN_H / 2,
         .on_click = if (a.disabled) pd.swallow else pick,
         .click_ctx = if (a.disabled) @as(*anyopaque, o.state) else @as(*anyopaque, p),
+        .semantics = &.{ .flags = .{ .disabled = a.disabled } },
     }, &.{node.text(fc.arena, a.label, .{
         .size = TITLE,
         .weight = if (a.preferred) .semi_bold else .normal,

@@ -128,7 +128,15 @@ const ButtonSpec = struct {
 pub fn button(a: A, theme: *const Theme, text: []const u8, o: Btn) *Node {
     const spec = a.create(ButtonSpec) catch @panic("node arena oom");
     spec.* = .{ .theme = theme, .text = text, .o = o };
-    return node.leaf(a, ButtonSpec.measure, ButtonSpec.draw, spec);
+    const n = node.leaf(a, ButtonSpec.measure, ButtonSpec.draw, spec);
+    return node.with_semantics(a, n, &.{
+        .role = .button,
+        .label = text,
+        .fallback = if (o.icon) |ic| @tagName(ic) else "",
+        // Without paint the button takes no taps; loading, it ignores them.
+        .flags = .{ .disabled = o.disabled or o.paint == null, .busy = o.loading },
+        .actions = .{ .activate = if (o.loading) null else o.on_click, .ctx = o.ctx },
+    });
 }
 
 const BadgeSpec = struct {
@@ -2117,7 +2125,15 @@ pub fn text_input(a: A, theme: *const Theme, field: *TextField, o: TextInputOpts
     }
     const spec = a.create(TextInputSpec) catch @panic("node arena oom");
     spec.* = .{ .theme = theme, .field = field, .o = o };
-    return node.leaf(a, TextInputSpec.measure, TextInputSpec.draw, spec);
+    const n = node.leaf(a, TextInputSpec.measure, TextInputSpec.draw, spec);
+    const secret = o.kind == .password and !o.reveal;
+    return node.with_semantics(a, n, &.{
+        .role = .text_field,
+        .label = o.placeholder,
+        .value = if (secret) "" else field.slice(),
+        .key = @intFromPtr(field),
+        .flags = .{ .focused = o.focused, .sensitive = o.kind == .password },
+    });
 }
 
 // A click-to-edit text label: idle is a plain label, focused becomes an editable

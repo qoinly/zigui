@@ -93,5 +93,6 @@ fn segment(o: Options, item: segmented.Segment, index: usize, radii: [4]f32) *No
         .radii = radii,
         .on_click = if (on) null else tap,
         .click_ctx = p,
+        .semantics = &.{ .role = .tab, .merge = true, .flags = .{ .selected = on } },
     }, kids.slice());
 }

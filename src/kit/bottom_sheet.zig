@@ -132,10 +132,21 @@ pub fn overlay(f: anytype, m: Metrics, o: Options) *Node {
         .clip = true,
         .on_click = scrim_tap,
         .click_ctx = st,
+        .semantics = &.{
+            .role = .dialog,
+            .merge = false,
+            .flags = .{ .modal = true },
+            .actions = .{ .dismiss = scrim_tap },
+        },
     }, kids.slice());
     if (st.phase != .closing and st.phase != .closed) return page;
     // Leaving: rows under the finger must not act a second time.
-    const block = node.col(fc.arena, .{ .grow = 1, .on_click = swallow, .click_ctx = st }, &.{});
+    const block = node.col(fc.arena, .{
+        .grow = 1,
+        .on_click = swallow,
+        .click_ctx = st,
+        .semantics = &.{ .hidden = true },
+    }, &.{});
     return node.layers(fc.arena, &.{ page, block });
 }
 
@@ -192,6 +203,7 @@ fn panel(f: anytype, m: Metrics, o: Options) *Node {
         .on_click = swallow,
         .click_ctx = o.state,
         .name = "bottom_sheet",
+        .semantics = &.{ .role = .none },
     }, &.{ strip, o.content, pad });
 }
 

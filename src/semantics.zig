@@ -394,9 +394,9 @@ pub const Action = enum {
 };
 
 // Runs an action on an element of the latest frame. False when the element is gone, stale, inert,
-// disabled, hidden behind a modal, no longer what `identity` says the user was told (a positional
-// id that moved onto another control), or has no such action. A true marks the window dirty; a
-// bridge whose loop pauses when idle still wakes it.
+// disabled, busy, hidden behind a modal, no longer what `identity` says the user was told (a
+// positional id that moved onto another control), or has no such action. A true marks the window
+// dirty; a bridge whose loop pauses when idle still wakes it.
 pub fn perform(st: *State, id: u32, action: Action, identity: u32) bool {
     if (comptime !enabled) return false;
     if (!st.fresh()) return false;
@@ -443,7 +443,8 @@ fn unique_identity(s: *const Snapshot, identity: u32) bool {
 
 fn activate(st: *State, s: *const Snapshot, e: *const Element) bool {
     std.debug.assert(e.id != 0);
-    if (e.flags.disabled) return false;
+    // A busy control is inert to a finger too (a button while it loads).
+    if (e.flags.disabled or e.flags.busy) return false;
     if (!activatable(e.role)) return false;
     if (call(s, e, .activate)) return true;
     if (!tappable(e.role)) return false;
@@ -1556,6 +1557,7 @@ test "the id map finds what it holds and refuses a taken id" {
 }
 
 const testing_layout = @import("testing.zig");
+
 const zigui = @import("root.zig");
 
 const Tap = struct {

@@ -26,6 +26,12 @@ Most of an app reads correctly from its tree alone:
   reads the icon's name (`trash`); the lint reports it.
 - **A scroll** is a scroll area. Content scrolled up to one viewport past its edges is still
   exposed, so a screen reader can move onto it and scroll it in; further content is not.
+- **Kit widgets** say what they are: `button` (its label, disabled, busy while loading),
+  `text_input` (a text field labeled by its placeholder, its text as the value; a password's
+  value is never exposed), the tab bar (tabs, the active one selected), segmented controls
+  (tabs, the chosen one selected), `adaptive.choice` and `material.radio` (radio marks),
+  `adaptive.toggle` (a switch mark), bottom sheets and alerts (modal dialogs; a sheet's tap
+  outside is its dismiss, so VoiceOver's two-finger scrub closes it).
 - **Reading order** is tree order: `row` left to right, `col` top to bottom, `layers` in draw
   order (overlays last).
 
@@ -110,8 +116,8 @@ after it (a toast in the hud) stays readable.
 When a screen reader activates an element, zigui runs, in order: its `actions.activate`, the
 box's `on_click`, or else a tap at the center of the element's visible part, through the same
 dispatch a finger uses, and only if that element is the topmost one there. So a control that
-only registers a hit box inside its own drawing still works. A disabled element, one under an
-open modal, one on a page mid-transition, and a container (text,
+only registers a hit box inside its own drawing still works. A disabled or busy element, one
+under an open modal, one on a page mid-transition, and a container (text,
 heading, dialog, group, list, scroll area, tab bar) do not activate: a dialog's tap outside
 is its `dismiss`, not its activation. So a clickable box keeps a control role (`.button`,
 `.link`, `.row`, ...) when you set one.
@@ -186,6 +192,7 @@ a window; read it through `t.semantics_state.snapshot()`.
 The tree is platform-neutral (`src/semantics.zig`). Each platform has a bridge that hands it to
 the system's accessibility API. A platform without a bridge yet builds the tree only under the
 `semantics` debug toggle.
+
 
 ## Writing a bridge
 
