@@ -50,7 +50,6 @@ const LayoutNode = struct {
     kids_start: u32,
     kids_len: u32,
     computed_bounds: Bounds(f32),
-    content_size: Size(f32),
     measure_fn: ?MeasureFunc,
     measure_ctx: ?*anyopaque,
 
@@ -60,7 +59,6 @@ const LayoutNode = struct {
             .kids_start = 0,
             .kids_len = 0,
             .computed_bounds = .{},
-            .content_size = .{},
             .measure_fn = null,
             .measure_ctx = null,
         };
@@ -162,7 +160,6 @@ pub const LayoutEngine = struct {
             n.style = style;
             n.kids_start = 0;
             n.kids_len = 0;
-            n.content_size = .{};
             n.measure_fn = measure_fn;
             n.measure_ctx = null;
         } else {
@@ -505,10 +502,9 @@ pub const LayoutEngine = struct {
         const gap_count = if (child_count > 1) child_count - 1 else 0;
         const total_gap = gap * @as(f32, @floatFromInt(gap_count));
 
-        // Per-child base/grow/shrink/min on the main axis. child_base also stamps
-        // content_size (measured/intrinsic), which nothing reads any more. Release-safe hard
-        // cap: the scratch is a fixed stack buffer, so children past MAX_FLEX_CHILDREN are
-        // dropped, not written OOB.
+        // Per-child base/grow/shrink/min on the main axis. Release-safe hard cap: the scratch
+        // is a fixed stack buffer, so children past MAX_FLEX_CHILDREN are dropped, not
+        // written OOB.
         std.debug.assert(child_count <= MAX_FLEX_CHILDREN);
         const n = @min(child_count, MAX_FLEX_CHILDREN);
         var base: [MAX_FLEX_CHILDREN]ChildBase = undefined;
@@ -789,7 +785,7 @@ pub const LayoutEngine = struct {
         depth: u32,
     ) ChildBase {
         std.debug.assert(child_id.index < self.nodes.items.len);
-        var child = &self.nodes.items[child_id.index];
+        const child = &self.nodes.items[child_id.index];
         const grow = child.style.flex_grow;
         const shrink = child.style.flex_shrink;
         const min_m = self.min_main(child, is_row, main_size);
@@ -811,7 +807,6 @@ pub const LayoutEngine = struct {
             const aw = if (is_row) main_size else cross_size;
             const ah = if (is_row) cross_size else main_size;
             const m = finite_size(self.leaf_measure(child_id, .{ .width = aw, .height = ah }));
-            child.content_size = m;
             const main = basis orelse (if (is_row) m.width else m.height);
             const cross = if (is_row) m.height else m.width;
             return .{
@@ -836,7 +831,6 @@ pub const LayoutEngine = struct {
             const av_w = if (is_row) main_size else cross_size;
             const av_h = if (is_row) cross_size else main_size;
             const intr = self.measure_intrinsic_size(child_id, av_w, av_h, depth + 1);
-            child.content_size = intr;
             const main = basis orelse sm orelse (if (is_row) intr.width else intr.height);
             const cross = sc orelse (if (is_row) intr.height else intr.width);
             return .{
@@ -1309,7 +1303,6 @@ pub const LayoutEngine = struct {
                         .width = self.resolve_length(child.style.width, content_width) orelse 0,
                         .height = self.resolve_length(child.style.height, content_height) orelse 0,
                     };
-                child.content_size = cs;
                 w = @max(w, cs.width);
                 h = @max(h, cs.height);
             }
@@ -1472,12 +1465,10 @@ pub const LayoutEngine = struct {
         if (child.measure_fn != null) {
             const proposal: SizeProposal = .{ .width = avail_w, .height = content_height };
             const size = finite_size(self.leaf_measure(child_id, proposal));
-            child.content_size = size;
             return size;
         }
         if (child.kids_len > 0) {
             const size = self.measure_intrinsic_size(child_id, avail_w, content_height, depth + 1);
-            child.content_size = size;
             return size;
         }
         return .{
@@ -2684,4 +2675,11 @@ test "the same input bytes split differently between two nodes are other inputs"
     try std.testing.expectEqual(@as(u64, 1), eng.computes_skipped);
     try parts_frame(&eng, &.{"a"}, &.{ "b", "c" });
     try std.testing.expectEqual(@as(u64, 1), eng.computes_skipped);
+}
+
+test "a node's style and its engine slot hold the flex fields only" {
+    // Every slot copies and compares its style each frame (see reuse_or_append): 3,000 rows
+    // are 69,000 slots. 304 and 368 bytes before the unread fields went.
+    try std.testing.expect(@sizeOf(Style) <= 136);
+    try std.testing.expect(@sizeOf(LayoutNode) <= 184);
 }

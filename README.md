@@ -157,9 +157,9 @@ What works:
   labels.
 - Text is BMP only. No IME composition (so no CJK input), no emoji or colour
   glyphs, no bidi/RTL.
-- Some layout props are declared but do nothing - `position: absolute` + `inset`,
-  `overflow` clipping, `margin`, percent padding/gap, baseline align, and
-  `wrap_reverse` all silently no-op.
+- No absolute positioning, `inset`, `overflow` clipping in layout or `margin` (use
+  padding, a gap or a `layers` box). Percent padding/gap, baseline align and
+  `wrap_reverse` are declared but silently no-op.
 - A few things are capped: geometry batches, layout depth (64), and flex
   children per line (128). Go over and release builds drop the excess without
   warning.

@@ -1,8 +1,5 @@
 const geometry = @import("geometry.zig");
-const color = @import("color.zig");
 const tokens = @import("theme.zig");
-
-const Rgba = color.Rgba;
 
 pub const Length = union(enum) {
     auto,
@@ -68,23 +65,6 @@ pub const AlignSelf = enum {
     baseline,
 };
 
-pub const Position = enum { relative, absolute };
-
-pub const Overflow = enum { visible, hidden, scroll };
-
-pub const BoxShadow = struct {
-    color: Rgba = Rgba.init(0, 0, 0, 0.25),
-    offset_x: f32 = 0,
-    offset_y: f32 = 0,
-    blur_radius: f32 = 0,
-    spread_radius: f32 = 0,
-
-    pub const sm = BoxShadow{ .offset_y = 1, .blur_radius = 3, .color = Rgba.init(0, 0, 0, 0.15) };
-    pub const md = BoxShadow{ .offset_y = 4, .blur_radius = 8, .color = Rgba.init(0, 0, 0, 0.2) };
-    pub const lg = BoxShadow{ .offset_y = 8, .blur_radius = 16, .color = Rgba.init(0, 0, 0, 0.25) };
-    pub const xl = BoxShadow{ .offset_y = 12, .blur_radius = 24, .color = Rgba.init(0, 0, 0, 0.3) };
-};
-
 // Distinct from geometry.Edges (extern, numeric): non-extern, takes Length.
 pub fn Edges(comptime T: type) type {
     return struct {
@@ -116,41 +96,15 @@ pub fn Edges(comptime T: type) type {
     };
 }
 
-pub fn Corners(comptime T: type) type {
-    return struct {
-        top_left: T,
-        top_right: T,
-        bottom_right: T,
-        bottom_left: T,
-
-        const Self = @This();
-
-        pub fn all(value: T) Self {
-            return .{
-                .top_left = value,
-                .top_right = value,
-                .bottom_right = value,
-                .bottom_left = value,
-            };
-        }
-
-        pub fn zero() Self {
-            return all(0);
-        }
-    };
-}
-
-// Full CSS-flex surface. Fields marked NYI are declared but not yet honored by
-// the layout engine - they are silent no-ops, so a hand-built Style can't rely
-// on them.
+// What the flex engine lays a node out by; a node's paint (fill, border, radius, shadow)
+// is on the Node. Fields marked NYI are honored only as their comment says. Every field is
+// copied into the engine and compared each frame, so position, overflow, margin, inset and a
+// second set of paint fields, which nothing read, went.
 pub const Style = struct {
     display: Display = .flex,
     // Z-stack: lay out every child at this node's full content box (overlapping),
     // drawn in order (later child on top). For layered overlays (a menu above a modal).
     layers: bool = false,
-    position: Position = .relative, // NYI: absolute stays in flow
-    overflow_x: Overflow = .visible, // NYI: no clip / no scroll content-size
-    overflow_y: Overflow = .visible, // NYI
 
     flex_direction: FlexDirection = .row, // reverse: no-wrap flips order; wrap ignores it (NYI)
     flex_wrap: FlexWrap = .no_wrap, // wrap ok; wrap_reverse NYI (== wrap)
@@ -169,18 +123,10 @@ pub const Style = struct {
     max_width: Length = .auto,
     max_height: Length = .auto,
 
-    margin: Edges(Length) = Edges(Length).zero(), // NYI: no offset/consumption
     padding: Edges(Length) = Edges(Length).zero(), // px only (percent NYI)
-    inset: Edges(Length) = Edges(Length).all(.auto), // NYI
 
     row_gap: Length = Length.zero, // px only (percent NYI)
     column_gap: Length = Length.zero, // px only (percent NYI)
-
-    background: ?Rgba = null,
-    border_color: ?Rgba = null,
-    border_widths: Edges(f32) = Edges(f32).zero(),
-    corner_radii: Corners(f32) = Corners(f32).zero(),
-    box_shadow: ?BoxShadow = null,
 
     // Honored only on a wrap row: the engine slices the row into N equal tracks
     // (N resolved from the container width) instead of greedy width packing.
