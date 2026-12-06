@@ -89,6 +89,11 @@ common fields (`name`, `manifest`, `package_name`, `out_name`, `activity`, the
 | `include_qr_scanner` | `false` | the camera QR scanner activity (Java + native decode bridge), for `napi.qr` |
 | `device` | `""` | the `adb` serial `zig build run` installs onto; empty = the single connected one |
 | `extra` | `null` | an `ExtraImports` hook: the app root's imports beyond `zigui` (see below) |
+| `extra_java_dirs` | `&.{}` | directories of the app's own Java package trees, compiled with zigui's (see [App Java and libraries](#app-java-and-libraries)) |
+| `extra_jars` | `&.{}` | prebuilt class jars (a library's `classes.jar`), on javac's classpath and dexed in |
+| `extra_res` | `&.{}` | library resources, each a `zigui.AndroidRes` (`package`, `dir`), linked with an R class per package |
+| `shrink` | `false` | dex with R8 instead of d8, dropping code nothing keeps |
+| `pg_confs` | `&.{}` | the app's R8 rule files; only with `shrink` |
 
 The six `include_*` options are the capability opt-in. Each off (the default) means the
 app compiles **neither** the Java **nor** the native code for that capability - a
@@ -417,6 +422,43 @@ the activity is recreated and opens the camera again, still counted as one scan.
 
 Without the option, `scan` reports `.unavailable`. To draw a code for another device to
 scan, see [`qr_code`](kit/display.md#qr_code).
+
+## App Java and libraries
+
+An app that needs Java of its own, or an Android library, passes it to `androidApk`. zigui
+compiles and links it without Gradle, using only the SDK's own tools:
+
+```zig
+_ = zigui.androidApk(b, .{
+    // ...
+    .extra_java_dirs = &.{b.path("android/java")}, // android/java/com/example/Bridge.java
+    .extra_jars = &.{ lib_classes_jar, other_jar },
+    .extra_res = &.{.{ .package = "com.example.lib", .dir = lib_res_dir }},
+    .shrink = true,
+    .pg_confs = &.{ b.path("android/app.pro"), lib_proguard_txt },
+});
+```
+
+- `extra_java_dirs`: every `.java` under each directory is compiled together with zigui's
+  shell, against `android.jar` and `extra_jars`.
+- `extra_jars`: compiled against and dexed in. An AAR is a zip: pass its `classes.jar` here,
+  its `res/` as `extra_res` and its `proguard.txt` in `pg_confs`. Fetching libraries and
+  choosing their versions is the app's job; a class defined in two jars fails the dex.
+- `extra_res`: each directory is compiled with `aapt2 compile` and linked as an overlay
+  (`-R`, `--auto-add-overlay`), and `aapt2 link --java` writes an R class for the manifest's
+  package and for each `package`, compiled with the app's Java.
+- `shrink`: R8 (from the build-tools' `lib/d8.jar`) replaces d8. It keeps zigui's classes,
+  every `native` method and what `aapt2 link --proguard` derives from the manifest and
+  resources. Add the app's rules with `pg_confs`: keep what native code reaches by name
+  (a class it loads with `load_app_class`, a method it calls), each library's
+  `proguard.txt`, and `-dontwarn` for classes a library names but doesn't ship.
+
+Library manifests aren't merged: the app's manifest declares what a library needs (its
+permissions, `<queries>`, activities and meta-data). The dex directory may hold
+`classes2.dex` and on; every `classes*.dex` is packed.
+
+Without these options the dex is d8 over zigui's own classes and there is no
+R class.
 
 ## Limitations
 

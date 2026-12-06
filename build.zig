@@ -288,6 +288,38 @@ pub const AndroidApkOptions = struct {
     // add alongside "zigui". Lets an app import more than zigui without the packaging
     // being tied to any one dependency.
     extra: ?ExtraImports = null,
+    // The app's own Java: directories holding package trees (com/example/Foo.java),
+    // compiled with zigui's and dexed into the APK.
+    extra_java_dirs: []const std.Build.LazyPath = &.{},
+    // Prebuilt class jars (a library's classes.jar): on javac's classpath, dexed in.
+    extra_jars: []const std.Build.LazyPath = &.{},
+    // Library resources, linked with the manifest; each gets an R class in its package.
+    extra_res: []const AndroidRes = &.{},
+    // Dex with R8 instead of d8, dropping the code nothing keeps. zigui keeps its own
+    // classes, every native method and what the manifest names; `pg_confs` add the
+    // app's rules (keep what native code reaches by name, -dontwarn, a library's rules).
+    shrink: bool = false,
+    pg_confs: []const std.Build.LazyPath = &.{},
+};
+
+// A library's res/ directory and the package its R class belongs to.
+pub const AndroidRes = struct {
+    package: []const u8,
+    dir: std.Build.LazyPath,
+};
+
+// More than this many Java dirs, jars, res dirs or rule files means a runaway build.
+const android_extra_max = 256;
+
+// The SDK tools one APK build runs, resolved once from the environment.
+const AndroidTools = struct {
+    java_home: []const u8,
+    android_jar: []const u8,
+    aapt2: []const u8,
+    d8: []const u8,
+    r8_jar: []const u8,
+    javac: []const u8,
+    java: []const u8,
 };
 
 // One named type keeps the androidApk and iosApp hooks identical.
@@ -316,6 +348,8 @@ fn root_imports(
 }
 
 pub fn androidApk(b: *std.Build, opts: AndroidApkOptions) ?*std.Build.Step {
+    std.debug.assert(opts.name.len > 0);
+    std.debug.assert(opts.min_api <= opts.api);
     const sdk = android_env(b, "ANDROID_HOME") orelse {
         std.debug.print("zigui.androidApk: set ANDROID_HOME to the Android SDK root\n", .{});
         return null;
@@ -329,14 +363,15 @@ pub fn androidApk(b: *std.Build, opts: AndroidApkOptions) ?*std.Build.Step {
     const sysroot = b.fmt("{s}/toolchains/llvm/prebuilt/linux-x86_64/sysroot", .{ndk});
     const build_tools = b.fmt("{s}/build-tools/{s}", .{ sdk, opts.build_tools });
     const android_jar = b.fmt("{s}/platforms/android-{d}/android.jar", .{ sdk, opts.api });
-    const keystore = android_env(b, "ANDROID_DEBUG_KEYSTORE") orelse
-        b.fmt("{s}/debug.keystore", .{sdk});
-    const aapt2 = b.fmt("{s}/aapt2", .{build_tools});
-    const zipalign = b.fmt("{s}/zipalign", .{build_tools});
-    const apksigner = b.fmt("{s}/apksigner", .{build_tools});
-    const d8 = b.fmt("{s}/d8", .{build_tools});
-    const adb = b.fmt("{s}/platform-tools/adb", .{sdk});
-    const javac = b.fmt("{s}/bin/javac", .{java_home});
+    const tools: AndroidTools = .{
+        .java_home = java_home,
+        .android_jar = android_jar,
+        .aapt2 = b.fmt("{s}/aapt2", .{build_tools}),
+        .d8 = b.fmt("{s}/d8", .{build_tools}),
+        .r8_jar = b.fmt("{s}/lib/d8.jar", .{build_tools}),
+        .javac = b.fmt("{s}/bin/javac", .{java_home}),
+        .java = b.fmt("{s}/bin/java", .{java_home}),
+    };
 
     // One .so per device ABI, assembled into the lib/<abi>/lib<name>.so tree.
     const lib_x86 = android_lib(b, opts, sysroot, "x86_64-linux-android", .x86_64);
@@ -345,13 +380,101 @@ pub fn androidApk(b: *std.Build, opts: AndroidApkOptions) ?*std.Build.Step {
     _ = tree.addCopyFile(lib_x86.getEmittedBin(), b.fmt("lib/x86_64/lib{s}.so", .{opts.name}));
     _ = tree.addCopyFile(lib_arm.getEmittedBin(), b.fmt("lib/arm64-v8a/lib{s}.so", .{opts.name}));
 
-    // zigui's shipped Java, staged so javac compiles whatever is present: the activity
-    // always; an optional service only when the app opts in. The activity no longer
-    // references the services, so a minimal app dexes neither.
     const zigui_files = b.dependency("zigui", .{
         .target = b.graph.host,
         .optimize = opts.optimize,
     });
+    const linked = android_link(b, opts, tools, zigui_files);
+    const dex_dir = android_dex(b, opts, tools, android_java(b, opts, zigui_files), linked);
+
+    // Copy the base APK, then add every classes*.dex + the .so libs STORED (uncompressed)
+    // so the loader can mmap them (extractNativeLibs defaults false on modern targets).
+    const pack_script =
+        "set -e; cp \"$1\" \"$2\"; zip -X -q -j \"$2\" \"$4\"/classes*.dex; " ++
+        "OUT=\"$(cd \"$(dirname \"$2\")\" && pwd)/$(basename \"$2\")\"; " ++
+        "cd \"$3\"; zip -0 -X -q \"$OUT\" $(find lib -type f)";
+    const pack = b.addSystemCommand(&.{ "sh", "-c", pack_script, "package_apk" });
+    pack.addFileArg(linked.base_apk); // $1
+    const unsigned_apk = pack.addOutputFileArg("unsigned.apk"); // $2
+    pack.addDirectoryArg(tree.getDirectory()); // $3
+    pack.addDirectoryArg(dex_dir); // $4
+
+    const keystore = android_env(b, "ANDROID_DEBUG_KEYSTORE") orelse
+        b.fmt("{s}/debug.keystore", .{sdk});
+    const app_apk = android_sign(b, build_tools, java_home, keystore, unsigned_apk);
+    const install_apk = b.addInstallBinFile(app_apk, opts.out_name);
+    b.getInstallStep().dependOn(&install_apk.step);
+
+    // `zig build android` builds the APK; the returned launch step (adb install + am start)
+    // is what the consumer wires into the `run` dispatcher.
+    const build_step = b.step("android", "Build the Android APK");
+    build_step.dependOn(&install_apk.step);
+    return android_launch(b, opts, b.fmt("{s}/platform-tools/adb", .{sdk}), app_apk);
+}
+
+// Page-align the stored libs, then sign with the debug key.
+fn android_sign(
+    b: *std.Build,
+    build_tools: []const u8,
+    java_home: []const u8,
+    keystore: []const u8,
+    unsigned_apk: std.Build.LazyPath,
+) std.Build.LazyPath {
+    std.debug.assert(build_tools.len > 0);
+    std.debug.assert(keystore.len > 0);
+    const zipalign = b.fmt("{s}/zipalign", .{build_tools});
+    const align_cmd = b.addSystemCommand(&.{ zipalign, "-p", "-f", "4" });
+    align_cmd.addFileArg(unsigned_apk);
+    const aligned_apk = align_cmd.addOutputFileArg("aligned.apk");
+
+    const apksigner = b.fmt("{s}/apksigner", .{build_tools});
+    const sign = b.addSystemCommand(&.{
+        apksigner,        "sign",
+        "--ks-pass",      "pass:android",
+        "--ks-key-alias", "androiddebugkey",
+        "--key-pass",     "pass:android",
+        "--ks",           keystore,
+        "--out",
+    });
+    const app_apk = sign.addOutputFileArg("app.apk");
+    sign.addFileArg(aligned_apk);
+    // apksigner needs `java` on PATH, not just JAVA_HOME.
+    const sign_path = b.fmt("{s}/bin:{s}", .{ java_home, android_env(b, "PATH") orelse "" });
+    sign.setEnvironmentVariable("PATH", sign_path);
+    return app_apk;
+}
+
+// adb install + am start of the launch activity, on `opts.device` or the single one.
+fn android_launch(
+    b: *std.Build,
+    opts: AndroidApkOptions,
+    adb: []const u8,
+    app_apk: std.Build.LazyPath,
+) *std.Build.Step {
+    std.debug.assert(opts.package_name.len > 0);
+    std.debug.assert(opts.activity.len > 0);
+    const adb_install = b.addSystemCommand(&.{adb});
+    if (opts.device.len > 0) adb_install.addArgs(&.{ "-s", opts.device });
+    adb_install.addArgs(&.{ "install", "-r" });
+    adb_install.addFileArg(app_apk);
+    const component = b.fmt("{s}/{s}", .{ opts.package_name, opts.activity });
+    const adb_start = b.addSystemCommand(&.{adb});
+    if (opts.device.len > 0) adb_start.addArgs(&.{ "-s", opts.device });
+    adb_start.addArgs(&.{ "shell", "am", "start", "-n", component });
+    adb_start.step.dependOn(&adb_install.step);
+    return &adb_start.step;
+}
+
+// zigui's shipped Java plus the app's, staged into one tree so javac compiles whatever is
+// present: the activity always; an optional service only when the app opts in. The
+// activity doesn't reference the services, so a minimal app dexes neither.
+fn android_java(
+    b: *std.Build,
+    opts: AndroidApkOptions,
+    zigui_files: *std.Build.Dependency,
+) std.Build.LazyPath {
+    std.debug.assert(opts.extra_java_dirs.len <= android_extra_max);
+    std.debug.assert(opts.name.len > 0);
     const java_dir = "src/platform/android/java/io/qoinly/zigui";
     const java_tree = b.addWriteFiles();
     _ = java_tree.addCopyFile(
@@ -395,81 +518,128 @@ pub fn androidApk(b: *std.Build, opts: AndroidApkOptions) ?*std.Build.Step {
         );
     }
 
-    // javac every staged source -> d8 -> classes.dex at the APK root.
-    const dex_script =
-        "set -e; OUT=\"$(dirname \"$4\")\"; CL=\"$OUT/cls\"; rm -rf \"$CL\"; mkdir -p \"$CL\"; " ++
-        "\"$1\" -cp \"$2\" -d \"$CL\" $(find \"$5\" -name '*.java'); " ++
-        "\"$3\" --lib \"$2\" --min-api 26 --output \"$OUT\" $(find \"$CL\" -name '*.class')";
-    const dex = b.addSystemCommand(&.{ "sh", "-c", dex_script, "dex" });
-    dex.addArg(javac); // $1
-    dex.addArg(android_jar); // $2
-    dex.addArg(d8); // $3
-    const classes_dex = dex.addOutputFileArg("classes.dex"); // $4
-    dex.addDirectoryArg(java_tree.getDirectory()); // $5
-    dex.setEnvironmentVariable("JAVA_HOME", java_home);
+    const only_java: std.Build.Step.WriteFile.CopyDirectoryOptions = .{
+        .include_extensions = &.{".java"},
+    };
+    for (opts.extra_java_dirs) |dir| _ = java_tree.addCopyDirectory(dir, "", only_java);
+    return java_tree.getDirectory();
+}
 
-    // aapt2 links the manifest (+ the accessibility config resource when on) into the
-    // base APK (binary XML + resources.arsc, no libs yet).
-    const link = b.addSystemCommand(&.{ aapt2, "link", "-I", android_jar, "--manifest" });
+const AndroidLinked = struct {
+    base_apk: std.Build.LazyPath,
+    // R.java for the manifest's package and each extra_res package; null without extra_res.
+    r_java: ?std.Build.LazyPath,
+    // Keep rules for what the manifest and resources name; null unless shrinking.
+    rules: ?std.Build.LazyPath,
+};
+
+// aapt2 links the manifest (+ the accessibility config resource when on, + the app's
+// library resources as overlays) into the base APK: binary XML + resources.arsc, no libs.
+fn android_link(
+    b: *std.Build,
+    opts: AndroidApkOptions,
+    tools: AndroidTools,
+    zigui_files: *std.Build.Dependency,
+) AndroidLinked {
+    std.debug.assert(opts.extra_res.len <= android_extra_max);
+    std.debug.assert(tools.aapt2.len > 0);
+    const link = b.addSystemCommand(&.{ tools.aapt2, "link", "-I", tools.android_jar });
+    link.addArg("--manifest");
     link.addFileArg(opts.manifest);
     link.addArg("-o");
     const base_apk = link.addOutputFileArg("base.apk");
     if (opts.include_accessibility) {
-        const compile_res = b.addSystemCommand(&.{ aapt2, "compile", "--dir" });
-        compile_res.addDirectoryArg(zigui_files.path("src/platform/android/res"));
-        compile_res.addArg("-o");
-        const res_zip = compile_res.addOutputFileArg("res.zip");
-        link.addFileArg(res_zip);
+        link.addFileArg(aapt2_compile(b, tools, zigui_files.path("src/platform/android/res")));
     }
+    var r_java: ?std.Build.LazyPath = null;
+    if (opts.extra_res.len > 0) {
+        link.addArg("--auto-add-overlay");
+        for (opts.extra_res) |res| {
+            std.debug.assert(res.package.len > 0);
+            link.addArgs(&.{ "--extra-packages", res.package, "-R" });
+            link.addFileArg(aapt2_compile(b, tools, res.dir));
+        }
+        link.addArg("--java");
+        r_java = link.addOutputDirectoryArg("r");
+    }
+    var rules: ?std.Build.LazyPath = null;
+    if (opts.shrink) {
+        link.addArg("--proguard");
+        rules = link.addOutputFileArg("aapt2-rules.pro");
+    }
+    return .{ .base_apk = base_apk, .r_java = r_java, .rules = rules };
+}
 
-    // Copy the base APK, then add classes.dex + the .so libs STORED (uncompressed) so
-    // the loader can mmap them (extractNativeLibs defaults false on modern targets).
-    const pack_script =
-        "set -e; cp \"$1\" \"$2\"; zip -X -q -j \"$2\" \"$4\"; " ++
-        "OUT=\"$(cd \"$(dirname \"$2\")\" && pwd)/$(basename \"$2\")\"; " ++
-        "cd \"$3\"; zip -0 -X -q \"$OUT\" $(find lib -type f)";
-    const pack = b.addSystemCommand(&.{ "sh", "-c", pack_script, "package_apk" });
-    pack.addFileArg(base_apk); // $1
-    const unsigned_apk = pack.addOutputFileArg("unsigned.apk"); // $2
-    pack.addDirectoryArg(tree.getDirectory()); // $3
-    pack.addFileArg(classes_dex); // $4
+fn aapt2_compile(b: *std.Build, tools: AndroidTools, dir: std.Build.LazyPath) std.Build.LazyPath {
+    const compile_res = b.addSystemCommand(&.{ tools.aapt2, "compile", "--dir" });
+    compile_res.addDirectoryArg(dir);
+    compile_res.addArg("-o");
+    return compile_res.addOutputFileArg("res.zip");
+}
 
-    // Page-align the stored libs, then sign with the debug key.
-    const align_cmd = b.addSystemCommand(&.{ zipalign, "-p", "-f", "4" });
-    align_cmd.addFileArg(unsigned_apk);
-    const aligned_apk = align_cmd.addOutputFileArg("aligned.apk");
+// zigui's own keep rules for R8: its Java shell is entered from the framework and from
+// native code by name, and every native method is bound by its JNI symbol name.
+const zigui_keep_rules =
+    \\-keep class io.qoinly.zigui.** { *; }
+    \\-keepclasseswithmembernames,includedescriptorclasses class * { native <methods>; }
+    \\
+;
 
-    const sign = b.addSystemCommand(&.{
-        apksigner,        "sign",
-        "--ks-pass",      "pass:android",
-        "--ks-key-alias", "androiddebugkey",
-        "--key-pass",     "pass:android",
-        "--ks",           keystore,
-        "--out",
-    });
-    const app_apk = sign.addOutputFileArg("app.apk");
-    sign.addFileArg(aligned_apk);
-    // apksigner needs `java` on PATH, not just JAVA_HOME.
-    const sign_path = b.fmt("{s}/bin:{s}", .{ java_home, android_env(b, "PATH") orelse "" });
-    sign.setEnvironmentVariable("PATH", sign_path);
-
-    const install_apk = b.addInstallBinFile(app_apk, opts.out_name);
-    b.getInstallStep().dependOn(&install_apk.step);
-
-    // `zig build android` builds the APK; the returned launch step (adb install + am start)
-    // is what the consumer wires into the `run` dispatcher.
-    const build_step = b.step("android", "Build the Android APK");
-    build_step.dependOn(&install_apk.step);
-    const adb_install = b.addSystemCommand(&.{adb});
-    if (opts.device.len > 0) adb_install.addArgs(&.{ "-s", opts.device });
-    adb_install.addArgs(&.{ "install", "-r" });
-    adb_install.addFileArg(app_apk);
-    const component = b.fmt("{s}/{s}", .{ opts.package_name, opts.activity });
-    const adb_start = b.addSystemCommand(&.{adb});
-    if (opts.device.len > 0) adb_start.addArgs(&.{ "-s", opts.device });
-    adb_start.addArgs(&.{ "shell", "am", "start", "-n", component });
-    adb_start.step.dependOn(&adb_install.step);
-    return &adb_start.step;
+// javac every staged source (+ the R classes) against android.jar and the app's jars, then
+// d8 (or R8 when shrinking) the classes and jars into classes*.dex in one directory.
+fn android_dex(
+    b: *std.Build,
+    opts: AndroidApkOptions,
+    tools: AndroidTools,
+    java_tree: std.Build.LazyPath,
+    linked: AndroidLinked,
+) std.Build.LazyPath {
+    std.debug.assert(opts.extra_jars.len <= android_extra_max);
+    std.debug.assert(opts.pg_confs.len <= android_extra_max);
+    std.debug.assert(opts.shrink or opts.pg_confs.len == 0);
+    const dex_script =
+        \\set -e; JAVAC="$1"; LIB="$2"; D8="$3"; JAVA="$4"; R8="$5"; MIN="$6"; OUT="$7"; shift 7
+        \\CL="$OUT.cls"; rm -rf "$CL"; mkdir -p "$CL" "$OUT"
+        \\CP="$LIB"; SRC=""; JARS=""; PG=""
+        \\while [ $# -gt 0 ]; do
+        \\  case "$1" in -src) SRC="$SRC $2";; -jar) CP="$CP:$2"; JARS="$JARS $2";;
+        \\  -pg) PG="$PG --pg-conf $2";; esac; shift 2
+        \\done
+        \\"$JAVAC" -nowarn -cp "$CP" -d "$CL" $(find $SRC -name '*.java')
+        \\if [ -z "$R8" ]; then
+        \\  "$D8" --lib "$LIB" --min-api "$MIN" --output "$OUT" $(find "$CL" -name '*.class') $JARS
+        \\else
+        \\  "$JAVA" -cp "$R8" com.android.tools.r8.R8 --release --lib "$LIB" --min-api "$MIN" \
+        \\    --output "$OUT" $PG $(find "$CL" -name '*.class') $JARS
+        \\fi
+    ;
+    const dex = b.addSystemCommand(&.{ "sh", "-c", dex_script, "dex" });
+    dex.addArgs(&.{ tools.javac, tools.android_jar, tools.d8, tools.java });
+    dex.addArg(if (opts.shrink) tools.r8_jar else "");
+    dex.addArg(b.fmt("{d}", .{opts.min_api}));
+    const dex_dir = dex.addOutputDirectoryArg("dex");
+    dex.addArg("-src");
+    dex.addDirectoryArg(java_tree);
+    if (linked.r_java) |dir| {
+        dex.addArg("-src");
+        dex.addDirectoryArg(dir);
+    }
+    for (opts.extra_jars) |jar| {
+        dex.addArg("-jar");
+        dex.addFileArg(jar);
+    }
+    if (opts.shrink) {
+        dex.addArg("-pg");
+        dex.addFileArg(b.addWriteFiles().add("zigui-keep.pro", zigui_keep_rules));
+        dex.addArg("-pg");
+        dex.addFileArg(linked.rules.?);
+        for (opts.pg_confs) |conf| {
+            dex.addArg("-pg");
+            dex.addFileArg(conf);
+        }
+    }
+    dex.setEnvironmentVariable("JAVA_HOME", tools.java_home);
+    return dex_dir;
 }
 
 // One dynamic .so for `triple`/`arch`, linking the app source against zigui through
