@@ -49,17 +49,13 @@ fn is_cont(byte: u8) bool {
     return (byte & 0xC0) == 0x80;
 }
 
-// For single-line cells that must not bleed past their column width.
-// How far past its box a whole label may run before it is cut. A layout that grants a
-// label exactly its measured width can hand back a hair less after float sums and pixel
-// snapping, and the label then lost characters to an ellipsis; half a point of overhang
-// is not visible.
-const CLAMP_SLACK: f32 = 0.5;
-
+// A layout that grants a label exactly its measured width can hand back a hair less after
+// float sums; a clamped label then lost characters to an ellipsis. It may run WRAP_EPSILON
+// past its box instead, the slack the wrapper already gives a line, which is not visible.
 fn fits(width: f32, max_w: f32) bool {
     std.debug.assert(max_w > 0);
     std.debug.assert(width >= 0);
-    return width <= max_w + CLAMP_SLACK;
+    return width <= max_w + WRAP_EPSILON;
 }
 
 test "a label granted a hair under its width fits, one a point over does not" {
@@ -68,6 +64,7 @@ test "a label granted a hair under its width fits, one a point over does not" {
     try std.testing.expect(!fits(50, 48.9));
 }
 
+// For single-line cells that must not bleed past their column width.
 pub fn render_clamped(
     b: *RenderBuilder,
     x: f32,
@@ -77,7 +74,7 @@ pub fn render_clamped(
     style: Style,
 ) RenderError!f32 {
     std.debug.assert(style.font_size > 0);
-    if (text.len == 0 or max_w <= 0) return 0;
+    if (text.len == 0 or !(max_w > 0)) return 0; // NaN as well: nothing to fit into
     if (fits(measure(b, text, style).width, max_w)) return render(b, x, y, text, style);
     const ell = "\u{2026}";
     const ew = measure(b, ell, style).width;
