@@ -287,6 +287,7 @@ fn labels(o: Options, fill: ?Rgba) *Node {
             .semantics = &.{
                 .role = .tab,
                 .key = @as(u64, i) + 1,
+                .key_derived = true,
                 .merge = true,
                 .flags = .{ .selected = i == o.selected },
             },

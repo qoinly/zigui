@@ -133,6 +133,7 @@ pub fn button(a: A, theme: *const Theme, text: []const u8, o: Btn) *Node {
         .role = .button,
         .label = text,
         .key = semantics.key_of(text),
+        .key_derived = true,
         .fallback = if (o.icon) |ic| @tagName(ic) else "",
         // Without paint the button takes no taps; loading, it ignores them.
         .flags = .{ .disabled = o.disabled or o.paint == null, .busy = o.loading },

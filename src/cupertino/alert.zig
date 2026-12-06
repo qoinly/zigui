@@ -473,7 +473,11 @@ fn capsule(o: Options, i: usize, v: f32, width: f32) *Node {
         .radius = BTN_H / 2,
         .on_click = if (a.disabled) pd.swallow else pick,
         .click_ctx = if (a.disabled) @as(*anyopaque, o.state) else @as(*anyopaque, p),
-        .semantics = &.{ .key = semantics.key_of(a.label), .flags = .{ .disabled = a.disabled } },
+        .semantics = &.{
+            .key = semantics.key_of(a.label),
+            .key_derived = true,
+            .flags = .{ .disabled = a.disabled },
+        },
     }, &.{node.text(fc.arena, a.label, .{
         .size = TITLE,
         .weight = if (a.preferred) .semi_bold else .normal,

@@ -139,7 +139,9 @@ in its *scope*. A scope starts at a box with a `key`, at each `scroll`, and at t
   in its scope. Nothing breaks, but the screen reader may lose its place, and an action on the
   old id is refused (see Activation): key list rows.
 - kit controls key themselves: a `button` and an alert action by their label, tabs and
-  segments by their index, a list tile by its `key` (the record's id) or else its title.
+  segments by their index, a list tile by its `key` (the record's id) or else its title. All but
+  a list tile's `key` are derived keys (`key_derived`): they keep ids steady, they do not name an
+  item.
 - inside a `scroll`, ids follow the position in the tree, so content scrolled far away (and
   left out) does not move the ids of what is on screen.
 

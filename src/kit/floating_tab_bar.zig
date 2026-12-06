@@ -195,6 +195,7 @@ fn cells(m: Metrics, o: Options, ws: []const f32, pos: f32, out: *Kids(MAX_TABS)
             .semantics = &.{
                 .role = .tab,
                 .key = @as(u64, i) + 1,
+                .key_derived = true,
                 .flags = .{ .selected = i == o.active },
             },
         }, &.{

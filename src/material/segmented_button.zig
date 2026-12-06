@@ -96,6 +96,7 @@ fn segment(o: Options, item: segmented.Segment, index: usize, radii: [4]f32) *No
         .semantics = &.{
             .role = .tab,
             .key = @as(u64, index) + 1,
+            .key_derived = true,
             .merge = true,
             .flags = .{ .selected = on },
         },

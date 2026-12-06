@@ -123,7 +123,10 @@ pub fn tile(a: A, t: *const Theme, o: Tile) *Node {
         .on_long_press = o.on_long_press,
         .click_ctx = o.ctx,
         .rect_out = o.rect_out,
-        .semantics = &.{ .key = if (o.key != 0) o.key else semantics.key_of(o.title) },
+        .semantics = &.{
+            .key = if (o.key != 0) o.key else semantics.key_of(o.title),
+            .key_derived = o.key == 0,
+        },
     }, kids.slice());
 }
 
