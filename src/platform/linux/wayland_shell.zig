@@ -549,6 +549,9 @@ fn on_surface_enter(
     const scale = wl.output_scale_of(output);
     if (scale == win.scale) return;
     win.scale = scale;
+    // An unacked configure in the same batch already moved the size; painting
+    // here would commit that size before its ack. flush_configures paints both.
+    if (win.ack_serial != null) return;
     if (g_paint_now) |paint| {
         if (win.surface_ctx orelse g_ctx) |ctx| paint(ctx);
     }

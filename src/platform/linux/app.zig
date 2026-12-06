@@ -142,6 +142,9 @@ pub const App = struct {
             paint.wants_fast_poll = false;
             paint.soonest_deadline_ms = -1;
             loop.tick_all();
+            // A roundtrip inside the tick (a new window) can dispatch a configure;
+            // ack it now rather than after the next sleep.
+            wayland_shell.flush_configures();
             timeout = wayland_timeout();
         }
     }
