@@ -10,8 +10,8 @@ const p = @import("platform.zig");
 const impl = p.domain("java");
 
 // The largest body a message carries; a bigger one is dropped when posted.
-pub const BODY_MAX: usize = 64 * 1024;
-pub const CHANNEL_MAX: usize = 64;
+pub const BODY_MAX = @import("inbox.zig").BODY_MAX;
+pub const CHANNEL_MAX = @import("inbox.zig").CHANNEL_MAX;
 
 // Runs `public static void method(Activity, String)` of the app class `class` (dotted name)
 // on the UI thread with `arg`. False when the class or method is missing, or it threw.

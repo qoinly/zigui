@@ -1410,6 +1410,7 @@ pub const PolychromeSprite = primitives.PolychromeSprite;
 
 test {
     std.testing.refAllDecls(@This());
+    _ = @import("napi/inbox.zig");
     _ = @import("kit/textarea.zig"); // refAllDecls is non-recursive; pull kit/* tests in explicitly
     _ = @import("kit/qr_code.zig");
     _ = @import("kit/capsule_button.zig");
