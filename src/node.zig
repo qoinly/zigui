@@ -618,7 +618,9 @@ fn register_tree(eng: *LayoutEngine, n: *Node, depth: u32) RenderError!void {
     std.debug.assert(depth <= MAX_DEPTH);
     if (depth > MAX_DEPTH) return;
     if (n.kind == .text and n.text.len > 0) {
-        n.id = try eng.add_node_with_measure(n.style, text_measure, n);
+        const in = text_inputs(n);
+        const parts = [_][]const u8{ std.mem.asBytes(&in), n.text, n.font_family };
+        n.id = try eng.add_measured_node(n.style, text_measure, n, &parts);
     } else {
         n.id = try eng.add_node(n.style);
     }
@@ -626,6 +628,29 @@ fn register_tree(eng: *LayoutEngine, n: *Node, depth: u32) RenderError!void {
     // run in the engine's kids array without moving.
     for (n.children) |child| try register_tree(eng, child, depth + 1);
     for (n.children) |child| try eng.add_child(n.id, child.id);
+}
+
+// Everything text_measure reads besides the text and the family: equal inputs measure equal.
+const TextInputs = extern struct {
+    font_size: f32,
+    scale: f32, // 0: no builder, the approximate metrics of layout_rects
+    font_id: u32,
+    weight: u16,
+    truncate: u8,
+    has_font_id: u8,
+};
+
+fn text_inputs(n: *const Node) TextInputs {
+    std.debug.assert(n.kind == .text);
+    comptime std.debug.assert(@sizeOf(TextInputs) == 16); // no padding bytes to compare
+    return .{
+        .font_size = n.font_size,
+        .scale = if (measure_b) |b| b.scale_factor else 0,
+        .font_id = n.font_id orelse 0,
+        .weight = @backingInt(n.weight),
+        .truncate = @intFromBool(n.truncate),
+        .has_font_id = @intFromBool(n.font_id != null),
+    };
 }
 
 fn text_color(theme: *const Theme, n: *const Node) Rgba {

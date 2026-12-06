@@ -95,6 +95,27 @@ pub const LayoutEngine = struct {
     memo_small_peak: usize = 0,
     memo_enabled: bool = true, // off only in the test that checks the memo changes no rect
     min_content_runs: u32 = 0, // min-content walks of a node, counted in tests only
+    // A compute whose inputs all equal those of the same compute last frame keeps last
+    // frame's rects (a hover or a caret blink changes colours, not one box). The inputs are
+    // compared in full, never by hash: each slot's style and measure fn against what the slot
+    // held (inputs_changed), every node's run and the kids, and the bytes a measure reads
+    // (add_measured_node), each against last frame's copy.
+    prev_kids: std.ArrayListUnmanaged(LayoutId) = .empty,
+    prev_runs: std.ArrayListUnmanaged([2]u32) = .empty, // by node: (kids_start, kids_len)
+    inputs: std.ArrayListUnmanaged(u8) = .empty,
+    prev_inputs: std.ArrayListUnmanaged(u8) = .empty,
+    regions: [MAX_REGIONS]Region = undefined, // this frame's computes, in order
+    regions_len: usize = 0,
+    prev_regions: [MAX_REGIONS]Region = undefined,
+    prev_regions_len: usize = 0,
+    prev_live: usize = 0,
+    inputs_changed: bool = false, // since the last compute
+    next_region: Region = .{}, // where the next compute's nodes, kids and inputs start
+    computes_skipped: u64 = 0,
+    // Tests recompute every skipped compute and check the rects match.
+    verify_skips: bool = builtin.is_test,
+
+    const MAX_REGIONS = 8; // titlebar, body, overlay, hud, and room
 
     pub fn init(allocator: std.mem.Allocator) LayoutEngine {
         return .{ .allocator = allocator };
@@ -104,36 +125,63 @@ pub const LayoutEngine = struct {
         self.nodes.deinit(self.allocator);
         self.kids.deinit(self.allocator);
         self.memo.deinit(self.allocator);
+        self.prev_kids.deinit(self.allocator);
+        self.prev_runs.deinit(self.allocator);
+        self.inputs.deinit(self.allocator);
+        self.prev_inputs.deinit(self.allocator);
     }
 
+    // A new frame: this frame's tree becomes the one the next computes compare against.
     pub fn clear(self: *LayoutEngine) void {
+        std.mem.swap(std.ArrayListUnmanaged(LayoutId), &self.kids, &self.prev_kids);
+        std.mem.swap(std.ArrayListUnmanaged(u8), &self.inputs, &self.prev_inputs);
         self.kids.clearRetainingCapacity();
+        self.inputs.clearRetainingCapacity();
+        self.prev_regions = self.regions;
+        self.prev_regions_len = self.regions_len;
+        self.regions_len = 0;
+        self.prev_live = self.live;
         self.live = 0;
         self.root = LayoutId.nil;
+        self.inputs_changed = false;
+        self.next_region = .{};
+        std.debug.assert(self.kids.items.len == 0 and self.inputs.items.len == 0);
     }
 
-    fn reuse_or_append(self: *LayoutEngine, style: Style) std.mem.Allocator.Error!void {
+    fn reuse_or_append(
+        self: *LayoutEngine,
+        style: Style,
+        measure_fn: ?MeasureFunc,
+    ) std.mem.Allocator.Error!void {
         if (self.live < self.nodes.items.len) {
             const n = &self.nodes.items[self.live];
+            // The slot holds the node of this index last frame (below prev_live) or an older one.
+            const same = self.live < self.prev_live and n.measure_fn == measure_fn and
+                std.meta.eql(n.style, style);
+            if (!same) self.inputs_changed = true;
             n.style = style;
             n.kids_start = 0;
             n.kids_len = 0;
-            n.computed_bounds = .{};
             n.content_size = .{};
-            n.measure_fn = null;
+            n.measure_fn = measure_fn;
             n.measure_ctx = null;
         } else {
             try self.nodes.append(self.allocator, LayoutNode.init(style));
+            self.nodes.items[self.live].measure_fn = measure_fn;
+            self.inputs_changed = true;
         }
         self.live += 1;
+        std.debug.assert(self.live <= self.nodes.items.len);
     }
 
     pub fn add_node(self: *LayoutEngine, style: Style) std.mem.Allocator.Error!LayoutId {
         const index: u32 = @intCast(self.live);
-        try self.reuse_or_append(style);
+        try self.reuse_or_append(style, null);
         return .{ .index = index };
     }
 
+    // A measured leaf whose measure reads things the engine cannot see: every compute it is
+    // in runs in full. add_measured_node lets such a compute be skipped.
     pub fn add_node_with_measure(
         self: *LayoutEngine,
         style: Style,
@@ -141,11 +189,47 @@ pub const LayoutEngine = struct {
         measure_ctx: *anyopaque,
     ) std.mem.Allocator.Error!LayoutId {
         const index: u32 = @intCast(self.live);
-        try self.reuse_or_append(style);
+        try self.reuse_or_append(style, measure_fn);
         const n = &self.nodes.items[index];
-        n.measure_fn = measure_fn;
         n.measure_ctx = measure_ctx;
+        self.inputs_changed = true;
+        std.debug.assert(n.measure_fn != null);
         return .{ .index = index };
+    }
+
+    // A measured leaf with everything its measure reads besides the proposal (the text, its
+    // font, ...) given as `inputs`, so the engine can tell it measures as last frame did.
+    pub fn add_measured_node(
+        self: *LayoutEngine,
+        style: Style,
+        measure_fn: MeasureFunc,
+        measure_ctx: *anyopaque,
+        inputs: []const []const u8,
+    ) std.mem.Allocator.Error!LayoutId {
+        const index: u32 = @intCast(self.live);
+        try self.reuse_or_append(style, measure_fn);
+        self.nodes.items[index].measure_ctx = measure_ctx;
+        self.add_input(inputs) catch |err| {
+            self.inputs_changed = true; // no copy to compare next frame: run this one in full
+            return err;
+        };
+        std.debug.assert(self.nodes.items[index].measure_fn != null);
+        return .{ .index = index };
+    }
+
+    // Bytes the next compute's results depend on beyond the nodes, such as the scale the
+    // text is measured at. Each part is kept with its length, so parts never run together.
+    pub fn add_input(self: *LayoutEngine, parts: []const []const u8) std.mem.Allocator.Error!void {
+        std.debug.assert(parts.len > 0);
+        var total: usize = 0;
+        for (parts) |part| total += @sizeOf(u32) + part.len;
+        try self.inputs.ensureUnusedCapacity(self.allocator, total);
+        for (parts) |part| {
+            const len: u32 = @intCast(part.len);
+            self.inputs.appendSliceAssumeCapacity(std.mem.asBytes(&len));
+            self.inputs.appendSliceAssumeCapacity(part);
+        }
+        std.debug.assert(self.inputs.items.len >= total);
     }
 
     pub fn add_child(
@@ -158,8 +242,8 @@ pub const LayoutEngine = struct {
         std.debug.assert(child.index < self.live);
         const p = &self.nodes.items[parent.index];
         // Children stay one run: a run that is not at the end of kids (another node got
-        // children since) moves there first. register_tree adds a node's children in one
-        // go, so the move is only for callers that interleave.
+        // children since) moves there first, and its old copy stays dead until clear(). Add
+        // a node's children together, as register_tree does, and nothing moves.
         if (p.kids_len > 0 and p.kids_start + p.kids_len != self.kids.items.len) {
             try self.kids.ensureUnusedCapacity(self.allocator, p.kids_len + 1);
             const start: u32 = @intCast(self.kids.items.len);
@@ -184,9 +268,105 @@ pub const LayoutEngine = struct {
 
     pub fn compute(self: *LayoutEngine, viewport: Size(f32)) void {
         if (self.root.is_nil()) return;
+        const r = self.close_region(viewport);
+        const k = self.regions_len;
+        const changed = self.inputs_changed;
+        self.inputs_changed = false;
+        if (k < MAX_REGIONS) {
+            self.regions[k] = r;
+            self.regions_len += 1;
+        }
+        const skip = !changed and k < MAX_REGIONS and self.same_as_last_frame(k, r);
+        self.save_runs(r);
+        if (skip) {
+            self.computes_skipped += 1;
+            if (self.verify_skips) self.verify_skip(r, viewport);
+            return;
+        }
+        self.run_compute(r, viewport);
+    }
+
+    fn run_compute(self: *LayoutEngine, r: Region, viewport: Size(f32)) void {
+        std.debug.assert(r.node_end <= self.live);
+        // A node the root does not reach keeps no rect from an older frame.
+        for (self.nodes.items[r.node_start..r.node_end]) |*n| n.computed_bounds = .{};
         self.begin_memo();
         const root_bounds = Bounds(f32){ .origin = .{}, .size = viewport };
         self.layout_node(self.root, root_bounds, 0, null);
+        std.debug.assert(r.root == self.root.index);
+    }
+
+    // The nodes, kids and inputs added since the last compute, and where the next one starts.
+    fn close_region(self: *LayoutEngine, viewport: Size(f32)) Region {
+        var r = self.next_region;
+        r.node_end = @intCast(self.live);
+        r.kid_end = @intCast(self.kids.items.len);
+        r.input_end = @intCast(self.inputs.items.len);
+        r.root = self.root.index;
+        r.viewport = .{ @bitCast(viewport.width), @bitCast(viewport.height) };
+        std.debug.assert(r.node_start <= r.node_end and r.kid_start <= r.kid_end);
+        std.debug.assert(r.input_start <= r.input_end);
+        self.next_region = .{
+            .node_start = r.node_end,
+            .kid_start = r.kid_end,
+            .input_start = r.input_end,
+        };
+        return r;
+    }
+
+    // Compute k of this frame against compute k of the last one, input by input.
+    fn same_as_last_frame(self: *const LayoutEngine, k: usize, r: Region) bool {
+        std.debug.assert(k < MAX_REGIONS);
+        if (k >= self.prev_regions_len) return false;
+        if (!std.meta.eql(self.prev_regions[k], r)) return false;
+        if (r.node_end > self.prev_runs.items.len) return false;
+        if (r.kid_end > self.prev_kids.items.len or r.input_end > self.prev_inputs.items.len)
+            return false;
+        const kids = std.mem.sliceAsBytes(self.kids.items[r.kid_start..r.kid_end]);
+        const prev_kids = std.mem.sliceAsBytes(self.prev_kids.items[r.kid_start..r.kid_end]);
+        if (!std.mem.eql(u8, kids, prev_kids)) return false;
+        const ins = self.inputs.items[r.input_start..r.input_end];
+        if (!std.mem.eql(u8, ins, self.prev_inputs.items[r.input_start..r.input_end]))
+            return false;
+        const runs = self.prev_runs.items[r.node_start..r.node_end];
+        for (self.nodes.items[r.node_start..r.node_end], runs) |*n, run| {
+            if (n.kids_start != run[0] or n.kids_len != run[1]) return false;
+        }
+        std.debug.assert(r.root < self.live);
+        return true;
+    }
+
+    // Each node's run, for the next frame's same_as_last_frame. Without room for them the
+    // region is spoiled (root nil), so the next frame computes it.
+    fn save_runs(self: *LayoutEngine, r: Region) void {
+        std.debug.assert(r.node_end <= self.live);
+        if (self.prev_runs.items.len < r.node_end) {
+            const n = r.node_end - self.prev_runs.items.len;
+            self.prev_runs.appendNTimes(self.allocator, .{ 0, 0 }, n) catch {
+                const last = self.regions_len -| 1;
+                if (self.regions_len > 0) self.regions[last].root = LayoutId.nil.index;
+                return;
+            };
+        }
+        const runs = self.prev_runs.items[r.node_start..r.node_end];
+        for (self.nodes.items[r.node_start..r.node_end], runs) |*n, *run| {
+            run.* = .{ n.kids_start, n.kids_len };
+        }
+        std.debug.assert(self.prev_runs.items.len >= r.node_end);
+    }
+
+    // Tests: a skipped compute must leave exactly the rects a full one gives.
+    fn verify_skip(self: *LayoutEngine, r: Region, viewport: Size(f32)) void {
+        std.debug.assert(self.verify_skips);
+        var kept: std.ArrayListUnmanaged(Bounds(f32)) = .empty;
+        defer kept.deinit(self.allocator);
+        for (self.nodes.items[r.node_start..r.node_end]) |*n| {
+            kept.append(self.allocator, n.computed_bounds) catch return;
+        }
+        self.run_compute(r, viewport);
+        for (self.nodes.items[r.node_start..r.node_end], kept.items) |*n, b| {
+            std.debug.assert(std.meta.eql(n.computed_bounds, b));
+        }
     }
 
     pub fn get_bounds(self: *LayoutEngine, id: LayoutId) Bounds(f32) {
@@ -2071,6 +2251,19 @@ test "flex_basis overrides width as the main base" {
 // One node's measurements this compute, by packed proposal (pack_key). Four slots: on a 3000-row
 // dashboard a box's slots 0-3 caught 114k, 29, 210k and 90k repeats and slots 4-7 together
 // 155; a leaf needs three (108k, 30k, 18k; then 40). Past the last slot the newest replaces it.
+// One compute's share of the engine: the nodes, kids and input bytes added since the compute
+// before it in the frame, its root and its viewport (as bits, so equal means equal).
+const Region = struct {
+    node_start: u32 = 0,
+    node_end: u32 = 0,
+    kid_start: u32 = 0,
+    kid_end: u32 = 0,
+    input_start: u32 = 0,
+    input_end: u32 = 0,
+    root: u32 = 0,
+    viewport: [2]u32 = .{ 0, 0 },
+};
+
 // With the min-content pair, 80 bytes a node.
 const MeasureMemo = struct {
     gen: u32 = 0,
@@ -2326,4 +2519,143 @@ test "each node's min-content is walked once a compute, not once per level above
     _ = try nested_rows(&eng, depth);
     try std.testing.expect(eng.min_content_runs > 4 * (depth + 1));
     try std.testing.expectEqual(with_memo, eng.get_bounds(eng.root));
+}
+
+fn width_measure(ctx: *anyopaque, proposal: SizeProposal) Size(f32) {
+    _ = proposal;
+    const w: *const f32 = @ptrCast(@alignCast(ctx));
+    return .{ .width = w.*, .height = 10 };
+}
+
+const SkipFrame = struct {
+    label_w: f32 = 40, // what the measured leaf reports
+    label_input: f32 = 40, // what it says it reads; differs from label_w only to fool the engine
+    row_w: f32 = 300,
+    viewport: f32 = 500,
+    keyed: bool = true,
+    nested: bool = false, // the second box inside the first instead of beside it
+};
+
+// root(row) > [box a, box b, leaf]; one frame of it in a cleared engine.
+fn skip_frame(eng: *LayoutEngine, f: *SkipFrame) !void {
+    std.debug.assert(f.viewport > 0);
+    eng.clear();
+    const root = try eng.add_node(.{ .flex_direction = .row, .width = .{ .px = f.row_w } });
+    const a = try eng.add_node(.{ .width = .{ .px = 30 }, .height = .{ .px = 10 } });
+    const b = try eng.add_node(.{ .width = .{ .px = 20 }, .height = .{ .px = 10 } });
+    const style: Style = .{ .flex_shrink = 0 };
+    const in = [_][]const u8{std.mem.asBytes(&f.label_input)};
+    const leaf = if (f.keyed)
+        try eng.add_measured_node(style, width_measure, &f.label_w, &in)
+    else
+        try eng.add_node_with_measure(style, width_measure, &f.label_w);
+    try eng.add_child(root, a);
+    if (f.nested) try eng.add_child(a, b) else try eng.add_child(root, b);
+    try eng.add_child(root, leaf);
+    eng.set_root(root);
+    eng.compute(.{ .width = f.viewport, .height = f.viewport });
+}
+
+fn skips_after(change: *const fn (*SkipFrame) void) !bool {
+    var eng = LayoutEngine.init(std.testing.allocator);
+    defer eng.deinit();
+    var f = SkipFrame{};
+    try skip_frame(&eng, &f);
+    try skip_frame(&eng, &f);
+    try std.testing.expectEqual(@as(u64, 1), eng.computes_skipped); // the unchanged frame
+    change(&f);
+    try skip_frame(&eng, &f);
+    return eng.computes_skipped == 2;
+}
+
+fn no_change(_: *SkipFrame) void {}
+fn new_style(f: *SkipFrame) void {
+    f.row_w = 280;
+}
+fn new_input(f: *SkipFrame) void {
+    f.label_w = 60;
+    f.label_input = 60;
+}
+fn new_viewport(f: *SkipFrame) void {
+    f.viewport = 400;
+}
+fn new_tree(f: *SkipFrame) void {
+    f.nested = true;
+}
+
+test "a compute whose styles, tree, measure inputs and viewport all match last frame's is skipped" {
+    try std.testing.expect(try skips_after(no_change));
+    try std.testing.expect(!try skips_after(new_style));
+    try std.testing.expect(!try skips_after(new_input));
+    try std.testing.expect(!try skips_after(new_viewport));
+    // b moves under a: the kids hold the same ids in the same order, only the runs differ.
+    try std.testing.expect(!try skips_after(new_tree));
+}
+
+test "a skipped compute keeps last frame's rects, and a measure that hides its inputs never skips" {
+    var eng = LayoutEngine.init(std.testing.allocator);
+    defer eng.deinit();
+    eng.verify_skips = false; // see what a skip keeps, not a recompute
+    var f = SkipFrame{};
+    try skip_frame(&eng, &f);
+    const leaf = LayoutId{ .index = 3 };
+    try std.testing.expectEqual(@as(f32, 40), eng.get_bounds(leaf).size.width);
+    f.label_w = 70; // the measure would say 70 now, but its stated inputs did not change
+    try skip_frame(&eng, &f);
+    try std.testing.expectEqual(@as(u64, 1), eng.computes_skipped);
+    try std.testing.expectEqual(@as(f32, 40), eng.get_bounds(leaf).size.width);
+    f = .{ .keyed = false };
+    try skip_frame(&eng, &f);
+    try skip_frame(&eng, &f);
+    try std.testing.expectEqual(@as(u64, 1), eng.computes_skipped);
+}
+
+test "each of a frame's computes is matched with the same one last frame" {
+    var eng = LayoutEngine.init(std.testing.allocator);
+    defer eng.deinit();
+    for (0..3) |frame| {
+        eng.clear();
+        // A titlebar, unchanged every frame, then a body that grows on the third.
+        const bar = try eng.add_node(.{ .width = .{ .px = 100 }, .height = .{ .px = 20 } });
+        eng.set_root(bar);
+        eng.compute(.{ .width = 100, .height = 20 });
+        const body = try eng.add_node(.{ .flex_direction = .column });
+        const rows: usize = if (frame == 2) 3 else 2;
+        for (0..rows) |_| {
+            const row = try eng.add_node(.{ .height = .{ .px = 10 } });
+            try eng.add_child(body, row);
+        }
+        eng.set_root(body);
+        eng.compute(.{ .width = 100, .height = 100 });
+    }
+    // frame 1: both skip; frame 2: the bar skips, the body does not.
+    try std.testing.expectEqual(@as(u64, 3), eng.computes_skipped);
+    try std.testing.expectEqual(@as(usize, 2), eng.regions_len);
+}
+
+// Three boxes: chained (0 > 1 > 2) or as siblings (0 > 1, 2). Both leave kids = [1, 2].
+fn chain_or_siblings(eng: *LayoutEngine, chained: bool) !void {
+    eng.clear();
+    const ids = [_]LayoutId{
+        try eng.add_node(.{ .flex_direction = .row, .width = .{ .px = 100 } }),
+        try eng.add_node(.{ .width = .{ .px = 5 }, .flex_shrink = 0 }),
+        try eng.add_node(.{ .width = .{ .px = 20 }, .height = .{ .px = 10 } }),
+    };
+    try eng.add_child(ids[0], ids[1]);
+    try eng.add_child(if (chained) ids[1] else ids[0], ids[2]);
+    std.debug.assert(eng.kids.items.len == 2);
+    eng.set_root(ids[0]);
+    eng.compute(.{ .width = 200, .height = 200 });
+}
+
+test "the same kids split into other runs is another tree, and is laid out again" {
+    var eng = LayoutEngine.init(std.testing.allocator);
+    defer eng.deinit();
+    try chain_or_siblings(&eng, true);
+    try chain_or_siblings(&eng, true);
+    try std.testing.expectEqual(@as(u64, 1), eng.computes_skipped);
+    try chain_or_siblings(&eng, false);
+    try std.testing.expectEqual(@as(u64, 1), eng.computes_skipped);
+    // As a sibling, 2 sits after 1 (5 wide), not inside it.
+    try std.testing.expectEqual(@as(f32, 5), eng.get_bounds(.{ .index = 2 }).origin.x);
 }

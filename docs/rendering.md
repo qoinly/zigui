@@ -51,7 +51,11 @@ For each region `render_at` runs three passes over the tree:
 2. **Layout** - the flex engine computes bounds for the whole tree against the
    region rect. Within one pass a node is measured once per distinct proposal: the
    engine keeps each measurement, so nested rows and columns no longer re-measure their
-   text at every level.
+   text at every level. When a region's styles, tree, text (its string, font, size and
+   scale) and rect all equal last frame's, compared in full rather than by hash, the pass
+   is skipped and last frame's bounds stand: a hover or a caret blink re-lays out nothing.
+   A custom engine caller passes what a measure reads with `add_measured_node`; a node
+   added with `add_node_with_measure` keeps its region laid out every frame.
 3. **Draw** - walk top-down (parent before child, so z-order is correct),
    emitting quads, text, and sprites, and registering click hitboxes.
 
