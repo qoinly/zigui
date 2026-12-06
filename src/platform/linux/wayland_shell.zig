@@ -110,9 +110,12 @@ pub const ShellWindow = struct {
     bg_pixel: u32 = 0,
     surface_ctx: ?*anyopaque = null,
     renderer_owned: bool = false,
-    // The newest configure a renderer-owned window has not acked yet; flush_configures
-    // acks and paints it once the dispatch drains.
+    // The newest configure a renderer-owned window has not acked yet and the size it
+    // carries (0 = keep); take_configure applies both at the ack, so a present
+    // before it still uses the last acked size.
     ack_serial: ?u32 = null,
+    ack_w: i32 = 0,
+    ack_h: i32 = 0,
 };
 
 // Process-wide shell state, the windows custom_shell pattern: C event callbacks
@@ -506,16 +509,16 @@ fn on_xdg_surface_configure(
     std.debug.assert(xdg_surface != null);
     const win: *ShellWindow = @ptrCast(@alignCast(data.?));
     std.debug.assert(win.in_use);
-    if (win.pending_w > 0) win.width_pt = win.pending_w;
-    if (win.pending_h > 0) win.height_pt = win.pending_h;
     if (win.renderer_owned) {
         // A paint per configure falls behind a resize storm: a burst read in one
         // go would be painted oldest first. Keep the newest serial; the ack and
         // one paint at the final size follow when the dispatch drains.
-        win.ack_serial = serial;
+        hold_configure(win, serial);
         win.configured = true;
         return;
     }
+    if (win.pending_w > 0) win.width_pt = win.pending_w;
+    if (win.pending_h > 0) win.height_pt = win.pending_h;
     wl.xdg_surface_ack_configure(xdg_surface.?, serial);
     ensure_buffer(win);
     wl.surface_commit(win.surface.?);
@@ -549,8 +552,7 @@ fn on_surface_enter(
     const scale = wl.output_scale_of(output);
     if (scale == win.scale) return;
     win.scale = scale;
-    // An unacked configure in the same batch already moved the size; painting
-    // here would commit that size before its ack. flush_configures paints both.
+    // flush_configures paints right after at the new scale and size.
     if (win.ack_serial != null) return;
     if (g_paint_now) |paint| {
         if (win.surface_ctx orelse g_ctx) |ctx| paint(ctx);
@@ -1340,15 +1342,60 @@ pub fn key_repeat_wait_ms() ?i64 {
 pub fn flush_configures() void {
     for (&g_windows) |*win| {
         if (!win.in_use) continue;
-        const serial = win.ack_serial orelse continue;
+        if (win.ack_serial == null) continue;
         std.debug.assert(win.renderer_owned);
         std.debug.assert(win.xdg_surface != null);
-        win.ack_serial = null;
-        wl.xdg_surface_ack_configure(win.xdg_surface.?, serial);
+        wl.xdg_surface_ack_configure(win.xdg_surface.?, take_configure(win));
         if (g_paint_now) |paint| {
             if (win.surface_ctx orelse g_ctx) |ctx| paint(ctx);
         }
     }
+}
+
+// Keeps the newest serial; a size-free configure (0) keeps the size an earlier
+// one in the same batch asked for, as applying them in order would.
+fn hold_configure(win: *ShellWindow, serial: u32) void {
+    std.debug.assert(win.in_use);
+    std.debug.assert(win.renderer_owned);
+    win.ack_serial = serial;
+    if (win.pending_w > 0) win.ack_w = win.pending_w;
+    if (win.pending_h > 0) win.ack_h = win.pending_h;
+}
+
+// The held size takes effect only here, together with the ack the caller sends.
+fn take_configure(win: *ShellWindow) u32 {
+    std.debug.assert(win.in_use);
+    const serial = win.ack_serial.?;
+    if (win.ack_w > 0) win.width_pt = win.ack_w;
+    if (win.ack_h > 0) win.height_pt = win.ack_h;
+    win.ack_serial = null;
+    win.ack_w = 0;
+    win.ack_h = 0;
+    std.debug.assert(win.ack_serial == null);
+    return serial;
+}
+
+test "a held configure moves the size only when it is taken, newest serial and size" {
+    var win: ShellWindow = .{ .in_use = true, .renderer_owned = true };
+    win.width_pt = 800;
+    win.height_pt = 600;
+    win.pending_w = 1200;
+    win.pending_h = 900;
+    hold_configure(&win, 7);
+    try std.testing.expectEqual(@as(i32, 800), win.width_pt);
+    win.pending_w = 0; // a state-only configure keeps the size asked before it
+    win.pending_h = 0;
+    hold_configure(&win, 8);
+    try std.testing.expectEqual(@as(i32, 600), win.height_pt);
+    try std.testing.expectEqual(@as(u32, 8), take_configure(&win));
+    try std.testing.expectEqual(@as(i32, 1200), win.width_pt);
+    try std.testing.expectEqual(@as(i32, 900), win.height_pt);
+    try std.testing.expectEqual(@as(?u32, null), win.ack_serial);
+    win.pending_w = 640;
+    hold_configure(&win, 9);
+    try std.testing.expectEqual(@as(u32, 9), take_configure(&win));
+    try std.testing.expectEqual(@as(i32, 640), win.width_pt);
+    try std.testing.expectEqual(@as(i32, 900), win.height_pt);
 }
 
 pub fn tick_key_repeat() void {
