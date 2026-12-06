@@ -110,6 +110,9 @@ pub const ShellWindow = struct {
     bg_pixel: u32 = 0,
     surface_ctx: ?*anyopaque = null,
     renderer_owned: bool = false,
+    // The newest configure a renderer-owned window has not acked yet; flush_configures
+    // acks and paints it once the dispatch drains.
+    ack_serial: ?u32 = null,
 };
 
 // Process-wide shell state, the windows custom_shell pattern: C event callbacks
@@ -503,18 +506,17 @@ fn on_xdg_surface_configure(
     std.debug.assert(xdg_surface != null);
     const win: *ShellWindow = @ptrCast(@alignCast(data.?));
     std.debug.assert(win.in_use);
-    wl.xdg_surface_ack_configure(xdg_surface.?, serial);
     if (win.pending_w > 0) win.width_pt = win.pending_w;
     if (win.pending_h > 0) win.height_pt = win.pending_h;
     if (win.renderer_owned) {
-        // The swapchain owns the surface: present commits the ack. Repaint so
-        // a resize is acked promptly instead of waiting for the next frame.
+        // A paint per configure falls behind a resize storm: a burst read in one
+        // go would be painted oldest first. Keep the newest serial; the ack and
+        // one paint at the final size follow when the dispatch drains.
+        win.ack_serial = serial;
         win.configured = true;
-        if (g_paint_now) |paint| {
-            if (win.surface_ctx orelse g_ctx) |ctx| paint(ctx);
-        }
         return;
     }
+    wl.xdg_surface_ack_configure(xdg_surface.?, serial);
     ensure_buffer(win);
     wl.surface_commit(win.surface.?);
     win.configured = true;
@@ -1327,6 +1329,23 @@ pub fn key_repeat_wait_ms() ?i64 {
     const wait = @max(g_repeat_next_ms - now_ms(), 0);
     std.debug.assert(wait >= 0);
     return wait;
+}
+
+// Acks each renderer-owned window's newest configure, then paints it once: the
+// ack must precede the commit that present makes at that size. Run after every
+// dispatch of the run loop, before the frame tick.
+pub fn flush_configures() void {
+    for (&g_windows) |*win| {
+        if (!win.in_use) continue;
+        const serial = win.ack_serial orelse continue;
+        std.debug.assert(win.renderer_owned);
+        std.debug.assert(win.xdg_surface != null);
+        win.ack_serial = null;
+        wl.xdg_surface_ack_configure(win.xdg_surface.?, serial);
+        if (g_paint_now) |paint| {
+            if (win.surface_ctx orelse g_ctx) |ctx| paint(ctx);
+        }
+    }
 }
 
 pub fn tick_key_repeat() void {

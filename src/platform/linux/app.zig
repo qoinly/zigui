@@ -9,6 +9,7 @@ const loop = @import("loop.zig");
 const backend = @import("backend.zig");
 const shell = @import("custom_shell.zig");
 const x11_shell = @import("x11_shell.zig");
+const wayland_shell = @import("wayland_shell.zig");
 const paint = @import("../../window/paint.zig");
 
 const pollfd = extern struct { fd: i32, events: i16, revents: i16 };
@@ -134,6 +135,7 @@ pub const App = struct {
                 wl.cancel_read();
             }
             if (wake >= 0 and (fds[1].revents & POLLIN) != 0) loop.drain_wake(wake);
+            wayland_shell.flush_configures();
             shell.tick_key_repeat();
             // As on X11: the render layer reports its wakeup needs during tick_all, and the
             // next sleep is sized from them, so an idle window wakes a few times a second.
