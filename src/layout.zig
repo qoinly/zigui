@@ -1348,7 +1348,7 @@ pub const LayoutEngine = struct {
                         line_cross = 0;
                         on_line = 0;
                     }
-                    const cb = self.child_base(child_id, true, track, content_height, depth + 1);
+                    const cb = self.child_base(child_id, true, track, content_height, depth);
                     line_cross = @max(line_cross, cb.cross);
                     on_line += 1;
                 }
@@ -1374,7 +1374,7 @@ pub const LayoutEngine = struct {
                     true,
                     content_width,
                     content_height,
-                    depth + 1,
+                    depth, // as the flex pass passes it, so the memo holds one answer
                 );
                 // Pack by effective extent (max of base + min_main), matching
                 // layout_flex_wrap exactly so the measured line count == the laid-out
