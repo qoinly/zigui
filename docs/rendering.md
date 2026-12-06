@@ -54,8 +54,10 @@ For each region `render_at` runs three passes over the tree:
    text at every level. When a region's styles, tree, text (its string, font, size and
    scale) and rect all equal last frame's, compared in full rather than by hash, the pass
    is skipped and last frame's bounds stand: a hover or a caret blink re-lays out nothing.
-   A custom engine caller passes what a measure reads with `add_measured_node`; a node
-   added with `add_node_with_measure` keeps its region laid out every frame.
+   A custom engine caller passes what a measure reads with `add_measured_node`, as byte
+   parts (the count and each length are kept, so parts never run together); a node added
+   with `add_node_with_measure` keeps its region laid out every frame. `set_ligatures`
+   counts as a text input too, so switching it lays the text out again.
 3. **Draw** - walk top-down (parent before child, so z-order is correct),
    emitting quads, text, and sprites, and registering click hitboxes.
 

@@ -1342,7 +1342,7 @@ pub fn register_font_file(path: []const u8) bool {
 
 // Enable or disable ligatures + contextual alternates for ALL text shaping. A
 // code editor / monospace grid wants them off (a "=>" ligature collapses two
-// cells into one glyph and desyncs the caret). Call once at startup.
+// cells into one glyph and desyncs the caret). Text measures again the next frame.
 pub fn set_ligatures(enabled: bool) void {
     text_system.set_ligatures(enabled);
 }

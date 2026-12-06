@@ -275,6 +275,14 @@ pub fn register_app_font(path: []const u8) bool {
 // backends that don't support it.
 pub fn set_ligatures(on: bool) void {
     if (@hasDecl(native_text_mod, "set_ligatures")) native_text_mod.set_ligatures(on);
+    shaping_epoch_value +%= 1;
+}
+
+// Changes whenever a process-wide shaping setting does, so a layout pass that kept last
+// frame's text sizes (they are measured inputs, see node.text_inputs) measures again.
+var shaping_epoch_value: u32 = 0;
+pub fn shaping_epoch() u32 {
+    return shaping_epoch_value;
 }
 
 const NativeAtlas = switch (builtin.os.tag) {

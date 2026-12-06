@@ -635,6 +635,7 @@ const TextInputs = extern struct {
     font_size: f32,
     scale: f32, // 0: no builder, the approximate metrics of layout_rects
     font_id: u32,
+    shaping: u32, // text_system.shaping_epoch: ligatures switched since change widths
     weight: u16,
     truncate: u8,
     has_font_id: u8,
@@ -642,11 +643,12 @@ const TextInputs = extern struct {
 
 fn text_inputs(n: *const Node) TextInputs {
     std.debug.assert(n.kind == .text);
-    comptime std.debug.assert(@sizeOf(TextInputs) == 16); // no padding bytes to compare
+    comptime std.debug.assert(@sizeOf(TextInputs) == 20); // no padding bytes to compare
     return .{
         .font_size = n.font_size,
         .scale = if (measure_b) |b| b.scale_factor else 0,
         .font_id = n.font_id orelse 0,
+        .shaping = text_system.shaping_epoch(),
         .weight = @backingInt(n.weight),
         .truncate = @intFromBool(n.truncate),
         .has_font_id = @intFromBool(n.font_id != null),
@@ -1425,4 +1427,13 @@ fn text_family(n: *const Node) []const u8 {
     const default = (label.Style{}).font_family;
     std.debug.assert(default.len > 0);
     return if (n.font_family.len > 0) n.font_family else default;
+}
+
+test "switching ligatures changes every text node's measure inputs" {
+    var n = Node{ .kind = .text, .text = "a => b" };
+    const before = text_inputs(&n);
+    text_system.set_ligatures(true); // the default, so the shaping itself stays as it was
+    const after = text_inputs(&n);
+    try std.testing.expect(before.shaping != after.shaping);
+    try std.testing.expect(!std.mem.eql(u8, std.mem.asBytes(&before), std.mem.asBytes(&after)));
 }
