@@ -622,10 +622,10 @@ fn register_tree(eng: *LayoutEngine, n: *Node, depth: u32) RenderError!void {
     } else {
         n.id = try eng.add_node(n.style);
     }
-    for (n.children) |child| {
-        try register_tree(eng, child, depth + 1);
-        try eng.add_child(n.id, child.id);
-    }
+    // Each child's subtree first, then this node's children together, so they land as one
+    // run in the engine's kids array without moving.
+    for (n.children) |child| try register_tree(eng, child, depth + 1);
+    for (n.children) |child| try eng.add_child(n.id, child.id);
 }
 
 fn text_color(theme: *const Theme, n: *const Node) Rgba {

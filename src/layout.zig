@@ -45,7 +45,9 @@ fn finite_size(s: Size(f32)) Size(f32) {
 
 const LayoutNode = struct {
     style: Style,
-    children: std.ArrayListUnmanaged(LayoutId),
+    // The node's children: kids[kids_start..][0..kids_len] of its engine, one run a node.
+    kids_start: u32,
+    kids_len: u32,
     computed_bounds: Bounds(f32),
     content_size: Size(f32),
     measure_fn: ?MeasureFunc,
@@ -54,16 +56,13 @@ const LayoutNode = struct {
     fn init(style: Style) LayoutNode {
         return .{
             .style = style,
-            .children = .empty,
+            .kids_start = 0,
+            .kids_len = 0,
             .computed_bounds = .{},
             .content_size = .{},
             .measure_fn = null,
             .measure_ctx = null,
         };
-    }
-
-    fn deinit(self: *LayoutNode, allocator: std.mem.Allocator) void {
-        self.children.deinit(allocator);
     }
 };
 
@@ -71,9 +70,13 @@ pub const LayoutEngine = struct {
     allocator: std.mem.Allocator,
     // nodes is a high-water pool: its length only grows. `live` is the count
     // used this frame; slots [0, live) are the current tree. clear() keeps the
-    // slots (and each node's children-list capacity) so a steady-state UI does
-    // zero per-frame layout allocation after warm-up. LayoutId.index < live.
+    // slots (and the kids capacity) so a steady-state UI does zero per-frame
+    // layout allocation after warm-up. LayoutId.index < live.
     nodes: std.ArrayListUnmanaged(LayoutNode) = .empty,
+    // Every node's children, one contiguous run a node, in one array. A list of its own
+    // per node cost an allocation each (33,000 of them at 3,000 table rows, each a page
+    // under the page allocator) and kept its high-water capacity in every pool slot.
+    kids: std.ArrayListUnmanaged(LayoutId) = .empty,
     live: usize = 0,
     root: LayoutId = LayoutId.nil,
     // Measurements taken during one compute(), by node index, kept beside `nodes`. A flex
@@ -96,15 +99,13 @@ pub const LayoutEngine = struct {
     }
 
     pub fn deinit(self: *LayoutEngine) void {
-        for (self.nodes.items) |*node| {
-            node.deinit(self.allocator);
-        }
         self.nodes.deinit(self.allocator);
+        self.kids.deinit(self.allocator);
         self.memo.deinit(self.allocator);
     }
 
     pub fn clear(self: *LayoutEngine) void {
-        for (self.nodes.items[0..self.live]) |*node| node.children.clearRetainingCapacity();
+        self.kids.clearRetainingCapacity();
         self.live = 0;
         self.root = LayoutId.nil;
     }
@@ -113,6 +114,8 @@ pub const LayoutEngine = struct {
         if (self.live < self.nodes.items.len) {
             const n = &self.nodes.items[self.live];
             n.style = style;
+            n.kids_start = 0;
+            n.kids_len = 0;
             n.computed_bounds = .{};
             n.content_size = .{};
             n.measure_fn = null;
@@ -149,8 +152,28 @@ pub const LayoutEngine = struct {
         child: LayoutId,
     ) std.mem.Allocator.Error!void {
         if (parent.is_nil() or child.is_nil()) return;
-        std.debug.assert(parent.index < self.nodes.items.len);
-        try self.nodes.items[parent.index].children.append(self.allocator, child);
+        std.debug.assert(parent.index < self.live);
+        std.debug.assert(child.index < self.live);
+        const p = &self.nodes.items[parent.index];
+        // Children stay one run: a run that is not at the end of kids (another node got
+        // children since) moves there first. register_tree adds a node's children in one
+        // go, so the move is only for callers that interleave.
+        if (p.kids_len > 0 and p.kids_start + p.kids_len != self.kids.items.len) {
+            try self.kids.ensureUnusedCapacity(self.allocator, p.kids_len + 1);
+            const start: u32 = @intCast(self.kids.items.len);
+            const old = self.kids.items[p.kids_start..][0..p.kids_len];
+            self.kids.appendSliceAssumeCapacity(old);
+            p.kids_start = start;
+        }
+        if (p.kids_len == 0) p.kids_start = @intCast(self.kids.items.len);
+        try self.kids.append(self.allocator, child);
+        p.kids_len += 1;
+    }
+
+    fn kids_of(self: *const LayoutEngine, n: *const LayoutNode) []const LayoutId {
+        std.debug.assert(n.kids_start + n.kids_len <= self.kids.items.len);
+        std.debug.assert(n.kids_len <= self.live);
+        return self.kids.items[n.kids_start..][0..n.kids_len];
     }
 
     pub fn set_root(self: *LayoutEngine, id: LayoutId) void {
@@ -222,14 +245,14 @@ pub const LayoutEngine = struct {
         const content_height = @max(final_height - padding_v, 0);
 
         var children_size = Size(f32){ .width = 0, .height = 0 };
-        if (style.layers and node.children.items.len > 0) {
+        if (style.layers and node.kids_len > 0) {
             // Z-stack: every child gets the full content box, overlapping.
             const box = Bounds(f32){ .origin = available.origin, .size = .{ .width = content_width, .height = content_height } };
-            for (node.children.items) |child_id| {
+            for (self.kids_of(node)) |child_id| {
                 self.layout_node(child_id, box, depth + 1, box.size);
             }
             children_size = box.size;
-        } else if (style.display == .flex and node.children.items.len > 0) {
+        } else if (style.display == .flex and node.kids_len > 0) {
             children_size = self.layout_flex_children(
                 node,
                 available.origin,
@@ -280,7 +303,7 @@ pub const LayoutEngine = struct {
         if (depth > MAX_LAYOUT_DEPTH) return .{};
 
         const style = &node.style;
-        if (style.flex_wrap != .no_wrap and node.children.items.len > 1) {
+        if (style.flex_wrap != .no_wrap and node.kids_len > 1) {
             return self.layout_flex_wrap(node, parent_origin, content_width, content_height, depth);
         }
         const is_row = style.flex_direction.is_row();
@@ -293,7 +316,7 @@ pub const LayoutEngine = struct {
             self.resolve_px(style.column_gap)
         else
             self.resolve_px(style.row_gap);
-        const child_count = node.children.items.len;
+        const child_count = node.kids_len;
         const gap_count = if (child_count > 1) child_count - 1 else 0;
         const total_gap = gap * @as(f32, @floatFromInt(gap_count));
 
@@ -306,7 +329,7 @@ pub const LayoutEngine = struct {
         var base: [MAX_FLEX_CHILDREN]ChildBase = undefined;
         var total_fixed: f32 = 0;
         var total_flex_grow: f32 = 0;
-        for (node.children.items[0..n], 0..) |child_id, bi| {
+        for (self.kids_of(node)[0..n], 0..) |child_id, bi| {
             std.debug.assert(child_id.index < self.nodes.items.len);
             base[bi] = self.child_base(child_id, is_row, main_size, cross_size, depth);
             // Grow from the effective floor (max of basis and min) so a min-clamped
@@ -352,7 +375,7 @@ pub const LayoutEngine = struct {
         }
 
         const cross_offset = self.resolve_px(if (is_row) style.padding.top else style.padding.left);
-        const indices = node.children.items;
+        const indices = self.kids_of(node);
 
         var i: usize = 0;
         while (i < n) : (i += 1) {
@@ -384,7 +407,7 @@ pub const LayoutEngine = struct {
                     const at_size: SizeProposal = .{ .width = aw, .height = ah };
                     const m = finite_size(self.leaf_measure(child_id, at_size));
                     actual_cross = if (is_row) m.height else m.width;
-                } else if (child.children.items.len > 0) {
+                } else if (child.kids_len > 0) {
                     const intr = self.measure_intrinsic_size(child_id, aw, ah, depth + 1);
                     actual_cross = if (is_row) intr.height else intr.width;
                 }
@@ -454,7 +477,7 @@ pub const LayoutEngine = struct {
         const total_main = main_offset - gap - justify_gap + padding_end;
 
         var max_cross: f32 = 0;
-        for (node.children.items) |child_id| {
+        for (self.kids_of(node)) |child_id| {
             const child = &self.nodes.items[child_id.index];
             const child_cross_size = if (is_row)
                 child.computed_bounds.size.height
@@ -624,7 +647,7 @@ pub const LayoutEngine = struct {
             self.resolve_length(child.style.height, cross_size)
         else
             self.resolve_length(child.style.width, cross_size);
-        if (child.children.items.len > 0) {
+        if (child.kids_len > 0) {
             const av_w = if (is_row) main_size else cross_size;
             const av_h = if (is_row) cross_size else main_size;
             const intr = self.measure_intrinsic_size(child_id, av_w, av_h, depth + 1);
@@ -695,7 +718,7 @@ pub const LayoutEngine = struct {
         else
             self.resolve_px(style.column_gap);
 
-        const children = node.children.items;
+        const children = self.kids_of(node);
         // Release-safe hard cap: the per-line scratch is a fixed stack buffer, so
         // children past MAX_FLEX_CHILDREN are dropped rather than smashing the
         // stack. Asserts in debug; a UI row should never approach this.
@@ -857,7 +880,7 @@ pub const LayoutEngine = struct {
         p: FlexLineParams,
     ) f32 {
         const style = &node.style;
-        const children = node.children.items;
+        const children = self.kids_of(node);
         const base = p.base;
         const lo = p.lo;
         const hi = p.hi;
@@ -1087,14 +1110,14 @@ pub const LayoutEngine = struct {
         if (style.layers) {
             var w: f32 = 0;
             var h: f32 = 0;
-            for (node.children.items) |child_id| {
+            for (self.kids_of(node)) |child_id| {
                 const child = &self.nodes.items[child_id.index];
                 const cs: Size(f32) = if (child.measure_fn != null)
                     finite_size(self.leaf_measure(child_id, .{
                         .width = content_width,
                         .height = content_height,
                     }))
-                else if (child.children.items.len > 0)
+                else if (child.kids_len > 0)
                     self.measure_intrinsic_size(child_id, content_width, content_height, depth + 1)
                 else
                     .{
@@ -1115,14 +1138,14 @@ pub const LayoutEngine = struct {
         // intrinsic HEIGHT depends on how many lines the children break into at
         // this width. The single-line sum below would under-report it and a parent
         // stacking a sibling underneath us would overlap.
-        if (is_row and style.flex_wrap != .no_wrap and node.children.items.len > 1) {
+        if (is_row and style.flex_wrap != .no_wrap and node.kids_len > 1) {
             const main_gap = self.resolve_px(style.column_gap);
             const cross_gap = self.resolve_px(style.row_gap);
             // Same release-safe cap as layout_flex_wrap; both passes must agree on
             // the line count, so assert the bound here too (dropping past it would
             // under-report the stacked height the parent reserves for us).
-            std.debug.assert(node.children.items.len <= MAX_FLEX_CHILDREN);
-            const cap = @min(node.children.items.len, MAX_FLEX_CHILDREN);
+            std.debug.assert(node.kids_len <= MAX_FLEX_CHILDREN);
+            const cap = @min(node.kids_len, MAX_FLEX_CHILDREN);
 
             // grid_cols path: ceil(n/cols) lines of equal tracks. Mirror the layout
             // pass exactly (track width, count break) so the reported height matches
@@ -1136,7 +1159,7 @@ pub const LayoutEngine = struct {
                 var line_cross: f32 = 0;
                 var on_line: usize = 0;
                 var lines: usize = 0;
-                for (node.children.items[0..cap]) |child_id| {
+                for (self.kids_of(node)[0..cap]) |child_id| {
                     if (on_line == cols) {
                         stacked += line_cross;
                         lines += 1;
@@ -1163,7 +1186,7 @@ pub const LayoutEngine = struct {
             var stacked: f32 = 0;
             var lines: usize = 0;
             var on_line: usize = 0;
-            for (node.children.items[0..cap]) |child_id| {
+            for (self.kids_of(node)[0..cap]) |child_id| {
                 const cb = self.child_base(
                     child_id,
                     true,
@@ -1217,13 +1240,13 @@ pub const LayoutEngine = struct {
         // a trailing button), so reserve their widths too when measuring it.
         var fixed_after: f32 = 0;
         if (is_row) {
-            for (node.children.items) |child_id| {
+            for (self.kids_of(node)) |child_id| {
                 if (self.nodes.items[child_id.index].style.flex_grow > 0) continue;
                 fixed_after += self.measure_child(child_id, content_width, content_width, content_height, depth).width + gap;
             }
         }
 
-        for (node.children.items) |child_id| {
+        for (self.kids_of(node)) |child_id| {
             const grows = self.nodes.items[child_id.index].style.flex_grow > 0;
             if (is_row and !grows) fixed_after -= self.measure_child(child_id, content_width, content_width, content_height, depth).width + gap;
             const avail_w = if (!is_row)
@@ -1267,7 +1290,7 @@ pub const LayoutEngine = struct {
             child.content_size = size;
             return size;
         }
-        if (child.children.items.len > 0) {
+        if (child.kids_len > 0) {
             const size = self.measure_intrinsic_size(child_id, avail_w, content_height, depth + 1);
             child.content_size = size;
             return size;
@@ -1338,7 +1361,7 @@ pub const LayoutEngine = struct {
             return m.height;
         }
 
-        const kids = child.children.items;
+        const kids = self.kids_of(child);
         if (kids.len == 0) return 0;
 
         const style = child.style;
@@ -2157,4 +2180,70 @@ test "the memo keeps its room across a small and a big tree each frame, and give
     for (0..MEMO_SHRINK_RUNS) |_| try memo_tree(&eng, 1, 8);
     try std.testing.expectEqual(@as(usize, 10), eng.memo.capacity);
     try std.testing.expect(eng.nodes.items.len >= 405); // the node pool keeps its slots
+}
+
+test "children added in turns to two parents stay each parent's own run, in order" {
+    var eng = LayoutEngine.init(std.testing.allocator);
+    defer eng.deinit();
+    const a = try eng.add_node(.{});
+    const b = try eng.add_node(.{});
+    var kid: [5]LayoutId = undefined;
+    for (&kid) |*k| k.* = try eng.add_node(.{ .width = .{ .px = 1 } });
+    try eng.add_child(a, kid[0]);
+    try eng.add_child(b, kid[1]);
+    try eng.add_child(a, kid[2]); // a's run is no longer last: it moves
+    try eng.add_child(b, kid[3]);
+    try eng.add_child(a, kid[4]);
+    const got_a = eng.kids_of(&eng.nodes.items[a.index]);
+    const got_b = eng.kids_of(&eng.nodes.items[b.index]);
+    try std.testing.expectEqual(@as(usize, 3), got_a.len);
+    try std.testing.expectEqual(@as(usize, 2), got_b.len);
+    for (got_a, [_]LayoutId{ kid[0], kid[2], kid[4] }) |g, w| try std.testing.expectEqual(w, g);
+    for (got_b, [_]LayoutId{ kid[1], kid[3] }) |g, w| try std.testing.expectEqual(w, g);
+}
+
+// The tree memo_tree builds, with each node's children added together after their own
+// subtrees, as register_tree does.
+fn tree_by_runs(eng: *LayoutEngine, groups: usize, rows: usize) !void {
+    std.debug.assert(groups <= LayoutEngine.MAX_FLEX_CHILDREN);
+    std.debug.assert(rows <= LayoutEngine.MAX_FLEX_CHILDREN);
+    eng.clear();
+    const root = try eng.add_node(.{ .flex_direction = .column });
+    var group_ids: [LayoutEngine.MAX_FLEX_CHILDREN]LayoutId = undefined;
+    for (group_ids[0..groups]) |*g| {
+        g.* = try eng.add_node(.{ .flex_direction = .column });
+        var row_ids: [LayoutEngine.MAX_FLEX_CHILDREN]LayoutId = undefined;
+        for (row_ids[0..rows]) |*r| r.* = try eng.add_node(.{ .height = .{ .px = 1 } });
+        for (row_ids[0..rows]) |r| try eng.add_child(g.*, r);
+    }
+    for (group_ids[0..groups]) |g| try eng.add_child(root, g);
+    eng.set_root(root);
+    eng.compute(.{ .width = 100, .height = 1000 });
+}
+
+test "children added a node at a time take one run each, and lay out as added in turns" {
+    var by_runs = LayoutEngine.init(std.testing.allocator);
+    defer by_runs.deinit();
+    var in_turns = LayoutEngine.init(std.testing.allocator);
+    defer in_turns.deinit();
+    try tree_by_runs(&by_runs, 3, 4);
+    try memo_tree(&in_turns, 3, 4);
+    // 15 edges, 15 slots: no run moved.
+    try std.testing.expectEqual(@as(usize, 15), by_runs.kids.items.len);
+    try std.testing.expect(in_turns.kids.items.len > 15); // the groups' runs moved
+    try std.testing.expectEqual(by_runs.live, in_turns.live);
+    // Node indices differ between the two orders, so compare the rects in tree order.
+    const ra = &by_runs.nodes.items[by_runs.root.index];
+    const rb = &in_turns.nodes.items[in_turns.root.index];
+    for (by_runs.kids_of(ra), in_turns.kids_of(rb)) |ga, gb| {
+        try std.testing.expectEqual(by_runs.get_bounds(ga), in_turns.get_bounds(gb));
+        const ka = by_runs.kids_of(&by_runs.nodes.items[ga.index]);
+        const kb = in_turns.kids_of(&in_turns.nodes.items[gb.index]);
+        try std.testing.expectEqual(@as(usize, 4), ka.len);
+        for (ka, kb) |x, y| {
+            try std.testing.expectEqual(by_runs.get_bounds(x), in_turns.get_bounds(y));
+        }
+    }
+    by_runs.clear();
+    try std.testing.expectEqual(@as(usize, 0), by_runs.kids.items.len);
 }
