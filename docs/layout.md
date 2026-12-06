@@ -149,7 +149,10 @@ layout children cap.
 The viewport draws only what it shows (and 64 px past each edge, for shadows): rows
 scrolled away cost their layout but no quads or glyphs. They still report a `rect_out`
 box where they are, and a custom leaf among them still runs its draw with the output
-dropped, so a focused field keeps its editor. The same holds inside a slide's pages and
+dropped, so a focused field keeps its editor. A leaf built with `node.leaf_pure` (its
+draw only emits geometry, as the kit's badge, avatar, icon, separator, skeleton,
+determinate progress and charts) is skipped instead, and a culled subtree with neither
+is not entered at all. The same holds inside a slide's pages and
 through nested scrolls. A debug layout dump lists only the drawn nodes. One limit: a
 node whose children spill out of its own box (without `.clip`) by more than 64 px loses
 the spilled part when the node itself is culled; clip it or keep the spill smaller.

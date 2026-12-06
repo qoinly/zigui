@@ -88,6 +88,12 @@ pub const Node = struct {
     leaf_measure: ?LeafMeasure = null,
     leaf_draw: ?LeafDraw = null,
     leaf_ctx: *anyopaque = undefined,
+    // The leaf's draw has no effect off screen: culled, it is skipped whole. Unset, a
+    // leaf counts as having effects (focus, an editor, an animation clock) and still draws.
+    leaf_pure: bool = false,
+    // Whether anything in this subtree must still run off screen (a rect_out, a leaf that
+    // is not pure); set by register_tree each frame, read by draw_culled.
+    cull_walk: bool = false,
     // Buttons self-wire via their own paint option (for hover); this is for plain
     // boxes/leaves.
     on_click: ?callbacks.ClickFn = null,
@@ -173,6 +179,17 @@ pub const NodeExtra = struct {
 // + draw thunks + the arena-stored Options pointer; this is the ONLY bridge.
 pub fn leaf(a: A, m: LeafMeasure, d: LeafDraw, ctx: *anyopaque) *Node {
     return make(a, .{ .kind = .leaf, .leaf_measure = m, .leaf_draw = d, .leaf_ctx = ctx });
+}
+
+// A leaf whose draw has no effect that must run off screen (no hit box, focus, editor,
+// animation clock or app state; caches it warms do not count), so a culled one is
+// skipped instead of drawn and discarded.
+pub fn leaf_pure(a: A, m: LeafMeasure, d: LeafDraw, ctx: *anyopaque) *Node {
+    const n = leaf(a, m, d, ctx);
+    n.leaf_pure = true;
+    std.debug.assert(n.kind == .leaf);
+    std.debug.assert(n.leaf_draw != null);
+    return n;
 }
 
 // Terse container config -> engine Style. `align` is a keyword, so the cross-axis
@@ -686,6 +703,7 @@ fn register_tree(eng: *LayoutEngine, b: ?*RenderBuilder, n: *Node, depth: u32) R
     // run in the engine's kids array without moving.
     for (n.children) |child| try register_tree(eng, b, child, depth + 1);
     for (n.children) |child| try eng.add_child(n.id, child.id);
+    n.cull_walk = needs_cull_walk(n);
 }
 
 // Everything text_measure reads besides the text and the family: equal inputs measure equal.
@@ -1162,6 +1180,7 @@ fn draw_culled(
     std.debug.assert(depth <= MAX_DEPTH);
     std.debug.assert(g_cull != null);
     if (depth > MAX_DEPTH) return;
+    if (!n.cull_walk) return; // nothing below writes a rect or has effects: skip it whole
     const r = eng.get_bounds(n.id);
     const x = r.origin.x + ox;
     const y = r.origin.y + oy;
@@ -1180,6 +1199,16 @@ fn draw_culled(
     const cx = ox + (n.ext().slide_px orelse 0);
     const cy = oy - if (n.ext().scroll) |st| st.y else 0;
     for (n.children) |child| try draw_culled(b, eng, child, depth + 1, cx, cy, pc);
+}
+
+// After the children: whether draw_culled must enter this subtree.
+fn needs_cull_walk(n: *const Node) bool {
+    std.debug.assert(n.kind == .leaf or !n.leaf_pure); // only leaf_pure sets it
+    std.debug.assert(!n.leaf_pure or n.leaf_draw != null);
+    if (n.ext().rect_out != null) return true;
+    if (n.kind == .leaf and n.leaf_draw != null and !n.leaf_pure) return true;
+    for (n.children) |child| if (child.cull_walk) return true;
+    return false;
 }
 
 // The child kept its natural height (flex_shrink 0), so its laid-out height is
@@ -1441,7 +1470,7 @@ const CullProbe = struct {
     }
 };
 
-test "a scroll draws only the rows its viewport shows; culled rows keep rect_out and leaves" {
+test "a scroll draws its visible rows; culled rect_out and effect leaves run, pure ones skip" {
     const gpa = std.testing.allocator;
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
@@ -1450,6 +1479,7 @@ test "a scroll draws only the rows its viewport shows; culled rows keep rect_out
     var kids: [rows]*Node = undefined;
     var last_rect: [4]f32 = .{ -1, -1, -1, -1 };
     var probe: CullProbe = .{};
+    var pure_probe: CullProbe = .{};
     for (&kids, 0..) |*k, i| {
         const fill = Rgba{ .r = 0.5, .g = 0.5, .b = 0.5, .a = 1 };
         const ro: ?*[4]f32 = if (i == rows - 1) &last_rect else null;
@@ -1457,6 +1487,8 @@ test "a scroll draws only the rows its viewport shows; culled rows keep rect_out
     }
     // The last row holds a leaf, as a focused field would: far below the viewport.
     kids[rows - 1].children = &.{leaf(a, CullProbe.measure, CullProbe.draw, &probe)};
+    // A row away with a leaf that only draws: culled, so never called.
+    kids[rows - 50].children = &.{leaf_pure(a, CullProbe.measure, CullProbe.draw, &pure_probe)};
     // A flex container lays out at most MAX_FLEX_CHILDREN: groups of 100, as an app nests them.
     var groups: [rows / 100]*Node = undefined;
     for (&groups, 0..) |*g, i| g.* = col(a, .{}, kids[i * 100 ..][0..100]);
@@ -1488,6 +1520,9 @@ test "a scroll draws only the rows its viewport shows; culled rows keep rect_out
     try std.testing.expect(prims.items.len >= 10);
     try std.testing.expectEqual(@as(f32, (rows - 1) * 20), last_rect[1]);
     try std.testing.expectEqual(@as(u32, 1), probe.draws); // drawn, its quad dropped
+    try std.testing.expectEqual(@as(u32, 0), pure_probe.draws);
+    try std.testing.expect(!kids[10].cull_walk); // a plain culled row is not entered
+    try std.testing.expect(kids[rows - 1].cull_walk and root.cull_walk);
     try std.testing.expect(g_cull == null); // the tree's rect does not leak to the next one
 }
 

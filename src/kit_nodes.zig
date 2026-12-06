@@ -150,7 +150,7 @@ const BadgeSpec = struct {
 pub fn badge(a: A, theme: *const Theme, text: []const u8, variant: Variant) *Node {
     const spec = a.create(BadgeSpec) catch @panic("node arena oom");
     spec.* = .{ .theme = theme, .text = text, .variant = variant };
-    return node.leaf(a, BadgeSpec.measure, BadgeSpec.draw, spec);
+    return node.leaf_pure(a, BadgeSpec.measure, BadgeSpec.draw, spec);
 }
 
 const AvatarSpec = struct {
@@ -173,7 +173,7 @@ const AvatarSpec = struct {
 pub fn avatar(a: A, theme: *const Theme, initials: []const u8, size: f32) *Node {
     const spec = a.create(AvatarSpec) catch @panic("node arena oom");
     spec.* = .{ .theme = theme, .initials = initials, .size = size };
-    return node.leaf(a, AvatarSpec.measure, AvatarSpec.draw, spec);
+    return node.leaf_pure(a, AvatarSpec.measure, AvatarSpec.draw, spec);
 }
 
 // Shared wiring for the simple toggle/select leaves (checkbox, switch, radio):
@@ -300,7 +300,7 @@ const KbdSpec = struct {
 pub fn kbd(a: A, theme: *const Theme, keys: []const []const u8) *Node {
     const spec = a.create(KbdSpec) catch @panic("node arena oom");
     spec.* = .{ .theme = theme, .keys = keys };
-    return node.leaf(a, KbdSpec.measure, KbdSpec.draw, spec);
+    return node.leaf_pure(a, KbdSpec.measure, KbdSpec.draw, spec);
 }
 
 pub const ToggleBtn = struct {
@@ -392,7 +392,7 @@ const IconSpec = struct {
 pub fn icon(a: A, ic: icon_render.Icon, opts: IconOpts) *Node {
     const spec = a.create(IconSpec) catch @panic("node arena oom");
     spec.* = .{ .glyph = ic, .opts = opts };
-    return node.leaf(a, IconSpec.measure, IconSpec.draw, spec);
+    return node.leaf_pure(a, IconSpec.measure, IconSpec.draw, spec);
 }
 
 const SeparatorSpec = struct {
@@ -427,7 +427,7 @@ const SeparatorSpec = struct {
 pub fn separator(a: A, theme: *const Theme, orientation: separator_kit.Orientation) *Node {
     const spec = a.create(SeparatorSpec) catch @panic("node arena oom");
     spec.* = .{ .theme = theme, .orientation = orientation };
-    return node.leaf(a, SeparatorSpec.measure, SeparatorSpec.draw, spec);
+    return node.leaf_pure(a, SeparatorSpec.measure, SeparatorSpec.draw, spec);
 }
 
 const FrameSpec = struct {
@@ -551,7 +551,7 @@ const SkeletonSpec = struct {
 pub fn skeleton(a: A, theme: *const Theme, w: f32, h: f32, radius: f32) *Node {
     const spec = a.create(SkeletonSpec) catch @panic("node arena oom");
     spec.* = .{ .theme = theme, .w = w, .h = h, .radius = radius };
-    return node.leaf(a, SkeletonSpec.measure, SkeletonSpec.draw, spec);
+    return node.leaf_pure(a, SkeletonSpec.measure, SkeletonSpec.draw, spec);
 }
 
 const ProgressSpec = struct {
@@ -588,7 +588,8 @@ const ProgressSpec = struct {
 pub fn progress(a: A, theme: *const Theme, value: f32, height: f32) *Node {
     const spec = a.create(ProgressSpec) catch @panic("node arena oom");
     spec.* = .{ .theme = theme, .value = value, .height = height };
-    return node.leaf(a, ProgressSpec.measure, ProgressSpec.draw, spec);
+    // Determinate: no clock, so a culled bar is skipped; the indeterminate one keeps ticking.
+    return node.leaf_pure(a, ProgressSpec.measure, ProgressSpec.draw, spec);
 }
 
 pub fn progress_indeterminate(
@@ -1392,7 +1393,7 @@ const LineChartSpec = struct {
 pub fn line_chart(a: A, o: chart_kit.LineChartOptions, height: f32) *Node {
     const spec = a.create(LineChartSpec) catch @panic("node arena oom");
     spec.* = .{ .o = o, .height = height };
-    return node.leaf(a, LineChartSpec.measure, LineChartSpec.draw, spec);
+    return node.leaf_pure(a, LineChartSpec.measure, LineChartSpec.draw, spec);
 }
 
 const BarChartSpec = struct {
@@ -1413,7 +1414,7 @@ const BarChartSpec = struct {
 pub fn bar_chart(a: A, o: chart_kit.BarChartOptions, height: f32) *Node {
     const spec = a.create(BarChartSpec) catch @panic("node arena oom");
     spec.* = .{ .o = o, .height = height };
-    return node.leaf(a, BarChartSpec.measure, BarChartSpec.draw, spec);
+    return node.leaf_pure(a, BarChartSpec.measure, BarChartSpec.draw, spec);
 }
 
 const DonutSpec = struct {
@@ -1439,7 +1440,7 @@ const DonutSpec = struct {
 pub fn donut(a: A, o: chart_kit.DonutChartOptions, height: f32) *Node {
     const spec = a.create(DonutSpec) catch @panic("node arena oom");
     spec.* = .{ .o = o, .height = height };
-    return node.leaf(a, DonutSpec.measure, DonutSpec.draw, spec);
+    return node.leaf_pure(a, DonutSpec.measure, DonutSpec.draw, spec);
 }
 
 // An overlay dialog. The leaf fills the overlay region; draw frosts everything
