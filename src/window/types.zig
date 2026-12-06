@@ -124,8 +124,14 @@ pub const TitlebarOptions = struct {
     content_left: f64 = 16, // body content-left pad; the close button aligns here
 };
 
+// The longest app id a window carries; a longer one is cut to this.
+pub const MAX_APP_ID = 128;
+
 pub const NativeShellOptions = struct {
     title: []const u8,
+    // Wayland's xdg_toplevel app_id: the name a compositor matches to the app's .desktop file
+    // (its file name without .desktop) for the dock icon and grouping. Up to MAX_APP_ID bytes.
+    app_id: []const u8 = "zigui",
     width: f64 = 1100,
     height: f64 = 720,
     min_width: f64 = 720,

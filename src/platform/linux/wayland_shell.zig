@@ -336,7 +336,8 @@ fn create_protocol_objects(win: *ShellWindow, opts: types.NativeShellOptions) Er
     @memcpy(title_buf[0..title_len], opts.title[0..title_len]);
     title_buf[title_len] = 0;
     wl.toplevel_set_title(win.toplevel.?, @ptrCast(&title_buf));
-    wl.toplevel_set_app_id(win.toplevel.?, "zigui");
+    var id_buf: [types.MAX_APP_ID + 1]u8 = undefined;
+    wl.toplevel_set_app_id(win.toplevel.?, app_id_z(opts.app_id, &id_buf));
     wl.toplevel_set_min_size(
         win.toplevel.?,
         @intFromFloat(opts.min_width),
@@ -2127,4 +2128,25 @@ pub fn display_bounds(index: u32) geometry.BoundsF {
 
 fn output_usable(info: *const wl.OutputInfo) bool {
     return info.proxy != null and info.mode_w > 0;
+}
+
+// The app id as the protocol's NUL-terminated string: cut to MAX_APP_ID, and "zigui" when empty
+// (a toplevel with no app id gets no icon at all).
+fn app_id_z(id: []const u8, buf: *[types.MAX_APP_ID + 1]u8) [*:0]const u8 {
+    const src = if (id.len == 0) "zigui" else id;
+    const n = @min(src.len, types.MAX_APP_ID);
+    @memcpy(buf[0..n], src[0..n]);
+    buf[n] = 0;
+    std.debug.assert(n > 0 and n <= types.MAX_APP_ID);
+    std.debug.assert(buf[n] == 0);
+    return buf[0..n :0];
+}
+
+test "the app id reaches the protocol NUL-terminated, cut to the cap, never empty" {
+    var buf: [types.MAX_APP_ID + 1]u8 = undefined;
+    const named = std.mem.span(app_id_z("app.usedover.dover", &buf));
+    try std.testing.expectEqualStrings("app.usedover.dover", named);
+    try std.testing.expectEqualStrings("zigui", std.mem.span(app_id_z("", &buf)));
+    const long: [types.MAX_APP_ID + 10]u8 = @splat('x');
+    try std.testing.expectEqual(types.MAX_APP_ID, std.mem.span(app_id_z(&long, &buf)).len);
 }

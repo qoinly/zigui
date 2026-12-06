@@ -16,11 +16,18 @@ defer app.deinit();
 | Option | Type | Default | Meaning |
 |---|---|---|---|
 | `title` | `[]const u8` | `""` | window title |
+| `app_id` | `[]const u8` | `"zigui"` | the app's id on Wayland, for every window it opens (see below) |
 | `size` | `[2]f32` | required | initial logical size; asserts both `> 0` |
 | `min_size` | `?[2]f32` | `null` | resize floor; null falls back to `320 x 240` |
 | `theme` | `?Theme` | `null` | starting theme; null uses `default_dark` |
 | `feel` | `Feel` | `.liquid_glass` | window chrome feel (see below) |
 | `titlebar_height` | `?f32` | `null` | custom title-band height; null uses the platform default |
+
+On Wayland a compositor finds a window's icon and groups its windows by the toplevel's app id,
+matched to the `.desktop` file of the same name. Set `app_id` to that file's name without
+`.desktop` (for `app.example.notes.desktop`, `.app_id = "app.example.notes"`), or the dock shows
+a generic icon. Windows opened later with `open_window` carry the same id. It is cut to 128
+bytes; an empty one stays `"zigui"`. X11 and the other platforms don't read it.
 
 On desktop, `size` is the whole window, and that includes the title band zigui
 draws at the top (37 points unless you set `titlebar_height`). Your body is laid

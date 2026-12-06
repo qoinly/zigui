@@ -314,12 +314,18 @@ pub const App = struct {
     // Defaults an extra window inherits when its options leave them unset.
     main_size: [2]f32 = .{ 0, 0 },
     main_min: [2]f32 = .{ MIN_W, MIN_H },
+    // Options.app_id, kept for the windows opened later.
+    app_id_buf: [types.MAX_APP_ID]u8 = undefined,
+    app_id_len: usize = 0,
     next_id: u32 = 2, // the first id auto-assigned to an opened window (main is 1)
     // Fires when a non-main window closes, so the app can drop per-window state.
     closed_cb: ?*const fn (?*anyopaque, u32) void = null,
 
     pub const Options = struct {
         title: []const u8 = "",
+        // The app's id on Wayland (xdg_toplevel app_id), for every window it opens: name it as
+        // the app's .desktop file is named, e.g. "app.example.notes", so the dock shows its icon.
+        app_id: []const u8 = "zigui",
         size: [2]f32,
         min_size: ?[2]f32 = null,
         theme: ?types.Theme = null,
@@ -357,6 +363,7 @@ pub const App = struct {
         const theme = opts.theme orelse types.Theme.default_dark();
         const handle = try window.open_custom_shell(.{
             .title = opts.title,
+            .app_id = opts.app_id,
             .width = @floatCast(opts.size[0]),
             .height = @floatCast(opts.size[1]),
             .min_width = if (opts.min_size) |m| @floatCast(m[0]) else MIN_W,
@@ -389,7 +396,16 @@ pub const App = struct {
         self.win.set_title(opts.title);
         self.main_size = opts.size;
         if (opts.min_size) |m| self.main_min = m;
+        self.app_id_len = @min(opts.app_id.len, self.app_id_buf.len); // a longer one is cut
+        @memcpy(self.app_id_buf[0..self.app_id_len], opts.app_id[0..self.app_id_len]);
         return self;
+    }
+
+    // The app id every window of this app carries (Options.app_id, cut to MAX_APP_ID).
+    pub fn app_id(self: *const App) []const u8 {
+        std.debug.assert(self.app_id_len <= self.app_id_buf.len);
+        std.debug.assert(self.app_id_buf.len == types.MAX_APP_ID);
+        return self.app_id_buf[0..self.app_id_len];
     }
 
     // views.body builds the body tree each frame; views.titlebar (optional) fills
@@ -471,6 +487,7 @@ pub const App = struct {
         const theme = opts.theme orelse types.Theme.default_dark();
         const handle = try window.open_custom_shell(.{
             .title = title,
+            .app_id = self.app_id(),
             .width = @floatCast(size[0]),
             .height = @floatCast(size[1]),
             .min_width = @floatCast(min[0]),
