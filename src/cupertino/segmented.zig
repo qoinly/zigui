@@ -286,6 +286,7 @@ fn labels(o: Options, fill: ?Rgba) *Node {
             .radius = THUMB_H / 2,
             .semantics = &.{
                 .role = .tab,
+                .key = @as(u64, i) + 1,
                 .merge = true,
                 .flags = .{ .selected = i == o.selected },
             },

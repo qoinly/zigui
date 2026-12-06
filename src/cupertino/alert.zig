@@ -10,6 +10,7 @@
 
 const std = @import("std");
 const node = @import("../node.zig");
+const semantics = @import("../semantics.zig");
 const frame_ctx = @import("../frame_ctx.zig");
 const mix = @import("../kit/theme_resolve.zig").mix;
 const Rgba = @import("../color.zig").Rgba;
@@ -472,7 +473,7 @@ fn capsule(o: Options, i: usize, v: f32, width: f32) *Node {
         .radius = BTN_H / 2,
         .on_click = if (a.disabled) pd.swallow else pick,
         .click_ctx = if (a.disabled) @as(*anyopaque, o.state) else @as(*anyopaque, p),
-        .semantics = &.{ .flags = .{ .disabled = a.disabled } },
+        .semantics = &.{ .key = semantics.key_of(a.label), .flags = .{ .disabled = a.disabled } },
     }, &.{node.text(fc.arena, a.label, .{
         .size = TITLE,
         .weight = if (a.preferred) .semi_bold else .normal,

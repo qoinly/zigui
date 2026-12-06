@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const node = @import("../node.zig");
+const semantics = @import("../semantics.zig");
 const kit_nodes = @import("../kit_nodes.zig");
 const types = @import("../window/types.zig");
 const callbacks = @import("../callbacks.zig");
@@ -119,6 +120,7 @@ pub fn tile(a: A, t: *const Theme, o: Tile) *Node {
         .on_long_press = o.on_long_press,
         .click_ctx = o.ctx,
         .rect_out = o.rect_out,
+        .semantics = &.{ .key = semantics.key_of(o.title) },
     }, kids.slice());
 }
 

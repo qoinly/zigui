@@ -1410,6 +1410,16 @@ pub fn with_default_ctx(a: Actions, click_ctx: ?*anyopaque) Actions {
     return out;
 }
 
+// A key from a control's own words (a button's label, a row's title), so its id stays its own
+// when controls are inserted before it. Two controls with the same words in one scope still get
+// distinct ids, in order.
+pub fn key_of(text: []const u8) u64 {
+    if (text.len == 0) return 0;
+    const k = std.hash.Wyhash.hash(0x6b65, text) | 1;
+    std.debug.assert(k != 0);
+    return k;
+}
+
 // Whether builders attach semantics now: a frame of a collecting window is being built.
 pub fn building() bool {
     if (comptime !enabled) return false;
@@ -2082,4 +2092,29 @@ test "an item key used twice in one scope is counted for the lint" {
     try t.layout(requests(&same, .item, false));
     _ = try t.collect_semantics();
     try std.testing.expectEqual(@as(u16, 1), t.semantics_state.snapshot().?.duplicate_keys);
+}
+
+fn kit_buttons(with_delete: bool) *Node {
+    const cancel = zigui.button("Cancel", .{});
+    if (!with_delete) return zigui.row(.{}, &.{cancel});
+    return zigui.row(.{}, &.{ zigui.button("Delete", .{}), cancel });
+}
+
+test "a kit button keyed by its label keeps its id when another is inserted before it" {
+    if (comptime !enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 400, 400);
+    defer t.deinit();
+    t.begin(null);
+    try t.layout(kit_buttons(false));
+    _ = try t.collect_semantics();
+    const cancel = id_of(t.semantics_state.snapshot().?, "Cancel").?;
+    _ = t.arena.reset(.retain_capacity);
+    t.rects = .empty;
+    t.eng.clear();
+    t.begin(null);
+    try t.layout(kit_buttons(true));
+    _ = try t.collect_semantics();
+    const s = t.semantics_state.snapshot().?;
+    try std.testing.expectEqual(cancel, id_of(s, "Cancel").?);
+    try std.testing.expect(id_of(s, "Delete").? != cancel);
 }

@@ -192,7 +192,11 @@ fn cells(m: Metrics, o: Options, ws: []const f32, pos: f32, out: *Kids(MAX_TABS)
             .justify = .center,
             .on_click = tap,
             .click_ctx = p,
-            .semantics = &.{ .role = .tab, .flags = .{ .selected = i == o.active } },
+            .semantics = &.{
+                .role = .tab,
+                .key = @as(u64, i) + 1,
+                .flags = .{ .selected = i == o.active },
+            },
         }, &.{
             // The label's line box keeps room for descenders it never draws; this evens the ink.
             node.col(fc.arena, .{ .height = 3, .shrink = 0 }, &.{}),

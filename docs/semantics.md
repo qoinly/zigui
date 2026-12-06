@@ -136,7 +136,10 @@ in its *scope*. A scope starts at a box with a `key`, at each `scroll`, and at t
 - a label change keeps the id ("Save" becoming "Saving" keeps VoiceOver on it);
 - a keyed row keeps its id when rows are inserted above it;
 - an unkeyed element moves to another id when an element of the same role appears before it
-  in its scope. Nothing breaks, but the screen reader may lose its place: key list rows.
+  in its scope. Nothing breaks, but the screen reader may lose its place, and an action on the
+  old id is refused (see Activation): key list rows.
+- kit controls key themselves: a `button`, an alert action and a list tile by their label or
+  title, tabs and segments by their index.
 - inside a `scroll`, ids follow the position in the tree, so content scrolled far away (and
   left out) does not move the ids of what is on screen.
 
