@@ -57,7 +57,8 @@ For each region `render_at` runs three passes over the tree:
    A custom engine caller passes what a measure reads with `add_measured_node`, as byte
    parts (the count and each length are kept, so parts never run together); a node added
    with `add_node_with_measure` keeps its region laid out every frame. `set_ligatures`
-   counts as a text input too, so switching it lays the text out again.
+   counts as a text input too, so switching it lays the text out again (call it on the
+   UI thread).
 3. **Draw** - walk top-down (parent before child, so z-order is correct),
    emitting quads, text, and sprites, and registering click hitboxes.
 
