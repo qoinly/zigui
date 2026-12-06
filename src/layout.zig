@@ -1466,19 +1466,8 @@ pub const LayoutEngine = struct {
         var w: f32 = 0;
         var h: f32 = 0;
         for (self.kids_of(node)) |child_id| {
-            const child = &self.nodes.items[child_id.index];
-            const cs: Size(f32) = if (child.measure_fn != null)
-                finite_size(self.leaf_measure(child_id, .{
-                    .width = box.content_w,
-                    .height = box.content_h,
-                }))
-            else if (child.kids_len > 0)
-                self.measure_intrinsic_size(child_id, box.content_w, box.content_h, depth + 1)
-            else
-                .{
-                    .width = self.resolve_length(child.style.width, box.content_w) orelse 0,
-                    .height = self.resolve_length(child.style.height, box.content_h) orelse 0,
-                };
+            const cw = box.content_w;
+            const cs = self.measure_child(child_id, cw, cw, box.content_h, depth);
             w = @max(w, cs.width);
             h = @max(h, cs.height);
         }
@@ -1610,21 +1599,36 @@ pub const LayoutEngine = struct {
     }
 
     // One child's intrinsic size, offered `avail_w` across (percent widths resolve against
-    // `content_width`). Records it as the child's content size, as layout expects.
-    fn measure_child(self: *LayoutEngine, child_id: LayoutId, avail_w: f32, content_width: f32, content_height: f32, depth: u32) Size(f32) {
+    // `content_width`), as its parent's intrinsic measure counts it: clamped to the child's
+    // px min and max as the layout pass will clamp it, or a min_width wider than the content
+    // (a one-digit badge kept round) is drawn wider than the parent made room for. A percent
+    // bound is left out: against a parent still being sized it is cyclic, so it counts as
+    // indefinite, as CSS and the min-content probe treat it.
+    fn measure_child(
+        self: *LayoutEngine,
+        child_id: LayoutId,
+        avail_w: f32,
+        content_width: f32,
+        content_height: f32,
+        depth: u32,
+    ) Size(f32) {
+        std.debug.assert(!child_id.is_nil()); // a parent's kids are registered nodes
+        std.debug.assert(child_id.index < self.nodes.items.len);
         const child = &self.nodes.items[child_id.index];
-        if (child.measure_fn != null) {
-            const proposal: SizeProposal = .{ .width = avail_w, .height = content_height };
-            const size = finite_size(self.leaf_measure(child_id, proposal));
-            return size;
-        }
-        if (child.kids_len > 0) {
-            const size = self.measure_intrinsic_size(child_id, avail_w, content_height, depth + 1);
-            return size;
-        }
+        const offer: SizeProposal = .{ .width = avail_w, .height = content_height };
+        const raw: Size(f32) = if (child.measure_fn != null)
+            finite_size(self.leaf_measure(child_id, offer))
+        else if (child.kids_len > 0)
+            self.measure_intrinsic_size(child_id, avail_w, content_height, depth + 1)
+        else
+            .{
+                .width = self.resolve_length(child.style.width, content_width) orelse 0,
+                .height = self.resolve_length(child.style.height, content_height) orelse 0,
+            };
+        const st = &child.style;
         return .{
-            .width = self.resolve_length(child.style.width, content_width) orelse 0,
-            .height = self.resolve_length(child.style.height, content_height) orelse 0,
+            .width = clamp_px(raw.width, st.min_width, st.max_width),
+            .height = clamp_px(raw.height, st.min_height, st.max_height),
         };
     }
 
@@ -1635,6 +1639,18 @@ pub const LayoutEngine = struct {
             .px => |v| v,
             .percent => |v| parent * v / 100.0,
         };
+    }
+
+    // clamp_axis for px bounds only (max first, then min, floored at 0); percent and auto
+    // bounds leave the size as it is.
+    fn clamp_px(value: f32, min_len: Length, max_len: Length) f32 {
+        var out = value;
+        if (max_len == .px) out = @min(out, @max(max_len.px, 0));
+        if (min_len == .px) out = @max(out, @max(min_len.px, 0));
+        // Hold for any value and bound, NaN and infinities too (@max/@min drop a NaN).
+        std.debug.assert(min_len != .px or out >= @max(min_len.px, 0));
+        std.debug.assert(min_len == .px or max_len != .px or out <= @max(max_len.px, 0));
+        return out;
     }
 
     // Clamp one axis size to [min, max] resolved against `parent`. .auto bounds
@@ -2213,6 +2229,29 @@ test "flex_shrink distributes negative free space" {
 
     try std.testing.expect(eng.get_bounds(a).size.width == 60);
     try std.testing.expect(eng.get_bounds(b).size.width == 60);
+}
+
+test "a parent's intrinsic width counts a child's min_width, as the badge is drawn" {
+    var eng = LayoutEngine.init(std.testing.allocator);
+    defer eng.deinit();
+    // A tab: [label 50][badge: 14 of text, min 16] in an auto row, beside a sibling tab.
+    const strip = try eng.add_node(.{ .flex_direction = .row, .width = .{ .px = 300 } });
+    const tab = try eng.add_node(.{ .flex_direction = .row, .flex_shrink = 0 });
+    const label = try eng.add_node(.{ .width = .{ .px = 50 }, .height = .{ .px = 16 } });
+    const badge = try eng.add_node(.{ .flex_direction = .row, .min_width = .{ .px = 16 } });
+    const digit = try eng.add_node(.{ .width = .{ .px = 14 }, .height = .{ .px = 16 } });
+    const next = try eng.add_node(.{ .width = .{ .px = 40 }, .height = .{ .px = 16 } });
+    try eng.add_child(badge, digit);
+    try eng.add_child(tab, label);
+    try eng.add_child(tab, badge);
+    try eng.add_child(strip, tab);
+    try eng.add_child(strip, next);
+    eng.set_root(strip);
+    eng.compute(.{ .width = 300, .height = 100 });
+    try std.testing.expectEqual(@as(f32, 16), eng.get_bounds(badge).size.width);
+    // The tab makes room for the drawn 16, not the measured 14: the next tab starts after it.
+    try std.testing.expectEqual(@as(f32, 66), eng.get_bounds(tab).size.width);
+    try std.testing.expectEqual(@as(f32, 66), eng.get_bounds(next).origin.x);
 }
 
 test "flex_shrink floors a child at its min_width" {
@@ -3071,4 +3110,26 @@ test "a kept size is the measure's own: the same bytes through another measure a
     // Same slot, same bytes, another measure: its own size, not the kept one.
     t = try line_frame_with(&eng, &l, 280, true, short_line);
     try std.testing.expectEqual(@as(f32, 5), eng.get_bounds(t).size.height);
+}
+
+test "a percent min_width does not grow an auto parent's intrinsic width" {
+    var eng = LayoutEngine.init(std.testing.allocator);
+    defer eng.deinit();
+    // A 20 wide kid with min 50%, in an auto tab, in a 300 strip: the tab stays 20 (the
+    // percent is cyclic while the tab is being sized), and the next tab sits right after it.
+    const strip = try eng.add_node(.{ .flex_direction = .row, .width = .{ .px = 300 } });
+    const tab = try eng.add_node(.{ .flex_direction = .row, .flex_shrink = 0 });
+    const kid = try eng.add_node(.{
+        .width = .{ .px = 20 },
+        .height = .{ .px = 10 },
+        .min_width = .{ .percent = 50 },
+    });
+    const next = try eng.add_node(.{ .width = .{ .px = 40 }, .height = .{ .px = 10 } });
+    try eng.add_child(tab, kid);
+    try eng.add_child(strip, tab);
+    try eng.add_child(strip, next);
+    eng.set_root(strip);
+    eng.compute(.{ .width = 300, .height = 100 });
+    try std.testing.expectEqual(@as(f32, 20), eng.get_bounds(tab).size.width);
+    try std.testing.expectEqual(@as(f32, 20), eng.get_bounds(next).origin.x);
 }
