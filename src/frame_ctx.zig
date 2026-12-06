@@ -15,6 +15,8 @@ pub const FrameCtx = struct {
     state: ?*anyopaque = null, // the caller's run state; handed back to callbacks
     window_id: u32 = 1, // which window is rendering; the first window is 1
     window_title: []const u8 = "", // its title, so a shared view can label itself
+    // The window collects semantics this frame: builders attach theirs (semantics.building).
+    semantics: bool = false,
 };
 
 var current: ?*FrameCtx = null;

@@ -34,6 +34,12 @@ pub fn build(b: *std.Build) void {
     ios_app.addOption(bool, "swift_bridge", swift_bridge);
     zigui.addOptions("ios_app", ios_app);
 
+    // -Dsemantics=false compiles the screen-reader layer out (docs/semantics.md).
+    const semantics_options = b.addOptions();
+    const semantics_on = b.option(bool, "semantics", "Screen reader support") orelse true;
+    semantics_options.addOption(bool, "enabled", semantics_on);
+    zigui.addOptions("semantics_options", semantics_options);
+
     const zigui_tests = b.addTest(.{ .root_module = zigui });
     const run_zigui_tests = b.addRunArtifact(zigui_tests);
 
@@ -312,6 +318,8 @@ pub const AndroidApkOptions = struct {
     // each library's rules). The R8 mapping is installed beside the APK.
     shrink: bool = false,
     pg_confs: []const std.Build.LazyPath = &.{},
+    // Screen reader support; false compiles it out (docs/semantics.md).
+    semantics: bool = true,
 };
 
 // A library's res/ directory and the package its R class belongs to.
@@ -726,6 +734,7 @@ fn android_lib(
         .android_biometric = opts.include_biometric,
         .android_qr_scanner = opts.include_qr_scanner,
         .android_java_bridge = opts.include_java_bridge,
+        .semantics = opts.semantics,
     });
     const zigui = zigui_dep.module("zigui");
     const lib = b.addLibrary(.{
@@ -815,6 +824,8 @@ pub const IOSAppOptions = struct {
     // napi.swift: the app's Zig calls its Swift classes by name and takes what they post
     // through ZiguiBridge. Needs swift_sources.
     include_swift_bridge: bool = false,
+    // Screen reader support; false compiles it out (docs/semantics.md).
+    semantics: bool = true,
 };
 
 // Null on a non-macOS host: the simulator SDK and simctl come with Xcode, and resolving the SDK
@@ -836,6 +847,7 @@ pub fn iosApp(b: *std.Build, opts: IOSAppOptions) ?*std.Build.Step {
         .optimize = opts.optimize,
         .ios_bundle_id = opts.bundle_id,
         .ios_swift_bridge = opts.include_swift_bridge,
+        .semantics = opts.semantics,
     });
     const zigui = zigui_dep.module("zigui");
     const exe = b.addExecutable(.{
@@ -1023,10 +1035,12 @@ pub const AppOptions = struct {
 pub fn app(b: *std.Build, opts: AppOptions) void {
     const optimize = b.standardOptimizeOption(.{});
     const device = b.option([]const u8, "device", "device id for `zig build run`") orelse "";
+    const semantics = b.option(bool, "semantics", "Screen reader support (default on)") orelse true;
     var targets: [3]RunTarget = undefined;
     var n: u8 = 0;
     if (opts.desktop) |d| {
-        targets[n] = .{ .name = "desktop", .step = desktopExe(b, opts.source, d.name, optimize) };
+        const step = desktop_exe(b, opts.source, d.name, optimize, semantics);
+        targets[n] = .{ .name = "desktop", .step = step };
         n += 1;
     }
     if (opts.android) |a| {
@@ -1046,6 +1060,7 @@ pub fn app(b: *std.Build, opts: AppOptions) void {
             .include_secure_store = a.include_secure_store,
             .include_qr_scanner = a.include_qr_scanner,
             .include_java_bridge = a.include_java_bridge,
+            .semantics = semantics,
         });
         targets[n] = .{ .name = "android", .step = run };
         n += 1;
@@ -1063,6 +1078,7 @@ pub fn app(b: *std.Build, opts: AppOptions) void {
             .swift_sources = i.swift_sources,
             .frameworks = i.frameworks,
             .include_swift_bridge = i.include_swift_bridge,
+            .semantics = semantics,
         });
         targets[n] = .{ .name = "ios", .step = run };
         n += 1;
@@ -1077,8 +1093,22 @@ pub fn desktopExe(
     name: []const u8,
     optimize: std.builtin.OptimizeMode,
 ) *std.Build.Step {
+    return desktop_exe(b, source, name, optimize, true);
+}
+
+fn desktop_exe(
+    b: *std.Build,
+    source: std.Build.LazyPath,
+    name: []const u8,
+    optimize: std.builtin.OptimizeMode,
+    semantics: bool,
+) *std.Build.Step {
     const target = b.standardTargetOptions(.{});
-    const zigui_dep = b.dependency("zigui", .{ .target = target, .optimize = optimize });
+    const zigui_dep = b.dependency("zigui", .{
+        .target = target,
+        .optimize = optimize,
+        .semantics = semantics,
+    });
     const exe = b.addExecutable(.{
         .name = name,
         .root_module = b.createModule(.{

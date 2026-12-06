@@ -110,6 +110,7 @@ full list is in `src/icon.zig`.
 | `color` | `Rgba` | `{ 1, 1, 1, 1 }` | Tint. Pass a theme color (e.g. `t.foreground`). |
 | `source` | `?IconSource` | `null` | Where the glyph comes from. `null` uses the engine default. |
 | `filled` | `bool` | `false` | Draw the glyph solid: closed shapes are filled and their inner strokes are cut out. Works on the bundled set. |
+| `label` | `[]const u8` | `""` | What a screen reader says for it. Empty: decorative. A button holding only an unlabeled icon reads the icon's name (`trash`) and the semantics lint reports it; give icon-only buttons a label. |
 
 `IconSource`:
 

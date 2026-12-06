@@ -12,6 +12,8 @@
 // each time the toggle string changes, so re-arm it by setting a different value first
 // (e.g. "off" then "dump"). Adding `input` also dumps the frame after every click or key,
 // which is the only way to re-arm on desktop, where the environment never changes.
+// `semantics` collects the screen-reader tree even with no screen reader running, outlines
+// each element with its role and label, and dumps it (plus lint warnings) like `dump`.
 const std = @import("std");
 const builtin = @import("builtin");
 
@@ -21,7 +23,24 @@ pub const Mode = struct {
     boxes: bool = false,
     labels: bool = false,
     dump: bool = false,
+    // The semantics tree: collected even with no screen reader running, outlined on screen,
+    // and dumped to the log once per toggle change (or input, with `input`).
+    semantics: bool = false,
 };
+
+var semantics_dump_pending: bool = false;
+
+pub inline fn semantics_on() bool {
+    if (comptime builtin.mode != .debug) return false;
+    return mode.semantics;
+}
+
+// True once per armed dump; the frame's end consumes it.
+pub fn semantics_dump_due() bool {
+    if (comptime builtin.mode != .debug) return false;
+    defer semantics_dump_pending = false;
+    return semantics_dump_pending and mode.semantics;
+}
 
 pub var mode: Mode = .{};
 
@@ -60,6 +79,7 @@ pub fn poll(now: ?f64) void {
     // A click or key since the last dump re-arms it.
     if (inputs != inputs_dumped and has(raw, "input")) {
         mode.dump = true;
+        semantics_dump_pending = mode.semantics;
         inputs_dumped = inputs;
     }
     if (now) |t| {
@@ -76,6 +96,7 @@ pub fn poll(now: ?f64) void {
 fn apply(raw: []const u8, changed: bool) void {
     if (has(raw, "off")) {
         mode = .{};
+        semantics_dump_pending = false;
         return;
     }
     const all = has(raw, "all");
@@ -83,6 +104,8 @@ fn apply(raw: []const u8, changed: bool) void {
     mode.labels = all or has(raw, "label");
     // dump only on the rising edge of the toggle string, else it spams every frame.
     mode.dump = changed and (all or has(raw, "dump"));
+    mode.semantics = has(raw, "semantics");
+    if (changed and mode.semantics) semantics_dump_pending = true;
 }
 
 fn has(hay: []const u8, needle: []const u8) bool {

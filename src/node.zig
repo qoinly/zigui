@@ -31,6 +31,7 @@ const builder = @import("render/builder.zig");
 const callbacks = @import("callbacks.zig");
 const paint = @import("window/paint.zig");
 const debug = @import("debug.zig");
+const semantics = @import("semantics.zig");
 
 // Development-only (see debug.zig): one record per laid-out node, captured in draw_tree at
 // its resolved absolute rect, then drawn as an overlay / dumped to the log after the tree.
@@ -166,6 +167,8 @@ pub const NodeExtra = struct {
     // A scroll viewport: clips its child to its box and offsets it by state.y.
     scroll: ?*ScrollState = null,
     scroll_bar: ScrollBar = .hidden,
+    // What a screen reader reads and does here; set only while the window collects semantics.
+    semantics: ?*const semantics.Semantics = null,
     // A slide viewport (the navigator page transition): clips its children to its box
     // and offsets them horizontally by slide_px. The children are a row of full-width
     // pages, so a negative slide_px reveals the next page. null = not a slide.
@@ -247,6 +250,9 @@ pub const Cfg = struct {
     clip: bool = false,
     // Shows up in the debug layout dump and overlay; see docs/debugging.md.
     name: []const u8 = "",
+    // What a screen reader reads and does with this box (role, label, state, key). Read only
+    // while a screen reader is on; see docs/semantics.md. Copied, so a `&.{...}` literal is fine.
+    semantics: ?*const semantics.Semantics = null,
 };
 
 // A soft drop shadow in the box's shape: `blur` is how far its edge fades each way, `y`
@@ -271,7 +277,11 @@ pub const Txt = struct {
     // Override the font family for this text (e.g. a mono family for code/URLs).
     // Empty inherits the theme's font_family (resolved by the facade).
     font_family: []const u8 = "",
+    // A screen reader announces it as a heading (and can jump between headings).
+    heading: bool = false,
 };
+
+const heading_semantics: semantics.Semantics = .{ .role = .heading };
 
 // Shift glyph sprites so their ink is centered across [x, x + w]. Each glyph's sprite pads
 // its ink by the same margin on both sides, so the sprites' span shares the ink's center.
@@ -327,6 +337,34 @@ fn extra_of(a: A, e: NodeExtra) *const NodeExtra {
     return p;
 }
 
+// A semantics pointer from an options literal points at a stack temporary; keep a copy in the
+// arena, and none at all while the window is not collecting.
+fn own_semantics(
+    a: A,
+    s: ?*const semantics.Semantics,
+    click_ctx: ?*anyopaque,
+) ?*const semantics.Semantics {
+    const src = s orelse return null;
+    if (!semantics.building()) return null;
+    const p = a.create(semantics.Semantics) catch @panic("node arena oom");
+    p.* = src.*;
+    p.actions = semantics.with_default_ctx(src.actions, click_ctx);
+    std.debug.assert(p != src);
+    std.debug.assert(p.role == src.role);
+    return p;
+}
+
+// Attach semantics to a node a builder already made (a kit leaf): a no-op while the window is
+// not collecting, so the caller passes its literal unconditionally.
+pub fn with_semantics(a: A, n: *Node, s: *const semantics.Semantics) *Node {
+    if (!semantics.building()) return n;
+    var e = n.ext().*;
+    e.semantics = own_semantics(a, s, null);
+    n.extra = extra_of(a, e);
+    std.debug.assert(n.ext().semantics != null);
+    return n;
+}
+
 // A `&.{...}` children literal is a STACK temporary that dies with the caller's
 // expression; dupe into the arena so the returned node owns it (else it dangles).
 fn own_kids(a: A, kids: []const *Node) []const *Node {
@@ -338,14 +376,15 @@ fn own_kids(a: A, kids: []const *Node) []const *Node {
 fn box_has_extra(cfg: *const Cfg) bool {
     // A field added to either struct must be weighed here: Cfg fields that land in
     // NodeExtra need a term below, or the box drops them.
-    comptime std.debug.assert(@typeInfo(NodeExtra).@"struct".field_names.len == 20);
-    comptime std.debug.assert(@typeInfo(Cfg).@"struct".field_names.len == 37);
+    comptime std.debug.assert(@typeInfo(NodeExtra).@"struct".field_names.len == 21);
+    comptime std.debug.assert(@typeInfo(Cfg).@"struct".field_names.len == 38);
     const dash = cfg.border_dash[0] != 0 or cfg.border_dash[1] != 0;
     const drag = cfg.on_drag != null or cfg.on_drag_end != null or cfg.on_drag_cancel != null;
     const draw = cfg.radii != null or dash or cfg.shadow != null or cfg.frost or cfg.layer;
     const touch = drag or cfg.yield_vertical or cfg.on_long_press != null;
     const tags = cfg.hover_id.len > 0 or cfg.name.len > 0 or cfg.rect_out != null;
-    return draw or touch or tags or cfg.backdrop_mask;
+    const read = cfg.semantics != null and semantics.building();
+    return draw or touch or tags or read or cfg.backdrop_mask;
 }
 
 fn box(a: A, dir: FlexDirection, cfg: Cfg, kids: []const *Node) *Node {
@@ -380,6 +419,7 @@ fn box(a: A, dir: FlexDirection, cfg: Cfg, kids: []const *Node) *Node {
         .frost = cfg.frost,
         .layer = cfg.layer,
         .name = cfg.name,
+        .semantics = own_semantics(a, cfg.semantics, cfg.click_ctx),
     });
     std.debug.assert(n.children.len == kids.len);
     std.debug.assert(n.ext().rect_out == cfg.rect_out);
@@ -433,8 +473,13 @@ pub fn text(a: A, s: []const u8, o: Txt) *Node {
         .color = o.color,
         .truncate = o.truncate,
     };
-    if (o.ink_center or o.font_family.len > 0) {
-        n.extra = extra_of(a, .{ .ink_center = o.ink_center, .font_family = o.font_family });
+    const heading = o.heading and semantics.building();
+    if (o.ink_center or o.font_family.len > 0 or heading) {
+        n.extra = extra_of(a, .{
+            .ink_center = o.ink_center,
+            .font_family = o.font_family,
+            .semantics = if (heading) &heading_semantics else null,
+        });
     }
     std.debug.assert(n.text.ptr == s.ptr);
     std.debug.assert(n.ext().font_family.len == o.font_family.len);
@@ -1397,6 +1442,13 @@ pub fn render_at(
     eng.set_root(root.id);
     eng.compute(body.size);
     try draw_tree(b, eng, theme, root, 0, body.origin.x, body.origin.y, pc);
+    if (comptime semantics.enabled) if (pc) |p| if (p.semantics.collecting) {
+        const from = semantics.count(&p.semantics);
+        semantics.collect(&p.semantics, eng, root, .{ body.origin.x, body.origin.y });
+        if (comptime builtin.mode == .debug) {
+            if (debug.semantics_on()) try semantics.draw_overlay(&p.semantics, b, from);
+        }
+    };
     if (comptime builtin.mode == .debug) {
         if (debug.any_on()) try debug_flush(b, body);
     }

@@ -120,7 +120,13 @@ pub fn virtual_list(
     for (built.items) |i| {
         std.debug.assert(i >= next);
         if (i > next) kids.appendAssumeCapacity(gap(a, i - next, o.row_height));
-        const cell: node.Cfg = .{ .height = o.row_height, .shrink = 0, .clip = true };
+        // Keyed by row index: a row keeps its screen-reader id while the window slides.
+        const cell: node.Cfg = .{
+            .height = o.row_height,
+            .shrink = 0,
+            .clip = true,
+            .semantics = &.{ .key = @as(u64, i) + 1 },
+        };
         kids.appendAssumeCapacity(node.col(a, cell, &.{row(ctx, i)}));
         next = i + 1;
     }

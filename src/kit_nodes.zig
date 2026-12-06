@@ -8,6 +8,7 @@ const std = @import("std");
 const field_hint = @import("field_hint.zig");
 const builtin = @import("builtin");
 const node = @import("node.zig");
+const semantics = @import("semantics.zig");
 const kit = @import("kit/root.zig");
 const types = @import("window/types.zig");
 const geometry = @import("geometry.zig");
@@ -356,6 +357,9 @@ pub const IconOpts = struct {
     color: Rgba = .{ .r = 1, .g = 1, .b = 1, .a = 1 },
     source: ?icon_render.IconSource = null,
     filled: bool = false, // a solid mark, e.g. the selected tab (bundled set)
+    // What a screen reader says for it. Empty: decorative, though a button holding only this
+    // icon reads its name and the semantics lint flags it.
+    label: []const u8 = "",
 };
 
 const IconSpec = struct {
@@ -392,7 +396,14 @@ const IconSpec = struct {
 pub fn icon(a: A, ic: icon_render.Icon, opts: IconOpts) *Node {
     const spec = a.create(IconSpec) catch @panic("node arena oom");
     spec.* = .{ .glyph = ic, .opts = opts };
-    return node.leaf_pure(a, IconSpec.measure, IconSpec.draw, spec);
+    const n = node.leaf_pure(a, IconSpec.measure, IconSpec.draw, spec);
+    // Tested first: off, the icon names table (@tagName) stays out of the binary.
+    if (!semantics.building()) return n;
+    return node.with_semantics(a, n, &.{
+        .role = if (opts.label.len > 0) .image else null,
+        .label = opts.label,
+        .fallback = @tagName(ic),
+    });
 }
 
 const SeparatorSpec = struct {

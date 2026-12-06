@@ -31,6 +31,7 @@ The value is a list of words:
 | `dump` | write the layout of the next frame to the log, once |
 | `input` | write it again after every click and key press |
 | `all` | `boxes`, `labels`, and `dump` |
+| `semantics` | collect the screen-reader tree even with no screen reader on, outline each element with its role and label, and write it to the log with lint warnings, once per change (again after each input with `input`); see [Screen readers](semantics.md) |
 | `off` | turn everything off |
 
 On Android the property is read every frame, so the overlay appears on the next

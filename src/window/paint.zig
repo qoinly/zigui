@@ -16,6 +16,7 @@ const label = @import("../render/label.zig");
 const input = @import("../input.zig");
 const background = @import("../background.zig");
 const debug = @import("../debug.zig");
+const semantics = @import("../semantics.zig");
 
 // The focused-field id a multi-line editor reports while it holds the soft keyboard.
 const DELTA_FIELD_ID: u32 = 0xFFFF_FFFF;
@@ -299,6 +300,8 @@ pub const PaintContext = struct {
     last_pane_w: f32 = 0,
     last_pane_h: f32 = 0,
     run_state: ?*RunState = null,
+    // The screen-reader side table; empty (no allocation) until an assistive technology asks.
+    semantics: semantics.State = .{},
 
     pub fn init(
         self: *PaintContext,
@@ -328,6 +331,7 @@ pub const PaintContext = struct {
         self.drag_yields = false;
         self.touch_cancelled = false;
         self.touch_pending = false;
+        self.semantics = .{};
         self.touch_long_checked = false;
         self.touch_long_fired = false;
         self.hover_suppressed = false;
@@ -854,6 +858,17 @@ pub const PaintContext = struct {
         if (handled) self.renderer.request_redraw();
     }
 
+    // A whole tap at a point, press and release at once, with no pointer left behind: how a
+    // screen reader activates an element that has no action of its own.
+    pub fn tap_at(self: *PaintContext, x: f32, y: f32) void {
+        std.debug.assert(!std.math.isNan(x));
+        std.debug.assert(!std.math.isNan(y));
+        self.press_at(x, y);
+        self.on_mouse_up();
+        self.mouse_inside = false;
+        self.renderer.request_redraw();
+    }
+
     pub fn on_right_mouse_down(self: *PaintContext, x: f32, y: f32) void {
         self.mouse_x = x;
         self.mouse_y = y;
@@ -1375,6 +1390,7 @@ pub const PaintContext = struct {
 
     pub fn deinit(self: *PaintContext) void {
         custom_shell.set_grab(false); // never tear down with the cursor hidden/decoupled
+        semantics.deinit(&self.semantics, self.allocator);
         self.prims.deinit(self.allocator);
         self.sprites.deinit(self.allocator);
         self.color_sprites.deinit(self.allocator);

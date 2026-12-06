@@ -9,6 +9,7 @@ const node = @import("node.zig");
 const geometry = @import("geometry.zig");
 const display_link = @import("display_link.zig");
 const frame_ctx = @import("frame_ctx.zig");
+const semantics = @import("semantics.zig");
 const background = @import("background.zig");
 const custom_shell = @import("custom_shell.zig");
 const fold_mod = @import("fold.zig");
@@ -211,6 +212,9 @@ pub fn WindowRunner(comptime State: type, comptime views: Views(State)) type {
             // High-water pools: reset both before building this frame's tree. When the
             // engine has given back most of its pool (a big tree left a while ago), the frame
             // arena, which holds the views' nodes, gives back as much.
+            // Before the arena reset: from here the last frame's table is stale, so a screen
+            // reader's action can no longer reach a ctx pointer into the arena.
+            const collecting = semantics.begin_frame(&pc.semantics, pc);
             w.eng.clock_s = pc.now_s;
             w.eng.clear();
             // A held press, back swipe or focused field keeps a ctx pointer across frames,
@@ -241,6 +245,7 @@ pub fn WindowRunner(comptime State: type, comptime views: Views(State)) type {
                 .state = w.user_state,
                 .window_id = w.id,
                 .window_title = w.title,
+                .semantics = collecting,
             };
             var f = Frame{
                 .size = .{ .width = raw.width, .height = raw.height },
@@ -300,6 +305,7 @@ pub fn WindowRunner(comptime State: type, comptime views: Views(State)) type {
             if (!pc.text_field_active) pc.hide_text_field();
             // Every hitbox is registered now; record the hovered id for next frame.
             pc.refresh_hover();
+            semantics.end_frame(&pc.semantics);
         }
     };
 }

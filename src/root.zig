@@ -39,7 +39,8 @@ pub const Shadow = node.Shadow;
 // per-item record) still wins.
 fn with_state_ctx(fc: *frame_ctx.FrameCtx, cfg: node.Cfg) node.Cfg {
     var c = cfg;
-    if (c.on_click != null and c.click_ctx == null) c.click_ctx = fc.state;
+    const handler = c.on_click != null or c.on_long_press != null;
+    if (handler and c.click_ctx == null) c.click_ctx = fc.state;
     return c;
 }
 pub fn col(cfg: node.Cfg, kids: []const *node.Node) *node.Node {
@@ -113,6 +114,22 @@ pub const napi = @import("napi/root.zig");
 
 // Lay out a view in a unit test, without a window or GPU. See docs/debugging.md.
 pub const testing = @import("testing.zig");
+// Screen readers (VoiceOver, TalkBack): what a box tells them (Cfg.semantics) and one-off
+// announcements. The table and the bridge side stay internal.
+pub const semantics = struct {
+    const impl = @import("semantics.zig");
+    pub const Semantics = impl.Semantics;
+    pub const Role = impl.Role;
+    pub const Flags = impl.Flags;
+    pub const Tristate = impl.Tristate;
+    pub const Live = impl.Live;
+    pub const Actions = impl.Actions;
+    pub const Range = impl.Range;
+    pub const Sink = impl.Sink;
+    pub const EmitFn = impl.EmitFn;
+    pub const announce = impl.announce;
+};
+pub const Semantics = semantics.Semantics;
 
 // Background work: run a heavy job off the UI thread, read its result back in the
 // view with a poll. Cross-platform (std.Thread); on Android a finished job nudges

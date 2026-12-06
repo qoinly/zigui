@@ -1,0 +1,202 @@
+# Screen readers
+
+zigui draws everything itself, so VoiceOver and TalkBack see no native views. The semantics
+layer gives them a tree to read: one element per thing a screen reader can land on (a button,
+a line of text, a switch, a dialog), with a role, a label, a value, state and actions, in
+reading order.
+
+It costs nothing while no screen reader runs. The tree is built only while a window
+*collects*: an assistive technology is on, or the system asked for the tree in the last 30
+seconds. Otherwise builders attach no semantics, no walk runs, and nothing is allocated.
+
+## What you get without writing anything
+
+Most of an app reads correctly from its tree alone:
+
+- **A clickable box** (`on_click`, or `on_long_press`) is a button. Its label is every text
+  below it, in order, joined with ", ". A clickable box nested inside it stays a separate
+  element and is not part of the outer label.
+- **A text node** outside a clickable box is a text element.
+- **A check, switch or choice mark** inside a clickable box lends the box its role and state:
+  a card holding a selected choice mark reads "Solo, 1 device, $4, selected, radio button".
+- **An icon** is decorative unless it has a `label`. A button holding only an unlabeled icon
+  reads the icon's name (`trash`); the lint reports it.
+- **A scroll** is a scroll area. Content scrolled up to one viewport past its edges is still
+  exposed, so a screen reader can move onto it and scroll it in; further content is not.
+- **Reading order** is tree order: `row` left to right, `col` top to bottom, `layers` in draw
+  order (overlays last).
+
+```zig
+zigui.row(.{ .on_click = zigui.on(App, open), .gap = .sm }, &.{
+    zigui.icon(.file, .{}),
+    zigui.col(.{}, &.{
+        zigui.text("GET /users", .{}),
+        zigui.text("200 OK - 142 ms", .{ .muted = true }),
+    }),
+})
+// VoiceOver: "GET /users, 200 OK - 142 ms, button"
+```
+
+## Saying more
+
+Set `semantics` on any box (`Cfg.semantics`). It takes a pointer; a `&.{...}` literal is
+fine, the builder copies it while the window collects and ignores it otherwise.
+
+```zig
+// An icon-only button
+zigui.col(.{ .on_click = zigui.on(App, clear), .semantics = &.{ .label = "Clear history" } }, &.{
+    zigui.icon(.trash, .{ .size = 18 }),
+}),
+
+// A filter chip that is on
+zigui.row(.{ .on_click = zigui.on(App, pick), .semantics = &.{ .flags = .{ .selected = on } } }, kids),
+
+// A section header
+zigui.text("Recent", .{ .heading = true }),
+
+// A row whose element keeps its identity while rows above it come and go
+zigui.row(.{ .on_click = ..., .semantics = &.{ .key = request.id } }, kids),
+
+// Decoration a screen reader should skip
+zigui.col(.{ .semantics = &.{ .hidden = true } }, &.{ ... }),
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `role` | inferred | `.text .heading .button .link .image .text_field .search_field .checkbox .switch_ .radio .tab .slider .progress .list .row .scroll_area .dialog .tab_bar .group` |
+| `label` | merged | what it is called; empty on a clickable box merges the texts below it |
+| `value` | `""` | its current value ("3 items", "50%", a field's text) |
+| `hint` | `""` | what activating does, in your app's words (zigui ships no English) |
+| `flags` | none | `selected`, `disabled`, `busy`, `modal`, `sensitive` (a secret), `focused` (holds the keyboard), `checked` and `expanded` (`.none .off .on .mixed`), `live` (`.off .polite .assertive`) |
+| `range` | `null` | `.{ .min, .max, .now }` for a slider or progress |
+| `key` | `0` | identity for this box and everything below it (an app data id) |
+| `hidden` | `false` | skip this box and everything below it |
+| `merge` | inferred | `false`: a clickable box does not take its texts as its label; `true`: a plain box does |
+| `order_first` | `false` | read before the siblings built ahead of it (a bar floating over a page) |
+| `screen` | `false` | a navigation page: when a different one is shown, the screen reader starts over on it |
+| `actions` | from the box | `activate`, `increment`, `decrement`, `dismiss`, `long_press`, `ctx`; unset ones fall back to the box's `on_click`, `on_long_press`, `click_ctx` |
+| `emit` | `null` | for a custom leaf with several targets inside it: writes them through a `Sink` |
+
+`Txt.heading` marks a heading. `IconOpts.label` names an icon.
+
+Strings (`label`, `value`, `hint`) are read when the frame is drawn, after your view returns,
+and copied then. They must live until the end of the frame: a literal, your state, or the
+frame arena (`f.arena`), never a buffer on your view function's stack.
+
+A `modal` element (a sheet, an alert, a dialog; its role defaults to `.dialog`) hides
+everything built before it while it is up, the way it already takes the input. What is built
+after it (a toast in the hud) stays readable.
+
+`zigui.semantics.announce("Copied", .polite)` speaks a message that has no element.
+
+## Activation
+
+When a screen reader activates an element, zigui runs, in order: its `actions.activate`, the
+box's `on_click`, or else a tap at the center of the element's visible part, through the same
+dispatch a finger uses. So a control that only registers a hit box inside its own drawing
+still works. A disabled element, one on a page mid-transition, and a container (text,
+heading, dialog, group, list, scroll area, tab bar) do not activate: a dialog's tap outside
+is its `dismiss`, not its activation. So a clickable box keeps a control role (`.button`,
+`.link`, `.row`, ...) when you set one.
+
+Actions run between frames, against the last frame's tree, like taps do. If the window built
+another frame without collecting since, the action is refused and the screen reader retries.
+
+## Identity
+
+An element's id is derived from its role and its position among the elements of the same role
+in its *scope*. A scope starts at a box with a `key`, at each `scroll`, and at the root. So:
+
+- a label change keeps the id ("Save" becoming "Saving" keeps VoiceOver on it);
+- a keyed row keeps its id when rows are inserted above it;
+- an unkeyed element moves to another id when an element of the same role appears before it
+  in its scope. Nothing breaks, but the screen reader may lose its place: key list rows.
+- inside a `scroll`, ids follow the position in the tree, so content scrolled far away (and
+  left out) does not move the ids of what is on screen. `virtual_list` keys each row by its
+  index; key it by your data id instead when rows can be inserted.
+
+A `virtual_list` exposes only the rows it builds (the visible ones plus its overscan); a
+screen reader reaches the rest by scrolling.
+
+## Cost
+
+| | Screen reader off | On |
+|---|---|---|
+| Node | 328 B, unchanged | unchanged |
+| A node's out-of-line extra (only nodes that set a rare field have one) | 8 B more | the same |
+| A box with `.semantics` | nothing attached | one copy in the frame arena |
+| Per frame | one flag test per region | a walk of the laid-out tree, a diff |
+| Memory | 0 | about 200 KiB per window, allocated once, fixed caps |
+
+The caps: 1024 elements and 32 KiB of label text a frame. Past them elements are dropped and
+the lint says so. `-Dsemantics=false` compiles the layer out entirely.
+
+## Checking it
+
+`ZIGUI_DEBUG=semantics` (desktop) or `adb shell setprop debug.zigui semantics` (Android) turns
+collection on without a screen reader, outlines each element with its role and label, and logs
+the tree once per change as one JSON line per element:
+
+```
+semantics dump begin: 3 elements, modal -1, transient false
+{"i":0,"id":81266130,"p":-1,"role":"heading","label":"History",...}
+{"i":1,"id":1729370612,"p":-1,"role":"button","label":"GET /users, 200 OK",...}
+semantics lint: unlabeled button at 12,80 44x44 reads as trash
+semantics lint: tap target with no element at 300,12 32x32
+semantics dump end
+```
+
+The lint reports actionable elements with no label of their own, hit boxes no element covers,
+id collisions and drops past the caps.
+
+In tests, `zigui.testing.Layout.collect_semantics()` builds the tree of the last layout without
+a window; read it through `t.semantics_state.snapshot()`.
+
+## Platforms
+
+The tree is platform-neutral (`src/semantics.zig`). Each platform has a bridge that hands it to
+the system's accessibility API. A platform without a bridge yet builds the tree only under the
+`semantics` debug toggle.
+
+## Writing a bridge
+
+A bridge lives in `src/platform/<os>/semantics_bridge.zig` and is picked in `semantics.zig`
+(`const bridge`). Everything runs on the UI thread. It exports three functions:
+
+- `attach(st: *State)` - called on a window's first frame. Register for the platform's
+  screen-reader status and call `set_signal(st, on)` now and on every change. Keep `st`
+  (one per window; `st.bridge_ctx` is yours for a per-window object).
+- `publish(st: *State, change: *const Change)` - called at the end of a collecting frame when
+  something changed, at most every 100 ms. Map it to the platform's notifications:
+  - `structure`: elements came, went or reordered;
+  - `screen`: a modal opened or closed, or the navigation page changed; `focus` is the element
+    to move to;
+  - `changed[0..changed_count]`: ids whose label, value or state changed
+    (`changed_overflow`: too many, treat as structure);
+  - `live[0..live_count]`: live elements to read out;
+  - `announce`: speak `st.announcement()`.
+  Structure and screen changes are held while a navigation transition is mid-way.
+- `detach(st: *State)` - the window is closing.
+
+To answer the system's queries:
+
+- `note_query(st)` on every read: it keeps collection on for 30 s, so a client the platform
+  cannot detect (Voice Control, an inspector) still gets a tree. The first query of a window
+  that was not collecting gets an empty tree; the next frame fills it and publishes a
+  `structure` change.
+- `st.snapshot()` gives the table. `exposed()` is what to show (from the last modal on);
+  elements are in reading order with `parent`, `first_child`, `next_sibling` indices; read
+  strings with `string(e.label)` (UTF-8, not NUL-terminated). `rect` is the element in window
+  points, `clip` its visible part (zero size: scrolled off; expose it as not visible).
+  `st.find(id)` looks an element up by id between frames.
+- `perform(st, id, action)` for `activate`, `increment`, `decrement`, `dismiss`,
+  `long_press`, `scroll_forward`, `scroll_backward`, and `show` (scroll an element into view
+  when the screen reader moves onto it). True if it ran; it marks the window dirty, and the
+  bridge wakes its loop if the platform pauses it when idle. After a scroll the table is stale
+  until the next frame and further actions return false.
+- `hit_test(st, x, y)` returns the topmost exposed element under a point (touch exploration).
+
+Role mapping is the bridge's; keep it a comptime table with a test. On Android, never hand a
+`sensitive` element's value to a service that is not an accessibility tool
+(`setAccessibilityDataSensitive` on API 34+; below 34 withhold the value unless touch
+exploration is on).

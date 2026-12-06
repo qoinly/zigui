@@ -57,6 +57,7 @@ takes a `Config` and a slice of children.
 | `layer` | `bool` | `false` | start a z-order layer: this box and what draws after it cover all drawn before, text included (an overlay scrim); see [Rendering](rendering.md) |
 | `clip` | `bool` | `false` | clip children to the box when drawing; layout is unchanged |
 | `name` | `[]const u8` | `""` | a label for the debug layout dump and overlay; see [Debugging](debugging.md) |
+| `semantics` | `?*const Semantics` | `null` | what a screen reader reads and does with the box: role, label, state, key, actions. Read only while a screen reader is on; see [Screen readers](semantics.md) |
 
 `Spacing` is a token (`.none`, `.xs`, `.sm`, `.md`, ...) or `.{ .px = N }` for an
 exact value. Use the token, not a bare number: `.pad = .lg`, not `.pad = 16`. See
@@ -85,6 +86,7 @@ zigui.text("Hello", .{ .size = 16, .weight = .semi_bold })
 | `truncate` | `bool` | `false` | clamp to one line with a trailing ellipsis instead of wrapping |
 | `ink_center` | `bool` | `false` | center the glyph ink across the text's box, not its advance width; for initials or a count in a badge |
 | `font_family` | `[]const u8` | `""` | override the font family (e.g. a mono family for code/URLs); empty inherits the theme's |
+| `heading` | `bool` | `false` | a screen reader announces it as a heading and can jump between headings; see [Screen readers](semantics.md) |
 
 Text color resolves at draw time from the theme. Leave `color` null to track
 light and dark.

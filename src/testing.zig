@@ -7,6 +7,7 @@ const frame_ctx = @import("frame_ctx.zig");
 const paint = @import("window/paint.zig");
 const types = @import("window/types.zig");
 const geometry = @import("geometry.zig");
+const semantics = @import("semantics.zig");
 
 pub const Rect = node.Rect;
 
@@ -22,6 +23,10 @@ pub const Layout = struct {
     size: geometry.SizeF,
     rects: std.ArrayList(Rect) = .empty,
     building: bool = false,
+    root: ?*node.Node = null,
+    gpa: std.mem.Allocator,
+    // The screen-reader table of the last layout, filled by collect_semantics.
+    semantics_state: semantics.State = .{},
 
     pub fn init(gpa: std.mem.Allocator, width: f32, height: f32) Layout {
         return .{
@@ -29,11 +34,13 @@ pub const Layout = struct {
             .eng = layout_engine.LayoutEngine.init(gpa),
             .theme = types.Theme.default_dark(),
             .size = .{ .width = width, .height = height },
+            .gpa = gpa,
         };
     }
 
     pub fn deinit(self: *Layout) void {
         if (self.building) frame_ctx.leave();
+        semantics.deinit(&self.semantics_state, self.gpa);
         self.eng.deinit();
         self.arena.deinit();
     }
@@ -47,6 +54,7 @@ pub const Layout = struct {
             .theme = &self.theme,
             .paint = &no_paint,
             .state = state,
+            .semantics = true, // builders attach theirs, so collect_semantics sees them
         };
         frame_ctx.enter(&self.fc);
         self.building = true;
@@ -59,6 +67,15 @@ pub const Layout = struct {
         self.building = false;
         self.rects.clearRetainingCapacity();
         try node.layout_rects(&self.eng, self.arena.allocator(), root, self.size, &self.rects);
+        self.root = root;
+    }
+
+    // What a screen reader would get from the tree laid out last: read it through
+    // `semantics_state.snapshot()`. Returns what changed since the previous call.
+    pub fn collect_semantics(self: *Layout) error{ NothingLaidOut, OutOfMemory }!semantics.Change {
+        std.debug.assert(!self.building);
+        const root = self.root orelse return error.NothingLaidOut;
+        return semantics.collect_frame(&self.semantics_state, self.gpa, &self.eng, root);
     }
 
     // The first node with this name, in draw order.

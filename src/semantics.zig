@@ -1,0 +1,1676 @@
+// The screen-reader tree lives in a per-window side table, not on Node, and is built only while
+// an assistive technology reads it: a frame that nobody reads pays nothing for it.
+
+const std = @import("std");
+const builtin = @import("builtin");
+const options = @import("semantics_options");
+const layout = @import("layout.zig");
+const geometry = @import("geometry.zig");
+const callbacks = @import("callbacks.zig");
+const node = @import("node.zig");
+const paint = @import("window/paint.zig");
+const frame_ctx = @import("frame_ctx.zig");
+const debug = @import("debug.zig");
+const primitives = @import("primitives.zig");
+const label_render = @import("render/label.zig");
+const builder = @import("render/builder.zig");
+const color = @import("color.zig");
+
+const Node = node.Node;
+const LayoutEngine = layout.LayoutEngine;
+const BoundsF = geometry.BoundsF;
+const ClickFn = callbacks.ClickFn;
+const log = std.log.scoped(.zigui_semantics);
+
+// False with `-Dsemantics=false`: every entry point below folds to nothing.
+pub const enabled = options.enabled;
+
+// Elements one window exposes per frame. A phone screen holds a few hundred; content scrolled
+// further than a viewport away is left out, so long lists stay under it.
+pub const max_elements = 1024;
+// Label, value and hint bytes per frame, copied out of the frame arena.
+pub const string_bytes = 32 * 1024;
+// One label, merged from a row's texts, is cut here.
+pub const label_bytes_max = 400;
+// Between two event batches to the platform (Android throttles its own Views the same way).
+pub const publish_interval_s: f64 = 0.1;
+// Collection stops this long after the last signal or query from an assistive technology.
+pub const idle_off_s: f64 = 30;
+// Elements this many viewports beyond a scroll's edge are still exposed, so a screen reader can
+// move onto them and scroll them in.
+const offscreen_viewports: f32 = 1;
+// Changed ids one batch carries before it falls back to "the structure changed".
+pub const changed_ids_max = 32;
+
+const none: u16 = 0xFFFF;
+const max_depth = layout.MAX_LAYOUT_DEPTH;
+const map_slots = 2048; // power of two, twice max_elements: probes stay short
+
+comptime {
+    std.debug.assert(map_slots >= 2 * max_elements);
+    std.debug.assert(map_slots & (map_slots - 1) == 0);
+    std.debug.assert(string_bytes <= std.math.maxInt(u16) + 1);
+    std.debug.assert(max_elements < none);
+}
+
+pub const Role = enum(u8) {
+    none,
+    text,
+    heading,
+    button,
+    link,
+    image,
+    text_field,
+    search_field,
+    checkbox,
+    switch_,
+    radio,
+    tab,
+    slider,
+    progress,
+    list,
+    row,
+    scroll_area,
+    dialog,
+    tab_bar,
+    group,
+};
+
+const role_count = @typeInfo(Role).@"enum".field_names.len;
+
+pub const Tristate = enum(u2) { none, off, on, mixed };
+pub const Live = enum(u2) { off, polite, assertive };
+
+pub const Flags = packed struct(u16) {
+    selected: bool = false,
+    disabled: bool = false,
+    busy: bool = false,
+    // While present, only this element's subtree (and what is drawn after it) is exposed.
+    modal: bool = false,
+    // A secret: bridges never hand its value to a service that is not an assistive tool.
+    sensitive: bool = false,
+    // Holds the keyboard focus: a text field being edited.
+    focused: bool = false,
+    checked: Tristate = .none,
+    expanded: Tristate = .none,
+    live: Live = .off,
+    _pad: u4 = 0,
+};
+
+pub const Actions = struct {
+    activate: ?ClickFn = null, // null: the node's on_click, else a tap at the element's center
+    increment: ?ClickFn = null,
+    decrement: ?ClickFn = null,
+    dismiss: ?ClickFn = null, // escape / back on a dialog or sheet
+    long_press: ?ClickFn = null, // null: the node's on_long_press
+    ctx: ?*anyopaque = null, // null: the node's click_ctx
+};
+
+pub const Range = struct { min: f32, max: f32, now: f32 };
+
+// Writes the elements a leaf draws inside itself (several targets in one immediate-mode leaf),
+// from the same geometry its draw uses. ctx is the leaf's own ctx.
+pub const EmitFn = *const fn (ctx: *anyopaque, rect: BoundsF, sink: *Sink) void;
+
+pub const Semantics = struct {
+    role: ?Role = null, // null: inferred (a clickable box is a button, a text node text)
+    label: []const u8 = "", // empty: merged from the descendants of a clickable box
+    value: []const u8 = "",
+    hint: []const u8 = "", // the app's words only; zigui ships no English
+    flags: Flags = .{},
+    range: ?Range = null, // slider and progress
+    // Identity scope for everything below: an app data id for a row, so its element keeps its
+    // id when rows above it come and go. 0: positional.
+    key: u64 = 0,
+    hidden: bool = false, // drop this subtree: decorative marks, scrims, tap swallowers
+    merge: ?bool = null, // null: a clickable box merges its descendants' text into its label
+    order_first: bool = false, // read before the siblings built ahead of it (a floating bar)
+    screen: bool = false, // a navigation page: a new one tells the screen reader the screen changed
+    // Read only when the element ends up with no label at all (an icon's name); the lint
+    // reports every element that needed it.
+    fallback: []const u8 = "",
+    actions: Actions = .{},
+    emit: ?EmitFn = null,
+};
+
+pub const Str = struct { offset: u16 = 0, len: u16 = 0 };
+
+pub const Element = struct {
+    rect: [4]f32, // window points, unclipped
+    clip: [4]f32, // the visible part; zero size when scrolled off screen
+    range: [3]f32 = .{ 0, 0, 0 }, // min, max, now when has_range
+    id: u32,
+    hash: u32, // role, flags, range and strings: what a content change compares
+    parent: u16,
+    first_child: u16 = none,
+    next_sibling: u16 = none,
+    action: u16 = none, // index into Snapshot.actions
+    label: Str = .{},
+    value: Str = .{},
+    hint: Str = .{},
+    role: Role,
+    depth: u8,
+    flags: Flags,
+    has_range: bool = false,
+    // On a page mid-transition: readable, but it takes no action, as it takes no input.
+    inert: bool = false,
+    fallback_label: bool = false, // the label came from `fallback`
+
+    pub fn visible(e: *const Element) bool {
+        return e.clip[2] > 0 and e.clip[3] > 0;
+    }
+};
+
+const ActionEntry = struct {
+    activate: ?ClickFn = null,
+    increment: ?ClickFn = null,
+    decrement: ?ClickFn = null,
+    dismiss: ?ClickFn = null,
+    long_press: ?ClickFn = null,
+    ctx: ?*anyopaque = null,
+    scroll: ?*node.ScrollState = null,
+    scroll_max: f32 = 0,
+};
+
+const IdMap = struct {
+    keys: [map_slots]u32,
+    values: [map_slots]u16,
+
+    fn clear(m: *IdMap) void {
+        @memset(&m.keys, 0);
+    }
+
+    fn get(m: *const IdMap, id: u32) ?u16 {
+        std.debug.assert(id != 0);
+        var i: u32 = id & (map_slots - 1);
+        for (0..map_slots) |_| {
+            const k = m.keys[i];
+            if (k == 0) return null;
+            if (k == id) return m.values[i];
+            i = (i + 1) & (map_slots - 1);
+        }
+        return null;
+    }
+
+    // False when the id is already taken.
+    fn put(m: *IdMap, id: u32, value: u16) bool {
+        std.debug.assert(id != 0);
+        std.debug.assert(value != none);
+        var i: u32 = id & (map_slots - 1);
+        for (0..map_slots) |_| {
+            const k = m.keys[i];
+            if (k == id) return false;
+            if (k == 0) {
+                m.keys[i] = id;
+                m.values[i] = value;
+                return true;
+            }
+            i = (i + 1) & (map_slots - 1);
+        }
+        unreachable; // map_slots >= 2 * max_elements: a free slot always exists
+    }
+};
+
+pub const Snapshot = struct {
+    elements: [max_elements]Element,
+    actions: [max_elements]ActionEntry,
+    strings: [string_bytes]u8,
+    count: u16 = 0,
+    action_count: u16 = 0,
+    string_len: u32 = 0,
+    modal: u16 = none, // the last modal element: bridges expose from it on
+    screen_id: u32 = 0,
+    frame_seq: u64 = 0,
+    // A navigation transition is mid-way: structure changes wait until it settles.
+    transient: bool = false,
+    structure_hash: u64 = 0,
+    // Lint counters, reported by the dump.
+    dropped: u16 = 0, // past max_elements or string_bytes
+    duplicates: u16 = 0, // ids that collided and were moved
+    unlabeled: u16 = 0, // actionable elements with no label of their own
+
+    pub fn string(s: *const Snapshot, ref: Str) []const u8 {
+        std.debug.assert(@as(u32, ref.offset) + ref.len <= s.string_len);
+        return s.strings[ref.offset..][0..ref.len];
+    }
+
+    // What a bridge exposes: everything, or from the last modal on.
+    pub fn exposed_start(s: *const Snapshot) u16 {
+        return if (s.modal != none) s.modal else 0;
+    }
+
+    pub fn exposed(s: *const Snapshot) []const Element {
+        return s.elements[s.exposed_start()..s.count];
+    }
+};
+
+const Tables = struct {
+    snapshot: Snapshot,
+    maps: [2]IdMap, // this frame's and the last frame's id -> index
+    current_map: u1 = 0,
+    prev_hashes: [max_elements]u32,
+    prev_count: u16 = 0,
+    last_child: [max_elements]u16, // scratch for the sibling links
+};
+
+pub const Change = struct {
+    structure: bool = false, // elements came, went or moved in the order
+    screen: bool = false, // a modal opened or closed, or the navigation page changed
+    changed: [changed_ids_max]u32 = undefined, // ids whose label, value or state changed
+    changed_count: u8 = 0,
+    changed_overflow: bool = false, // more than changed_ids_max: treat as structure
+    live: [8]u32 = undefined, // live elements that appeared or changed: read them out
+    live_count: u8 = 0,
+    // An announcement from `announce`, in the State's buffer.
+    announce: bool = false,
+    focus: u32 = 0, // after a screen change: the element to move to (the modal's first)
+
+    pub fn any(c: *const Change) bool {
+        return c.structure or c.screen or c.changed_count > 0 or c.changed_overflow or
+            c.live_count > 0 or c.announce;
+    }
+
+    fn add_changed(c: *Change, id: u32) void {
+        std.debug.assert(id != 0);
+        for (c.changed[0..c.changed_count]) |have| if (have == id) return;
+        if (c.changed_count == changed_ids_max) {
+            c.changed_overflow = true;
+            return;
+        }
+        c.changed[c.changed_count] = id;
+        c.changed_count += 1;
+    }
+
+    fn add_live(c: *Change, id: u32) void {
+        std.debug.assert(id != 0);
+        for (c.live[0..c.live_count]) |have| if (have == id) return;
+        if (c.live_count == c.live.len) return;
+        c.live[c.live_count] = id;
+        c.live_count += 1;
+    }
+};
+
+// Per window, in PaintContext. Small; the tables are allocated on the first activation.
+pub const State = struct {
+    tables: ?*Tables = null,
+    paint: ?*paint.PaintContext = null,
+    collecting: bool = false, // this frame builds the table
+    // Set by the bridge: VoiceOver / TalkBack / Switch Control is running.
+    signal: bool = false,
+    last_query_s: f64 = -1e9, // the bridge's last read of the tree (lazy activation)
+    now_s: f64 = 0,
+    frame_seq: u64 = 0,
+    attached: bool = false,
+    last_publish_s: f64 = -1e9,
+    published_structure: u64 = 0,
+    published_screen: u64 = 0,
+    pending: Change = .{},
+    root_counts: [role_count]u16 = @splat(0), // ordinals of the root scope, across regions
+    announce_text: [announce_bytes]u8 = undefined,
+    announce_len: u16 = 0,
+    announce_live: Live = .polite,
+    // The bridge's own per-window object (iOS: the element cache), typed by the bridge.
+    bridge_ctx: ?*anyopaque = null,
+    oom_logged: bool = false,
+
+    pub fn snapshot(st: *const State) ?*const Snapshot {
+        const t = st.tables orelse return null;
+        return &t.snapshot;
+    }
+
+    pub fn find(st: *const State, id: u32) ?*const Element {
+        const t = st.tables orelse return null;
+        if (id == 0) return null;
+        const i = t.maps[t.current_map].get(id) orelse return null;
+        std.debug.assert(i < t.snapshot.count);
+        return &t.snapshot.elements[i];
+    }
+
+    pub fn announcement(st: *const State) []const u8 {
+        return st.announce_text[0..st.announce_len];
+    }
+
+    // The latest frame built this table: actions may run (their ctx pointers are live).
+    pub fn fresh(st: *const State) bool {
+        const t = st.tables orelse return false;
+        return t.snapshot.frame_seq == st.frame_seq and st.frame_seq != 0;
+    }
+};
+
+const announce_bytes = 256;
+
+// The platform side: attach(st), publish(st, change), detach(st). A platform without one yet
+// collects nothing unless the debug overlay asks (no signal, no query).
+const bridge = no_bridge;
+
+const no_bridge = struct {
+    fn attach(st: *State) void {
+        std.debug.assert(st.paint != null);
+    }
+    fn publish(st: *State, change: *const Change) void {
+        std.debug.assert(st.tables != null);
+        std.debug.assert(change.any());
+    }
+    fn detach(st: *State) void {
+        std.debug.assert(st.paint != null);
+    }
+};
+
+// A bridge calls this when it reads the tree: collection turns on (or stays on) for idle_off_s.
+pub fn note_query(st: *State) void {
+    if (comptime !enabled) return;
+    std.debug.assert(st.attached);
+    const was_on = st.collecting;
+    st.last_query_s = st.now_s;
+    if (!was_on) if (st.paint) |p| p.request_redraw();
+}
+
+// A bridge reports whether a screen reader or switch access runs.
+pub fn set_signal(st: *State, on: bool) void {
+    if (comptime !enabled) return;
+    std.debug.assert(st.attached);
+    if (st.signal == on) return;
+    st.signal = on;
+    if (st.paint) |p| p.request_redraw();
+}
+
+pub const Action = enum {
+    activate,
+    increment,
+    decrement,
+    dismiss,
+    long_press,
+    scroll_forward,
+    scroll_backward,
+    show, // scroll the element into view (a screen reader moved onto it)
+};
+
+// Runs an action on an element of the latest frame. False when the element is gone, stale, inert,
+// disabled, or has no such action. A true marks the window dirty; a bridge whose loop pauses
+// when idle still wakes it.
+pub fn perform(st: *State, id: u32, action: Action) bool {
+    if (comptime !enabled) return false;
+    if (!st.fresh()) return false;
+    const t = st.tables.?;
+    const s = &t.snapshot;
+    const i = t.maps[t.current_map].get(id) orelse return false;
+    const e = &s.elements[i];
+    if (e.inert) return false;
+    const done = switch (action) {
+        .activate => activate(st, s, e),
+        .increment => call(s, e, .increment),
+        .decrement => call(s, e, .decrement),
+        .long_press => call(s, e, .long_press),
+        .dismiss => dismiss(s, i),
+        .scroll_forward => scroll_by(s, i, 1),
+        .scroll_backward => scroll_by(s, i, -1),
+        .show => show(s, i),
+    };
+    // A scroll moved what the table describes: nothing acts on it until the next frame.
+    const moved = action == .scroll_forward or action == .scroll_backward or action == .show;
+    if (done and moved) t.snapshot.frame_seq = 0;
+    if (done) if (st.paint) |p| p.request_redraw();
+    std.debug.assert(!(done and moved) or !st.fresh());
+    return done;
+}
+
+fn activate(st: *State, s: *const Snapshot, e: *const Element) bool {
+    std.debug.assert(e.id != 0);
+    if (e.flags.disabled) return false;
+    if (!activatable(e.role)) return false;
+    if (call(s, e, .activate)) return true;
+    if (!tappable(e.role)) return false;
+    if (!e.visible() or st.paint == null) return false;
+    const x = e.clip[0] + e.clip[2] / 2;
+    const y = e.clip[1] + e.clip[3] / 2;
+    st.paint.?.tap_at(x, y);
+    return true;
+}
+
+const ActionField = std.meta.FieldEnum(ActionEntry);
+
+// Containers take taps only to keep them from what is behind (a sheet's panel, a tab bar's
+// capsule); activating one would close a sheet or do nothing.
+fn activatable(role: Role) bool {
+    return switch (role) {
+        .none, .text, .heading, .dialog, .scroll_area, .group, .list, .tab_bar => false,
+        else => true,
+    };
+}
+
+// Controls whose activation a tap at their center can stand in for.
+fn tappable(role: Role) bool {
+    return switch (role) {
+        .button, .link, .checkbox, .switch_, .radio, .tab, .text_field, .search_field, .row => true,
+        else => false,
+    };
+}
+
+fn call(s: *const Snapshot, e: *const Element, comptime field: ActionField) bool {
+    if (e.action == none) return false;
+    std.debug.assert(e.action < s.action_count);
+    const a = &s.actions[e.action];
+    const f: ?ClickFn = @field(a, @tagName(field));
+    const cb = f orelse return false;
+    cb(a.ctx);
+    return true;
+}
+
+// The element's own dismiss, else the nearest ancestor's (a button inside a sheet).
+fn dismiss(s: *const Snapshot, index: u16) bool {
+    std.debug.assert(index < s.count);
+    var i = index;
+    for (0..max_depth + 1) |_| {
+        if (i == none) return false;
+        if (call(s, &s.elements[i], .dismiss)) return true;
+        i = s.elements[i].parent;
+    }
+    return false;
+}
+
+fn scroll_owner(s: *const Snapshot, index: u16) ?u16 {
+    std.debug.assert(index == none or index < s.count);
+    var i = index;
+    for (0..max_depth + 1) |_| {
+        if (i == none) return null;
+        const e = &s.elements[i];
+        if (e.action != none and s.actions[e.action].scroll != null) return i;
+        i = e.parent;
+    }
+    return null;
+}
+
+fn scroll_by(s: *const Snapshot, index: u16, direction: f32) bool {
+    std.debug.assert(index < s.count);
+    std.debug.assert(direction == 1 or direction == -1);
+    const owner = scroll_owner(s, index) orelse return false;
+    const e = &s.elements[owner];
+    const a = &s.actions[e.action];
+    const st = a.scroll.?;
+    const page = @max(1, e.rect[3] * 0.8);
+    const target = std.math.clamp(st.y + direction * page, 0, a.scroll_max);
+    if (target == st.y) return false;
+    st.y = target;
+    st.vel = 0;
+    std.debug.assert(st.y >= 0 and st.y <= a.scroll_max);
+    return true;
+}
+
+fn show(s: *const Snapshot, index: u16) bool {
+    std.debug.assert(index < s.count);
+    const e = &s.elements[index];
+    const owner = scroll_owner(s, e.parent) orelse return false;
+    const view = s.elements[owner].rect;
+    const a = &s.actions[s.elements[owner].action];
+    const st = a.scroll.?;
+    var delta: f32 = 0;
+    if (e.rect[1] < view[1]) delta = e.rect[1] - view[1];
+    if (e.rect[1] + e.rect[3] > view[1] + view[3]) {
+        delta = @min(e.rect[1] - view[1], e.rect[1] + e.rect[3] - (view[1] + view[3]));
+    }
+    if (delta == 0) return false;
+    std.debug.assert(!std.math.isNan(delta));
+    st.y = std.math.clamp(st.y + delta, 0, a.scroll_max);
+    st.vel = 0;
+    return true;
+}
+
+// The topmost exposed element under a point (window points), for touch exploration.
+pub fn hit_test(st: *const State, x: f32, y: f32) ?u32 {
+    std.debug.assert(!std.math.isNan(x));
+    std.debug.assert(!std.math.isNan(y));
+    const s = st.snapshot() orelse return null;
+    const list = s.exposed();
+    var i: usize = list.len;
+    while (i > 0) {
+        i -= 1;
+        const e = &list[i];
+        if (e.role == .none or e.role == .scroll_area or e.role == .dialog) continue;
+        const c = e.clip;
+        if (x >= c[0] and x < c[0] + c[2] and y >= c[1] and y < c[1] + c[3]) return e.id;
+    }
+    return null;
+}
+
+// Speak `text` once, without an element (a toast, "Copied"). App-wide: there is one voice.
+pub fn announce(text: []const u8, live: Live) void {
+    if (comptime !enabled) return;
+    std.debug.assert(live != .off);
+    const take = utf8_prefix(text, announce_bytes);
+    std.debug.assert(take.len <= announce_bytes);
+    @memcpy(g_announce[0..take.len], take);
+    g_announce_len = @intCast(take.len);
+    g_announce_live = live;
+    if (frame_ctx.active()) |fc| fc.paint.request_redraw();
+}
+
+// The UI is single-threaded; an announcement waits here for the next frame of any window.
+var g_announce: [announce_bytes]u8 = undefined;
+var g_announce_len: u16 = 0;
+var g_announce_live: Live = .polite;
+
+// Start of a window's frame. Returns whether this frame collects (builders attach semantics).
+pub fn begin_frame(st: *State, pc: *paint.PaintContext) bool {
+    if (comptime !enabled) return false;
+    st.paint = pc;
+    st.now_s = pc.now_s;
+    st.frame_seq += 1;
+    if (!st.attached) {
+        st.attached = true;
+        bridge.attach(st);
+    }
+    debug.poll(pc.now_s); // the debug toggle can turn collection on for this very frame
+    const queried = st.now_s - st.last_query_s < idle_off_s;
+    const active = st.signal or queried or debug.semantics_on();
+    if (active and st.tables == null) {
+        st.tables = pc.allocator.create(Tables) catch blk: {
+            if (!st.oom_logged) log.err("no memory for the semantics table", .{});
+            st.oom_logged = true;
+            break :blk null;
+        };
+        if (st.tables) |t| init_tables(t);
+    }
+    st.collecting = active and st.tables != null;
+    // Nobody heard it: a message spoken minutes later, when a reader starts, would be wrong.
+    if (!st.collecting) g_announce_len = 0;
+    if (st.collecting) reset_snapshot(st);
+    std.debug.assert(!st.collecting or st.tables != null);
+    return st.collecting;
+}
+
+fn init_tables(t: *Tables) void {
+    t.snapshot.count = 0;
+    t.snapshot.frame_seq = 0;
+    t.maps[0].clear();
+    t.maps[1].clear();
+    t.current_map = 0;
+    t.prev_count = 0;
+}
+
+fn reset_snapshot(st: *State) void {
+    const t = st.tables.?;
+    const s = &t.snapshot;
+    s.count = 0;
+    s.action_count = 0;
+    s.string_len = 0;
+    s.modal = none;
+    s.screen_id = 0;
+    s.frame_seq = st.frame_seq;
+    s.transient = false;
+    s.structure_hash = 0;
+    s.dropped = 0;
+    s.duplicates = 0;
+    s.unlabeled = 0;
+    t.current_map ^= 1;
+    t.maps[t.current_map].clear();
+    st.root_counts = @splat(0);
+}
+
+pub fn deinit(st: *State, allocator: std.mem.Allocator) void {
+    if (comptime !enabled) return;
+    if (st.attached and st.paint != null) bridge.detach(st);
+    if (st.tables) |t| allocator.destroy(t);
+    st.tables = null;
+    st.attached = false;
+}
+
+// One collecting frame over a tree already laid out in `eng`, with no window and no bridge:
+// what testing.Layout runs. Returns what changed since the previous call.
+pub fn collect_frame(
+    st: *State,
+    allocator: std.mem.Allocator,
+    eng: *LayoutEngine,
+    root: *Node,
+) error{OutOfMemory}!Change {
+    std.debug.assert(st.paint == null);
+    if (st.tables == null) {
+        st.tables = try allocator.create(Tables);
+        init_tables(st.tables.?);
+    }
+    st.frame_seq += 1;
+    st.collecting = true;
+    reset_snapshot(st);
+    collect(st, eng, root, .{ 0, 0 });
+    const t = st.tables.?;
+    link(t);
+    const c = diff(st, t);
+    st.published_structure = t.snapshot.structure_hash;
+    const s = &t.snapshot;
+    st.published_screen = mix(if (s.modal == none) 0 else s.elements[s.modal].id, s.screen_id);
+    remember(t);
+    std.debug.assert(st.fresh());
+    return c;
+}
+
+// The elements written so far this frame (a region's overlay draws the ones it added).
+pub fn count(st: *const State) u16 {
+    const t = st.tables orelse return 0;
+    return t.snapshot.count;
+}
+
+// End of a window's frame: link siblings, diff against the last frame, publish to the bridge.
+pub fn end_frame(st: *State) void {
+    if (comptime !enabled) return;
+    if (!st.collecting) return;
+    const t = st.tables.?;
+    link(t);
+    const change = diff(st, t);
+    merge_pending(st, &change);
+    if (comptime builtin.mode == .debug) if (debug.semantics_dump_due()) dump(st);
+    flush(st);
+    remember(t);
+}
+
+fn link(t: *Tables) void {
+    const s = &t.snapshot;
+    std.debug.assert(s.count <= max_elements);
+    @memset(t.last_child[0..s.count], none);
+    var h: u64 = 0x5e3a;
+    for (s.elements[0..s.count], 0..) |*e, i| {
+        const p = e.parent;
+        const pid: u32 = if (p == none) 0 else s.elements[p].id;
+        h = mix(h, (@as(u64, e.id) << 32) | pid);
+        if (p == none) continue;
+        std.debug.assert(p < i);
+        if (s.elements[p].first_child == none) {
+            s.elements[p].first_child = @intCast(i);
+        } else {
+            s.elements[t.last_child[p]].next_sibling = @intCast(i);
+        }
+        t.last_child[p] = @intCast(i);
+    }
+    s.structure_hash = h;
+}
+
+fn diff(st: *const State, t: *const Tables) Change {
+    const s = &t.snapshot;
+    std.debug.assert(s.count <= max_elements);
+    std.debug.assert(t.prev_count <= max_elements);
+    const prev = &t.maps[t.current_map ^ 1];
+    var c: Change = .{};
+    c.structure = !s.transient and s.structure_hash != st.published_structure;
+    const screen = mix(if (s.modal == none) 0 else s.elements[s.modal].id, s.screen_id);
+    c.screen = !s.transient and screen != st.published_screen and st.published_screen != 0;
+    if (c.screen and s.modal != none) c.focus = first_readable(s, s.modal);
+    for (s.elements[0..s.count]) |*e| {
+        const was = prev.get(e.id);
+        const changed = if (was) |w| t.prev_hashes[w] != e.hash else false;
+        if (changed) c.add_changed(e.id);
+        const appeared = was == null and t.prev_count > 0;
+        if (e.flags.live != .off and (changed or appeared)) c.add_live(e.id);
+    }
+    return c;
+}
+
+fn first_readable(s: *const Snapshot, from: u16) u32 {
+    for (s.elements[from..s.count]) |*e| {
+        if (e.role != .none and e.role != .dialog and e.role != .scroll_area) return e.id;
+    }
+    return s.elements[from].id;
+}
+
+fn merge_pending(st: *State, c: *const Change) void {
+    std.debug.assert(st.collecting);
+    std.debug.assert(g_announce_len <= announce_bytes);
+    const p = &st.pending;
+    p.structure = p.structure or c.structure;
+    p.screen = p.screen or c.screen;
+    if (c.focus != 0) p.focus = c.focus;
+    for (c.changed[0..c.changed_count]) |id| p.add_changed(id);
+    p.changed_overflow = p.changed_overflow or c.changed_overflow;
+    for (c.live[0..c.live_count]) |id| p.add_live(id);
+    if (g_announce_len > 0) {
+        @memcpy(st.announce_text[0..g_announce_len], g_announce[0..g_announce_len]);
+        st.announce_len = g_announce_len;
+        st.announce_live = g_announce_live;
+        g_announce_len = 0;
+        p.announce = true;
+    }
+}
+
+fn flush(st: *State) void {
+    std.debug.assert(st.collecting);
+    std.debug.assert(st.tables != null);
+    if (!st.pending.any()) return;
+    const since = st.now_s - st.last_publish_s;
+    if (since < publish_interval_s) {
+        if (st.paint) |pc| pc.request_redraw_after(publish_interval_s - since);
+        return;
+    }
+    const s = &st.tables.?.snapshot;
+    bridge.publish(st, &st.pending);
+    if (!s.transient) {
+        st.published_structure = s.structure_hash;
+        st.published_screen = mix(if (s.modal == none) 0 else s.elements[s.modal].id, s.screen_id);
+    }
+    st.pending = .{};
+    st.announce_len = 0;
+    st.last_publish_s = st.now_s;
+}
+
+// The current map stays current until the next collecting frame starts (bridges look ids up
+// between frames); reset_snapshot then flips, so it becomes that frame's previous map.
+fn remember(t: *Tables) void {
+    const s = &t.snapshot;
+    std.debug.assert(s.count <= max_elements);
+    std.debug.assert(s.modal == none or s.modal < s.count);
+    for (s.elements[0..s.count], 0..) |*e, i| t.prev_hashes[i] = e.hash;
+    t.prev_count = s.count;
+}
+
+const Scope = struct {
+    hash: u64,
+    counts: *[role_count]u16,
+};
+
+const ClipKind = enum { scroll, hard };
+const Clip = struct { rect: [4]f32, kind: ClipKind };
+
+const Walk = struct {
+    st: *State,
+    t: *Tables,
+    s: *Snapshot,
+    eng: *LayoutEngine,
+    clips: [max_depth + 2]Clip = undefined,
+    clip_len: u8 = 0,
+
+    fn clip(w: *const Walk) ?Clip {
+        if (w.clip_len == 0) return null;
+        return w.clips[w.clip_len - 1];
+    }
+
+    fn push_clip(w: *Walk, rect: [4]f32, kind: ClipKind) void {
+        std.debug.assert(w.clip_len < w.clips.len);
+        const r = if (w.clip()) |c| isect(c.rect, rect) else rect;
+        w.clips[w.clip_len] = .{ .rect = r, .kind = kind };
+        w.clip_len += 1;
+    }
+
+    fn pop_clip(w: *Walk) void {
+        std.debug.assert(w.clip_len > 0);
+        w.clip_len -= 1;
+    }
+};
+
+const Context = struct {
+    parent: u16,
+    scope: Scope,
+    merged: bool, // inside a clickable element whose label took this text
+    inert: bool,
+    depth: u32,
+    origin: [2]f32,
+    // Inside a scroll, ids follow the tree path (each node a scope by its child index), so the
+    // rows left out far from the viewport do not shift the ids of the rows that are in.
+    positional: bool = false,
+    slot: u32 = 0, // this node's index among its parent's children
+};
+
+// Walk a region's laid-out tree (after draw, so scroll offsets are this frame's) and append its
+// elements. Runs once per render_at while collecting.
+pub fn collect(st: *State, eng: *LayoutEngine, root: *Node, origin: [2]f32) void {
+    if (comptime !enabled) return;
+    std.debug.assert(st.collecting);
+    const t = st.tables.?;
+    var w = Walk{ .st = st, .t = t, .s = &t.snapshot, .eng = eng };
+    const ctx = Context{
+        .parent = none,
+        .scope = .{ .hash = 0x2b, .counts = &st.root_counts },
+        .merged = false,
+        .inert = false,
+        .depth = 0,
+        .origin = origin,
+    };
+    walk(&w, root, ctx);
+    std.debug.assert(w.clip_len == 0);
+}
+
+fn walk(w: *Walk, n: *Node, ctx: Context) void {
+    std.debug.assert(ctx.depth <= max_depth);
+    std.debug.assert(ctx.parent == none or ctx.parent < w.s.count);
+    if (ctx.depth > max_depth) return;
+    const e = n.ext();
+    const sem = e.semantics;
+    if (sem) |s| if (s.hidden) return;
+    const b = w.eng.get_bounds(n.id);
+    const x = b.origin.x + ctx.origin[0];
+    const y = b.origin.y + ctx.origin[1];
+    const rect = [4]f32{ x, y, b.size.width, b.size.height };
+    const vis = if (w.clip()) |c| isect(c.rect, rect) else rect;
+    if (rect[2] > 0 and rect[3] > 0 and (vis[2] <= 0 or vis[3] <= 0)) {
+        if (!near_scroll(w, rect)) return;
+    }
+    var counts: [role_count]u16 = @splat(0);
+    var scope = ctx.scope;
+    const key: u64 = if (sem != null and sem.?.key != 0)
+        sem.?.key
+    else if (e.scroll) |sp| @intFromPtr(sp) else if (ctx.positional)
+        @as(u64, ctx.slot) | (1 << 40)
+    else
+        0;
+    if (key != 0) scope = .{ .hash = mix(ctx.scope.hash, key), .counts = &counts };
+    std.debug.assert(key == 0 or scope.counts == &counts);
+
+    const actionable = n.on_click != null or e.on_long_press != null or
+        (sem != null and sem.?.actions.activate != null);
+    const role = resolve_role(n, sem, actionable);
+    var index: u16 = none;
+    if (role != .none and (!ctx.merged or actionable)) {
+        index = add_element(w, n, sem, role, actionable, rect, vis, ctx, scope);
+    }
+    var kids = ctx;
+    kids.depth = ctx.depth + 1;
+    kids.scope = scope;
+    if (index != none) {
+        kids.parent = index;
+        kids.merged = merges(sem, actionable);
+    }
+    descend(w, n, rect, kids);
+    std.debug.assert(w.s.count <= max_elements);
+    if (n.kind == .leaf) if (sem) |s| if (s.emit) |emit| {
+        var sink = Sink{ .w = w, .ctx = kids };
+        emit(n.leaf_ctx, .{ .origin = .{ .x = rect[0], .y = rect[1] }, .size = b.size }, &sink);
+    };
+}
+
+fn merges(sem: ?*const Semantics, actionable: bool) bool {
+    if (sem) |s| if (s.merge) |m| return m;
+    return actionable;
+}
+
+// A rect scrolled out of view, still within a viewport of its scroll's edge.
+fn near_scroll(w: *const Walk, rect: [4]f32) bool {
+    std.debug.assert(rect[2] > 0);
+    std.debug.assert(rect[3] > 0);
+    const c = w.clip() orelse return true;
+    if (c.kind != .scroll) return false;
+    const reach = c.rect[3] * offscreen_viewports;
+    return rect[1] + rect[3] >= c.rect[1] - reach and rect[1] <= c.rect[1] + c.rect[3] + reach and
+        rect[0] + rect[2] > c.rect[0] and rect[0] < c.rect[0] + c.rect[2];
+}
+
+fn resolve_role(n: *const Node, sem: ?*const Semantics, actionable: bool) Role {
+    std.debug.assert(n.kind != .text or n.children.len == 0);
+    if (sem) |s| if (s.role) |r| return r;
+    if (actionable) return .button;
+    if (n.kind == .text) {
+        if (std.mem.trim(u8, n.text, " \t\r\n").len == 0) return .none;
+        return .text;
+    }
+    if (n.ext().scroll != null) return .scroll_area;
+    const s = sem orelse return .none;
+    std.debug.assert(s.role == null);
+    if (s.flags.modal) return .dialog;
+    if (s.label.len > 0 or s.merge == true) return .group;
+    return .none;
+}
+
+fn descend(w: *Walk, n: *Node, rect: [4]f32, kids: Context) void {
+    std.debug.assert(kids.depth <= max_depth + 1);
+    std.debug.assert(w.clip_len <= kids.depth);
+    const e = n.ext();
+    var c = kids;
+    if (e.scroll) |sp| {
+        w.push_clip(rect, .scroll);
+        defer w.pop_clip();
+        c.origin[1] -= sp.y;
+        c.positional = true;
+        return each_child(w, n, c);
+    }
+    if (e.slide_px) |dx| {
+        w.push_clip(rect, .hard);
+        defer w.pop_clip();
+        const pages = if (rect[2] > 0) dx / rect[2] else 0;
+        c.inert = c.inert or @abs(pages - @round(pages)) > 0.01;
+        if (c.inert) w.s.transient = true;
+        c.origin[0] += dx;
+        return each_child(w, n, c);
+    }
+    if (e.parallax_t) |t| {
+        std.debug.assert(n.children.len == 2);
+        w.push_clip(rect, .hard);
+        defer w.pop_clip();
+        const moving = t > 0.001 and t < 0.999;
+        c.inert = c.inert or moving;
+        if (moving) w.s.transient = true;
+        const pushed = t >= 0.5;
+        c.origin[0] -= if (pushed) t * rect[2] else 0.3 * t * rect[2];
+        c.slot = @intFromBool(pushed);
+        return walk(w, n.children[c.slot], c);
+    }
+    if (n.clip) {
+        w.push_clip(rect, .hard);
+        defer w.pop_clip();
+        return each_child(w, n, c);
+    }
+    each_child(w, n, c);
+}
+
+// Children in reading order: the ones marked order_first, then the rest.
+fn each_child(w: *Walk, n: *Node, c: Context) void {
+    std.debug.assert(c.depth <= max_depth + 1);
+    std.debug.assert(n.children.len <= std.math.maxInt(u32));
+    var k = c;
+    for (n.children, 0..) |child, i| if (reads_first(child)) {
+        k.slot = @intCast(i);
+        walk(w, child, k);
+    };
+    for (n.children, 0..) |child, i| if (!reads_first(child)) {
+        k.slot = @intCast(i);
+        walk(w, child, k);
+    };
+}
+
+fn reads_first(n: *const Node) bool {
+    const s = n.ext().semantics orelse return false;
+    return s.order_first;
+}
+
+fn add_element(
+    w: *Walk,
+    n: *Node,
+    sem: ?*const Semantics,
+    role: Role,
+    actionable: bool,
+    rect: [4]f32,
+    vis: [4]f32,
+    ctx: Context,
+    scope: Scope,
+) u16 {
+    const s = w.s;
+    if (s.count == max_elements) {
+        s.dropped +|= 1;
+        return none;
+    }
+    const index = s.count;
+    // First: a failed id leaves no strings, action or modal mark behind. The role is the one
+    // inferred before merging, so a mark below that changes later does not move the id.
+    const id = make_id(s, w.t, scope, role);
+    if (id == 0) return none;
+    var flags: Flags = if (sem) |x| x.flags else .{};
+    var final_role = role;
+    var el = Element{
+        .rect = rect,
+        .clip = if (vis[2] > 0 and vis[3] > 0) vis else .{ vis[0], vis[1], 0, 0 },
+        .id = id,
+        .hash = 0,
+        .parent = ctx.parent,
+        .role = role,
+        .depth = @intCast(@min(ctx.depth, 255)),
+        .flags = .{},
+        .inert = ctx.inert,
+    };
+    const explicit = if (sem) |x| x.label else "";
+    if (explicit.len > 0) {
+        el.label = put_string(s, explicit);
+    } else if (merges(sem, actionable)) {
+        var g = Gather{ .start = s.string_len };
+        gather(w, n, &g, ctx.depth);
+        el.label = .{ .offset = @intCast(g.start), .len = @intCast(s.string_len - g.start) };
+        if (sem == null or sem.?.role == null) if (g.role) |r| {
+            final_role = r;
+        };
+        flags.selected = flags.selected or g.flags.selected;
+        flags.disabled = flags.disabled or g.flags.disabled;
+        if (flags.checked == .none) flags.checked = g.flags.checked;
+        if (el.label.len == 0 and g.fallback.len > 0) {
+            el.label = put_string(s, g.fallback);
+            el.fallback_label = true;
+        }
+    } else if (n.kind == .text) {
+        el.label = put_string(s, std.mem.trim(u8, n.text, " \t\r\n"));
+    }
+    if (el.label.len == 0) if (sem) |x| if (x.fallback.len > 0) {
+        el.label = put_string(s, x.fallback);
+        el.fallback_label = true;
+    };
+    if (sem) |x| {
+        el.value = put_string(s, x.value);
+        el.hint = put_string(s, x.hint);
+        if (x.range) |r| {
+            el.range = .{ r.min, r.max, r.now };
+            el.has_range = true;
+        }
+        if (x.flags.modal) s.modal = index;
+    }
+    el.role = final_role;
+    el.flags = flags;
+    if (actionable and (el.label.len == 0 or el.fallback_label)) s.unlabeled +|= 1;
+    el.action = add_action(w, n, sem, rect);
+    el.hash = content_hash(s, &el);
+    s.elements[index] = el;
+    s.count += 1;
+    if (sem) |x| if (x.screen) {
+        s.screen_id = el.id;
+    };
+    std.debug.assert(s.count <= max_elements);
+    return index;
+}
+
+fn add_action(w: *Walk, n: *Node, sem: ?*const Semantics, rect: [4]f32) u16 {
+    const s = w.s;
+    const e = n.ext();
+    const a: Actions = if (sem) |x| x.actions else .{};
+    var entry = ActionEntry{
+        .activate = a.activate orelse n.on_click,
+        .increment = a.increment,
+        .decrement = a.decrement,
+        .dismiss = a.dismiss,
+        .long_press = a.long_press orelse e.on_long_press,
+        .ctx = a.ctx orelse n.click_ctx,
+        .scroll = e.scroll,
+    };
+    if (e.scroll != null) {
+        std.debug.assert(n.children.len == 1);
+        const content = w.eng.get_bounds(n.children[0].id).size.height;
+        entry.scroll_max = @max(0, content - rect[3]);
+    }
+    const any = entry.activate != null or entry.increment != null or entry.decrement != null or
+        entry.dismiss != null or entry.long_press != null or entry.scroll != null;
+    if (!any) return none;
+    std.debug.assert(s.action_count < max_elements);
+    s.actions[s.action_count] = entry;
+    s.action_count += 1;
+    return s.action_count - 1;
+}
+
+fn make_id(s: *Snapshot, t: *Tables, scope: Scope, role: Role) u32 {
+    std.debug.assert(role != .none);
+    std.debug.assert(s.count < max_elements);
+    const r = @backingInt(role);
+    const ordinal = scope.counts[r];
+    scope.counts[r] +|= 1;
+    var h = mix(scope.hash, (@as(u64, r) << 32) | ordinal);
+    const map = &t.maps[t.current_map];
+    for (0..8) |_| {
+        const id = to_id(h);
+        if (map.put(id, s.count)) return id;
+        s.duplicates +|= 1;
+        h = mix(h, 0xd1b5);
+    }
+    s.dropped +|= 1;
+    return 0;
+}
+
+const Gather = struct {
+    start: u32,
+    role: ?Role = null,
+    flags: Flags = .{},
+    fallback: []const u8 = "",
+};
+
+// A clickable element's label: the text below it in reading order, without what a nested
+// clickable or a hidden subtree holds. A check, switch or choice mark below lends its role and
+// state, so a card with a choice mark reads as a selected radio.
+fn gather(w: *Walk, n: *const Node, g: *Gather, depth: u32) void {
+    std.debug.assert(g.start <= w.s.string_len);
+    std.debug.assert(depth <= max_depth + 1);
+    if (depth > max_depth) return;
+    for (n.children) |child| {
+        const e = child.ext();
+        const sem = e.semantics;
+        if (sem) |s| if (s.hidden) continue;
+        const actionable = child.on_click != null or e.on_long_press != null or
+            (sem != null and sem.?.actions.activate != null);
+        if (actionable) continue;
+        if (child.kind == .text) append_part(w.s, g, std.mem.trim(u8, child.text, " \t\r\n"));
+        if (sem) |s| {
+            if (contributes(s)) {
+                g.role = s.role;
+                g.flags.selected = g.flags.selected or s.flags.selected;
+                g.flags.disabled = g.flags.disabled or s.flags.disabled;
+                if (s.flags.checked != .none) g.flags.checked = s.flags.checked;
+            }
+            if (g.fallback.len == 0) g.fallback = s.fallback;
+            // Its own label speaks for everything below it.
+            if (s.label.len > 0) {
+                append_part(w.s, g, s.label);
+                continue;
+            }
+        }
+        gather(w, child, g, depth + 1);
+    }
+}
+
+fn contributes(s: *const Semantics) bool {
+    const r = s.role orelse return false;
+    return switch (r) {
+        .checkbox, .switch_, .radio, .tab => s.actions.activate == null,
+        else => false,
+    };
+}
+
+fn append_part(s: *Snapshot, g: *Gather, part: []const u8) void {
+    std.debug.assert(g.start <= s.string_len);
+    if (part.len == 0) return;
+    const used = s.string_len - g.start;
+    std.debug.assert(used <= label_bytes_max);
+    const sep: []const u8 = if (used > 0) ", " else "";
+    if (used + sep.len >= label_bytes_max) return;
+    const room = label_bytes_max - used - sep.len;
+    const take = utf8_prefix(part, room);
+    if (s.string_len + sep.len + take.len > string_bytes) {
+        s.dropped +|= 1;
+        return;
+    }
+    @memcpy(s.strings[s.string_len..][0..sep.len], sep);
+    s.string_len += @intCast(sep.len);
+    @memcpy(s.strings[s.string_len..][0..take.len], take);
+    s.string_len += @intCast(take.len);
+}
+
+fn put_string(s: *Snapshot, text: []const u8) Str {
+    std.debug.assert(s.string_len <= string_bytes);
+    if (text.len == 0) return .{};
+    const take = utf8_prefix(text, label_bytes_max);
+    std.debug.assert(take.len <= label_bytes_max);
+    if (s.string_len + take.len > string_bytes) {
+        s.dropped +|= 1;
+        return .{};
+    }
+    const at = s.string_len;
+    @memcpy(s.strings[at..][0..take.len], take);
+    s.string_len += @intCast(take.len);
+    return .{ .offset = @intCast(at), .len = @intCast(take.len) };
+}
+
+// The longest prefix of `text` within `max` bytes that does not split a UTF-8 sequence.
+fn utf8_prefix(text: []const u8, max: usize) []const u8 {
+    if (text.len <= max) return text;
+    var end = max;
+    while (end > 0 and (text[end] & 0xC0) == 0x80) end -= 1;
+    return text[0..end];
+}
+
+fn content_hash(s: *const Snapshot, e: *const Element) u32 {
+    var h = std.hash.Wyhash.init(@backingInt(e.role));
+    h.update(std.mem.asBytes(&@as(u16, @bitCast(e.flags))));
+    h.update(std.mem.asBytes(&e.range));
+    h.update(s.strings[e.label.offset..][0..e.label.len]);
+    h.update(&.{0});
+    h.update(s.strings[e.value.offset..][0..e.value.len]);
+    h.update(&.{0});
+    h.update(s.strings[e.hint.offset..][0..e.hint.len]);
+    return @truncate(h.final());
+}
+
+// Elements an immediate-mode leaf writes for the targets inside it.
+pub const Sink = struct {
+    w: *Walk,
+    ctx: Context,
+
+    pub fn add(sink: *Sink, sem: *const Semantics, rect: BoundsF) void {
+        std.debug.assert(sem.emit == null);
+        std.debug.assert(rect.size.width >= 0 and rect.size.height >= 0);
+        const r = [4]f32{ rect.origin.x, rect.origin.y, rect.size.width, rect.size.height };
+        const vis = if (sink.w.clip()) |c| isect(c.rect, r) else r;
+        const role = sem.role orelse if (sem.actions.activate != null) Role.button else Role.group;
+        var stub = Node{ .kind = .leaf };
+        var own = sem.*;
+        own.actions = with_default_ctx(sem.actions, null);
+        const actionable = own.actions.activate != null;
+        const ctx = sink.ctx;
+        _ = add_element(sink.w, &stub, &own, role, actionable, r, vis, ctx, ctx.scope);
+    }
+};
+
+fn isect(a: [4]f32, c: [4]f32) [4]f32 {
+    std.debug.assert(!std.math.isNan(a[0]) and !std.math.isNan(a[1]));
+    std.debug.assert(c[2] >= 0 and c[3] >= 0);
+    const x0 = @max(a[0], c[0]);
+    const y0 = @max(a[1], c[1]);
+    const x1 = @min(a[0] + a[2], c[0] + c[2]);
+    const y1 = @min(a[1] + a[3], c[1] + c[3]);
+    return .{ x0, y0, @max(0, x1 - x0), @max(0, y1 - y0) };
+}
+
+fn mix(a: u64, b: u64) u64 {
+    var x = a ^ (b +% 0x9e3779b97f4a7c15 +% (a << 6) +% (a >> 2));
+    x ^= x >> 33;
+    x *%= 0xff51afd7ed558ccd;
+    x ^= x >> 33;
+    x *%= 0xc4ceb9fe1a85ec53;
+    x ^= x >> 33;
+    return x;
+}
+
+// Positive and non-zero: Android reserves -1 for the host view, the map 0 for an empty slot.
+fn to_id(h: u64) u32 {
+    const v: u32 = @truncate(h ^ (h >> 32));
+    const id = v & 0x7fff_ffff;
+    return if (id == 0) 1 else id;
+}
+
+// An action set with no ctx gets the box's click_ctx, else the run state, as a box's on_click
+// does: zigui.on handlers expect one.
+pub fn with_default_ctx(a: Actions, click_ctx: ?*anyopaque) Actions {
+    var out = a;
+    const any = a.activate != null or a.increment != null or a.decrement != null or
+        a.dismiss != null or a.long_press != null;
+    if (any and out.ctx == null) out.ctx = click_ctx;
+    if (any and out.ctx == null) if (frame_ctx.active()) |fc| {
+        out.ctx = fc.state;
+    };
+    std.debug.assert(out.activate == a.activate);
+    std.debug.assert(!any or a.ctx == null or out.ctx == a.ctx);
+    return out;
+}
+
+// Whether builders attach semantics now: a frame of a collecting window is being built.
+pub fn building() bool {
+    if (comptime !enabled) return false;
+    const fc = frame_ctx.active() orelse return false;
+    return fc.semantics;
+}
+
+pub fn role_name(r: Role) []const u8 {
+    return if (r == .switch_) "switch" else @tagName(r);
+}
+
+fn dump(st: *const State) void {
+    const s = st.snapshot() orelse return;
+    log.info("semantics dump begin: {d} elements, modal {d}, transient {}", .{
+        s.count, if (s.modal == none) -1 else @as(i32, s.modal), s.transient,
+    });
+    for (s.elements[0..s.count], 0..) |*e, i| {
+        var lb: [96]u8 = undefined;
+        var vb: [48]u8 = undefined;
+        log.info("{{\"i\":{d},\"id\":{d},\"p\":{d},\"role\":\"{s}\",\"label\":\"{s}\"," ++
+            "\"value\":\"{s}\",\"sel\":{},\"chk\":\"{s}\",\"dis\":{}," ++
+            "\"x\":{d:.1},\"y\":{d:.1},\"w\":{d:.1},\"h\":{d:.1}," ++
+            "\"vis\":{},\"act\":{},\"inert\":{}}}", .{
+            i,                                                e.id,
+            if (e.parent == none) -1 else @as(i32, e.parent), role_name(e.role),
+            json(&lb, s.string(e.label)),                     json(&vb, s.string(e.value)),
+            e.flags.selected,                                 @tagName(e.flags.checked),
+            e.flags.disabled,                                 e.rect[0],
+            e.rect[1],                                        e.rect[2],
+            e.rect[3],                                        e.visible(),
+            e.action != none,                                 e.inert,
+        });
+    }
+    lint(st, s);
+    log.info("semantics dump end", .{});
+}
+
+// What a screen reader user would trip on: controls with no name, taps no element covers, ids
+// that collided, elements past the caps.
+fn lint(st: *const State, s: *const Snapshot) void {
+    for (s.elements[0..s.count]) |*e| {
+        if (e.action == none or s.actions[e.action].activate == null) continue;
+        if (!activatable(e.role)) continue;
+        if (e.label.len > 0 and !e.fallback_label) continue;
+        const reads = if (e.fallback_label) " reads as " else "";
+        log.warn("semantics lint: unlabeled {s} at {d:.0},{d:.0} {d:.0}x{d:.0}{s}{s}", .{
+            role_name(e.role), e.rect[0], e.rect[1], e.rect[2], e.rect[3], reads, s.string(e.label),
+        });
+    }
+    if (st.paint) |pc| for (pc.hitboxes.items) |hb| {
+        if (hb.on_click == null and hb.on_point == null) continue;
+        if (covered(s, hb.x + hb.w / 2, hb.y + hb.h / 2)) continue;
+        if (wraps_element(s, .{ hb.x, hb.y, hb.w, hb.h })) continue; // a container's swallow
+        log.warn("semantics lint: tap target with no element at {d:.0},{d:.0} {d:.0}x{d:.0}", .{
+            hb.x, hb.y, hb.w, hb.h,
+        });
+    };
+    if (s.duplicates > 0) log.warn("semantics lint: {d} id collisions", .{s.duplicates});
+    if (s.dropped > 0) log.warn("semantics lint: {d} over the caps", .{s.dropped});
+}
+
+fn covered(s: *const Snapshot, x: f32, y: f32) bool {
+    for (s.elements[0..s.count]) |*e| {
+        if (e.action == none) continue;
+        const c = e.clip;
+        if (x >= c[0] and x < c[0] + c[2] and y >= c[1] and y < c[1] + c[3]) return true;
+    }
+    return false;
+}
+
+fn wraps_element(s: *const Snapshot, r: [4]f32) bool {
+    for (s.elements[0..s.count]) |*e| {
+        const c = e.clip;
+        if (c[2] <= 0 or c[3] <= 0) continue;
+        if (c[0] >= r[0] and c[1] >= r[1] and c[0] + c[2] <= r[0] + r[2] and
+            c[1] + c[3] <= r[1] + r[3]) return true;
+    }
+    return false;
+}
+
+fn json(buf: []u8, s: []const u8) []const u8 {
+    std.debug.assert(buf.len > 0);
+    const take = utf8_prefix(s, buf.len);
+    const n = take.len;
+    for (take, 0..) |c, i| buf[i] = switch (c) {
+        '"', '\\' => '\'',
+        '\n', '\r', '\t' => ' ',
+        else => c,
+    };
+    return buf[0..n];
+}
+
+// Development overlay: outlines each element a region added and prints its role and label.
+pub fn draw_overlay(
+    st: *const State,
+    b: *builder.RenderBuilder,
+    from: u16,
+) builder.RenderError!void {
+    if (comptime builtin.mode != .debug) return;
+    const s = st.snapshot() orelse return;
+    const tint = color.Rgba.from_hex(0x30d158);
+    const white = color.Rgba.from_hex(0xffffff);
+    const sty = label_render.Style{ .font_size = 9, .weight = .medium, .color = white };
+    for (s.elements[from..s.count]) |*e| {
+        if (!e.visible()) continue;
+        var q = primitives.Quad.init(e.clip[0], e.clip[1], e.clip[2], e.clip[3]);
+        _ = q.set_border_color(tint).set_border_width(1);
+        try b.append_quad(q);
+        if (e.clip[2] < 30 or e.clip[3] < 11) continue;
+        var buf: [72]u8 = undefined;
+        const text = std.fmt.bufPrint(&buf, "{s} {s}", .{
+            role_name(e.role), utf8_prefix(s.string(e.label), 48),
+        }) catch continue;
+        const m = label_render.measure(b, text, sty);
+        var bg = primitives.Quad.init(e.clip[0], e.clip[1], @min(m.width + 4, e.clip[2]), 13);
+        _ = bg.set_background(.{ .r = 0, .g = 0.35, .b = 0.12, .a = 0.85 });
+        try b.append_quad(bg);
+        _ = try label_render.render(b, e.clip[0] + 2, e.clip[1] + 1, text, sty);
+    }
+}
+
+test "ids hash to positive non-zero values" {
+    try std.testing.expect(to_id(0) != 0);
+    try std.testing.expect(to_id(0xFFFF_FFFF_FFFF_FFFF) <= 0x7fff_ffff);
+    try std.testing.expect(mix(1, 2) != mix(2, 1));
+}
+
+test "a utf-8 prefix never splits a sequence" {
+    const s = "ab\xc3\xa9cd"; // e-acute
+    try std.testing.expectEqualStrings("ab", utf8_prefix(s, 3));
+    try std.testing.expectEqualStrings("ab\xc3\xa9", utf8_prefix(s, 4));
+    try std.testing.expectEqualStrings(s, utf8_prefix(s, 10));
+}
+
+test "the id map finds what it holds and refuses a taken id" {
+    const m = try std.testing.allocator.create(IdMap);
+    defer std.testing.allocator.destroy(m);
+    m.clear();
+    try std.testing.expect(m.put(7, 1));
+    try std.testing.expect(m.put(7 + map_slots, 2)); // same slot, probes on
+    try std.testing.expect(!m.put(7, 3));
+    try std.testing.expectEqual(@as(?u16, 1), m.get(7));
+    try std.testing.expectEqual(@as(?u16, 2), m.get(7 + map_slots));
+    try std.testing.expectEqual(@as(?u16, null), m.get(8));
+}
+
+const testing_layout = @import("testing.zig");
+const zigui = @import("root.zig");
+
+const Tap = struct {
+    hits: u32 = 0,
+    fn hit(t: *Tap) void {
+        t.hits += 1;
+    }
+};
+
+fn id_of(s: *const Snapshot, label: []const u8) ?u32 {
+    for (s.elements[0..s.count]) |*e| {
+        if (std.mem.eql(u8, s.string(e.label), label)) return e.id;
+    }
+    return null;
+}
+
+fn expect_element(s: *const Snapshot, i: usize, role: Role, text: []const u8) !void {
+    try std.testing.expect(i < s.count);
+    const e = &s.elements[i];
+    try std.testing.expectEqualStrings(role_name(role), role_name(e.role));
+    try std.testing.expectEqualStrings(text, s.string(e.label));
+}
+
+test "a clickable row is one button labeled by its texts; loose text and headings stand alone" {
+    if (comptime !enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 400, 400);
+    defer t.deinit();
+    var tap: Tap = .{};
+    t.begin(&tap);
+    const root = zigui.col(.{}, &.{
+        zigui.text("History", .{ .heading = true }),
+        zigui.row(.{ .on_click = zigui.on(Tap, Tap.hit), .click_ctx = &tap }, &.{
+            zigui.icon(.trash, .{}),
+            zigui.col(.{}, &.{ zigui.text("GET /users", .{}), zigui.text("200 OK", .{}) }),
+        }),
+        zigui.text("  ", .{}),
+        zigui.text("3 requests", .{}),
+    });
+    try t.layout(root);
+    _ = try t.collect_semantics();
+    const s = t.semantics_state.snapshot().?;
+    try std.testing.expectEqual(@as(u16, 3), s.count);
+    try expect_element(s, 0, .heading, "History");
+    try expect_element(s, 1, .button, "GET /users, 200 OK");
+    try expect_element(s, 2, .text, "3 requests");
+    try std.testing.expect(perform(&t.semantics_state, s.elements[1].id, .activate));
+    try std.testing.expectEqual(@as(u32, 1), tap.hits);
+    try std.testing.expect(!perform(&t.semantics_state, s.elements[0].id, .activate));
+}
+
+test "an icon-only button reads the icon's name and counts as unlabeled; a label wins" {
+    if (comptime !enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 400, 400);
+    defer t.deinit();
+    var tap: Tap = .{};
+    t.begin(&tap);
+    const click = zigui.on(Tap, Tap.hit);
+    const root = zigui.row(.{}, &.{
+        zigui.col(.{ .on_click = click, .click_ctx = &tap }, &.{
+            zigui.icon(.trash, .{ .size = 20 }),
+        }),
+        zigui.col(.{ .on_click = click, .click_ctx = &tap }, &.{
+            zigui.icon(.trash, .{ .size = 20, .label = "Clear history" }),
+        }),
+    });
+    try t.layout(root);
+    _ = try t.collect_semantics();
+    const s = t.semantics_state.snapshot().?;
+    try std.testing.expectEqual(@as(u16, 2), s.count);
+    try expect_element(s, 0, .button, "trash");
+    try std.testing.expect(s.elements[0].fallback_label);
+    try expect_element(s, 1, .button, "Clear history");
+    try std.testing.expectEqual(@as(u16, 1), s.unlabeled);
+}
+
+test "a choice mark makes its card a selected radio; hidden drops a subtree; merge off splits" {
+    if (comptime !enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 400, 400);
+    defer t.deinit();
+    var tap: Tap = .{};
+    t.begin(&tap);
+    const click = zigui.on(Tap, Tap.hit);
+    const root = zigui.col(.{}, &.{
+        zigui.row(.{ .on_click = click, .click_ctx = &tap }, &.{
+            zigui.col(.{
+                .width = 20,
+                .height = 20,
+                .semantics = &.{ .role = .radio, .flags = .{ .selected = true } },
+            }, &.{}),
+            zigui.text("Solo", .{}),
+            zigui.text("$4", .{}),
+        }),
+        zigui.col(.{ .semantics = &.{ .hidden = true } }, &.{zigui.text("decoration", .{})}),
+        zigui.row(.{ .on_click = click, .click_ctx = &tap, .semantics = &.{ .merge = false } }, &.{
+            zigui.text("Left", .{}),
+            zigui.text("Right", .{}),
+        }),
+    });
+    try t.layout(root);
+    _ = try t.collect_semantics();
+    const s = t.semantics_state.snapshot().?;
+    try expect_element(s, 0, .radio, "Solo, $4");
+    try std.testing.expect(s.elements[0].flags.selected);
+    try expect_element(s, 1, .button, "");
+    try expect_element(s, 2, .text, "Left");
+    try expect_element(s, 3, .text, "Right");
+    try std.testing.expectEqual(@as(u16, 1), s.elements[2].parent);
+    try std.testing.expectEqual(@as(u16, 4), s.count);
+}
+
+fn keyed_row(tap: *Tap, key: u64, label: []const u8) *Node {
+    const click = zigui.on(Tap, Tap.hit);
+    const cfg = node.Cfg{ .on_click = click, .click_ctx = tap, .semantics = &.{ .key = key } };
+    return zigui.row(cfg, &.{zigui.text(label, .{})});
+}
+
+fn rows_view(tap: *Tap, first_label: []const u8, extra_row: bool) *Node {
+    var kids: [4]*Node = undefined;
+    var n: usize = 0;
+    if (extra_row) {
+        kids[n] = keyed_row(tap, 99, "New");
+        n += 1;
+    }
+    kids[n] = keyed_row(tap, 1, first_label);
+    kids[n + 1] = keyed_row(tap, 2, "Second");
+    kids[n + 2] = zigui.text("footer", .{});
+    return zigui.col(.{}, kids[0 .. n + 3]);
+}
+
+test "ids survive a rebuild, a label change, and a keyed row inserted above" {
+    if (comptime !enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 400, 400);
+    defer t.deinit();
+    var tap: Tap = .{};
+    t.begin(&tap);
+    try t.layout(rows_view(&tap, "First", false));
+    _ = try t.collect_semantics();
+    const a = t.semantics_state.snapshot().?;
+    const first = a.elements[0].id;
+    const second = a.elements[1].id;
+    const footer = a.elements[2].id;
+
+    _ = t.arena.reset(.retain_capacity);
+    t.rects = .empty;
+    t.eng.clear();
+    t.begin(&tap);
+    try t.layout(rows_view(&tap, "First (edited)", false));
+    const relabeled = try t.collect_semantics();
+    const b = t.semantics_state.snapshot().?;
+    try std.testing.expectEqual(first, b.elements[0].id);
+    try std.testing.expect(!relabeled.structure);
+    try std.testing.expectEqual(@as(u8, 1), relabeled.changed_count);
+    try std.testing.expectEqual(first, relabeled.changed[0]);
+
+    _ = t.arena.reset(.retain_capacity);
+    t.rects = .empty;
+    t.eng.clear();
+    t.begin(&tap);
+    try t.layout(rows_view(&tap, "First (edited)", true));
+    const inserted = try t.collect_semantics();
+    const c = t.semantics_state.snapshot().?;
+    try std.testing.expect(inserted.structure);
+    try std.testing.expectEqual(first, c.elements[1].id);
+    try std.testing.expectEqual(second, c.elements[2].id);
+    try std.testing.expectEqual(footer, c.elements[3].id); // unkeyed, but its ordinal held
+    try std.testing.expect(c.elements[0].id != first);
+}
+
+test "a modal limits what is exposed; order_first reads a floating bar before the body" {
+    if (comptime !enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 400, 400);
+    defer t.deinit();
+    t.begin(null);
+    const body = zigui.col(.{}, &.{zigui.text("Body", .{})});
+    const bar = zigui.col(.{ .semantics = &.{ .order_first = true } }, &.{
+        zigui.text("Title", .{}),
+    });
+    const modal: Semantics = .{ .flags = .{ .modal = true }, .label = "Filters" };
+    const sheet = zigui.col(.{ .semantics = &modal }, &.{
+        zigui.text("Inside", .{}),
+    });
+    try t.layout(zigui.layers(&.{ body, bar, sheet }));
+    _ = try t.collect_semantics();
+    const s = t.semantics_state.snapshot().?;
+    try expect_element(s, 0, .text, "Title");
+    try expect_element(s, 1, .text, "Body");
+    try expect_element(s, 2, .dialog, "Filters");
+    try std.testing.expectEqual(@as(u16, 2), s.exposed_start());
+    try std.testing.expectEqual(@as(usize, 2), s.exposed().len);
+}
+
+test "a scroll exposes what is in view and a viewport beyond, and scrolls by page" {
+    if (comptime !enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 300, 200);
+    defer t.deinit();
+    t.begin(null);
+    var rows: [60]*Node = undefined;
+    var names: [60][8]u8 = undefined;
+    for (&rows, 0..) |*r, i| {
+        const name = std.fmt.bufPrint(&names[i], "row {d}", .{i}) catch unreachable;
+        r.* = zigui.col(.{ .height = 20 }, &.{zigui.text(name, .{})});
+    }
+    var st: node.ScrollState = .{ .y = 400 };
+    try t.layout(zigui.scroll(&st, .{ .height = 200, .width = 300 }, zigui.col(.{}, &rows)));
+    _ = try t.collect_semantics();
+    const s = t.semantics_state.snapshot().?;
+    try expect_element(s, 0, .scroll_area, "");
+    // Rows 20..29 are in view at y 400..600; about one viewport (10 rows) each side is kept.
+    try std.testing.expect(s.count >= 1 + 30 and s.count <= 1 + 32);
+    var visible: u32 = 0;
+    for (s.elements[1..s.count]) |*e| visible += @intFromBool(e.visible());
+    try std.testing.expect(visible >= 10 and visible <= 11);
+    const row_id = id_of(s, "row 25").?;
+    try std.testing.expect(perform(&t.semantics_state, row_id, .scroll_forward));
+    try std.testing.expectEqual(@as(f32, 560), st.y);
+    // The table describes the old offset now: nothing acts on it until the next frame.
+    try std.testing.expect(!perform(&t.semantics_state, row_id, .show));
+    _ = try t.collect_semantics();
+    // Rows left out above and below moved, row 25 kept its id; showing it scrolls back.
+    try std.testing.expectEqual(row_id, id_of(t.semantics_state.snapshot().?, "row 25").?);
+    try std.testing.expect(perform(&t.semantics_state, row_id, .show));
+    try std.testing.expectEqual(@as(f32, 500), st.y);
+}
+
+test "builders attach nothing while the window is not collecting" {
+    if (comptime !enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 400, 400);
+    defer t.deinit();
+    t.begin(null);
+    t.fc.semantics = false;
+    const plain = zigui.col(.{ .semantics = &.{ .label = "x" } }, &.{});
+    const heading = zigui.text("H", .{ .heading = true });
+    const glyph = zigui.icon(.trash, .{ .label = "Delete" });
+    try std.testing.expect(plain.extra == null);
+    try std.testing.expect(heading.extra == null or heading.ext().semantics == null);
+    try std.testing.expect(glyph.extra == null);
+    t.fc.semantics = true;
+    const read = zigui.col(.{ .semantics = &.{ .label = "x" } }, &.{});
+    try std.testing.expect(read.ext().semantics != null);
+    try t.layout(zigui.col(.{}, &.{ plain, heading, glyph, read }));
+}
+
+test "the node stays the size the frame writes" {
+    if (comptime !enabled) return error.SkipZigTest;
+    comptime std.debug.assert(@sizeOf(Node) <= 336);
+    comptime std.debug.assert(@sizeOf(Element) <= 96);
+}
+
+test "merge on a plain box makes a group; a labeled box below reads once; actions get the state" {
+    if (comptime !enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 400, 400);
+    defer t.deinit();
+    var tap: Tap = .{};
+    t.begin(&tap);
+    const price: Semantics = .{ .label = "Price 4 dollars" };
+    const up: Actions = .{ .increment = zigui.on(Tap, Tap.hit) };
+    const step: Semantics = .{ .role = .slider, .actions = up };
+    const root = zigui.col(.{}, &.{
+        zigui.col(.{ .semantics = &.{ .merge = true } }, &.{
+            zigui.text("Total", .{}),
+            zigui.col(.{ .semantics = &price }, &.{zigui.text("$4", .{})}),
+        }),
+        zigui.col(.{ .width = 40, .height = 20, .semantics = &step }, &.{}),
+    });
+    try t.layout(root);
+    _ = try t.collect_semantics();
+    const s = t.semantics_state.snapshot().?;
+    try std.testing.expectEqual(@as(u16, 2), s.count);
+    try expect_element(s, 0, .group, "Total, Price 4 dollars");
+    try std.testing.expect(perform(&t.semantics_state, s.elements[1].id, .increment));
+    try std.testing.expectEqual(@as(u32, 1), tap.hits); // ctx came from the run state
+}

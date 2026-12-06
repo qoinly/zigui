@@ -74,6 +74,7 @@ Variants exist for callbacks that carry an argument: `zigui.on_id` (an id),
 - [Design languages](design-languages.md) - cupertino, material, adaptive; the navigation bars
 - [Rendering](rendering.md)
 - [Debugging layout](debugging.md): see where every node landed, drawn on screen or as numbers
+- [Screen readers](semantics.md) - VoiceOver and TalkBack: roles, labels, state, the dump and lint
 - [External frames](frames.md) - draw a decoded video / remote screen, or a static image
 - [Input](input.md) - raw grab, keyboard shortcuts, file drop, field completion
 - [System integration](system.md) - clipboard, fullscreen, displays, the `napi` platform surface
