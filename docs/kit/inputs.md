@@ -175,6 +175,17 @@ fn seed(app: *App) void {
     app.seeded = true;
 }
 
+// Loading other text later: reset, not a new state.
+fn load(app: *App, text: []const u8) void {
+    @memcpy(app.body_buf[0..text.len], text);
+    app.body.reset(.{ .bytes = &app.body_buf, .len = text.len });
+}
+
+// When the editor goes away for good.
+fn drop(app: *App) void {
+    app.body.deinit();
+}
+
 fn focus(app: *App) void { app.body.focused = true; }
 
 fn view(f: *zigui.Frame, app: *App) *zigui.Node {
@@ -216,11 +227,17 @@ State you read/write directly on the struct:
 | `alloc` | `std.mem.Allocator` | where the line, row and fold tables come from; defaults to the allocator the runtime gives windows |
 
 The state's line, row and fold tables are sized to the text: they grow as it grows and
-give memory back when it gets much shorter, so a body of any length is indexed whole. Call
-`deinit()` when the state goes away, and before overwriting it with a fresh one (a reseed),
-or its tables leak. After `deinit()` the state may be rendered again. If the allocator
-fails, the editor keeps working on the lines its tables already hold and leaves the rest
-of the text unshown; nothing crashes.
+give memory back when it gets much shorter, so a body of any length is indexed whole.
+
+- To load new text into an editor, call `state.reset(buffer)`: it starts the caret,
+  selection, undo and folds over and keeps the table memory for the new text. Assigning a
+  fresh `TextAreaState` over a used one leaks its tables.
+- Call `state.deinit()` once, when the editor goes away for good. After it the state may be
+  rendered again (the tables grow back).
+- A state copied by value shares its tables with the original: deinit only one of them,
+  and don't keep using the other after.
+- If the allocator fails, the editor keeps working on the lines its tables already hold and
+  leaves the rest of the text unshown; nothing crashes.
 
 On Android and iOS a focused, editable textarea raises the soft keyboard by itself; see
 [android.md](../android.md#typing) and [ios.md](../ios.md#typing).

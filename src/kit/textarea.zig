@@ -168,6 +168,7 @@ pub const TextAreaState = struct {
     // logical one).
     vis_starts: []u32 = &.{}, // as line_starts: the capacity; [0..vis_count) are rows
     vis_count: usize = 1,
+    vis_short: bool = false, // the row table could not grow to every row of the indexed lines
     vis_seq: u64 = std.math.maxInt(u64),
     vis_cols: usize = 0,
     wrap_indent: bool = false, // hanging-indent wrapped rows (set from options each frame)
@@ -202,6 +203,28 @@ pub const TextAreaState = struct {
     focus_ctx: ?*anyopaque = null,
     on_pick: ?*const fn (ctx: ?*anyopaque, offset: usize) void = null,
     pick_ctx: ?*anyopaque = null,
+
+    // Points the state at new text and starts it over (caret, selection, undo, scroll, folds),
+    // keeping its allocator and table memory for the new text's index. Reseed an editor with
+    // this rather than by assigning a fresh state, which would leak the old tables.
+    pub fn reset(self: *TextAreaState, buf: TextBuffer) void {
+        const alloc = self.alloc;
+        const lines = self.line_starts;
+        const rows = self.vis_starts;
+        const folds = self.folds;
+        var collapsed = self.collapsed;
+        collapsed.unsetAll();
+        self.* = .{
+            .buf = buf,
+            .alloc = alloc,
+            .line_starts = lines,
+            .vis_starts = rows,
+            .folds = folds,
+            .collapsed = collapsed,
+        };
+        std.debug.assert(self.index_seq == std.math.maxInt(u64)); // the next render rebuilds
+        std.debug.assert(self.collapsed.count() == 0);
+    }
 
     // Frees the line, row and fold tables. The state reads as an empty index after, so it may
     // be rendered again (the tables grow back) or dropped.
@@ -616,7 +639,10 @@ fn rebuild_folds(st: *TextAreaState) void {
                 const ol: u32 = @intCast(row_of_offset(st, stack[sp]));
                 const cl: u32 = @intCast(row_of_offset(st, i));
                 if (cl > ol and !full) {
-                    if (fit(Fold, st, &st.folds, st.fold_n + 1)) {
+                    // Grow only while appending: a fit here would shrink the table to the first
+                    // few regions and regrow it on every rebuild. The fit after the sort trims.
+                    const room = st.fold_n < st.folds.len or fit(Fold, st, &st.folds, st.fold_n + 1);
+                    if (room) {
                         st.folds[st.fold_n] = .{ .open = ol, .close = cl, .cchar = c };
                         st.fold_n += 1;
                     } else full = true;
@@ -693,16 +719,22 @@ fn fold_cchar_at(st: *const TextAreaState, line: usize) u8 {
 fn rebuild_vis_index(st: *TextAreaState, cols_max: usize, folding: bool) void {
     if (folding) rebuild_folds(st); // cheap no-op unless the buffer changed
     st.vis_eof_folded = false;
+    st.vis_short = false;
     if (cols_max == 0) {
         _ = fit(u32, st, &st.vis_starts, st.line_count); // a row per line at most, unwrapped
         if (!folding) {
             const n = @min(st.line_count, st.vis_starts.len);
             for (st.vis_starts[0..n], 0..) |*vs, i| vs.* = line_start(st, i);
             st.vis_count = @max(1, n);
+            st.vis_short = n < st.line_count;
         } else {
             var v: usize = 0;
             var r: usize = 0;
-            while (r < st.line_count and v < st.vis_starts.len) {
+            while (r < st.line_count) {
+                if (v >= st.vis_starts.len) {
+                    st.vis_short = true;
+                    break;
+                }
                 st.vis_starts[v] = line_start(st, r);
                 v += 1;
                 if (line_is_collapsed(st, r)) {
@@ -729,7 +761,10 @@ fn rebuild_vis_index(st: *TextAreaState, cols_max: usize, folding: bool) void {
         var first = true;
         while (true) {
             // Wrapping makes rows a line count can't foresee: grow as they come.
-            if (v >= st.vis_starts.len and !fit(u32, st, &st.vis_starts, v + 1)) break :outer;
+            if (v >= st.vis_starts.len and !fit(u32, st, &st.vis_starts, v + 1)) {
+                st.vis_short = true;
+                break :outer;
+            }
             st.vis_starts[v] = @intCast(seg);
             v += 1;
             // Continuation rows are shifted right by `indent`, so they wrap in the narrower width left.
@@ -779,8 +814,9 @@ fn vis_line_end(st: *const TextAreaState, r: usize) usize {
         const ns = vis_start(st, r + 1);
         break :blk if (ns > 0 and st.buf.bytes[ns - 1] == '\n') ns - 1 else ns;
     } else st.buf.len;
-    // The last row of a short index stops at its own line: the text past it has no rows.
-    if (r + 1 == st.vis_count and st.index_short) {
+    // The last row of a short index or row table stops at its own line: the text past it has
+    // no rows.
+    if (r + 1 == st.vis_count and (st.index_short or st.vis_short)) {
         return @min(normal, line_end(st, row_of_offset(st, vis_start(st, r))));
     }
     // A collapsed header row must not swallow the hidden body: cap it at its own logical line end
@@ -2372,6 +2408,73 @@ test "a line table that can't grow covers a prefix and stays correct under edits
         const full = st.line_starts[0..st.line_count];
         try std.testing.expectEqualSlices(u32, snap[0..inc_count], full);
     }
+}
+
+// reset() reuses the tables for the next text and starts everything else over: no leak (the
+// testing allocator checks), no stale fold left collapsed, and the index rebuilds for the new text.
+test "reset keeps the tables for the new text and clears the rest" {
+    var big: [600]u8 = undefined;
+    for (&big, 0..) |*c, i| c.* = if (i % 3 == 2) '\n' else '{';
+    var st: TextAreaState = .{
+        .buf = .{ .bytes = &big, .len = big.len },
+        .alloc = std.testing.allocator,
+    };
+    defer st.deinit();
+    rebuild_line_index(&st);
+    const table = st.line_starts;
+    st.collapsed.resize(st.alloc, INDEX_MIN_CAP * 4, false) catch unreachable;
+    st.collapsed.set(3);
+    st.caret = 7;
+    var small = "a\nb".*;
+    st.reset(.{ .bytes = &small, .len = small.len });
+    try std.testing.expectEqual(table.ptr, st.line_starts.ptr); // the same memory, not a new table
+    try std.testing.expectEqual(@as(usize, 0), st.caret);
+    try std.testing.expectEqual(@as(usize, 0), st.collapsed.count());
+    rebuild_line_index(&st);
+    try std.testing.expectEqual(@as(usize, 2), st.line_count);
+}
+
+// Rebuilding the folds of unchanged text touches no memory: the table only grows while regions
+// are appended and is trimmed once after, so typing doesn't shrink and regrow it each keystroke.
+test "rebuilding the same folds again allocates nothing" {
+    var text: [3000]u8 = undefined;
+    for (0..1000) |i| @memcpy(text[i * 3 ..][0..3], "{\n}");
+    var counting: std.testing.FailingAllocator = .init(std.testing.allocator, .{});
+    var st: TextAreaState = .{
+        .buf = .{ .bytes = &text, .len = text.len },
+        .alloc = counting.allocator(),
+    };
+    defer st.deinit();
+    rebuild_line_index(&st);
+    rebuild_folds(&st);
+    try std.testing.expectEqual(@as(usize, 1000), st.fold_n);
+    const before = counting.alloc_index + counting.resize_index;
+    st.buf.edit_seq += 1; // as after an edit that left the brackets where they were
+    rebuild_folds(&st);
+    try std.testing.expectEqual(before, counting.alloc_index + counting.resize_index);
+}
+
+// A row table that can't grow (wrapping makes more rows than it holds) leaves its last row
+// at its own line's end, not running over the rest of the text.
+test "a row table that can't grow stops its last row at that row's line" {
+    var text: [400]u8 = undefined;
+    for (&text, 0..) |*c, i| c.* = if (i % 40 == 39) '\n' else 'x';
+    var failing: std.testing.FailingAllocator = .init(std.testing.allocator, .{
+        .fail_index = 2,
+        .resize_fail_index = 0,
+    });
+    var st: TextAreaState = .{
+        .buf = .{ .bytes = &text, .len = text.len },
+        .alloc = failing.allocator(),
+    };
+    defer st.deinit();
+    rebuild_line_index(&st); // allocation 0
+    rebuild_vis_index(&st, 0, false); // allocation 1: a row per line, 64 rows
+    rebuild_vis_index(&st, 2, false); // 20 rows a line: past 64 the table can't grow
+    try std.testing.expect(st.vis_short);
+    const last = st.vis_count - 1;
+    const line = row_of_offset(&st, vis_start(&st, last));
+    try std.testing.expect(vis_line_end(&st, last) <= line_end(&st, line));
 }
 
 // A delete that leaves far fewer lines than the table holds moves the tail down before anything
