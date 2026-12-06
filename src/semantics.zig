@@ -122,9 +122,10 @@ pub const Semantics = struct {
     // Identity scope for everything below: an app data id for a row, so its element keeps its
     // id when rows above it come and go. 0: positional.
     key: u64 = 0,
-    // The key is a position (a list's row index), not an item: it scopes ids but says nothing
-    // about which item the row is, so it stays out of the identity.
-    key_is_position: bool = false,
+    // The key is derived from a position (a list's row index) or from what the element shows (a
+    // button's label), not an item id: it scopes ids but says nothing about which item the row
+    // is, so it stays out of the identity and the duplicate-key lint.
+    key_derived: bool = false,
     hidden: bool = false, // drop this subtree: decorative marks, scrims, tap swallowers
     merge: ?bool = null, // null: a clickable box merges its descendants' text into its label
     order_first: bool = false, // read before the siblings built ahead of it (a floating bar)
@@ -916,7 +917,7 @@ fn walk(w: *Walk, n: *Node, ctx: Context) void {
     var kids = ctx;
     kids.depth = ctx.depth + 1;
     kids.scope = scope;
-    if (sem) |own| if (own.key != 0 and !own.key_is_position) {
+    if (sem) |own| if (own.key != 0 and !own.key_derived) {
         kids.item_key = own.key;
         if (comptime builtin.mode == .debug) note_key(w, ctx.scope.hash, own.key);
     };
@@ -1126,7 +1127,7 @@ fn add_element(
     if (actionable and (el.label.len == 0 or el.fallback_label)) s.unlabeled +|= 1;
     el.action = add_action(w, n, sem, rect);
     el.hash = content_hash(s, &el);
-    const own_key = if (sem) |x| (if (x.key_is_position) 0 else x.key) else 0;
+    const own_key = if (sem) |x| (if (x.key_derived) 0 else x.key) else 0;
     const item = if (own_key != 0) own_key else ctx.item_key;
     const around = if (actionable or is_control(n)) row_text(w, ctx.depth) else 0;
     el.identity = identity_hash(final_role, s.string(el.label), around, item);
@@ -1992,7 +1993,7 @@ fn requests(list: []Request, keys: RowKeys, wide: bool) *Node {
     var keyed: [4]Semantics = undefined;
     for (list, 0..) |*req, i| {
         keyed[i] = switch (keys) {
-            .position => .{ .key = @as(u64, i) + 1, .key_is_position = true },
+            .position => .{ .key = @as(u64, i) + 1, .key_derived = true },
             .item => .{ .key = req.id },
         };
         const sem = &keyed[i]; // copied into the arena by the row builder

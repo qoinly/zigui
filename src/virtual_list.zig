@@ -132,7 +132,7 @@ pub fn virtual_list(
             .clip = true,
             .semantics = &.{
                 .key = if (o.key) |k| k(o.key_ctx, i) else @as(u64, i) + 1,
-                .key_is_position = o.key == null,
+                .key_derived = o.key == null,
             },
         };
         kids.appendAssumeCapacity(node.col(a, cell, &.{row(ctx, i)}));

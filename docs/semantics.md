@@ -79,8 +79,9 @@ zigui.col(.{ .semantics = &.{ .hidden = true } }, &.{ ... }),
 - `key` (`0`, no key): the item this box stands for, scoping everything below it. Stable (the
   same item gets the same key every frame), non-zero, and unique among the items of one list.
   An app data id, never a position or a label (see Identity).
-- `key_is_position` (`false`): the key is a position (a row index), so it scopes ids but does
-  not say which item the row is. `virtual_list` sets it on its default index keys.
+- `key_derived` (`false`): the key is derived from a position (a row index) or from what the
+  element shows (its label), not an item id: it scopes ids but does not say which item the row
+  is. `virtual_list` sets it on its default index keys; kit controls set it on theirs.
 - `hidden` (`false`): skip this box and everything below it.
 - `merge` (inferred): `false`, a clickable box does not take its texts as its label; `true`, a
   plain box does.
@@ -224,7 +225,7 @@ To answer the system's queries:
   until the next frame and further actions return false. Elements before `exposed_start()`
   (under a modal) never act.
 - **The identity check.** Each element carries `identity`: a hash of its role, its label, the
-  nearest item key above it (a key marked `key_is_position` does not count), and for a control
+  nearest item key above it (a key marked `key_derived` does not count), and for a control
   the text of the row around it (the nearest ancestor, up to four levels and not past a box of
   more than eight children, with text besides controls). It is what the user was told the
   element is: "Delete" in "Invoice 42" differs from "Delete" in "Invoice 43". Ids can move (an
