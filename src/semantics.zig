@@ -782,6 +782,9 @@ const Walk = struct {
     eng: *LayoutEngine,
     clips: [max_depth + 2]Clip = undefined,
     clip_len: u8 = 0,
+    // The nodes from the root down to the one being walked (slot = depth): what a control's
+    // identity reads its row's text from.
+    ancestors: [max_depth + 2]*const Node = undefined,
 
     fn clip(w: *const Walk) ?Clip {
         if (w.clip_len == 0) return null;
@@ -812,6 +815,7 @@ const Context = struct {
     // rows left out far from the viewport do not shift the ids of the rows that are in.
     positional: bool = false,
     slot: u32 = 0, // this node's index among its parent's children
+    item_key: u64 = 0, // the nearest explicit Semantics.key above: the item a row stands for
 };
 
 // Walk a region's laid-out tree (after draw, so scroll offsets are this frame's) and append its
@@ -840,6 +844,7 @@ fn walk(w: *Walk, n: *Node, ctx: Context) void {
     const e = n.ext();
     const sem = e.semantics;
     if (sem) |s| if (s.hidden) return;
+    w.ancestors[ctx.depth] = n;
     const b = w.eng.get_bounds(n.id);
     const x = b.origin.x + ctx.origin[0];
     const y = b.origin.y + ctx.origin[1];
@@ -873,6 +878,9 @@ fn walk(w: *Walk, n: *Node, ctx: Context) void {
     var kids = ctx;
     kids.depth = ctx.depth + 1;
     kids.scope = scope;
+    if (sem) |own| if (own.key != 0) {
+        kids.item_key = own.key;
+    };
     if (index != none) {
         kids.parent = index;
         kids.merged = merges(sem, actionable);
@@ -1079,7 +1087,10 @@ fn add_element(
     if (actionable and (el.label.len == 0 or el.fallback_label)) s.unlabeled +|= 1;
     el.action = add_action(w, n, sem, rect);
     el.hash = content_hash(s, &el);
-    el.identity = identity_hash(final_role, s.string(el.label));
+    const own_key = if (sem) |x| x.key else 0;
+    const item = if (own_key != 0) own_key else ctx.item_key;
+    const around = if (actionable or is_control(n)) row_text(w, ctx.depth) else 0;
+    el.identity = identity_hash(final_role, s.string(el.label), around, item);
     s.elements[index] = el;
     s.count += 1;
     if (sem) |x| if (x.screen) {
@@ -1222,12 +1233,60 @@ fn utf8_prefix(text: []const u8, max: usize) []const u8 {
     return text[0..end];
 }
 
-fn identity_hash(role: Role, label: []const u8) u32 {
+// Role and label alone match every "Delete" in a list: the row's own text (and the item key)
+// tell "Delete" in "Invoice 42" from "Delete" in "Invoice 43".
+fn identity_hash(role: Role, label: []const u8, around: u64, item: u64) u32 {
     std.debug.assert(role != .none);
     std.debug.assert(label.len <= label_bytes_max);
     var h = std.hash.Wyhash.init(@backingInt(role));
     h.update(label);
+    h.update(std.mem.asBytes(&around));
+    h.update(std.mem.asBytes(&item));
     return @truncate(h.final());
+}
+
+// Ancestors a control climbs for the text around it: its row, a card, rarely more.
+const row_climb_max = 4;
+// Nodes one ancestor's text hash may visit: a row, not a page.
+const row_nodes_max = 256;
+
+// The text of the nearest ancestor holding any besides controls (a row's title beside its
+// Delete button); 0 when none within row_climb_max levels.
+fn row_text(w: *const Walk, depth: u32) u64 {
+    std.debug.assert(depth <= max_depth + 1);
+    var level: u32 = 0;
+    var d = depth;
+    while (d > 0 and level < row_climb_max) : (level += 1) {
+        d -= 1;
+        var h = std.hash.Wyhash.init(0x726f77);
+        var budget: u32 = row_nodes_max;
+        if (text_of(w.ancestors[d], &h, &budget, 0)) return h.final() | 1;
+    }
+    std.debug.assert(level <= row_climb_max);
+    return 0;
+}
+
+// Hashes the texts and labels below n, skipping controls and hidden subtrees. True if any.
+fn text_of(n: *const Node, h: *std.hash.Wyhash, budget: *u32, depth: u32) bool {
+    std.debug.assert(depth <= max_depth + 1);
+    var any = false;
+    for (n.children) |child| {
+        if (budget.* == 0 or depth >= max_depth) return any;
+        budget.* -= 1;
+        const sem = child.ext().semantics;
+        if (sem) |x| if (x.hidden) continue;
+        if (is_control(child)) continue;
+        if (child.kind == .text and child.text.len > 0) {
+            h.update(child.text);
+            any = true;
+        }
+        if (sem) |x| if (x.label.len > 0) {
+            h.update(x.label);
+            any = true;
+        };
+        if (text_of(child, h, budget, depth + 1)) any = true;
+    }
+    return any;
 }
 
 fn content_hash(s: *const Snapshot, e: *const Element) u32 {
@@ -1464,6 +1523,13 @@ const Tap = struct {
 fn act(st: *State, id: u32, action: Action) bool {
     const e = st.find(id) orelse return false;
     return perform(st, id, action, e.identity);
+}
+
+fn id_index(s: *const Snapshot, label: []const u8) ?usize {
+    for (s.elements[0..s.count], 0..) |*e, i| {
+        if (std.mem.eql(u8, s.string(e.label), label)) return i;
+    }
+    return null;
 }
 
 fn id_of(s: *const Snapshot, label: []const u8) ?u32 {
@@ -1800,4 +1866,65 @@ test "a held id that moved onto another control is refused" {
     try std.testing.expectEqual(cancel.id, id_of(s, "Delete").?);
     try std.testing.expect(!perform(&t.semantics_state, cancel.id, .activate, cancel.identity));
     try std.testing.expectEqual(@as(u32, 0), tap.hits);
+}
+
+const Invoice = struct {
+    number: u64,
+    deleted: u32 = 0,
+    fn delete(ctx: ?*anyopaque) void {
+        const inv: *Invoice = @ptrCast(@alignCast(ctx.?));
+        inv.deleted += 1;
+    }
+};
+
+fn invoice_row(inv: *Invoice, title: []const u8, keyed: bool) *Node {
+    const row_key: Semantics = .{ .key = inv.number };
+    const delete_cfg = node.Cfg{ .on_click = Invoice.delete, .click_ctx = inv };
+    return zigui.row(.{ .semantics = if (keyed) &row_key else null }, &.{
+        zigui.text(title, .{}),
+        zigui.col(delete_cfg, &.{zigui.text("Delete", .{})}),
+    });
+}
+
+fn invoices(list: []Invoice, titles: []const []const u8, keyed: bool) *Node {
+    var rows: [4]*Node = undefined;
+    for (list, titles, 0..) |*inv, title, i| rows[i] = invoice_row(inv, title, keyed);
+    return zigui.col(.{}, rows[0..list.len]);
+}
+
+fn held_delete_after_insert(keyed: bool) !struct { acted: bool, a: u32, n: u32 } {
+    var t = testing_layout.Layout.init(std.testing.allocator, 400, 400);
+    defer t.deinit();
+    var all = [_]Invoice{ .{ .number = 41 }, .{ .number = 42 }, .{ .number = 43 } };
+    const titles = [_][]const u8{ "Invoice 41", "Invoice 42", "Invoice 43" };
+    t.begin(null);
+    try t.layout(invoices(all[1..3], titles[1..3], keyed)); // A = 42, B = 43
+    _ = try t.collect_semantics();
+    // A's Delete (the first one), as a reader holds it: id and identity.
+    const first = t.semantics_state.snapshot().?;
+    const held = first.elements[id_index(first, "Delete").?];
+    _ = t.arena.reset(.retain_capacity);
+    t.rects = .empty;
+    t.eng.clear();
+    t.begin(null);
+    try t.layout(invoices(all[0..3], titles[0..3], keyed)); // N = 41 inserted on top
+    _ = try t.collect_semantics();
+    const acted = perform(&t.semantics_state, held.id, .activate, held.identity);
+    return .{ .acted = acted, .a = all[1].deleted, .n = all[0].deleted };
+}
+
+test "a held Delete is refused after a row with its own Delete is inserted above" {
+    if (comptime !enabled) return error.SkipZigTest;
+    const r = try held_delete_after_insert(false);
+    try std.testing.expect(!r.acted); // the id moved to N's Delete; its row text differs
+    try std.testing.expectEqual(@as(u32, 0), r.n);
+    try std.testing.expectEqual(@as(u32, 0), r.a);
+}
+
+test "a held Delete in a row keyed by its item still deletes that item after an insert" {
+    if (comptime !enabled) return error.SkipZigTest;
+    const r = try held_delete_after_insert(true);
+    try std.testing.expect(r.acted);
+    try std.testing.expectEqual(@as(u32, 1), r.a);
+    try std.testing.expectEqual(@as(u32, 0), r.n);
 }

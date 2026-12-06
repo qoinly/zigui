@@ -174,6 +174,8 @@ spacers. Indices in `keep` past `count` or repeated are ignored.
 | `row_height` | `f32` | required | every row's height |
 | `overscan_px` | `f32` | `200` | rows built past each edge, in points; the window also reaches ahead by this frame's wheel step or fling |
 | `keep` | `[]const usize` | `&.{}` | rows always built |
+| `key` | `?fn (key_ctx, index) u64` | `null` | the stable id of the item at `index`, for screen readers: rows keep their identity when items are inserted (see [Screen readers](semantics.md)); null keys rows by index |
+| `key_ctx` | `?*const anyopaque` | `null` | handed back to `key` |
 | `grow`, `height`, `bar`, `bg` | | | as `ScrollOpts` |
 
 `zigui.virtual_ensure_visible(&state, index, row_height)` scrolls just enough to show a

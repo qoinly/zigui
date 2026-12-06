@@ -119,8 +119,14 @@ in its *scope*. A scope starts at a box with a `key`, at each `scroll`, and at t
 - an unkeyed element moves to another id when an element of the same role appears before it
   in its scope. Nothing breaks, but the screen reader may lose its place: key list rows.
 - inside a `scroll`, ids follow the position in the tree, so content scrolled far away (and
-  left out) does not move the ids of what is on screen. `virtual_list` keys each row by its
-  index; key it by your data id instead when rows can be inserted.
+  left out) does not move the ids of what is on screen.
+
+**Key per-item rows by the item, never by position or label.** A row that stands for a record
+(an invoice, a request, a contact) gets `.semantics = &.{ .key = record.id }`; a `virtual_list`
+gets `.key = fn (key_ctx, index) u64` returning the id of the item at `index` (without it, rows
+are keyed by index). Then a Delete held by VoiceOver in row "Invoice 42" still deletes invoice
+42 after a row is inserted above it. A position or a label is not an identity: two rows can
+share a title, and an insert moves every position.
 
 A `virtual_list` exposes only the rows it builds (the visible ones plus its overscan); a
 screen reader reaches the rest by scrolling.
@@ -202,8 +208,10 @@ To answer the system's queries:
   bridge wakes its loop if the platform pauses it when idle. After a scroll the table is stale
   until the next frame and further actions return false. Elements before `exposed_start()`
   (under a modal) never act.
-- **The identity check.** Each element carries `identity`, a hash of its role and label: what
-  the user was told it is. Ids can move (an unkeyed control's id goes to whatever now sits at
+- **The identity check.** Each element carries `identity`: a hash of its role, its label, the
+  nearest item key above it, and for a control the text of the row around it (the nearest
+  ancestor, up to four levels, with text besides controls). It is what the user was told the
+  element is: "Delete" in "Invoice 42" differs from "Delete" in "Invoice 43". Ids can move (an unkeyed control's id goes to whatever now sits at
   its position), so the bridge stores the identity next to the id every time it hands the
   element's label or role to the platform (iOS: in the element object when VoiceOver reads its
   label or traits; Android: when `createAccessibilityNodeInfo` builds the node), and passes the

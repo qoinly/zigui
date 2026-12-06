@@ -28,6 +28,11 @@ pub const VirtualListOpts = struct {
     // Rows built wherever the scroll is (focus, an anchored menu). Out of range or repeated
     // indices are ignored.
     keep: []const usize = &.{},
+    // The item behind row i, for screen readers: a row keeps its id and an action held on it
+    // keeps its target when rows are inserted above. Null keys rows by index, which is right
+    // only for a list that never inserts. `key_ctx` is handed back as the first argument.
+    key: ?*const fn (key_ctx: ?*const anyopaque, index: usize) u64 = null,
+    key_ctx: ?*const anyopaque = null,
     grow: f32 = 1,
     height: ?f32 = null,
     bar: node.ScrollBar = .auto,
@@ -120,12 +125,12 @@ pub fn virtual_list(
     for (built.items) |i| {
         std.debug.assert(i >= next);
         if (i > next) kids.appendAssumeCapacity(gap(a, i - next, o.row_height));
-        // Keyed by row index: a row keeps its screen-reader id while the window slides.
+        // Keyed by item (or index): a row keeps its screen-reader id while the window slides.
         const cell: node.Cfg = .{
             .height = o.row_height,
             .shrink = 0,
             .clip = true,
-            .semantics = &.{ .key = @as(u64, i) + 1 },
+            .semantics = &.{ .key = if (o.key) |k| k(o.key_ctx, i) else @as(u64, i) + 1 },
         };
         kids.appendAssumeCapacity(node.col(a, cell, &.{row(ctx, i)}));
         next = i + 1;
