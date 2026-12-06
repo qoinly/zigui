@@ -23,6 +23,7 @@ pub fn build(b: *std.Build) void {
     android_cap(b, android_caps, "broadcast", "android_broadcast");
     android_cap(b, android_caps, "biometric", "android_biometric");
     android_cap(b, android_caps, "qr_scanner", "android_qr_scanner");
+    android_cap(b, android_caps, "java_bridge", "android_java_bridge");
     zigui.addOptions("android_caps", android_caps);
 
     // The iOS app's bundle id, for the simulator's embedded entitlements (iosApp passes it).
@@ -282,6 +283,9 @@ pub const AndroidApkOptions = struct {
     // Dex zigui's camera QR scanner activity and compile its native decode bridge, for
     // napi.qr. The app's manifest declares the activity and the CAMERA permission.
     include_qr_scanner: bool = false,
+    // Dex ZiguiBridge and compile its native queue, for napi.java: the app's own Java
+    // (extra_java_dirs) posts messages the app takes with napi.java.take.
+    include_java_bridge: bool = false,
     // Extra module imports for the app's root source, built once per device ABI. The
     // hook runs with the resolved per-ABI target and the zigui module (so a consumer
     // resolves its own dependencies for that exact target), and returns the imports to
@@ -541,6 +545,12 @@ fn android_java(
             "io/qoinly/zigui/ZiguiQrScanActivity.java",
         );
     }
+    if (opts.include_java_bridge) {
+        _ = java_tree.addCopyFile(
+            zigui_files.path(b.fmt("{s}/ZiguiBridge.java", .{java_dir})),
+            "io/qoinly/zigui/ZiguiBridge.java",
+        );
+    }
 
     const only_java: std.Build.Step.WriteFile.CopyDirectoryOptions = .{
         .include_extensions = &.{".java"},
@@ -708,6 +718,7 @@ fn android_lib(
         .android_broadcast = opts.include_broadcast_receiver,
         .android_biometric = opts.include_biometric,
         .android_qr_scanner = opts.include_qr_scanner,
+        .android_java_bridge = opts.include_java_bridge,
     });
     const zigui = zigui_dep.module("zigui");
     const lib = b.addLibrary(.{
@@ -888,6 +899,7 @@ pub const AndroidTarget = struct {
     include_biometric: bool = false,
     include_secure_store: bool = false,
     include_qr_scanner: bool = false,
+    include_java_bridge: bool = false,
 };
 pub const IOSTarget = struct {
     name: []const u8,
@@ -930,6 +942,7 @@ pub fn app(b: *std.Build, opts: AppOptions) void {
             .include_biometric = a.include_biometric,
             .include_secure_store = a.include_secure_store,
             .include_qr_scanner = a.include_qr_scanner,
+            .include_java_bridge = a.include_java_bridge,
         });
         targets[n] = .{ .name = "android", .step = run };
         n += 1;

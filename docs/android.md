@@ -87,6 +87,7 @@ common fields (`name`, `manifest`, `package_name`, `out_name`, `activity`, the
 | `include_biometric` | `false` | the biometric result-callback bridge (native) |
 | `include_secure_store` | `false` | the hardware-backed secret store (AndroidKeyStore), read via `napi.secure` |
 | `include_qr_scanner` | `false` | the camera QR scanner activity (Java + native decode bridge), for `napi.qr` |
+| `include_java_bridge` | `false` | `ZiguiBridge` and its native message queue, for `napi.java` (see [Calling the app's Java](#calling-the-apps-java)) |
 | `device` | `""` | the `adb` serial `zig build run` installs onto; empty = the single connected one |
 | `extra` | `null` | an `ExtraImports` hook: the app root's imports beyond `zigui` (see below) |
 | `extra_java_dirs` | `&.{}` | directories of the app's own Java package trees, compiled with zigui's (see [App Java and libraries](#app-java-and-libraries)) |
@@ -95,10 +96,10 @@ common fields (`name`, `manifest`, `package_name`, `out_name`, `activity`, the
 | `shrink` | `false` | dex with R8 instead of d8, dropping code nothing keeps; installs the R8 mapping beside the APK |
 | `pg_confs` | `&.{}` | the app's R8 rule files; only with `shrink` |
 
-The six `include_*` options are the capability opt-in. Each off (the default) means the
+The seven `include_*` options are the capability opt-in. Each off (the default) means the
 app compiles **neither** the Java **nor** the native code for that capability - a
 minimal app carries zero accessibility / notification-listener / broadcast / biometric /
-secure-store / QR-scanner code. The matching `napi.*` calls degrade to a safe no-op when the
+secure-store / QR-scanner / Java-bridge code. The matching `napi.*` calls degrade to a safe no-op when the
 capability is not opted in.
 
 ### More modules in the app root
@@ -242,6 +243,7 @@ lookup fails, so a call is never a crash:
 | `napi.broadcast` | subscribe to system broadcasts; `take()` yields `Broadcast{action, extras}` |
 | `napi.sms` | read the inbox, send a message |
 | `napi.qr` | scan a QR code with the camera (see [QR scanner](#qr-scanner)) |
+| `napi.java` | call the app's own Java and take its answers (see [Calling the app's Java](#calling-the-apps-java)) |
 
 The async results (a picked file, a biometric outcome, a forwarded notification)
 are read once per frame through a `take_*` poll, so a view stays a pure function of
@@ -455,6 +457,42 @@ _ = zigui.androidApk(b, .{
   ship. R8 renames what it may, so a release stack trace needs its mapping: it is
   installed beside the APK as `<out_name without .apk>.mapping.txt` (for `dover.apk`,
   `zig-out/bin/dover.mapping.txt`); `retrace` from the SDK's cmdline-tools reads it.
+
+### Calling the app's Java
+
+A library with a Java API (a billing client, an SDK) needs a little Java of the app's own. With
+`include_java_bridge`, the app's Zig calls that Java by name and the Java answers with text
+messages, so neither side writes JNI:
+
+```java
+// android/java/com/example/Store.java
+public final class Store {
+    public static void start(Activity activity, String arg) {
+        // ... later, from any thread:
+        ZiguiBridge.post("store", "{\"ready\":true}");
+    }
+}
+```
+
+```zig
+_ = zigui.napi.java.call("com.example.Store", "start", "{}");
+
+// each frame:
+var buf: [zigui.napi.java.BODY_MAX]u8 = undefined;
+while (zigui.napi.java.take("store", &buf)) |body| handle(body);
+```
+
+- `call(class, method, arg)` runs `public static void method(Activity, String)` of the app
+  class on the UI thread and returns false when the class or method is missing or it threw.
+  An API that must run on Android's main thread (most do) is wrapped in
+  `activity.runOnUiThread` by the Java side, since zigui's UI thread is the native one.
+- `ZiguiBridge.post(channel, body)` works from any thread. The body crosses as UTF-8, up to
+  `BODY_MAX` (64 KiB); a bigger one, or one arriving while 32 wait, is dropped and logged.
+  Each arrival draws a frame, so taking once per frame sees every message.
+- `take(channel, out)` returns the oldest message on that channel, in order.
+- With `shrink`, keep the called class in `pg_confs` (`-keep class com.example.Store { public
+  static *; }`): R8 can't see a call made by name from native code. ZiguiBridge is kept by
+  zigui.
 
 Library manifests aren't merged: the app's manifest declares what a library needs (its
 permissions, `<queries>`, activities and meta-data). The dex directory may hold

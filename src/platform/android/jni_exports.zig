@@ -21,6 +21,7 @@ const notification_listener = @import("napi/notification_listener.zig");
 const broadcast = @import("napi/broadcast.zig");
 const accessibility = @import("napi/accessibility.zig");
 const qr = @import("napi/qr.zig");
+const java = @import("napi/java.zig");
 
 // ZiguiActivity's hidden EditText pushes every edit here (the erased env + String).
 export fn Java_io_qoinly_zigui_ZiguiActivity_nativeOnText(
@@ -236,6 +237,18 @@ fn on_a11y_event(
     accessibility.on_native_a11y_event(env, event_type, pkg, text);
 }
 
+// The app's own Java posted a message through ZiguiBridge.post (UTF-8 byte arrays).
+fn on_java_post(
+    env: *anyopaque,
+    cls: *anyopaque,
+    channel: ?*anyopaque,
+    body: ?*anyopaque,
+) callconv(.c) void {
+    _ = cls;
+    if (channel == null or body == null) return;
+    java.on_native_post(@ptrCast(@alignCast(env)), channel, body);
+}
+
 comptime {
     if (caps.biometric) @export(&on_biometric, .{
         .name = "Java_io_qoinly_zigui_ZiguiActivity_nativeOnBiometric",
@@ -257,5 +270,8 @@ comptime {
     });
     if (caps.qr_scanner) @export(&on_qr_result, .{
         .name = "Java_io_qoinly_zigui_ZiguiQrScanActivity_nativeOnResult",
+    });
+    if (caps.java_bridge) @export(&on_java_post, .{
+        .name = "Java_io_qoinly_zigui_ZiguiBridge_nativePost",
     });
 }
