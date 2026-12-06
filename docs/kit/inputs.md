@@ -213,6 +213,14 @@ State you read/write directly on the struct:
 | `caret` | `usize` | caret byte offset (a UTF-8 lead boundary) |
 | `focused` | `bool` | set it to focus; clear it (and your other areas) to blur |
 | `full` | `bool` | the last insert hit the backing capacity (show a cap hint) |
+| `alloc` | `std.mem.Allocator` | where the line, row and fold tables come from; defaults to the allocator the runtime gives windows |
+
+The state's line, row and fold tables are sized to the text: they grow as it grows and
+give memory back when it gets much shorter, so a body of any length is indexed whole. Call
+`deinit()` when the state goes away, and before overwriting it with a fresh one (a reseed),
+or its tables leak. After `deinit()` the state may be rendered again. If the allocator
+fails, the editor keeps working on the lines its tables already hold and leaves the rest
+of the text unshown; nothing crashes.
 
 On Android and iOS a focused, editable textarea raises the soft keyboard by itself; see
 [android.md](../android.md#typing) and [ios.md](../ios.md#typing).

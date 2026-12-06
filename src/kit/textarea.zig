@@ -26,9 +26,11 @@ pub const Quad = primitives.Quad;
 pub const SizeF = @import("../geometry.zig").SizeF;
 pub const FontWeight = text_system.FontWeight;
 
-pub const MAX_LINES: usize = 4096; // a body past this clamps (asserted cap)
-pub const MAX_VIS: usize = 8192; // visual rows (logical lines split by soft wrap); clamps past this
-const MAX_FOLDS: usize = 512; // multi-line bracket regions tracked for folding; clamps past this
+// The line, row and fold tables grow to fit the text and give memory back when it shrinks:
+// below this many entries a table is never shrunk, and past SHRINK_FACTOR times what the text
+// needs it is.
+const INDEX_MIN_CAP: usize = 64;
+const SHRINK_FACTOR: usize = 4;
 const MAX_FOLD_DEPTH: usize = 64; // bracket nesting the fold scanner tracks
 const TAB: usize = 4; // tab stop width in columns (caret/layout only)
 const CARET_W: f32 = 1.5;
@@ -109,9 +111,14 @@ pub const TextBuffer = struct {
     }
 };
 
-// Cross-frame editor state the CALLER owns and passes by pointer. The line index
-// lives here so the kit allocs nothing; glyphs go in the renderer-owned sprite
-// list reused across frames.
+// A multi-line bracket region: logical [open, close] with close > open. Kept sorted by open, one
+// per open line (the widest), so a header looks its region up by binary search.
+const Fold = struct { open: u32, close: u32, cchar: u8 };
+
+// Cross-frame editor state the CALLER owns and passes by pointer. Its line, row and fold
+// tables come from `alloc`, sized to the text; call deinit() when the state goes away (and
+// before overwriting it with a new one). Glyphs go in the renderer-owned sprite list reused
+// across frames.
 pub const TextAreaState = struct {
     buf: TextBuffer,
     caret: usize = 0, // byte offset; always on a UTF-8 lead boundary
@@ -140,11 +147,18 @@ pub const TextAreaState = struct {
     undo_arena_len: usize = 0,
     undo_coalesce: bool = false, // may the next typed char merge into the top op?
 
+    // Where the tables below come from: the allocator the runtime gives every window, unless
+    // the caller sets its own. If it fails, a table keeps what it had and the index covers the
+    // text up to there (the rest is not shown), as a fixed cap would.
+    alloc: std.mem.Allocator = std.heap.smp_allocator,
+
     // edit_seq-gated line index: rebuilt only when the buffer changed, so
-    // scroll/blink/hover frames do zero scan work.
-    line_starts: [MAX_LINES]u32 = undefined,
+    // scroll/blink/hover frames do zero scan work. `line_starts` is the table (its length is
+    // the capacity); [0..line_count) hold the lines. Line 0 starts at 0 even with no table.
+    line_starts: []u32 = &.{},
     line_count: usize = 1,
     index_seq: u64 = std.math.maxInt(u64), // != any real seq -> first frame builds
+    index_short: bool = false, // the table could not grow to every line of the text
 
     // Visual-row index for soft wrap: each logical line, wrapped to the view
     // width, becomes one or more visual rows. Layout / caret / scroll all run on
@@ -152,22 +166,21 @@ pub const TextAreaState = struct {
     // mutate. Rebuilt when the buffer (vis_seq) or the wrap width (vis_cols)
     // changes. vis_cols == 0 disables wrap (the visual index then mirrors the
     // logical one).
-    vis_starts: [MAX_VIS]u32 = undefined,
+    vis_starts: []u32 = &.{}, // as line_starts: the capacity; [0..vis_count) are rows
     vis_count: usize = 1,
     vis_seq: u64 = std.math.maxInt(u64),
     vis_cols: usize = 0,
     wrap_indent: bool = false, // hanging-indent wrapped rows (set from options each frame)
     vis_wrap_indent: bool = false, // the wrap_indent the current vis index was built with
 
-    // Fold regions (multi-line bracket pairs), recomputed when the buffer changes; each is a
-    // logical [open_line, close_line] with close_line > open_line. `collapsed` is keyed by open
-    // line (kept across rebuilds; may drift on edits above a fold, which is fine — re-toggle).
-    fold_open: [MAX_FOLDS]u32 = undefined,
-    fold_close: [MAX_FOLDS]u32 = undefined,
-    fold_cchar: [MAX_FOLDS]u8 = undefined, // the region's closing bracket, shown in the collapsed marker
+    // Fold regions (multi-line bracket pairs), recomputed when the buffer changes; [0..fold_n)
+    // of `folds` (the capacity). `collapsed` is keyed by open line (kept across rebuilds; may
+    // drift on edits above a fold, which is fine: re-toggle). Its length grows to the line count
+    // when a fold is collapsed.
+    folds: []Fold = &.{},
     fold_n: usize = 0,
     fold_seq: u64 = std.math.maxInt(u64),
-    collapsed: std.StaticBitSet(MAX_LINES) = std.StaticBitSet(MAX_LINES).empty,
+    collapsed: std.DynamicBitSetUnmanaged = .{},
     collapse_seq: u64 = 0, // bumped on every fold toggle so the visual index rebuilds
     vis_collapse_seq: u64 = std.math.maxInt(u64), // collapse_seq the current vis index reflects
     vis_eof_folded: bool = false, // a collapsed region reached the last line; gutter draws a trailing number
@@ -189,6 +202,29 @@ pub const TextAreaState = struct {
     focus_ctx: ?*anyopaque = null,
     on_pick: ?*const fn (ctx: ?*anyopaque, offset: usize) void = null,
     pick_ctx: ?*anyopaque = null,
+
+    // Frees the line, row and fold tables. The state reads as an empty index after, so it may
+    // be rendered again (the tables grow back) or dropped.
+    pub fn deinit(self: *TextAreaState) void {
+        const a = self.alloc;
+        a.free(self.line_starts);
+        a.free(self.vis_starts);
+        a.free(self.folds);
+        self.collapsed.deinit(a);
+        self.line_starts = &.{};
+        self.vis_starts = &.{};
+        self.folds = &.{};
+        self.collapsed = .{};
+        self.line_count = 1;
+        self.vis_count = 1;
+        self.fold_n = 0;
+        self.index_seq = std.math.maxInt(u64);
+        self.vis_seq = std.math.maxInt(u64);
+        self.fold_seq = std.math.maxInt(u64);
+        self.index_short = false;
+        std.debug.assert(self.line_starts.len == 0 and self.vis_starts.len == 0);
+        std.debug.assert(self.collapsed.bit_length == 0);
+    }
 
     // Insert text at the caret (snippet / programmatic), replacing any selection.
     // Funnels through the same recorded chokepoint, so a caller can cmd-Z it.
@@ -323,20 +359,71 @@ fn has_sel(st: *const TextAreaState) bool {
     return sel_range(st) != null;
 }
 
+// Room for `need` entries in `slot` from st.alloc. Growing takes half again past `need`, so
+// growth by appends stays amortized O(1); a table over SHRINK_FACTOR times `need` gives the
+// rest back. False when it couldn't grow; `slot` then keeps what it had.
+fn fit(comptime T: type, st: *TextAreaState, slot: *[]T, need: usize) bool {
+    const a = st.alloc;
+    if (slot.len >= need) {
+        if (slot.len > INDEX_MIN_CAP and slot.len / SHRINK_FACTOR > need) {
+            // A smaller block that can't be had keeps the larger one: nothing is lost.
+            if (a.realloc(slot.*, @max(need, INDEX_MIN_CAP))) |smaller| slot.* = smaller else |_| {}
+        }
+        std.debug.assert(slot.len >= need);
+        return true;
+    }
+    const roomy = @max(need +| need / 2, INDEX_MIN_CAP);
+    const grown = a.realloc(slot.*, roomy) catch a.realloc(slot.*, need) catch return false;
+    slot.* = grown;
+    std.debug.assert(slot.len >= need);
+    return true;
+}
+
+// Line 0 starts at offset 0 even when there is no table to hold it (an allocation failed).
+fn line_start(st: *const TextAreaState, r: usize) u32 {
+    std.debug.assert(r < st.line_count);
+    if (r == 0) return 0;
+    std.debug.assert(r < st.line_starts.len);
+    return st.line_starts[r];
+}
+
+// Row 0 starts at offset 0 too: the first line is never folded away or wrapped past.
+fn vis_start(st: *const TextAreaState, r: usize) u32 {
+    std.debug.assert(r < st.vis_count);
+    if (r == 0) return 0;
+    std.debug.assert(r < st.vis_starts.len);
+    return st.vis_starts[r];
+}
+
 fn rebuild_line_index(st: *TextAreaState) void {
     const bytes = st.buf.slice();
-    st.line_starts[0] = 0;
+    const lines = 1 + std.mem.count(u8, bytes, "\n");
+    _ = fit(u32, st, &st.line_starts, lines);
+    const cap = @min(lines, st.line_starts.len); // short of `lines` only if the table couldn't grow
+    if (cap > 0) st.line_starts[0] = 0;
     var n: usize = 1;
-    var i: usize = 0;
-    while (i < bytes.len) : (i += 1) {
-        if (bytes[i] == '\n') {
-            if (n >= MAX_LINES) break;
-            st.line_starts[n] = @intCast(i + 1);
-            n += 1;
-        }
+    var from: usize = 0;
+    while (n < cap) : (n += 1) {
+        const nl = std.mem.indexOfScalarPos(u8, bytes, from, '\n').?; // counted above
+        st.line_starts[n] = @intCast(nl + 1);
+        from = nl + 1;
     }
     st.line_count = n;
+    st.index_short = n < lines;
     st.index_seq = st.buf.edit_seq;
+    fit_collapsed(st);
+    std.debug.assert(st.line_count >= 1 and st.line_count <= lines);
+    std.debug.assert(st.index_short or st.line_count == lines);
+}
+
+// The collapsed bits past the last line go when the text gets much shorter; a fold collapsed
+// there is gone with its text anyway.
+fn fit_collapsed(st: *TextAreaState) void {
+    const len = st.collapsed.bit_length;
+    if (len <= INDEX_MIN_CAP or len / SHRINK_FACTOR <= st.line_count) return;
+    st.collapsed.resize(st.alloc, @max(st.line_count, INDEX_MIN_CAP), false) catch return;
+    std.debug.assert(st.collapsed.bit_length >= st.line_count);
+    std.debug.assert(st.collapsed.bit_length < len);
 }
 
 // Incremental index update after a splice at `pos` that removed `rem_len` bytes
@@ -345,11 +432,13 @@ fn rebuild_line_index(st: *TextAreaState) void {
 // removed range drop; new newlines from `ins` splice in; the tail shifts by the
 // net byte delta. O(lines after pos + ins.len) vs a full O(buffer) rescan - the
 // hot-path win, since typing would otherwise rescan the whole body every
-// keystroke. Falls back to a full rebuild when the index is already at the
-// MAX_LINES cap or this edit would cross it (rare).
+// keystroke. The table grows by half again when it fills, so that stays amortized.
+// Falls back to a full rebuild when the index is short of the text (a table that
+// couldn't grow) or can't grow for this edit (rare).
 fn update_line_index(st: *TextAreaState, pos: usize, rem_len: usize, ins: []const u8) void {
     const r0 = row_of_offset(st, pos); // line containing pos; line_starts[0..r0] are unchanged
     std.debug.assert(r0 < st.line_count);
+    std.debug.assert(st.line_count <= @max(1, st.line_starts.len));
     var tail_start = r0 + 1; // first old entry whose newline lay past the removed range
     while (tail_start < st.line_count and st.line_starts[tail_start] <= pos + rem_len) {
         tail_start += 1;
@@ -361,11 +450,13 @@ fn update_line_index(st: *TextAreaState, pos: usize, rem_len: usize, ins: []cons
         if (c == '\n') mid += 1;
     }
     const new_count = r0 + 1 + mid + tail_len;
-    // A clamped index (line_count pinned at MAX_LINES) has a truncated tail, so
-    // the incremental delta can't be trusted; likewise if this edit would cross
-    // the cap. Either way a full rebuild is the only correct path - it re-clamps
-    // exactly like the from-scratch index.
-    if (st.line_count >= MAX_LINES or new_count > MAX_LINES) {
+    // A short index has a truncated tail, so the incremental delta can't be trusted;
+    // likewise if the table can't take this edit's lines. Either way a full rebuild
+    // is the only correct path: it covers as much as the table holds.
+    // Grow only: a shrink here would cut the old tail before it is moved down (a full rebuild
+    // gives the room back).
+    const room = new_count <= st.line_starts.len or fit(u32, st, &st.line_starts, new_count);
+    if (st.index_short or !room) {
         rebuild_line_index(st);
         return;
     }
@@ -404,14 +495,19 @@ fn row_of_offset(st: *const TextAreaState, off: usize) usize {
     var hi: usize = st.line_count;
     while (lo + 1 < hi) {
         const mid = (lo + hi) / 2;
-        if (st.line_starts[mid] <= off) lo = mid else hi = mid;
+        if (st.line_starts[mid] <= off) lo = mid else hi = mid; // mid >= 1: in the table
     }
     return lo;
 }
 
-// Byte offset one past the last visible char of row r (excludes the '\n').
+// Byte offset one past the last visible char of row r (excludes the '\n'). The last line of a
+// short index runs to the end of the text it covers, its next line's start less the newline.
 fn line_end(st: *const TextAreaState, r: usize) usize {
-    if (r + 1 < st.line_count) return st.line_starts[r + 1] - 1;
+    std.debug.assert(r < st.line_count);
+    std.debug.assert(st.line_count <= @max(1, st.line_starts.len));
+    if (r + 1 < st.line_count) return line_start(st, r + 1) - 1;
+    const from = line_start(st, r);
+    if (st.index_short) return std.mem.indexOfScalarPos(u8, st.buf.slice(), from, '\n').?;
     return st.buf.len;
 }
 
@@ -462,7 +558,7 @@ fn wrap_point(st: *const TextAreaState, start: usize, le: usize, cols_max: usize
 // Leading-whitespace display columns of logical line `r` (spaces + tabs).
 fn leading_indent_cols(st: *const TextAreaState, r: usize) usize {
     const bytes = st.buf.slice();
-    var i = st.line_starts[r];
+    var i = line_start(st, r);
     const le = line_end(st, r);
     var col: usize = 0;
     while (i < le) : (i += 1) {
@@ -482,9 +578,9 @@ fn cont_indent_cols(st: *const TextAreaState, r: usize, cols_max: usize) usize {
 // row of its logical line (or when off). Draw + hit-test add this * char_w to the row's base x.
 fn row_indent_cols(st: *const TextAreaState, r: usize) usize {
     if (!st.wrap_indent or st.vis_cols == 0) return 0;
-    const ls = st.vis_starts[r];
+    const ls = vis_start(st, r);
     const logical = row_of_offset(st, ls);
-    if (ls == st.line_starts[logical]) return 0;
+    if (ls == line_start(st, logical)) return 0;
     return cont_indent_cols(st, logical, st.vis_cols);
 }
 
@@ -503,6 +599,7 @@ fn rebuild_folds(st: *TextAreaState) void {
     if (st.fold_seq == st.buf.edit_seq) return;
     st.fold_seq = st.buf.edit_seq;
     st.fold_n = 0;
+    var full = false; // the table couldn't grow: later regions are not foldable
     const buf = st.buf.slice();
     var stack: [MAX_FOLD_DEPTH]u32 = undefined; // opener offsets
     var closer: [MAX_FOLD_DEPTH]u8 = undefined; // the closer each opener expects
@@ -518,59 +615,95 @@ fn rebuild_folds(st: *TextAreaState) void {
                 sp -= 1;
                 const ol: u32 = @intCast(row_of_offset(st, stack[sp]));
                 const cl: u32 = @intCast(row_of_offset(st, i));
-                if (cl > ol and st.fold_n < MAX_FOLDS) {
-                    st.fold_open[st.fold_n] = ol;
-                    st.fold_close[st.fold_n] = cl;
-                    st.fold_cchar[st.fold_n] = c;
-                    st.fold_n += 1;
+                if (cl > ol and !full) {
+                    if (fit(Fold, st, &st.folds, st.fold_n + 1)) {
+                        st.folds[st.fold_n] = .{ .open = ol, .close = cl, .cchar = c };
+                        st.fold_n += 1;
+                    } else full = true;
                 }
             },
             else => {},
         }
     }
+    sort_folds(st);
+    _ = fit(Fold, st, &st.folds, st.fold_n); // gives back a table far bigger than the regions
+    std.debug.assert(st.fold_n <= st.folds.len);
+    std.debug.assert(st.fold_seq == st.buf.edit_seq);
+}
+
+// Sorts the regions by open line and keeps the widest per open line, so nested pairs on one
+// header collapse as a whole and fold_at can binary search.
+fn sort_folds(st: *TextAreaState) void {
+    const list = st.folds[0..st.fold_n];
+    std.mem.sort(Fold, list, {}, struct {
+        fn lt(_: void, x: Fold, y: Fold) bool {
+            return x.open < y.open or (x.open == y.open and x.close > y.close);
+        }
+    }.lt);
+    var w: usize = 0;
+    for (list) |f| {
+        if (w > 0 and st.folds[w - 1].open == f.open) continue; // a narrower one on the same line
+        st.folds[w] = f;
+        w += 1;
+    }
+    st.fold_n = w;
+    std.debug.assert(w <= list.len);
+    std.debug.assert(w < 2 or st.folds[w - 2].open < st.folds[w - 1].open);
+}
+
+// The widest region opening on `line`, or null.
+fn fold_at(st: *const TextAreaState, line: usize) ?Fold {
+    std.debug.assert(st.fold_n <= st.folds.len);
+    const list = st.folds[0..st.fold_n];
+    var lo: usize = 0;
+    var hi: usize = list.len;
+    while (lo < hi) {
+        const mid = (lo + hi) / 2;
+        if (list[mid].open < line) lo = mid + 1 else hi = mid;
+    }
+    std.debug.assert(lo == list.len or list[lo].open >= line);
+    return if (lo < list.len and list[lo].open == line) list[lo] else null;
 }
 
 // If a fold opens on `line`, the close line of its widest region (so nested pairs on one header
-// line collapse as a whole); else null. O(fold_n), fold_n small.
+// line collapse as a whole); else null. O(log fold_n).
 fn fold_end_at(st: *const TextAreaState, line: usize) ?u32 {
-    var best: ?u32 = null;
-    for (0..st.fold_n) |k| {
-        if (st.fold_open[k] == line and (best == null or st.fold_close[k] > best.?)) best = st.fold_close[k];
-    }
-    return best;
+    const f = fold_at(st, line) orelse return null;
+    std.debug.assert(f.open == line);
+    std.debug.assert(f.close > f.open);
+    return f.close;
 }
 
 fn line_is_collapsed(st: *const TextAreaState, line: usize) bool {
-    return line < MAX_LINES and st.collapsed.isSet(line) and fold_end_at(st, line) != null;
+    std.debug.assert(st.collapsed.bit_length == 0 or st.collapsed.bit_length >= INDEX_MIN_CAP);
+    std.debug.assert(st.fold_n <= st.folds.len);
+    if (line >= st.collapsed.bit_length or !st.collapsed.isSet(line)) return false;
+    return fold_end_at(st, line) != null;
 }
 
 // The closing bracket of the widest region opening on `line` (matches fold_end_at's choice), for the
 // collapsed "…}" marker.
 fn fold_cchar_at(st: *const TextAreaState, line: usize) u8 {
-    var best: ?u32 = null;
-    var ch: u8 = '}';
-    for (0..st.fold_n) |k| {
-        if (st.fold_open[k] == line and (best == null or st.fold_close[k] > best.?)) {
-            best = st.fold_close[k];
-            ch = st.fold_cchar[k];
-        }
-    }
-    return ch;
+    const f = fold_at(st, line) orelse return '}';
+    std.debug.assert(f.open == line);
+    std.debug.assert(f.cchar == '}' or f.cchar == ']' or f.cchar == ')');
+    return f.cchar;
 }
 
 fn rebuild_vis_index(st: *TextAreaState, cols_max: usize, folding: bool) void {
     if (folding) rebuild_folds(st); // cheap no-op unless the buffer changed
     st.vis_eof_folded = false;
     if (cols_max == 0) {
+        _ = fit(u32, st, &st.vis_starts, st.line_count); // a row per line at most, unwrapped
         if (!folding) {
-            const n = @min(st.line_count, MAX_VIS);
-            @memcpy(st.vis_starts[0..n], st.line_starts[0..n]);
-            st.vis_count = n;
+            const n = @min(st.line_count, st.vis_starts.len);
+            for (st.vis_starts[0..n], 0..) |*vs, i| vs.* = line_start(st, i);
+            st.vis_count = @max(1, n);
         } else {
             var v: usize = 0;
             var r: usize = 0;
-            while (r < st.line_count and v < MAX_VIS) {
-                st.vis_starts[v] = st.line_starts[r];
+            while (r < st.line_count and v < st.vis_starts.len) {
+                st.vis_starts[v] = line_start(st, r);
                 v += 1;
                 if (line_is_collapsed(st, r)) {
                     const close = fold_end_at(st, r).?;
@@ -579,6 +712,7 @@ fn rebuild_vis_index(st: *TextAreaState, cols_max: usize, folding: bool) void {
                 } else r += 1;
             }
             st.vis_count = @max(1, v);
+            _ = fit(u32, st, &st.vis_starts, st.vis_count); // folded away: give the rest back
         }
         st.vis_seq = st.buf.edit_seq;
         st.vis_cols = 0;
@@ -591,10 +725,11 @@ fn rebuild_vis_index(st: *TextAreaState, cols_max: usize, folding: bool) void {
     outer: while (r < st.line_count) : (r += 1) {
         const le = line_end(st, r);
         const indent = cont_indent_cols(st, r, cols_max);
-        var seg: usize = st.line_starts[r];
+        var seg: usize = line_start(st, r);
         var first = true;
         while (true) {
-            if (v >= MAX_VIS) break :outer;
+            // Wrapping makes rows a line count can't foresee: grow as they come.
+            if (v >= st.vis_starts.len and !fit(u32, st, &st.vis_starts, v + 1)) break :outer;
             st.vis_starts[v] = @intCast(seg);
             v += 1;
             // Continuation rows are shifted right by `indent`, so they wrap in the narrower width left.
@@ -612,11 +747,11 @@ fn rebuild_vis_index(st: *TextAreaState, cols_max: usize, folding: bool) void {
             r = close;
         }
     }
-    if (v == 0) {
-        st.vis_starts[0] = 0;
-        v = 1;
-    }
+    v = @max(1, v); // row 0 starts at 0 with or without a table
     st.vis_count = v;
+    _ = fit(u32, st, &st.vis_starts, v); // the text wrapped to far fewer rows: give the rest back
+    std.debug.assert(st.vis_count == 1 or st.vis_count <= st.vis_starts.len);
+    std.debug.assert(st.vis_count < 2 or vis_start(st, 1) > 0);
     st.vis_seq = st.buf.edit_seq;
     st.vis_cols = cols_max;
     st.vis_wrap_indent = st.wrap_indent;
@@ -638,21 +773,27 @@ fn vis_row_of_offset(st: *const TextAreaState, off: usize) usize {
 // boundary keeps every byte (the break sits between glyphs); a hard newline at
 // the next row's start is excluded.
 fn vis_line_end(st: *const TextAreaState, r: usize) usize {
+    std.debug.assert(r < st.vis_count);
+    std.debug.assert(st.vis_count == 1 or st.vis_count <= st.vis_starts.len);
     const normal = if (r + 1 < st.vis_count) blk: {
-        const ns = st.vis_starts[r + 1];
+        const ns = vis_start(st, r + 1);
         break :blk if (ns > 0 and st.buf.bytes[ns - 1] == '\n') ns - 1 else ns;
     } else st.buf.len;
+    // The last row of a short index stops at its own line: the text past it has no rows.
+    if (r + 1 == st.vis_count and st.index_short) {
+        return @min(normal, line_end(st, row_of_offset(st, vis_start(st, r))));
+    }
     // A collapsed header row must not swallow the hidden body: cap it at its own logical line end
     // (the next visual row starts at the region's closer, far past this line).
     if (st.folding_on) {
-        const logical = row_of_offset(st, st.vis_starts[r]);
+        const logical = row_of_offset(st, vis_start(st, r));
         if (line_is_collapsed(st, logical)) return @min(normal, line_end(st, logical));
     }
     return normal;
 }
 
 fn vis_col_of(st: *const TextAreaState, row: usize, off: usize) usize {
-    return advance_col(0, st.buf.bytes[st.vis_starts[row]..off]);
+    return advance_col(0, st.buf.bytes[vis_start(st, row)..off]);
 }
 
 // First byte offset in visual row whose display column reaches `target` (or its
@@ -660,7 +801,7 @@ fn vis_col_of(st: *const TextAreaState, row: usize, off: usize) usize {
 fn byte_offset_at_vis_col(st: *const TextAreaState, row: usize, target: usize) usize {
     const bytes = st.buf.slice();
     const le = vis_line_end(st, row);
-    var i: usize = st.vis_starts[row];
+    var i: usize = vis_start(st, row);
     var col: usize = 0;
     while (i < le and col < target) {
         if (bytes[i] == '\t') {
@@ -685,8 +826,13 @@ fn refresh_goal(st: *TextAreaState) void {
 // Collapse/expand a fold whose header is `line`. Collapsing pulls the caret out of the body it is
 // about to hide, so caret/selection stay on a visible row.
 fn toggle_fold(st: *TextAreaState, line: usize) void {
-    if (line >= MAX_LINES) return;
+    std.debug.assert(line < st.line_count);
     const close = fold_end_at(st, line) orelse return;
+    std.debug.assert(close > line);
+    // The bits grow to the line count the first time a fold collapses; without room it stays open.
+    if (line >= st.collapsed.bit_length) {
+        st.collapsed.resize(st.alloc, @max(st.line_count, INDEX_MIN_CAP), false) catch return;
+    }
     if (st.collapsed.isSet(line)) {
         st.collapsed.unset(line);
     } else {
@@ -707,7 +853,7 @@ fn click_thunk(ctx: ?*anyopaque, px: f32, py: f32) void {
         const fy = py - st.last_text_y + st.scroll_y;
         var vr: usize = if (fy <= 0 or st.last_line_h <= 0) 0 else @intFromFloat(fy / st.last_line_h);
         if (vr >= st.vis_count) vr = st.vis_count - 1;
-        const logical = row_of_offset(st, st.vis_starts[vr]);
+        const logical = row_of_offset(st, vis_start(st, vr));
         if (fold_end_at(st, logical) != null) {
             toggle_fold(st, logical);
             return;
@@ -1060,7 +1206,7 @@ fn move_line(st: *TextAreaState, ev: custom_shell.KeyEvent, to_end: bool) void {
         st.caret = vis_line_end(st, row);
         st.goal_col = vis_col_of(st, row, st.caret);
     } else {
-        st.caret = st.vis_starts[row];
+        st.caret = vis_start(st, row);
         st.goal_col = 0;
     }
 }
@@ -1555,7 +1701,7 @@ fn draw_rows(
     // visible rows -> O(rows + spans), never O(rows * spans).
     var span_i: usize = 0;
     if (spans.len > 0 and st.vis_count > 0) {
-        const start_off = st.vis_starts[first_row];
+        const start_off = vis_start(st, first_row);
         while (span_i < spans.len and spans[span_i].end <= start_off) span_i += 1;
     }
     const base_style = mono_style(opts.font_family, opts.font_size, theme.foreground, .normal);
@@ -1569,7 +1715,7 @@ fn draw_rows(
 
     var r = first_row;
     while (r < last_row) : (r += 1) {
-        const ls: usize = st.vis_starts[r];
+        const ls: usize = vis_start(st, r);
         const le = vis_line_end(st, r);
         const yy = g.text_y + @as(f32, @floatFromInt(r)) * g.line_h - st.scroll_y;
         const row_x = g.text_x + @as(f32, @floatFromInt(row_indent_cols(st, r))) * st.char_w;
@@ -1657,9 +1803,9 @@ fn draw_gutter(b: *RenderBuilder, st: *TextAreaState, opts: TextAreaOptions, g: 
 
     var r = first_row;
     while (r < last_row) : (r += 1) {
-        const off = st.vis_starts[r];
+        const off = vis_start(st, r);
         const logical = row_of_offset(st, off);
-        if (st.line_starts[logical] != off) continue; // a soft-wrap continuation row has no number
+        if (line_start(st, logical) != off) continue; // a soft-wrap continuation row has no number
         const yy = g.text_y + @as(f32, @floatFromInt(r)) * g.line_h - st.scroll_y;
         var nbuf: [12]u8 = undefined;
         const s = std.fmt.bufPrint(&nbuf, "{d}", .{logical + 1}) catch continue;
@@ -1712,7 +1858,7 @@ fn draw_match_bands(b: *RenderBuilder, st: *TextAreaState, opts: TextAreaOptions
         const end_row = vis_row_of_offset(st, end - 1);
         while (r <= end_row) : (r += 1) {
             if (r < first_row or r >= last_row) continue;
-            const rs = st.vis_starts[r];
+            const rs = vis_start(st, r);
             const re = vis_line_end(st, r);
             const sa = @max(start, rs);
             const sb = @min(end, re);
@@ -1759,7 +1905,7 @@ fn draw_hover_band(b: *RenderBuilder, st: *TextAreaState, opts: TextAreaOptions,
     var r = vis_row_of_offset(st, start);
     const end_row = vis_row_of_offset(st, end - 1);
     while (r <= end_row and r < st.vis_count) : (r += 1) {
-        const rs = st.vis_starts[r];
+        const rs = vis_start(st, r);
         const re = vis_line_end(st, r);
         const sa = @max(start, rs);
         const sb = @min(end, re);
@@ -1788,7 +1934,7 @@ fn draw_error_squiggles(b: *RenderBuilder, st: *TextAreaState, opts: TextAreaOpt
         const end_row = vis_row_of_offset(st, end - 1);
         while (r <= end_row) : (r += 1) {
             if (r < first_row or r >= last_row) continue;
-            const rs = st.vis_starts[r];
+            const rs = vis_start(st, r);
             const re = vis_line_end(st, r);
             const sa = @max(start, rs);
             const sb = @min(end, re);
@@ -2140,10 +2286,14 @@ fn rand_text(rng: std.Random, buf: []u8) []const u8 {
 // update_line_index hot path.
 test "incremental line index equals full rebuild over random edits" {
     var backing: [4096]u8 = undefined;
-    var st: TextAreaState = .{ .buf = .{ .bytes = &backing, .len = 0 } };
+    var st: TextAreaState = .{
+        .buf = .{ .bytes = &backing, .len = 0 },
+        .alloc = std.testing.allocator,
+    };
+    defer st.deinit();
     var prng = std.Random.DefaultPrng.init(0x9E3779B97F4A7C15);
     const rng = prng.random();
-    var snap: [MAX_LINES]u32 = undefined;
+    var snap: [backing.len + 1]u32 = undefined; // a line per byte at most
     var tbuf: [6]u8 = undefined;
 
     var iter: usize = 0;
@@ -2179,41 +2329,127 @@ test "incremental line index equals full rebuild over random edits" {
     }
 }
 
-// Regression for the clamped-base case: a buffer with MORE than MAX_LINES
-// newlines indexes only the first MAX_LINES, so an edit near the top must fall
-// back to a full rebuild (the incremental tail is truncated). Editing near the
-// front keeps line_count pinned at the cap so this path is actually exercised.
-test "incremental index stays correct over the MAX_LINES cap" {
-    var backing: [MAX_LINES * 2]u8 = undefined;
-    // ~MAX_LINES newlines -> over cap
+// A table that can't grow (the allocator fails) leaves the index short of the text: it covers
+// the lines the table holds, edits near the top stay correct against a full rebuild, and the
+// last covered row stops at its own line rather than running over the rest.
+test "a line table that can't grow covers a prefix and stays correct under edits" {
+    var backing: [8192]u8 = undefined;
     for (&backing, 0..) |*c, i| c.* = if (i % 2 == 0) '\n' else 'a';
-    var st: TextAreaState = .{ .buf = .{ .bytes = &backing, .len = backing.len } };
+    var failing: std.testing.FailingAllocator = .init(std.testing.allocator, .{ .fail_index = 1 });
+    var st: TextAreaState = .{
+        .buf = .{ .bytes = &backing, .len = 400 },
+        .alloc = failing.allocator(),
+    };
+    defer st.deinit();
+    rebuild_line_index(&st); // the first table fits 201 lines; later growth fails
+    try std.testing.expectEqual(@as(usize, 201), st.line_count);
+    st.buf.len = backing.len; // the text grows past the table without an edit (a reseed)
+    st.buf.edit_seq += 1;
     rebuild_line_index(&st);
-    try std.testing.expectEqual(MAX_LINES, st.line_count); // confirm the index is clamped
+    try std.testing.expect(st.index_short);
+    try std.testing.expectEqual(st.line_starts.len, st.line_count);
+    const last = st.line_count - 1;
+    // The last covered line is "a", not the rest of the text.
+    try std.testing.expectEqual(line_start(&st, last) + 1, line_end(&st, last));
 
     var prng = std.Random.DefaultPrng.init(0xC0FFEEC0FFEE);
     const rng = prng.random();
-    var snap: [MAX_LINES]u32 = undefined;
-
+    var snap: [8192]u32 = undefined;
     var iter: usize = 0;
-    while (iter < 5000) : (iter += 1) {
+    while (iter < 3000) : (iter += 1) {
         const len = st.buf.len;
-        // edit near the top, where the bug bit
         const a = rng.uintLessThan(usize, @min(len, 200) + 1);
         if (rng.uintLessThan(u8, 2) == 0 and len + 3 <= backing.len) {
-            _ = edit_replace(&st, a, a, "\nq\n", false); // insert (adds newlines)
+            _ = edit_replace(&st, a, a, "\nq\n", false);
         } else {
             const b = a + rng.uintLessThan(usize, @min(len - a, 8) + 1);
-            _ = edit_replace(&st, a, b, "", false); // delete near the top
+            _ = edit_replace(&st, a, b, "", false);
         }
         const inc_count = st.line_count;
         @memcpy(snap[0..inc_count], st.line_starts[0..inc_count]);
         rebuild_line_index(&st);
         try std.testing.expectEqual(inc_count, st.line_count);
-        try std.testing.expectEqualSlices(
-            u32,
-            snap[0..inc_count],
-            st.line_starts[0..st.line_count],
-        );
+        const full = st.line_starts[0..st.line_count];
+        try std.testing.expectEqualSlices(u32, snap[0..inc_count], full);
     }
+}
+
+// A delete that leaves far fewer lines than the table holds moves the tail down before anything
+// gives memory back, so the lines after the edit keep their offsets.
+test "deleting most lines keeps the tail of the index" {
+    var backing: [2000]u8 = undefined;
+    for (&backing, 0..) |*c, i| c.* = if (i % 2 == 0) '\n' else 'a';
+    var st: TextAreaState = .{
+        .buf = .{ .bytes = &backing, .len = backing.len },
+        .alloc = std.testing.allocator,
+    };
+    defer st.deinit();
+    rebuild_line_index(&st);
+    _ = edit_replace(&st, 0, backing.len - 20, "", false); // 1001 lines down to 11
+    var snap: [16]u32 = undefined;
+    const n = st.line_count;
+    @memcpy(snap[0..n], st.line_starts[0..n]);
+    rebuild_line_index(&st);
+    try std.testing.expectEqualSlices(u32, snap[0..n], st.line_starts[0..st.line_count]);
+}
+
+test "with no table at all the index is one line from offset 0 and the rows still build" {
+    var backing = "{\n  \"a\": [\n    1\n  ]\n}".*;
+    var failing: std.testing.FailingAllocator = .init(std.testing.allocator, .{ .fail_index = 0 });
+    var st: TextAreaState = .{
+        .buf = .{ .bytes = &backing, .len = backing.len },
+        .alloc = failing.allocator(),
+    };
+    defer st.deinit();
+    rebuild_line_index(&st);
+    try std.testing.expectEqual(@as(usize, 1), st.line_count);
+    try std.testing.expect(st.index_short);
+    try std.testing.expectEqual(@as(usize, 1), line_end(&st, 0)); // the first line, "{"
+    rebuild_vis_index(&st, 0, true);
+    rebuild_vis_index(&st, 3, true);
+    try std.testing.expectEqual(@as(usize, 1), st.vis_count);
+    try std.testing.expectEqual(@as(u32, 0), vis_start(&st, 0));
+    try std.testing.expectEqual(@as(usize, 0), st.fold_n);
+    toggle_fold(&st, 0); // nothing to fold, nothing to grow: no crash
+}
+
+// The tables fit the text: a body far past the old fixed caps (4096 lines, 8192 rows, 512 folds)
+// is indexed whole, a fold past line 4096 collapses, and a much shorter text gives memory back.
+test "tables grow to a large body, fold anywhere in it and shrink when it gets small" {
+    const items = 3000;
+    var body: std.ArrayList(u8) = .empty;
+    defer body.deinit(std.testing.allocator);
+    try body.appendSlice(std.testing.allocator, "[\n");
+    const ta = std.testing.allocator;
+    for (0..items) |i| try body.print(ta, "  {{\n    \"id\": {d}\n  }},\n", .{i});
+    try body.appendSlice(std.testing.allocator, "  0\n]");
+    var st: TextAreaState = .{
+        .buf = .{ .bytes = body.items, .len = body.items.len },
+        .alloc = std.testing.allocator,
+    };
+    defer st.deinit();
+    rebuild_line_index(&st);
+    try std.testing.expectEqual(@as(usize, items * 3 + 3), st.line_count);
+    try std.testing.expect(!st.index_short);
+    try std.testing.expect(st.line_starts.len < st.line_count * 2); // sized to fit, not a maximum
+    rebuild_vis_index(&st, 4, true); // wrapping to 4 columns makes well over 8192 rows
+    try std.testing.expect(st.vis_count > 8192);
+    try std.testing.expectEqual(@as(usize, items + 1), st.fold_n); // each item and the array
+    const deep: usize = 1 + 3 * 2000; // item 2000's "{" line, past the old 4096 cap
+    try std.testing.expectEqual(@as(?u32, @intCast(deep + 2)), fold_end_at(&st, deep));
+    try std.testing.expectEqual(@as(u8, '}'), fold_cchar_at(&st, deep));
+    toggle_fold(&st, deep);
+    try std.testing.expect(line_is_collapsed(&st, deep));
+    rebuild_vis_index(&st, 0, true);
+    try std.testing.expectEqual(st.line_count - 2, st.vis_count); // two body lines hidden
+
+    st.buf.len = 4; // "[\n  " : a far shorter text
+    st.buf.edit_seq += 1;
+    rebuild_line_index(&st);
+    rebuild_vis_index(&st, 0, true);
+    try std.testing.expectEqual(@as(usize, 2), st.line_count);
+    try std.testing.expect(st.line_starts.len <= INDEX_MIN_CAP);
+    try std.testing.expect(st.vis_starts.len <= INDEX_MIN_CAP);
+    try std.testing.expect(st.folds.len <= INDEX_MIN_CAP);
+    try std.testing.expect(st.collapsed.bit_length <= INDEX_MIN_CAP);
 }
