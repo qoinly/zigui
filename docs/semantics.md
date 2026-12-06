@@ -16,6 +16,9 @@ Most of an app reads correctly from its tree alone:
 - **A clickable box** (`on_click`, or `on_long_press`) is a button. Its label is every text
   below it, in order, joined with ", ". A clickable box nested inside it stays a separate
   element and is not part of the outer label.
+- **A clickable box that holds other controls** (a page that drops the keyboard when tapped
+  outside a field) is not a control itself: what it holds reads on its own. Give it a `role`
+  if it really is one.
 - **A text node** outside a clickable box is a text element.
 - **A check, switch or choice mark** inside a clickable box lends the box its role and state:
   a card holding a selected choice mark reads "Solo, 1 device, $4, selected, radio button".

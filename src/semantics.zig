@@ -850,9 +850,13 @@ fn walk(w: *Walk, n: *Node, ctx: Context) void {
     if (key != 0) scope = .{ .hash = mix(ctx.scope.hash, key), .counts = &counts };
     std.debug.assert(key == 0 or scope.counts == &counts);
 
-    const actionable = n.on_click != null or e.on_long_press != null or
-        (sem != null and sem.?.actions.activate != null);
-    const role = resolve_role(n, sem, actionable);
+    const clickable = acts(n);
+    // A clickable box holding other controls catches taps around them (a page that drops the
+    // keyboard on a tap outside a field): it is no control itself, and its texts read alone.
+    const unroled = sem == null or sem.?.role == null;
+    const catcher = clickable and unroled and holds_control(n, ctx.depth);
+    const actionable = clickable and !catcher;
+    const role = if (catcher) Role.none else resolve_role(n, sem, actionable);
     var index: u16 = none;
     if (role != .none and (!ctx.merged or actionable)) {
         index = add_element(w, n, sem, role, actionable, rect, vis, ctx, scope);
@@ -870,6 +874,34 @@ fn walk(w: *Walk, n: *Node, ctx: Context) void {
         var sink = Sink{ .w = w, .ctx = kids };
         emit(n.leaf_ctx, .{ .origin = .{ .x = rect[0], .y = rect[1] }, .size = b.size }, &sink);
     };
+}
+
+fn acts(n: *const Node) bool {
+    const sem = n.ext().semantics;
+    return n.on_click != null or n.ext().on_long_press != null or
+        (sem != null and sem.?.actions.activate != null);
+}
+
+// A node that is its own element and takes input: a clickable box, or a field or slider.
+fn is_control(n: *const Node) bool {
+    const sem = n.ext().semantics;
+    if (sem) |s| if (s.hidden) return false;
+    if (acts(n)) return true;
+    const s = sem orelse return false;
+    const r = s.role orelse return false;
+    return switch (r) {
+        .text_field, .search_field, .slider, .button, .link => true,
+        else => false,
+    };
+}
+
+fn holds_control(n: *const Node, depth: u32) bool {
+    std.debug.assert(depth <= max_depth + 1);
+    if (depth > max_depth) return false;
+    for (n.children) |child| {
+        if (is_control(child) or holds_control(child, depth + 1)) return true;
+    }
+    return false;
 }
 
 fn merges(sem: ?*const Semantics, actionable: bool) bool {
@@ -1109,9 +1141,7 @@ fn gather(w: *Walk, n: *const Node, g: *Gather, depth: u32) void {
         const e = child.ext();
         const sem = e.semantics;
         if (sem) |s| if (s.hidden) continue;
-        const actionable = child.on_click != null or e.on_long_press != null or
-            (sem != null and sem.?.actions.activate != null);
-        if (actionable) continue;
+        if (is_control(child)) continue;
         if (child.kind == .text) append_part(w.s, g, std.mem.trim(u8, child.text, " \t\r\n"));
         if (sem) |s| {
             if (contributes(s)) {
@@ -1673,4 +1703,23 @@ test "merge on a plain box makes a group; a labeled box below reads once; action
     try expect_element(s, 0, .group, "Total, Price 4 dollars");
     try std.testing.expect(perform(&t.semantics_state, s.elements[1].id, .increment));
     try std.testing.expectEqual(@as(u32, 1), tap.hits); // ctx came from the run state
+}
+
+test "a clickable page holding controls is a tap catcher, not one button over everything" {
+    if (comptime !enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 400, 400);
+    defer t.deinit();
+    var tap: Tap = .{};
+    t.begin(&tap);
+    const click = zigui.on(Tap, Tap.hit);
+    const root = zigui.col(.{ .on_click = click, .click_ctx = &tap }, &.{
+        zigui.text("Settings", .{}),
+        zigui.row(.{ .on_click = click, .click_ctx = &tap }, &.{zigui.text("Wi-Fi", .{})}),
+    });
+    try t.layout(root);
+    _ = try t.collect_semantics();
+    const s = t.semantics_state.snapshot().?;
+    try std.testing.expectEqual(@as(u16, 2), s.count);
+    try expect_element(s, 0, .text, "Settings");
+    try expect_element(s, 1, .button, "Wi-Fi");
 }
