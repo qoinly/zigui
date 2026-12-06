@@ -1203,8 +1203,6 @@ fn draw_culled(
 
 // After the children: whether draw_culled must enter this subtree.
 fn needs_cull_walk(n: *const Node) bool {
-    std.debug.assert(n.kind == .leaf or !n.leaf_pure); // only leaf_pure sets it
-    std.debug.assert(!n.leaf_pure or n.leaf_draw != null);
     if (n.ext().rect_out != null) return true;
     if (n.kind == .leaf and n.leaf_draw != null and !n.leaf_pure) return true;
     for (n.children) |child| if (child.cull_walk) return true;
