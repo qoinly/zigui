@@ -854,6 +854,14 @@ pub fn iosApp(b: *std.Build, opts: IOSAppOptions) ?*std.Build.Step {
     // Assemble <name>.app: the executable plus the Info.plist at the bundle root.
     const app_dir = b.fmt("{s}.app", .{opts.name});
     const bundle = b.addWriteFiles();
+    if (opts.swift_sources.len > 0) {
+        const check = b.addSystemCommand(&.{"sh"});
+        check.addFileArg(zigui_dep.path("tools/ios/ld-previous-check.sh"));
+        check.addFileArg(exe.getEmittedBin());
+        check.addFileArg(opts.info_plist);
+        check.addArg(ios_sim_sdk(b));
+        bundle.step.dependOn(&check.step);
+    }
     _ = bundle.addCopyFile(exe.getEmittedBin(), b.fmt("{s}/{s}", .{ app_dir, opts.name }));
     _ = bundle.addCopyFile(opts.info_plist, b.fmt("{s}/Info.plist", .{app_dir}));
     const app_path = bundle.getDirectory().path(b, app_dir);
@@ -882,8 +890,10 @@ pub fn iosApp(b: *std.Build, opts: IOSAppOptions) ?*std.Build.Step {
 // the executable. Zig's linker ignores the object's autolink entries, so every Swift library
 // of the SDK is offered and the ones nothing uses are dropped (dead_strip_dylibs, which is
 // why zigui's own frameworks are linked as needed). It also ignores the SDK's $ld$previous
-// redirects, which send some Swift libraries elsewhere below iOS 18, so an app with Swift
-// must set MinimumOSVersion 18.0 or later; Swift builds for exactly that version.
+// entries, which move a library or a symbol to another install name below some OS version
+// (libswift_Builtin_float below 18.0, and later ones up to 26.x), so tools/ios/
+// ld-previous-check.sh fails the build when the linked app uses one that applies to its
+// MinimumOSVersion. 18.0 is the floor: below it every Swift app hits one.
 fn ios_swift(
     b: *std.Build,
     exe: *std.Build.Step.Compile,

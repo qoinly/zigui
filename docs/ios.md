@@ -210,9 +210,11 @@ _ = zigui.iosApp(b, .{
 - `swift_sources`: compiled together by `swiftc` (from Xcode) as one module, `<name>Swift`,
   into one object that is linked into the app. Zig doesn't compile Swift.
 - The app's `Info.plist` must say `MinimumOSVersion` 18.0 or later, and the Swift builds for
-  that version. Zig's linker doesn't apply the SDK's redirects for older systems (below iOS
-  18 a few Swift libraries live under other names), so the build refuses a lower minimum
-  instead of making an app that fails to start there.
+  that version. The SDK's libraries note where a library or a symbol lived on older systems
+  (`$ld$previous` in their `.tbd` files, from iOS 12 up to 26), and Zig's linker doesn't apply
+  those notes. So after linking, the build checks the app against them for its minimum and
+  fails, naming the library or symbol, when the app would not start on that version. Below
+  18.0 every app with Swift fails it, so the build refuses a lower minimum up front.
 - `frameworks`: linked into the app, next to zigui's own (UIKit, Foundation, Metal and the
   ones the native APIs use).
 - The Swift runtime and overlays come from the system. Every Swift library in the SDK is
