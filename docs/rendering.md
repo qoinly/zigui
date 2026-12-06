@@ -43,12 +43,14 @@ Each view fn receives a `*Frame`. Read it for layout; do not store it.
 
 ## The pass pipeline
 
-For each region `render_at` runs three stages over the tree, the first two in one walk:
+For each region `render_at` runs three passes over the tree; shaping happens inside the
+walk that registers the tree with the layout engine:
 
 1. **Shape / measure** - as each node is registered with the layout engine, text
-   resolves its font and reports intrinsic size through the engine's measure hook,
+   resolves its font and registers the measure hook that layout sizes it through,
    and a kit leaf pins its measured extent (a measured 0 on an axis means "fill
-   this axis" and stays auto for stretch).
+   this axis" and stays auto for stretch). `layout_rects` registers without a
+   builder, so text keeps approximate metrics and leaves aren't measured.
 2. **Layout** - the flex engine computes bounds for the whole tree against the
    region rect. Within one pass a node is measured once per distinct proposal: the
    engine keeps each measurement, so nested rows and columns no longer re-measure their
