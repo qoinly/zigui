@@ -533,7 +533,7 @@ fn create_cf_string(str: []const u8) CFStringRef {
 }
 
 // Off = grid-safe for a mono editor (a "=>" ligature would collapse two cells
-// into one glyph and desync the caret). Set once at startup.
+// into one glyph and desync the caret). Set on the UI thread only (a plain global).
 var disable_liga: bool = false;
 
 pub fn set_ligatures(on: bool) void {

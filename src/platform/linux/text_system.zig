@@ -18,7 +18,7 @@ const EMOJI_FAMILY = "emoji"; // fontconfig generic -> the system color-emoji fo
 const GRINNING_FACE: u32 = 0x1F600; // probe codepoint to confirm a real emoji font resolved
 
 // Toggle ligatures/contextual-alternates for all shaping (off = grid-safe for a
-// mono editor). Set once at startup before any text is shaped.
+// mono editor). UI thread only; text_system.set_ligatures re-shapes and re-lays text.
 pub fn set_ligatures(on: bool) void {
     hb.disable_liga = !on;
 }
