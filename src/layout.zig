@@ -217,19 +217,22 @@ pub const LayoutEngine = struct {
         return .{ .index = index };
     }
 
-    // Bytes the next compute's results depend on beyond the nodes, such as the scale the
-    // text is measured at. Each part is kept with its length, so parts never run together.
-    pub fn add_input(self: *LayoutEngine, parts: []const []const u8) std.mem.Allocator.Error!void {
-        std.debug.assert(parts.len > 0);
-        var total: usize = 0;
+    // A measured node's inputs as bytes: how many parts, then each part with its length, so
+    // neither parts nor nodes run together ("ab" + "c" never reads as "a" + "bc").
+    fn add_input(self: *LayoutEngine, parts: []const []const u8) std.mem.Allocator.Error!void {
+        const before = self.inputs.items.len;
+        var total: usize = @sizeOf(u32);
         for (parts) |part| total += @sizeOf(u32) + part.len;
         try self.inputs.ensureUnusedCapacity(self.allocator, total);
+        const count: u32 = @intCast(parts.len);
+        self.inputs.appendSliceAssumeCapacity(std.mem.asBytes(&count));
         for (parts) |part| {
             const len: u32 = @intCast(part.len);
             self.inputs.appendSliceAssumeCapacity(std.mem.asBytes(&len));
             self.inputs.appendSliceAssumeCapacity(part);
         }
-        std.debug.assert(self.inputs.items.len >= total);
+        std.debug.assert(self.inputs.items.len == before + total);
+        std.debug.assert(total >= @sizeOf(u32) * (parts.len + 1));
     }
 
     pub fn add_child(
@@ -2658,4 +2661,27 @@ test "the same kids split into other runs is another tree, and is laid out again
     try std.testing.expectEqual(@as(u64, 1), eng.computes_skipped);
     // As a sibling, 2 sits after 1 (5 wide), not inside it.
     try std.testing.expectEqual(@as(f32, 5), eng.get_bounds(.{ .index = 2 }).origin.x);
+}
+
+fn parts_frame(eng: *LayoutEngine, first: []const []const u8, second: []const []const u8) !void {
+    std.debug.assert(first.len + second.len == 3);
+    eng.clear();
+    var w: f32 = 10;
+    const root = try eng.add_node(.{ .flex_direction = .row });
+    const a = try eng.add_measured_node(.{}, width_measure, &w, first);
+    const b = try eng.add_measured_node(.{}, width_measure, &w, second);
+    try eng.add_child(root, a);
+    try eng.add_child(root, b);
+    eng.set_root(root);
+    eng.compute(.{ .width = 100, .height = 100 });
+}
+
+test "the same input bytes split differently between two nodes are other inputs" {
+    var eng = LayoutEngine.init(std.testing.allocator);
+    defer eng.deinit();
+    try parts_frame(&eng, &.{ "a", "b" }, &.{"c"});
+    try parts_frame(&eng, &.{ "a", "b" }, &.{"c"});
+    try std.testing.expectEqual(@as(u64, 1), eng.computes_skipped);
+    try parts_frame(&eng, &.{"a"}, &.{ "b", "c" });
+    try std.testing.expectEqual(@as(u64, 1), eng.computes_skipped);
 }
