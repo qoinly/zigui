@@ -204,6 +204,11 @@ fn add_examples(
         .description = "Build + run the multi-window demo",
     });
     add_example(b, zigui, target, optimize, .{
+        .name = "adaptive-demo",
+        .source = "examples/adaptive_demo.zig",
+        .description = "Build + run the adaptive segmented and choice demo",
+    });
+    add_example(b, zigui, target, optimize, .{
         .name = "nav-demo",
         .source = "examples/nav_demo.zig",
         .description = "Build + run the navigator (route stack + app-bar) demo",

@@ -117,6 +117,9 @@ pub const App = struct {
     kit_input: zigui.TextField = .{},
     kit_focus: u32 = 0, // id of the focused text field (0 = none)
     kit_align: usize = 0, // segmented-control selection
+    plan_seg: [2]zigui.adaptive.SegmentedState = .{ .{}, .{} },
+    plan_period: usize = 1,
+    plan: usize = 0,
 
     pub fn render(f: *Frame, app: *App) *Node {
         const safe_top = f.body.origin.y;
@@ -337,6 +340,9 @@ fn native_page(f: *Frame, app: *App, safe_top: f32) *Node {
 fn kit_page(f: *Frame, app: *App, safe_top: f32) *Node {
     // The page-level click blurs the native text editor when a tap misses every field.
     const body = zigui.col(.{ .pad = .lg, .gap = .md, .on_click = zigui.on(App, blur_input) }, &.{
+        section("PLAN PICKER"),
+        plan_picker(f, app, false),
+        plan_picker(f, app, true),
         section("BUTTONS"),
         zigui.row(.{ .gap = .sm, .wrap = true }, &.{
             zigui.button("Primary", .{ .on_click = zigui.on(App, buzz) }),
@@ -565,6 +571,55 @@ fn seg1(app: *App) void {
 }
 fn seg2(app: *App) void {
     app.kit_align = 2;
+}
+fn pick_period(app: *App, i: usize) void {
+    app.plan_period = i;
+}
+fn pick_solo(app: *App) void {
+    app.plan = 0;
+}
+fn pick_team(app: *App) void {
+    app.plan = 1;
+}
+// adaptive.segmented and adaptive.choice on a light and a dark theme.
+fn plan_picker(f: *Frame, app: *App, dark: bool) *Node {
+    const t = f.arena.create(zigui.Theme) catch @panic("oom");
+    t.* = if (dark) zigui.Theme.default_dark() else zigui.Theme.default_light();
+    const prev = zigui.use_theme(t);
+    defer _ = zigui.use_theme(prev);
+    const keep = f.theme;
+    f.theme = t;
+    defer f.theme = keep;
+    return zigui.col(.{ .pad = .md, .gap = .md, .radius = 20, .bg = zigui.adaptive.list_background() }, &.{
+        zigui.adaptive.segmented(f, .{
+            .state = &app.plan_seg[@intFromBool(dark)],
+            .items = &.{ .{ .label = "Monthly" }, .{ .label = "Yearly, save 16%" } },
+            .selected = app.plan_period,
+            .on_select = zigui.on_index(App, pick_period),
+        }),
+        plan_card(f, app, "Solo", "For you, on all your devices", 0),
+        plan_card(f, app, "Team 5", "For up to 5 people", 1),
+    });
+}
+fn plan_card(f: *Frame, app: *App, name: []const u8, who: []const u8, i: usize) *Node {
+    const t = f.theme;
+    const on = app.plan == i;
+    return zigui.row(.{
+        .pad = .{ .px = 16 },
+        .gap = .{ .px = 14 },
+        .cross = .center,
+        .radius = 16,
+        .bg = zigui.adaptive.raised_surface(),
+        .border = if (on) t.primary else t.border,
+        .border_width = if (on) 2 else 1,
+        .on_click = if (i == 0) zigui.on(App, pick_solo) else zigui.on(App, pick_team),
+    }, &.{
+        zigui.adaptive.choice(.{ .selected = on }),
+        zigui.col(.{ .grow = 1, .min_width = 0, .gap = .{ .px = 2 } }, &.{
+            zigui.text(name, .{ .size = 17, .weight = .semi_bold, .color = t.foreground }),
+            zigui.text(who, .{ .size = 14, .color = t.muted_foreground }),
+        }),
+    });
 }
 fn seg_item(ic: zigui.Icon, on: bool, cb: zigui.ClickFn, app: *App) SegItem {
     return .{ .icon = ic, .on = on, .on_toggle = cb, .ctx = app };
