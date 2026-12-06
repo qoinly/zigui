@@ -199,11 +199,10 @@ The tree is platform-neutral (`src/semantics.zig`). Each platform has a bridge t
 the system's accessibility API. A platform without a bridge yet builds the tree only under the
 `semantics` debug toggle.
 
-| Platform | Bridge | Turns on for |
-|---|---|---|
-| iOS | UIAccessibility, the Metal view's `accessibilityElements` | VoiceOver, Switch Control, any query |
-| Android | planned: an AccessibilityNodeProvider on a host view | |
-| macOS, Linux, Windows | planned | |
+- iOS: UIAccessibility, through the Metal view's `accessibilityElements`. On for VoiceOver,
+  Switch Control, or any query.
+- Android: planned, an AccessibilityNodeProvider on a host view.
+- macOS, Linux, Windows: planned.
 
 Any query includes Voice Control, the Accessibility Inspector and `idb`. On iOS the elements are
 a flat list in reading order. VoiceOver's double tap activates, swipe up or down runs an
