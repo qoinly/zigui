@@ -210,7 +210,7 @@ To answer the system's queries:
   (under a modal) never act.
 - **The identity check.** Each element carries `identity`: a hash of its role, its label, the
   nearest item key above it, and for a control the text of the row around it (the nearest
-  ancestor, up to four levels, with text besides controls). It is what the user was told the
+  ancestor, up to four levels and not past a list-sized box, with text besides controls). It is what the user was told the
   element is: "Delete" in "Invoice 42" differs from "Delete" in "Invoice 43". Ids can move (an unkeyed control's id goes to whatever now sits at
   its position), so the bridge stores the identity next to the id every time it hands the
   element's label or role to the platform (iOS: in the element object when VoiceOver reads its

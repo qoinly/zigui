@@ -1248,16 +1248,19 @@ fn identity_hash(role: Role, label: []const u8, around: u64, item: u64) u32 {
 // Ancestors a control climbs for the text around it: its row, a card, rarely more.
 const row_climb_max = 4;
 // Nodes one ancestor's text hash may visit: a row, not a page.
-const row_nodes_max = 256;
+const row_nodes_max = 64;
+// An ancestor with more children is a list or a page, not the row: the climb stops there.
+const row_children_max = 8;
 
 // The text of the nearest ancestor holding any besides controls (a row's title beside its
-// Delete button); 0 when none within row_climb_max levels.
+// Delete button); 0 when none within row_climb_max levels or below a list.
 fn row_text(w: *const Walk, depth: u32) u64 {
     std.debug.assert(depth <= max_depth + 1);
     var level: u32 = 0;
     var d = depth;
     while (d > 0 and level < row_climb_max) : (level += 1) {
         d -= 1;
+        if (w.ancestors[d].children.len > row_children_max) break;
         var h = std.hash.Wyhash.init(0x726f77);
         var budget: u32 = row_nodes_max;
         if (text_of(w.ancestors[d], &h, &budget, 0)) return h.final() | 1;
