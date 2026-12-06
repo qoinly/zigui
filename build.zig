@@ -296,8 +296,9 @@ pub const AndroidApkOptions = struct {
     // Library resources, linked with the manifest; each gets an R class in its package.
     extra_res: []const AndroidRes = &.{},
     // Dex with R8 instead of d8, dropping the code nothing keeps. zigui keeps its own
-    // classes, every native method and what the manifest names; `pg_confs` add the
-    // app's rules (keep what native code reaches by name, -dontwarn, a library's rules).
+    // classes, the names of native methods and what the manifest names; an app class
+    // reached only from native code needs a keep rule in `pg_confs` (with -dontwarn and
+    // each library's rules). The R8 mapping is installed beside the APK.
     shrink: bool = false,
     pg_confs: []const std.Build.LazyPath = &.{},
 };
@@ -402,14 +403,37 @@ pub fn androidApk(b: *std.Build, opts: AndroidApkOptions) ?*std.Build.Step {
     const keystore = android_env(b, "ANDROID_DEBUG_KEYSTORE") orelse
         b.fmt("{s}/debug.keystore", .{sdk});
     const app_apk = android_sign(b, build_tools, java_home, keystore, unsigned_apk);
-    const install_apk = b.addInstallBinFile(app_apk, opts.out_name);
-    b.getInstallStep().dependOn(&install_apk.step);
+    const install_apk = android_install(b, opts, app_apk, dex_dir);
+    b.getInstallStep().dependOn(install_apk);
 
     // `zig build android` builds the APK; the returned launch step (adb install + am start)
     // is what the consumer wires into the `run` dispatcher.
     const build_step = b.step("android", "Build the Android APK");
-    build_step.dependOn(&install_apk.step);
+    build_step.dependOn(install_apk);
     return android_launch(b, opts, b.fmt("{s}/platform-tools/adb", .{sdk}), app_apk);
+}
+
+// The APK into zig-out/bin, and beside it R8's mapping when shrinking, for retracing a
+// release stack trace.
+fn android_install(
+    b: *std.Build,
+    opts: AndroidApkOptions,
+    app_apk: std.Build.LazyPath,
+    dex_dir: std.Build.LazyPath,
+) *std.Build.Step {
+    std.debug.assert(opts.out_name.len > 0);
+    std.debug.assert(opts.shrink or opts.pg_confs.len == 0);
+    const install_apk = b.addInstallBinFile(app_apk, opts.out_name);
+    if (opts.shrink) {
+        const stem = if (std.mem.endsWith(u8, opts.out_name, ".apk"))
+            opts.out_name[0 .. opts.out_name.len - ".apk".len]
+        else
+            opts.out_name;
+        const map = dex_dir.path(b, "mapping.txt");
+        const install_map = b.addInstallBinFile(map, b.fmt("{s}.mapping.txt", .{stem}));
+        install_apk.step.dependOn(&install_map.step);
+    }
+    return &install_apk.step;
 }
 
 // Page-align the stored libs, then sign with the debug key.
@@ -570,15 +594,18 @@ fn android_link(
     return .{ .base_apk = base_apk, .r_java = r_java, .rules = rules };
 }
 
+// The res dir is staged through a WriteFile first: a directory argument is cached by its path
+// alone, so an edited resource would leave res.zip, R and the APK stale.
 fn aapt2_compile(b: *std.Build, tools: AndroidTools, dir: std.Build.LazyPath) std.Build.LazyPath {
+    const staged = b.addWriteFiles().addCopyDirectory(dir, "", .{});
     const compile_res = b.addSystemCommand(&.{ tools.aapt2, "compile", "--dir" });
-    compile_res.addDirectoryArg(dir);
+    compile_res.addDirectoryArg(staged);
     compile_res.addArg("-o");
     return compile_res.addOutputFileArg("res.zip");
 }
 
 // zigui's own keep rules for R8: its Java shell is entered from the framework and from
-// native code by name, and every native method is bound by its JNI symbol name.
+// native code by name, and a kept class's native methods keep their JNI names.
 const zigui_keep_rules =
     \\-keep class io.qoinly.zigui.** { *; }
     \\-keepclasseswithmembernames,includedescriptorclasses class * { native <methods>; }
@@ -600,20 +627,23 @@ fn android_dex(
     const dex_script =
         \\set -e; JAVAC="$1"; LIB="$2"; D8="$3"; JAVA="$4"; R8="$5"; MIN="$6"; OUT="$7"; shift 7
         \\CL="$OUT.cls"; rm -rf "$CL"; mkdir -p "$CL" "$OUT"
-        \\CP="$LIB"; SRC=""; JARS=""; PG=""
+        \\CP="$LIB"; SRC=(); JARS=(); PG=()
         \\while [ $# -gt 0 ]; do
-        \\  case "$1" in -src) SRC="$SRC $2";; -jar) CP="$CP:$2"; JARS="$JARS $2";;
-        \\  -pg) PG="$PG --pg-conf $2";; esac; shift 2
+        \\  case "$1" in -src) SRC+=("$2");; -jar) CP="$CP:$2"; JARS+=("$2");;
+        \\  -pg) PG+=(--pg-conf "$2");; esac; shift 2
         \\done
-        \\"$JAVAC" -nowarn -cp "$CP" -d "$CL" $(find $SRC -name '*.java')
+        \\mapfile -t JAVA_SRC < <(find "${SRC[@]}" -name '*.java')
+        \\"$JAVAC" -nowarn -cp "$CP" -d "$CL" "${JAVA_SRC[@]}"
+        \\mapfile -t CLASSES < <(find "$CL" -name '*.class')
         \\if [ -z "$R8" ]; then
-        \\  "$D8" --lib "$LIB" --min-api "$MIN" --output "$OUT" $(find "$CL" -name '*.class') $JARS
+        \\  "$D8" --lib "$LIB" --min-api "$MIN" --output "$OUT" "${CLASSES[@]}" "${JARS[@]}"
         \\else
         \\  "$JAVA" -cp "$R8" com.android.tools.r8.R8 --release --lib "$LIB" --min-api "$MIN" \
-        \\    --output "$OUT" $PG $(find "$CL" -name '*.class') $JARS
+        \\    --output "$OUT" --pg-map-output "$OUT/mapping.txt" "${PG[@]}" \
+        \\    "${CLASSES[@]}" "${JARS[@]}"
         \\fi
     ;
-    const dex = b.addSystemCommand(&.{ "sh", "-c", dex_script, "dex" });
+    const dex = b.addSystemCommand(&.{ "bash", "-c", dex_script, "dex" });
     dex.addArgs(&.{ tools.javac, tools.android_jar, tools.d8, tools.java });
     dex.addArg(if (opts.shrink) tools.r8_jar else "");
     dex.addArg(b.fmt("{d}", .{opts.min_api}));

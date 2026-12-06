@@ -92,7 +92,7 @@ common fields (`name`, `manifest`, `package_name`, `out_name`, `activity`, the
 | `extra_java_dirs` | `&.{}` | directories of the app's own Java package trees, compiled with zigui's (see [App Java and libraries](#app-java-and-libraries)) |
 | `extra_jars` | `&.{}` | prebuilt class jars (a library's `classes.jar`), on javac's classpath and dexed in |
 | `extra_res` | `&.{}` | library resources, each a `zigui.AndroidRes` (`package`, `dir`), linked with an R class per package |
-| `shrink` | `false` | dex with R8 instead of d8, dropping code nothing keeps |
+| `shrink` | `false` | dex with R8 instead of d8, dropping code nothing keeps; installs the R8 mapping beside the APK |
 | `pg_confs` | `&.{}` | the app's R8 rule files; only with `shrink` |
 
 The six `include_*` options are the capability opt-in. Each off (the default) means the
@@ -448,10 +448,13 @@ _ = zigui.androidApk(b, .{
   (`-R`, `--auto-add-overlay`), and `aapt2 link --java` writes an R class for the manifest's
   package and for each `package`, compiled with the app's Java.
 - `shrink`: R8 (from the build-tools' `lib/d8.jar`) replaces d8. It keeps zigui's classes,
-  every `native` method and what `aapt2 link --proguard` derives from the manifest and
-  resources. Add the app's rules with `pg_confs`: keep what native code reaches by name
-  (a class it loads with `load_app_class`, a method it calls), each library's
-  `proguard.txt`, and `-dontwarn` for classes a library names but doesn't ship.
+  the names of native methods and what `aapt2 link --proguard` derives from the manifest
+  and resources. An app class reached only from native code needs a keep rule in
+  `pg_confs` (a class native code loads with `load_app_class`, a method it calls), as do
+  each library's `proguard.txt` and `-dontwarn` for classes a library names but doesn't
+  ship. R8 renames what it may, so a release stack trace needs its mapping: it is
+  installed beside the APK as `<out_name without .apk>.mapping.txt` (for `dover.apk`,
+  `zig-out/bin/dover.mapping.txt`); `retrace` from the SDK's cmdline-tools reads it.
 
 Library manifests aren't merged: the app's manifest declares what a library needs (its
 permissions, `<queries>`, activities and meta-data). The dex directory may hold
