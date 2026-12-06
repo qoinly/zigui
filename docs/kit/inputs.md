@@ -199,6 +199,7 @@ fn view(f: *zigui.Frame, app: *App) *zigui.Node {
 | Option | Type | Default | Meaning |
 |---|---|---|---|
 | `spans` | `[]const TextSpan` | `&.{}` | coloured runs (a syntax highlighter); empty = plain |
+| `span_fn` | `?SpanFn` | `null` | spans for the rows in view only, asked for each drawn frame (see below) |
 | `height` | `f32` | `132` | box height; the editor scrolls internally |
 | `grow` | `f32` | `0` | `> 0` fills the flex parent's main axis instead of `height` (no one-frame measure lag) |
 | `read_only` | `bool` | `false` | view-only; keys don't mutate |
@@ -244,7 +245,28 @@ On Android and iOS a focused, editable textarea raises the soft keyboard by itse
 
 `TextBuffer`: `bytes: []u8` (your backing store), `len: usize`, `edit_seq: u64`
 (bumps on every edit - gate a re-tokenise on it). Methods: `slice()`,
-`insert_bytes(at, text)`, `delete_range(start, end)`.
+`insert_bytes(at, text)`, `delete_range(start, end)`, and `changed_since(seq) ?usize`:
+the lowest byte offset any edit since `seq` changed (text before it is as it was then),
+`maxInt(usize)` when nothing changed, or null when that is no longer known (more than
+`EDIT_RING` = 64 edits ago, or a seq from before a `reset`), in which case start over. Each
+reader keeps the `edit_seq` it last saw, so several (a highlighter, a hover, find) never hide
+a change from one another. `reset` gives the new text a seq past every one the old had.
+
+### Highlighting a long text
+
+`spans` colours the whole text, which a highlighter must recompute from the start and hold
+in full. For a long body pass `span_fn` instead:
+
+```zig
+fn spans_in_view(ctx: ?*anyopaque, text: []const u8, from: usize, to: usize) []const ta.TextSpan
+```
+
+The editor calls it once per drawn frame with the bytes `[from, to)` of the rows in view and
+draws what it returns: spans sorted by start, non-overlapping, inside the window, from
+storage you own and keep until your next call. `ctx` is the textarea's `ctx`. It is not
+called on frames the editor doesn't draw and asks for no redraws, so an idle editor costs
+nothing. A highlighter that keeps its lexer state every few KB (dropping the states past
+`changed_since` after an edit) colours any length in time proportional to the window.
 
 `TextAreaState` methods for programmatic edits (find/replace, go-to-line,
 snippet insert): `goto(off)` moves the caret and scrolls it into view;

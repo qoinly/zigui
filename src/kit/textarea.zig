@@ -67,6 +67,9 @@ pub const TextSpan = struct {
     weight: FontWeight = .normal,
 };
 
+// How many recent edits a TextBuffer remembers the lowest changed offset of (changed_since).
+pub const EDIT_RING: usize = 64;
+
 // Caller-owned backing store; the kit mutates bytes[0..len] in place, never
 // allocs or frees it. edit_seq bumps on each successful insert/delete so the
 // line index and a caller's tokeniser can cheaply detect a change.
@@ -74,6 +77,33 @@ pub const TextBuffer = struct {
     bytes: []u8, // caller backing store; capacity = bytes.len
     len: usize = 0,
     edit_seq: u64 = 0,
+    // The edit_seq this text started at (TextAreaState.reset moves it past every earlier seq);
+    // edits after it have their lowest changed offset in `low`, by seq.
+    base_seq: u64 = 0,
+    low: [EDIT_RING]u32 = undefined,
+
+    // The lowest offset any edit since `seq` changed: text before it is as it was then. maxInt
+    // when nothing changed; null when that is no longer known (more than EDIT_RING edits ago,
+    // or a seq from before the text was replaced), so the reader starts over. Each reader keeps
+    // its own seq, so none hides a change from another.
+    pub fn changed_since(self: *const TextBuffer, seq: u64) ?usize {
+        if (seq == self.edit_seq) return std.math.maxInt(usize);
+        if (seq < self.base_seq or seq > self.edit_seq) return null;
+        if (self.edit_seq - seq > EDIT_RING) return null;
+        var lo: usize = std.math.maxInt(usize);
+        var s = seq + 1;
+        while (s <= self.edit_seq) : (s += 1) lo = @min(lo, self.low[s % EDIT_RING]);
+        std.debug.assert(lo != std.math.maxInt(usize)); // at least one edit was read
+        std.debug.assert(self.edit_seq - seq <= EDIT_RING);
+        return lo;
+    }
+
+    fn note_edit(self: *TextBuffer, at: usize) void {
+        std.debug.assert(at <= self.bytes.len);
+        self.edit_seq += 1;
+        self.low[self.edit_seq % EDIT_RING] = @intCast(at);
+        std.debug.assert(self.edit_seq > self.base_seq);
+    }
 
     pub fn slice(self: *const TextBuffer) []const u8 {
         return self.bytes[0..self.len];
@@ -93,7 +123,7 @@ pub const TextBuffer = struct {
         );
         @memcpy(self.bytes[at .. at + text.len], text);
         self.len += text.len;
-        self.edit_seq += 1;
+        self.note_edit(at);
         return true;
     }
 
@@ -107,7 +137,7 @@ pub const TextBuffer = struct {
             self.bytes[end..self.len],
         );
         self.len -= (end - start);
-        self.edit_seq += 1;
+        self.note_edit(start);
     }
 };
 
@@ -214,8 +244,13 @@ pub const TextAreaState = struct {
         const folds = self.folds;
         var collapsed = self.collapsed;
         collapsed.unsetAll();
+        // The new text gets a seq past every one the old text had, so a reader keyed on edit_seq
+        // never takes it for the old one, and changed_since from before it says start over.
+        var fresh = buf;
+        fresh.edit_seq = @max(self.buf.edit_seq, buf.edit_seq) + 1;
+        fresh.base_seq = fresh.edit_seq;
         self.* = .{
-            .buf = buf,
+            .buf = fresh,
             .alloc = alloc,
             .line_starts = lines,
             .vis_starts = rows,
@@ -304,9 +339,22 @@ pub const Snippet = struct {
     cancel: bool = false,
 };
 
+// Colours for the text the editor is about to draw: bytes [from, to) of `text`, the rows in
+// view. Returns spans sorted by start, non-overlapping, inside [from, to), from storage the
+// caller owns and keeps until its next call. Called only on frames the editor draws.
+pub const SpanFn = *const fn (
+    ctx: ?*anyopaque,
+    text: []const u8,
+    from: usize,
+    to: usize,
+) []const TextSpan;
+
 pub const TextAreaOptions = struct {
     state: *TextAreaState,
     spans: []const TextSpan = &.{}, // sorted by start, non-overlapping; empty = plain
+    // In place of `spans` for a long text: spans for the rows in view only, asked for each
+    // drawn frame (`ctx` is passed). A highlighter then never colours what isn't on screen.
+    span_fn: ?SpanFn = null,
     theme: *const Theme,
     paint: *custom_paint.PaintContext,
     font_size: f32 = 13,
@@ -1722,6 +1770,24 @@ fn draw_row_glyphs(
     for (b.sprites.items[t0..]) |*sp| sp.clip_bounds = tr.clip_intersect(sp.clip_bounds, band);
 }
 
+// The options with `spans` filled from span_fn for the rows about to be drawn, when it is set.
+fn with_window_spans(
+    st: *const TextAreaState,
+    opts: TextAreaOptions,
+    first_row: usize,
+    last_row: usize,
+) TextAreaOptions {
+    const f = opts.span_fn orelse return opts;
+    if (last_row <= first_row) return opts;
+    const from: usize = vis_start(st, first_row);
+    const to = @max(from, vis_line_end(st, last_row - 1));
+    var o = opts;
+    o.spans = f(opts.ctx, st.buf.slice(), from, to);
+    std.debug.assert(o.spans.len == 0 or o.spans[0].start >= from);
+    std.debug.assert(o.spans.len == 0 or o.spans[o.spans.len - 1].end <= to);
+    return o;
+}
+
 fn draw_rows(
     b: *RenderBuilder,
     st: *TextAreaState,
@@ -2265,7 +2331,8 @@ pub fn render(
     if (opts.code_edits) try draw_bracket_match(b, st, opts, g, band);
     try draw_match_bands(b, st, opts, g, first_row, last_row, band);
     if (opts.line_numbers) try draw_gutter(b, st, opts, g, first_row, last_row);
-    try draw_rows(b, st, opts, g, first_row, last_row, band);
+    const drawn = with_window_spans(st, opts, first_row, last_row);
+    try draw_rows(b, st, drawn, g, first_row, last_row, band);
     try draw_error_squiggles(b, st, opts, g, first_row, last_row, band);
     try draw_caret(b, st, opts, g, band);
     try draw_error_tooltip(b, st, opts, g, band); // last: overlays the glyphs
@@ -2408,6 +2475,70 @@ test "a line table that can't grow covers a prefix and stays correct under edits
         const full = st.line_starts[0..st.line_count];
         try std.testing.expectEqualSlices(u32, snap[0..inc_count], full);
     }
+}
+
+// Each reader keeps its own seq: an edit's lowest changed offset is there for all of them, an
+// unchanged buffer says so, and a seq the ring no longer covers (or from before a reset) is null.
+test "changed_since gives the lowest offset changed since a seq, or null when unknown" {
+    var bytes: [256]u8 = undefined;
+    var st: TextAreaState = .{ .buf = .{ .bytes = &bytes, .len = 0 } };
+    _ = st.buf.insert_bytes(0, "hello world");
+    const s0 = st.buf.edit_seq;
+    try std.testing.expectEqual(@as(?usize, std.math.maxInt(usize)), st.buf.changed_since(s0));
+    _ = st.buf.insert_bytes(10, "!");
+    try std.testing.expectEqual(@as(?usize, 10), st.buf.changed_since(s0));
+    const s1 = st.buf.edit_seq;
+    st.buf.delete_range(3, 5);
+    try std.testing.expectEqual(@as(?usize, 3), st.buf.changed_since(s0)); // both readers see it
+    try std.testing.expectEqual(@as(?usize, 3), st.buf.changed_since(s1));
+    const s2 = st.buf.edit_seq;
+    _ = st.buf.insert_bytes(st.buf.len, "?"); // a later edit further on doesn't hide the lower one
+    try std.testing.expectEqual(@as(?usize, 3), st.buf.changed_since(s0));
+    try std.testing.expectEqual(@as(?usize, st.buf.len - 1), st.buf.changed_since(s2));
+    for (0..EDIT_RING) |_| _ = st.buf.insert_bytes(st.buf.len, "x");
+    try std.testing.expectEqual(@as(?usize, null), st.buf.changed_since(s0)); // past the ring
+    const before = st.buf.edit_seq;
+    st.reset(.{ .bytes = &bytes, .len = 4 });
+    try std.testing.expect(st.buf.edit_seq > before); // never a seq the old text had
+    try std.testing.expectEqual(@as(?usize, null), st.buf.changed_since(before));
+    try std.testing.expectEqual(@as(?usize, null), st.buf.changed_since(before + 99)); // ahead
+    st.deinit();
+}
+
+// span_fn is asked for exactly the bytes of the rows about to be drawn, and its spans replace
+// `spans` for that frame; without it the options pass through untouched.
+var window_seen: [2]usize = .{ 0, 0 };
+fn record_window(ctx: ?*anyopaque, text: []const u8, from: usize, to: usize) []const TextSpan {
+    _ = ctx;
+    std.debug.assert(to <= text.len);
+    window_seen = .{ from, to };
+    const one = struct {
+        const red: Rgba = .{ .r = 1, .g = 0, .b = 0, .a = 1 };
+        var spans = [_]TextSpan{.{ .start = 0, .end = 0, .color = red }};
+    };
+    one.spans[0].start = @intCast(from);
+    one.spans[0].end = @intCast(from + 1);
+    return &one.spans;
+}
+
+test "span_fn gets the byte window of the rows in view" {
+    var text = "line0\nline1\nline2\nline3\nline4".*;
+    var st: TextAreaState = .{
+        .buf = .{ .bytes = &text, .len = text.len },
+        .alloc = std.testing.allocator,
+    };
+    defer st.deinit();
+    rebuild_line_index(&st);
+    rebuild_vis_index(&st, 0, false);
+    var pc: custom_paint.PaintContext = undefined; // with_window_spans never touches it
+    const theme = Theme.default_dark();
+    const base: TextAreaOptions = .{ .state = &st, .theme = &theme, .paint = &pc };
+    try std.testing.expectEqual(@as(usize, 0), with_window_spans(&st, base, 1, 3).spans.len);
+    var o = base;
+    o.span_fn = record_window;
+    const got = with_window_spans(&st, o, 1, 3); // rows 1 and 2: "line1\nline2"
+    try std.testing.expectEqual([2]usize{ 6, 17 }, window_seen);
+    try std.testing.expectEqual(@as(u32, 6), got.spans[0].start);
 }
 
 // reset() reuses the tables for the next text and starts everything else over: no leak (the
