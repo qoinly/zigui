@@ -4,14 +4,14 @@ zigui runs on iOS through the same node-tree API as desktop. The backend draws w
 Metal (the same renderer as macOS), takes touch input, and reaches the platform
 (notifications, clipboard, Face ID, and the rest) through a native-API surface.
 
-It writes **no Swift and no `.m`** - the backend builds its UIKit objects (the app
+It writes **no Swift and no `.m`** of its own - the backend builds its UIKit objects (the app
 delegate, the scene delegate, the view controller, the Metal view) at runtime through
 the shared Objective-C runtime, the same bridge the macOS backend uses. You supply
 Zig, an `Info.plist`, and one call to `zigui.app` (or the low-level `zigui.iosApp`).
 
 The build targets the iOS **Simulator** and needs macOS + Xcode's command-line tools
 (`xcrun`). A real-device build (code signing + `devicectl`) is a separate path, not
-wired yet. `MinimumOSVersion` is `15.0`.
+wired yet. `MinimumOSVersion` is `15.0`, or 18.0 for an app with Swift of its own.
 
 ## Building
 
@@ -60,6 +60,9 @@ high-level entry the CLI scaffolds. Its options:
 | `optimize` | required | the optimize mode |
 | `device` | `"booted"` | the simulator UDID to install onto (`xcrun simctl list`) |
 | `extra` | `null` | a `zigui.ExtraImports` hook for the app root's imports beyond `zigui`, built for the simulator target (the same hook as androidApk's, see android.md) |
+| `swift_sources` | none | the app's own Swift files (see [App Swift and frameworks](#app-swift-and-frameworks)) |
+| `frameworks` | none | system frameworks the app's own code uses beyond zigui's |
+| `include_swift_bridge` | `false` | `napi.swift`: the app's Zig calls its Swift by name |
 
 `iosApp` returns null on a host that is not macOS, where Xcode is absent: it resolves the
 simulator SDK while `build.zig` is configured, so wiring it unconditionally would otherwise
@@ -170,6 +173,7 @@ call is never a crash:
 | `napi.sms` | open the system composer (the inbox is private, so no read) |
 | `napi.qr` | scan a QR code with the camera (needs `NSCameraUsageDescription`) |
 | `napi.secure` | a stable per-alias key in the keychain, this device only |
+| `napi.swift` | the app's own Swift, called by name (see [Calling the app's Swift](#calling-the-apps-swift)) |
 
 `napi.secure` needs the keychain, and the keychain needs the app's identifier among its
 entitlements. `iosApp` passes the bundle id to zigui, which embeds those entitlements in the
@@ -188,6 +192,72 @@ the policy (per page or whole app) - zigui provides the mechanism.
 
 The async results (a picked file, a biometric outcome) are read once per frame through a
 `take_*` poll, so a view stays a pure function of state.
+
+## App Swift and frameworks
+
+Some Apple APIs exist only in Swift (StoreKit 2, much of the newer SDK). An app that needs
+them passes its own Swift to `iosApp` (or `zigui.app`'s `.ios`):
+
+```zig
+_ = zigui.iosApp(b, .{
+    // ...
+    .swift_sources = &.{ b.path("ios/swift/Store.swift"), b.path("ios/swift/SignIn.swift") },
+    .frameworks = &.{ "StoreKit", "AuthenticationServices" },
+    .include_swift_bridge = true,
+});
+```
+
+- `swift_sources`: compiled together by `swiftc` (from Xcode) as one module, `<name>Swift`,
+  into one object that is linked into the app. Zig doesn't compile Swift.
+- The app's `Info.plist` must say `MinimumOSVersion` 18.0 or later, and the Swift builds for
+  that version. Zig's linker doesn't apply the SDK's redirects for older systems (below iOS
+  18 a few Swift libraries live under other names), so the build refuses a lower minimum
+  instead of making an app that fails to start there.
+- `frameworks`: linked into the app, next to zigui's own (UIKit, Foundation, Metal and the
+  ones the native APIs use).
+- The Swift runtime and overlays come from the system. Every Swift library in the SDK is
+  offered to the linker and the ones the app's Swift doesn't use are left out.
+
+### Calling the app's Swift
+
+With `include_swift_bridge`, the app's Zig calls its Swift by name and the Swift answers with
+text messages, the same contract as Android's `napi.java`:
+
+```swift
+// ios/swift/Store.swift
+import Foundation
+
+@objc(Store) final class Store: NSObject {
+    @objc static func start(_ arg: String) {
+        Task {
+            // ... later, from any thread:
+            ZiguiBridge.post("store", "{\"ready\":true}")
+        }
+    }
+}
+```
+
+```zig
+_ = zigui.napi.swift.call("Store", "start", "{}");
+
+// each frame:
+var buf: [zigui.napi.swift.BODY_MAX]u8 = undefined;
+while (zigui.napi.swift.take("store", &buf)) |body| handle(body);
+```
+
+- `call(class, method, arg)` runs `@objc static func method(_ arg: String)` of the class
+  registered as `class` (give it `@objc(Name)` so the name is stable), on the calling thread,
+  which is the UI thread from a view or a handler. It returns false when the class or method
+  is missing. Long work goes in a `Task`; UIKit work stays on the main actor.
+- `ZiguiBridge.post(channel, body)` works from any thread or task. The body crosses as UTF-8,
+  up to `BODY_MAX` (64 KiB). Up to 32 messages wait, at most 16 of them on one channel; a
+  bigger body, or one arriving when its channel or the queue is full, is dropped and logged,
+  and `napi.swift.dropped()` counts them. Each arrival wakes the loop and draws a frame.
+- `take(channel, out)` returns the oldest message on that channel, in order. Drain each
+  channel with a loop every frame, as above.
+- Swift finds the app's window, for a sheet it presents, from
+  `UIApplication.shared.connectedScenes`: the app has one scene and one key window.
+- `examples/ios-app` calls a Swift class from its Native tab.
 
 ## Limitations
 

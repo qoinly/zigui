@@ -20,4 +20,5 @@ pub const sms = @import("sms.zig");
 pub const secure = @import("secure.zig");
 pub const qr = @import("qr.zig");
 pub const java = @import("java.zig");
+pub const swift = @import("swift.zig");
 pub const headless = @import("headless.zig");

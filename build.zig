@@ -30,6 +30,8 @@ pub fn build(b: *std.Build) void {
     const ios_app = b.addOptions();
     const bundle_id = b.option([]const u8, "ios_bundle_id", "iOS bundle id (iosApp sets it)");
     ios_app.addOption([]const u8, "bundle_id", bundle_id orelse "");
+    const swift_bridge = b.option(bool, "ios_swift_bridge", "iOS Swift bridge (iosApp sets it)") orelse false;
+    ios_app.addOption(bool, "swift_bridge", swift_bridge);
     zigui.addOptions("ios_app", ios_app);
 
     const zigui_tests = b.addTest(.{ .root_module = zigui });
@@ -101,21 +103,21 @@ fn link_platform(b: *std.Build, zigui: *std.Build.Module, target: std.Build.Reso
 }
 
 fn link_ios(b: *std.Build, zigui: *std.Build.Module) void {
-    zigui.linkFramework("UIKit", .{});
-    zigui.linkFramework("Foundation", .{});
-    zigui.linkFramework("Metal", .{});
-    zigui.linkFramework("QuartzCore", .{});
-    zigui.linkFramework("CoreVideo", .{}); // CVMetalTextureCache (zero-copy frames)
-    zigui.linkFramework("CoreText", .{});
-    zigui.linkFramework("CoreGraphics", .{});
-    zigui.linkFramework("LocalAuthentication", .{}); // biometric (Face/Touch ID)
-    zigui.linkFramework("AVFoundation", .{}); // camera/microphone permission
-    zigui.linkFramework("Photos", .{}); // photo-library permission
-    zigui.linkFramework("UserNotifications", .{}); // notification permission
-    zigui.linkFramework("Network", .{}); // network reachability (NWPathMonitor)
-    zigui.linkFramework("CoreLocation", .{}); // location permission (CLLocationManager)
-    zigui.linkFramework("MessageUI", .{}); // sms compose (MFMessageComposeViewController)
-    zigui.linkFramework("Security", .{}); // the keychain behind napi.secure
+    zigui.linkFramework("UIKit", .{ .needed = true });
+    zigui.linkFramework("Foundation", .{ .needed = true });
+    zigui.linkFramework("Metal", .{ .needed = true });
+    zigui.linkFramework("QuartzCore", .{ .needed = true });
+    zigui.linkFramework("CoreVideo", .{ .needed = true }); // CVMetalTextureCache (zero-copy frames)
+    zigui.linkFramework("CoreText", .{ .needed = true });
+    zigui.linkFramework("CoreGraphics", .{ .needed = true });
+    zigui.linkFramework("LocalAuthentication", .{ .needed = true }); // biometric (Face/Touch ID)
+    zigui.linkFramework("AVFoundation", .{ .needed = true }); // camera/microphone permission
+    zigui.linkFramework("Photos", .{ .needed = true }); // photo-library permission
+    zigui.linkFramework("UserNotifications", .{ .needed = true }); // notification permission
+    zigui.linkFramework("Network", .{ .needed = true }); // network reachability (NWPathMonitor)
+    zigui.linkFramework("CoreLocation", .{ .needed = true }); // location permission (CLLocationManager)
+    zigui.linkFramework("MessageUI", .{ .needed = true }); // sms compose (MFMessageComposeViewController)
+    zigui.linkFramework("Security", .{ .needed = true }); // the keychain behind napi.secure
     zigui.link_libc = true;
     ios_sim_paths(b, zigui);
 }
@@ -805,6 +807,14 @@ pub const IOSAppOptions = struct {
     // zigui (the same hook as androidApk's), so a consumer resolves its own dependencies for
     // the same target.
     extra: ?ExtraImports = null,
+    // The app's own Swift files, built together as the module <name>Swift and linked into the
+    // app. The Info.plist's MinimumOSVersion must then be 18.0 or later.
+    swift_sources: []const std.Build.LazyPath = &.{},
+    // System frameworks the app's own code uses beyond zigui's (e.g. "StoreKit").
+    frameworks: []const []const u8 = &.{},
+    // napi.swift: the app's Zig calls its Swift classes by name and takes what they post
+    // through ZiguiBridge. Needs swift_sources.
+    include_swift_bridge: bool = false,
 };
 
 // Null on a non-macOS host: the simulator SDK and simctl come with Xcode, and resolving the SDK
@@ -812,6 +822,9 @@ pub const IOSAppOptions = struct {
 pub fn iosApp(b: *std.Build, opts: IOSAppOptions) ?*std.Build.Step {
     std.debug.assert(opts.name.len > 0);
     std.debug.assert(opts.bundle_id.len > 0);
+    if (opts.include_swift_bridge and opts.swift_sources.len == 0) {
+        std.debug.panic("iosApp: include_swift_bridge needs swift_sources", .{});
+    }
     if (b.graph.host.result.os.tag != .macos) return null;
     const target = b.resolveTargetQuery(.{
         .cpu_arch = b.graph.host.result.cpu.arch,
@@ -822,6 +835,7 @@ pub fn iosApp(b: *std.Build, opts: IOSAppOptions) ?*std.Build.Step {
         .target = target,
         .optimize = opts.optimize,
         .ios_bundle_id = opts.bundle_id,
+        .ios_swift_bridge = opts.include_swift_bridge,
     });
     const zigui = zigui_dep.module("zigui");
     const exe = b.addExecutable(.{
@@ -834,6 +848,8 @@ pub fn iosApp(b: *std.Build, opts: IOSAppOptions) ?*std.Build.Step {
         }),
     });
     ios_sim_paths(b, exe.root_module);
+    for (opts.frameworks) |name| exe.root_module.linkFramework(name, .{ .needed = true });
+    if (opts.swift_sources.len > 0) ios_swift(b, exe, zigui_dep, opts, target);
 
     // Assemble <name>.app: the executable plus the Info.plist at the bundle root.
     const app_dir = b.fmt("{s}.app", .{opts.name});
@@ -861,6 +877,75 @@ pub fn iosApp(b: *std.Build, opts: IOSAppOptions) ?*std.Build.Step {
     sim_launch.step.dependOn(&sim_install.step);
     return &sim_launch.step;
 }
+
+// The app's Swift: swiftc builds it into one object (Zig doesn't compile Swift), linked into
+// the executable. Zig's linker ignores the object's autolink entries, so every Swift library
+// of the SDK is offered and the ones nothing uses are dropped (dead_strip_dylibs, which is
+// why zigui's own frameworks are linked as needed). It also ignores the SDK's $ld$previous
+// redirects, which send some Swift libraries elsewhere below iOS 18, so an app with Swift
+// must set MinimumOSVersion 18.0 or later; Swift builds for exactly that version.
+fn ios_swift(
+    b: *std.Build,
+    exe: *std.Build.Step.Compile,
+    zigui_dep: *std.Build.Dependency,
+    opts: IOSAppOptions,
+    target: std.Build.ResolvedTarget,
+) void {
+    std.debug.assert(opts.swift_sources.len > 0);
+    const sdk = ios_sim_sdk(b);
+    const arch: []const u8 = switch (target.result.cpu.arch) {
+        .aarch64 => "arm64",
+        .x86_64 => "x86_64",
+        else => std.debug.panic("iosApp: no simulator for {t}", .{target.result.cpu.arch}),
+    };
+    const swiftc = b.addSystemCommand(&.{ "sh", "-c", IOS_SWIFTC, "swiftc" });
+    swiftc.addFileArg(opts.info_plist);
+    swiftc.addArgs(&.{ arch, "-sdk", sdk, "-parse-as-library", "-wmo", "-emit-object" });
+    swiftc.addArgs(&.{ "-module-name", b.fmt("{s}Swift", .{opts.name}) });
+    swiftc.addArg(if (opts.optimize == .debug) "-Onone" else "-O");
+    swiftc.addPrefixedDirectoryArg("-I", zigui_dep.path("src/platform/ios/swift/include"));
+    if (opts.include_swift_bridge) {
+        swiftc.addFileArg(zigui_dep.path("src/platform/ios/swift/ZiguiBridge.swift"));
+    }
+    for (opts.swift_sources) |src| swiftc.addFileArg(src);
+    swiftc.addArg("-o");
+    const m = exe.root_module;
+    m.addObjectFile(swiftc.addOutputFileArg(b.fmt("{s}Swift.o", .{opts.name})));
+
+    const swift_lib = b.fmt("{s}/usr/lib/swift", .{sdk});
+    m.addLibraryPath(.{ .cwd_relative = swift_lib });
+    var dir = std.Io.Dir.cwd().openDir(b.graph.io, swift_lib, .{ .iterate = true }) catch
+        std.debug.panic("iosApp: no Swift libraries at {s}", .{swift_lib});
+    defer dir.close(b.graph.io);
+    var names: std.ArrayList([]const u8) = .empty;
+    var it = dir.iterate();
+    while (it.next(b.graph.io) catch |err| std.debug.panic("iosApp: {s}: {t}", .{ swift_lib, err })) |e| {
+        if (!std.mem.startsWith(u8, e.name, "libswift") or !std.mem.endsWith(u8, e.name, ".tbd")) continue;
+        names.append(b.allocator, b.dupe(e.name[3 .. e.name.len - 4])) catch @panic("OOM");
+    }
+    std.mem.sort([]const u8, names.items, {}, struct {
+        fn lt(_: void, x: []const u8, y: []const u8) bool {
+            return std.mem.lessThan(u8, x, y);
+        }
+    }.lt);
+    std.debug.assert(names.items.len > 0);
+    for (names.items) |name| m.linkSystemLibrary(name, .{});
+    exe.dead_strip_dylibs = true;
+}
+
+// sh -c: $1 the Info.plist, $2 the arch, the rest swiftc's. It reads MinimumOSVersion so the
+// Swift targets the app's own minimum, and refuses one below 18.0.
+const IOS_SWIFTC =
+    \\plist="$1"; arch="$2"; shift 2
+    \\v="$(plutil -extract MinimumOSVersion raw -o - "$plist")" || exit 1
+    \\major="${v%%.*}"
+    \\case "$major" in ''|*[!0-9]*) major=0 ;; esac
+    \\if [ "$major" -lt 18 ]; then
+    \\  echo "iosApp: an app with Swift needs MinimumOSVersion 18.0 or later in its Info.plist (it has '$v')" >&2
+    \\  exit 1
+    \\fi
+    \\exec xcrun --sdk iphonesimulator swiftc -target "$arch-apple-ios$v-simulator" "$@"
+;
 
 // ---- run dispatcher (consumer build-time API) ----
 pub const RunTarget = struct {
@@ -910,6 +995,9 @@ pub const IOSTarget = struct {
     name: []const u8,
     info_plist: std.Build.LazyPath,
     bundle_id: []const u8,
+    swift_sources: []const std.Build.LazyPath = &.{},
+    frameworks: []const []const u8 = &.{},
+    include_swift_bridge: bool = false,
 };
 pub const AppOptions = struct {
     // The shared root source (src/main.zig); every selected target builds it.
@@ -962,6 +1050,9 @@ pub fn app(b: *std.Build, opts: AppOptions) void {
             .bundle_id = i.bundle_id,
             .optimize = ios_optimize,
             .device = if (device.len > 0) device else "booted",
+            .swift_sources = i.swift_sources,
+            .frameworks = i.frameworks,
+            .include_swift_bridge = i.include_swift_bridge,
         });
         targets[n] = .{ .name = "ios", .step = run };
         n += 1;

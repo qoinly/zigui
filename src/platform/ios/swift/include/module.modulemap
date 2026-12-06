@@ -1,0 +1,4 @@
+module ZiguiBridgeC {
+    header "zigui_bridge.h"
+    export *
+}

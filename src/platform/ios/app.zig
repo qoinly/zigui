@@ -16,6 +16,10 @@ const display_link = @import("display_link.zig");
 
 const Id = objc.Id;
 
+comptime {
+    _ = @import("napi/swift.zig"); // exports the bridge's post when the app has one
+}
+
 // UIViewAutoresizing bits: the metal layer tracks the view through rotation.
 const autoresize_flexible_width: objc.NSUInteger = 1 << 1;
 const autoresize_flexible_height: objc.NSUInteger = 1 << 4;

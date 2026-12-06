@@ -11,6 +11,8 @@ pub fn build(b: *std.Build) void {
             .name = "ZiguiIosApp",
             .info_plist = b.path("ios/Info.plist"),
             .bundle_id = "io.qoinly.zigui.iosapp",
+            .swift_sources = &.{b.path("ios/swift/Hello.swift")},
+            .include_swift_bridge = true,
         },
     });
 }

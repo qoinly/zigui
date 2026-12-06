@@ -109,6 +109,8 @@ pub const App = struct {
     immersive_on: bool = false,
     status_dark: bool = false,
     bio: Bio = .untried,
+    swift_said: [256]u8 = undefined,
+    swift_said_len: usize = 0,
     // Kit-tab widget state.
     kit_toggle: bool = true,
     kit_check: bool = false,
@@ -275,9 +277,14 @@ fn native_page(f: *Frame, app: *App, safe_top: f32) *Node {
         zigui.spinner(12, ios_title)
     else
         zigui.button("Pick a file", .{ .on_click = zigui.on(App, pick_file) });
+    while (zigui.napi.swift.take("example", &app.swift_said)) |said| app.swift_said_len = said.len;
+    const swift_text = if (app.swift_said_len > 0) app.swift_said[0..app.swift_said_len] else "Swift hasn't answered yet";
     const content = zigui.col(.{}, &.{
         top_gap(safe_top),
         zigui.col(.{ .pad = .lg, .gap = .md }, &.{
+            section("SWIFT"),
+            zigui.button("Ask Swift", .{ .on_click = zigui.on(App, ask_swift) }),
+            zigui.text(swift_text, .{ .size = 14, .color = muted }),
             section("DEVICE"),
             zigui.text(bat, .{ .size = 16 }),
             zigui.text(net_txt, .{ .size = 16 }),
@@ -474,6 +481,10 @@ fn send_sms(app: *App) void {
 fn pick_file(app: *App) void {
     _ = app;
     zigui.napi.picker.open_file();
+}
+fn ask_swift(app: *App) void {
+    _ = app;
+    _ = zigui.napi.swift.call("ExampleSwift", "hello", "zigui");
 }
 fn buzz(app: *App) void {
     _ = app;
