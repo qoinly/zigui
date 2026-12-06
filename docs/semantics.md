@@ -52,7 +52,10 @@ zigui.col(.{ .on_click = zigui.on(App, clear), .semantics = &.{ .label = "Clear 
 }),
 
 // A filter chip that is on
-zigui.row(.{ .on_click = zigui.on(App, pick), .semantics = &.{ .flags = .{ .selected = on } } }, kids),
+zigui.row(.{
+    .on_click = zigui.on(App, pick),
+    .semantics = &.{ .flags = .{ .selected = on } },
+}, kids),
 
 // A section header
 zigui.text("Recent", .{ .heading = true }),
@@ -64,21 +67,30 @@ zigui.row(.{ .on_click = ..., .semantics = &.{ .key = request.id } }, kids),
 zigui.col(.{ .semantics = &.{ .hidden = true } }, &.{ ... }),
 ```
 
-| Field | Default | Meaning |
-|---|---|---|
-| `role` | inferred | `.text .heading .button .link .image .text_field .search_field .checkbox .switch_ .radio .tab .slider .progress .list .row .scroll_area .dialog .tab_bar .group` |
-| `label` | merged | what it is called; empty on a clickable box merges the texts below it |
-| `value` | `""` | its current value ("3 items", "50%", a field's text) |
-| `hint` | `""` | what activating does, in your app's words (zigui ships no English) |
-| `flags` | none | `selected`, `disabled`, `busy`, `modal`, `sensitive` (a secret), `focused` (holds the keyboard), `checked` and `expanded` (`.none .off .on .mixed`), `live` (`.off .polite .assertive`) |
-| `range` | `null` | `.{ .min, .max, .now }` for a slider or progress |
-| `key` | `0` | identity for this box and everything below it (an app data id) |
-| `hidden` | `false` | skip this box and everything below it |
-| `merge` | inferred | `false`: a clickable box does not take its texts as its label; `true`: a plain box does |
-| `order_first` | `false` | read before the siblings built ahead of it (a bar floating over a page) |
-| `screen` | `false` | a navigation page: when a different one is shown, the screen reader starts over on it |
-| `actions` | from the box | `activate`, `increment`, `decrement`, `dismiss`, `long_press`, `ctx`; unset ones fall back to the box's `on_click`, `on_long_press`, `click_ctx` |
-| `emit` | `null` | for a custom leaf with several targets inside it: writes them through a `Sink` |
+- `role` (inferred): `.text .heading .button .link .image .text_field .search_field .checkbox
+  .switch_ .radio .tab .slider .progress .list .row .scroll_area .dialog .tab_bar .group`.
+- `label` (merged): what it is called; empty on a clickable box merges the texts below it.
+- `value` (`""`): its current value ("3 items", "50%", a field's text).
+- `hint` (`""`): what activating does, in your app's words (zigui ships no English).
+- `flags` (none): `selected`, `disabled`, `busy`, `modal`, `sensitive` (a secret), `focused`
+  (holds the keyboard), `checked` and `expanded` (`.none .off .on .mixed`), `live` (`.off
+  .polite .assertive`).
+- `range` (`null`): `.{ .min, .max, .now }` for a slider or progress.
+- `key` (`0`, no key): the item this box stands for, scoping everything below it. Stable (the
+  same item gets the same key every frame), non-zero, and unique among the items of one list.
+  An app data id, never a position or a label (see Identity).
+- `key_is_position` (`false`): the key is a position (a row index), so it scopes ids but does
+  not say which item the row is. `virtual_list` sets it on its default index keys.
+- `hidden` (`false`): skip this box and everything below it.
+- `merge` (inferred): `false`, a clickable box does not take its texts as its label; `true`, a
+  plain box does.
+- `order_first` (`false`): read before the siblings built ahead of it (a floating bar).
+- `screen` (`false`): a navigation page; when a different one is shown, the screen reader
+  starts over on it.
+- `actions` (from the box): `activate`, `increment`, `decrement`, `dismiss`, `long_press`,
+  `ctx`; unset ones fall back to the box's `on_click`, `on_long_press`, `click_ctx`.
+- `emit` (`null`): for a custom leaf with several targets inside it, writes them through a
+  `Sink`.
 
 `Txt.heading` marks a heading. `IconOpts.label` names an icon.
 
@@ -126,7 +138,10 @@ in its *scope*. A scope starts at a box with a `key`, at each `scroll`, and at t
 gets `.key = fn (key_ctx, index) u64` returning the id of the item at `index` (without it, rows
 are keyed by index). Then a Delete held by VoiceOver in row "Invoice 42" still deletes invoice
 42 after a row is inserted above it. A position or a label is not an identity: two rows can
-share a title, and an insert moves every position.
+share a title, and an insert moves every position. Unkeyed identical rows ("New Request",
+"New Request") cannot be told apart, so a screen reader's action on one is refused rather than
+risk the other; keys make them work. Keys must be stable, non-zero and unique per item (0 is no
+key); a Debug build's semantics lint reports a key used twice in one scope.
 
 A `virtual_list` exposes only the rows it builds (the visible ones plus its overscan); a
 screen reader reaches the rest by scrolling.
@@ -160,7 +175,7 @@ semantics dump end
 ```
 
 The lint reports actionable elements with no label of their own, hit boxes no element covers,
-id collisions and drops past the caps.
+id collisions, item keys used twice in one scope, and drops past the caps.
 
 In tests, `zigui.testing.Layout.collect_semantics()` builds the tree of the last layout without
 a window; read it through `t.semantics_state.snapshot()`.
@@ -209,15 +224,18 @@ To answer the system's queries:
   until the next frame and further actions return false. Elements before `exposed_start()`
   (under a modal) never act.
 - **The identity check.** Each element carries `identity`: a hash of its role, its label, the
-  nearest item key above it, and for a control the text of the row around it (the nearest
-  ancestor, up to four levels and not past a list-sized box, with text besides controls). It is what the user was told the
-  element is: "Delete" in "Invoice 42" differs from "Delete" in "Invoice 43". Ids can move (an unkeyed control's id goes to whatever now sits at
-  its position), so the bridge stores the identity next to the id every time it hands the
-  element's label or role to the platform (iOS: in the element object when VoiceOver reads its
-  label or traits; Android: when `createAccessibilityNodeInfo` builds the node), and passes the
-  stored value to `perform`. `perform` refuses when the element's current identity differs;
-  the platform then re-reads the element. Never pass the current identity from the table: that
-  defeats the check.
+  nearest item key above it (a key marked `key_is_position` does not count), and for a control
+  the text of the row around it (the nearest ancestor, up to four levels and not past a box of
+  more than eight children, with text besides controls). It is what the user was told the
+  element is: "Delete" in "Invoice 42" differs from "Delete" in "Invoice 43". Ids can move (an
+  unkeyed control's id goes to whatever now sits at its position), so the bridge stores the
+  identity next to the id every time it hands the element's label or role to the platform (iOS:
+  in the element object when VoiceOver reads its label or traits; Android: when
+  `createAccessibilityNodeInfo` builds the node), and passes the stored value to `perform`.
+  `perform` refuses when the element's current identity differs, and also when that identity is
+  carried by more than one element of the table (identical unkeyed rows): it refuses rather than
+  guess. The platform then re-reads the element. Never pass the current identity from the table:
+  that defeats the check.
 - `hit_test(st, x, y)` returns the topmost exposed element under a point (touch exploration).
 
 Role mapping is the bridge's; keep it a comptime table with a test. On Android, never hand a

@@ -122,6 +122,9 @@ pub const Semantics = struct {
     // Identity scope for everything below: an app data id for a row, so its element keeps its
     // id when rows above it come and go. 0: positional.
     key: u64 = 0,
+    // The key is a position (a list's row index), not an item: it scopes ids but says nothing
+    // about which item the row is, so it stays out of the identity.
+    key_is_position: bool = false,
     hidden: bool = false, // drop this subtree: decorative marks, scrims, tap swallowers
     merge: ?bool = null, // null: a clickable box merges its descendants' text into its label
     order_first: bool = false, // read before the siblings built ahead of it (a floating bar)
@@ -231,6 +234,7 @@ pub const Snapshot = struct {
     dropped: u16 = 0, // past max_elements or string_bytes
     duplicates: u16 = 0, // ids that collided and were moved
     unlabeled: u16 = 0, // actionable elements with no label of their own
+    duplicate_keys: u16 = 0, // Debug: one item key used twice in one scope
 
     pub fn string(s: *const Snapshot, ref: Str) []const u8 {
         std.debug.assert(@as(u32, ref.offset) + ref.len <= s.string_len);
@@ -403,6 +407,8 @@ pub fn perform(st: *State, id: u32, action: Action, identity: u32) bool {
     if (e.inert) return false;
     if (i < s.exposed_start()) return false; // under an open modal, as it is to a finger
     if (e.identity != identity) return false;
+    // Two elements the user cannot tell apart (identical unkeyed rows): refuse rather than guess.
+    if (!unique_identity(s, identity)) return false;
     const done = switch (action) {
         .activate => activate(st, s, e),
         .increment => call(s, e, .increment),
@@ -419,6 +425,19 @@ pub fn perform(st: *State, id: u32, action: Action, identity: u32) bool {
     if (done) if (st.paint) |p| p.request_redraw();
     std.debug.assert(!(done and moved) or !st.fresh());
     return done;
+}
+
+// O(elements) per action, not per frame: actions are rare and the table is at most 1024 long.
+fn unique_identity(s: *const Snapshot, identity: u32) bool {
+    std.debug.assert(s.count <= max_elements);
+    var seen: u32 = 0;
+    for (s.elements[0..s.count]) |*e| {
+        if (e.identity != identity) continue;
+        seen += 1;
+        if (seen > 1) return false;
+    }
+    std.debug.assert(seen == 1); // perform found the element carrying it
+    return true;
 }
 
 fn activate(st: *State, s: *const Snapshot, e: *const Element) bool {
@@ -610,6 +629,8 @@ fn reset_snapshot(st: *State) void {
     s.dropped = 0;
     s.duplicates = 0;
     s.unlabeled = 0;
+    s.duplicate_keys = 0;
+    w_keys_len = 0;
     t.current_map ^= 1;
     t.maps[t.current_map].clear();
     st.root_counts = @splat(0);
@@ -775,6 +796,23 @@ const Scope = struct {
 const ClipKind = enum { scroll, hard };
 const Clip = struct { rect: [4]f32, kind: ClipKind };
 
+// Debug only: the (scope, key) pairs seen this frame, to find a key used twice in one scope.
+var w_keys: [max_elements]u64 = undefined;
+var w_keys_len: u16 = 0;
+
+fn note_key(w: *Walk, scope: u64, key: u64) void {
+    std.debug.assert(key != 0);
+    std.debug.assert(w_keys_len <= w_keys.len);
+    const pair = mix(scope, key);
+    for (w_keys[0..w_keys_len]) |seen| if (seen == pair) {
+        w.s.duplicate_keys +|= 1;
+        return;
+    };
+    if (w_keys_len == w_keys.len) return;
+    w_keys[w_keys_len] = pair;
+    w_keys_len += 1;
+}
+
 const Walk = struct {
     st: *State,
     t: *Tables,
@@ -878,8 +916,9 @@ fn walk(w: *Walk, n: *Node, ctx: Context) void {
     var kids = ctx;
     kids.depth = ctx.depth + 1;
     kids.scope = scope;
-    if (sem) |own| if (own.key != 0) {
+    if (sem) |own| if (own.key != 0 and !own.key_is_position) {
         kids.item_key = own.key;
+        if (comptime builtin.mode == .debug) note_key(w, ctx.scope.hash, own.key);
     };
     if (index != none) {
         kids.parent = index;
@@ -1087,7 +1126,7 @@ fn add_element(
     if (actionable and (el.label.len == 0 or el.fallback_label)) s.unlabeled +|= 1;
     el.action = add_action(w, n, sem, rect);
     el.hash = content_hash(s, &el);
-    const own_key = if (sem) |x| x.key else 0;
+    const own_key = if (sem) |x| (if (x.key_is_position) 0 else x.key) else 0;
     const item = if (own_key != 0) own_key else ctx.item_key;
     const around = if (actionable or is_control(n)) row_text(w, ctx.depth) else 0;
     el.identity = identity_hash(final_role, s.string(el.label), around, item);
@@ -1424,6 +1463,9 @@ fn lint(st: *const State, s: *const Snapshot) void {
         });
     };
     if (s.duplicates > 0) log.warn("semantics lint: {d} id collisions", .{s.duplicates});
+    if (s.duplicate_keys > 0) {
+        log.warn("semantics lint: {d} item keys used twice in one scope", .{s.duplicate_keys});
+    }
     if (s.dropped > 0) log.warn("semantics lint: {d} over the caps", .{s.dropped});
 }
 
@@ -1930,4 +1972,104 @@ test "a held Delete in a row keyed by its item still deletes that item after an 
     try std.testing.expect(r.acted);
     try std.testing.expectEqual(@as(u32, 1), r.a);
     try std.testing.expectEqual(@as(u32, 0), r.n);
+}
+
+const Request = struct {
+    id: u64,
+    opened: u32 = 0,
+    fn open(ctx: ?*anyopaque) void {
+        const r: *Request = @ptrCast(@alignCast(ctx.?));
+        r.opened += 1;
+    }
+};
+
+const RowKeys = enum { position, item };
+
+// Rows all titled "New Request", keyed as a virtual_list keys them by default (position) or by
+// the request's id; `wide` puts each row's Open among more than eight children.
+fn requests(list: []Request, keys: RowKeys, wide: bool) *Node {
+    var rows: [4]*Node = undefined;
+    var keyed: [4]Semantics = undefined;
+    for (list, 0..) |*req, i| {
+        keyed[i] = switch (keys) {
+            .position => .{ .key = @as(u64, i) + 1, .key_is_position = true },
+            .item => .{ .key = req.id },
+        };
+        const sem = &keyed[i]; // copied into the arena by the row builder
+        const open = node.Cfg{ .on_click = Request.open, .click_ctx = req };
+        if (wide) {
+            var kids: [10]*Node = undefined;
+            kids[0] = zigui.text("New Request", .{});
+            for (kids[1..9]) |*k| k.* = zigui.col(.{ .width = 1 }, &.{});
+            kids[9] = zigui.col(open, &.{zigui.text("Open", .{})});
+            rows[i] = zigui.row(.{ .semantics = sem }, &kids);
+        } else {
+            var cfg = open;
+            cfg.semantics = sem;
+            rows[i] = zigui.row(cfg, &.{zigui.text("New Request", .{})});
+        }
+    }
+    return zigui.col(.{}, rows[0..list.len]);
+}
+
+// Holds the action of the first row's control, inserts a row above, acts on what it holds.
+const Outcome = struct { acted: bool, held_row: u32, new_row: u32 };
+
+fn held_after_insert(keys: RowKeys, wide: bool) !Outcome {
+    var t = testing_layout.Layout.init(std.testing.allocator, 400, 400);
+    defer t.deinit();
+    var all = [_]Request{ .{ .id = 6 }, .{ .id = 7 }, .{ .id = 8 } };
+    t.begin(null);
+    try t.layout(requests(all[1..3], keys, wide));
+    _ = try t.collect_semantics();
+    const first = t.semantics_state.snapshot().?;
+    const label = if (wide) "Open" else "New Request";
+    const held = first.elements[id_index(first, label).?];
+    _ = t.arena.reset(.retain_capacity);
+    t.rects = .empty;
+    t.eng.clear();
+    t.begin(null);
+    try t.layout(requests(all[0..3], keys, wide));
+    _ = try t.collect_semantics();
+    const acted = perform(&t.semantics_state, held.id, .activate, held.identity);
+    return .{ .acted = acted, .held_row = all[1].opened, .new_row = all[0].opened };
+}
+
+test "identical rows keyed by position: a held action after an insert is refused" {
+    if (comptime !enabled) return error.SkipZigTest;
+    const r = try held_after_insert(.position, false);
+    try std.testing.expect(!r.acted);
+    try std.testing.expectEqual(@as(u32, 0), r.new_row);
+    try std.testing.expectEqual(@as(u32, 0), r.held_row);
+}
+
+test "a control in a row of more than eight children: a held action after an insert is refused" {
+    if (comptime !enabled) return error.SkipZigTest;
+    const r = try held_after_insert(.position, true);
+    try std.testing.expect(!r.acted);
+    try std.testing.expectEqual(@as(u32, 0), r.new_row);
+    try std.testing.expectEqual(@as(u32, 0), r.held_row);
+}
+
+test "identical rows keyed by their item: a held action still opens that item" {
+    if (comptime !enabled) return error.SkipZigTest;
+    const narrow = try held_after_insert(.item, false);
+    try std.testing.expect(narrow.acted);
+    try std.testing.expectEqual(@as(u32, 1), narrow.held_row);
+    try std.testing.expectEqual(@as(u32, 0), narrow.new_row);
+    const wide = try held_after_insert(.item, true);
+    try std.testing.expect(wide.acted);
+    try std.testing.expectEqual(@as(u32, 1), wide.held_row);
+    try std.testing.expectEqual(@as(u32, 0), wide.new_row);
+}
+
+test "an item key used twice in one scope is counted for the lint" {
+    if (comptime !enabled or builtin.mode != .debug) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 400, 400);
+    defer t.deinit();
+    var same = [_]Request{ .{ .id = 9 }, .{ .id = 9 } };
+    t.begin(null);
+    try t.layout(requests(&same, .item, false));
+    _ = try t.collect_semantics();
+    try std.testing.expectEqual(@as(u16, 1), t.semantics_state.snapshot().?.duplicate_keys);
 }

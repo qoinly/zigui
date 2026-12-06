@@ -130,7 +130,10 @@ pub fn virtual_list(
             .height = o.row_height,
             .shrink = 0,
             .clip = true,
-            .semantics = &.{ .key = if (o.key) |k| k(o.key_ctx, i) else @as(u64, i) + 1 },
+            .semantics = &.{
+                .key = if (o.key) |k| k(o.key_ctx, i) else @as(u64, i) + 1,
+                .key_is_position = o.key == null,
+            },
         };
         kids.appendAssumeCapacity(node.col(a, cell, &.{row(ctx, i)}));
         next = i + 1;
