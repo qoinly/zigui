@@ -81,7 +81,7 @@ pub const Node = struct {
     shadow: ?Shadow = null, // drawn under the box, in its shape
     // text (colour resolved at draw: explicit override, else muted/foreground)
     text: []const u8 = "",
-    // The text's family and weight, resolved once a frame by shape_text for every measure
+    // The text's family and weight, resolved once a frame by shape_node for every measure
     // and the draw (null: not resolved, as in layout_rects).
     font_id: ?text_system.FontId = null,
     color: ?Rgba = null,
@@ -475,13 +475,15 @@ pub fn parallax(a: A, width: f32, t: f32, base: *Node, pushed: *Node) *Node {
     });
 }
 
-// ---- passes: shape (text intrinsics) -> register (build engine tree) -> draw ----
-// All three recurse over children; each carries a depth bounded by the engine's
+// ---- passes: register (shapes each node, builds the engine tree) -> draw ----
+// Both recurse over children; each carries a depth bounded by the engine's
 // own cap (release-safe return), single-sourced from layout.MAX_LAYOUT_DEPTH.
 
-fn shape_text(b: *RenderBuilder, n: *Node, depth: u32) void {
-    std.debug.assert(depth <= MAX_DEPTH);
-    if (depth > MAX_DEPTH) return;
+// Resolves a text node's font and pins a measured leaf's size, for this node only:
+// register_tree runs it on the way down, so one walk of the tree shapes and registers.
+fn shape_node(b: *RenderBuilder, n: *Node) void {
+    std.debug.assert(std.math.isFinite(n.font_size));
+    std.debug.assert(b.scale_factor > 0);
     switch (n.kind) {
         // Text wraps to the width it is handed at layout, so the engine
         // MeasureFunc (register_tree) reports its size - nothing to pin here.
@@ -501,7 +503,6 @@ fn shape_text(b: *RenderBuilder, n: *Node, depth: u32) void {
         },
         .box => {},
     }
-    for (n.children) |child| shape_text(b, child, depth + 1);
 }
 
 // The builder the engine MeasureFunc shapes text through. render_at sets it for
@@ -592,7 +593,7 @@ pub fn layout_rects(eng: *LayoutEngine, a: A, root: *Node, size: SizeF, out: *st
     const prev = measure_b;
     measure_b = null;
     defer measure_b = prev;
-    try register_tree(eng, root, 0);
+    try register_tree(eng, null, root, 0);
     eng.set_root(root.id);
     eng.compute(size);
     try collect(eng, a, root, 0, out);
@@ -614,9 +615,13 @@ fn collect(eng: *LayoutEngine, a: A, n: *Node, depth: u32, out: *std.ArrayList(R
     for (n.children) |child| try collect(eng, a, child, depth + 1, out);
 }
 
-fn register_tree(eng: *LayoutEngine, n: *Node, depth: u32) RenderError!void {
+// `b` null (layout_rects): no fonts, so text keeps its approximate metrics and leaves
+// are not measured.
+fn register_tree(eng: *LayoutEngine, b: ?*RenderBuilder, n: *Node, depth: u32) RenderError!void {
     std.debug.assert(depth <= MAX_DEPTH);
+    std.debug.assert(measure_b == b); // text_measure shapes through the builder that shaped
     if (depth > MAX_DEPTH) return;
+    if (b) |rb| shape_node(rb, n);
     if (n.kind == .text and n.text.len > 0) {
         const in = text_inputs(n);
         const parts = [_][]const u8{ std.mem.asBytes(&in), n.text, n.font_family };
@@ -626,7 +631,7 @@ fn register_tree(eng: *LayoutEngine, n: *Node, depth: u32) RenderError!void {
     }
     // Each child's subtree first, then this node's children together, so they land as one
     // run in the engine's kids array without moving.
-    for (n.children) |child| try register_tree(eng, child, depth + 1);
+    for (n.children) |child| try register_tree(eng, b, child, depth + 1);
     for (n.children) |child| try eng.add_child(n.id, child.id);
 }
 
@@ -1265,8 +1270,7 @@ pub fn render_at(
     const prev_cull = g_cull;
     g_cull = null; // a tree starts unculled; only a scroll or slide viewport narrows it
     defer g_cull = prev_cull;
-    shape_text(b, root, 0);
-    try register_tree(eng, root, 0);
+    try register_tree(eng, b, root, 0);
     eng.set_root(root.id);
     eng.compute(body.size);
     try draw_tree(b, eng, theme, root, 0, body.origin.x, body.origin.y, pc);
