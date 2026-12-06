@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const geometry = @import("geometry.zig");
 const styles = @import("style.zig");
+const tokens = @import("theme.zig");
 
 const Bounds = geometry.Bounds;
 const Size = geometry.Size;
@@ -1297,152 +1298,177 @@ pub const LayoutEngine = struct {
 
         const node = &self.nodes.items[id.index];
         const style = &node.style;
-
-        const padding_h = self.resolve_px(style.padding.left) +
-            self.resolve_px(style.padding.right);
-        const padding_v = self.resolve_px(style.padding.top) +
-            self.resolve_px(style.padding.bottom);
-
-        const explicit_w = self.resolve_length(style.width, available_width);
-        const explicit_h = self.resolve_length(style.height, available_height);
-
-        if (explicit_w != null and explicit_h != null) {
-            return .{ .width = explicit_w.?, .height = explicit_h.? };
+        const box = self.intrinsic_box(style, available_width, available_height);
+        if (box.explicit_w != null and box.explicit_h != null) {
+            return .{ .width = box.explicit_w.?, .height = box.explicit_h.? };
         }
-
-        const is_row = style.flex_direction.is_row();
-        const content_width = @max(explicit_w orelse (available_width - padding_h), 0);
-        const content_height = @max(explicit_h orelse (available_height - padding_v), 0);
-
-        // A layers box overlaps its children, so it is as big as the biggest one on each
-        // axis. Measuring it like a row would add their widths together.
-        if (style.layers) {
-            var w: f32 = 0;
-            var h: f32 = 0;
-            for (self.kids_of(node)) |child_id| {
-                const child = &self.nodes.items[child_id.index];
-                const cs: Size(f32) = if (child.measure_fn != null)
-                    finite_size(self.leaf_measure(child_id, .{
-                        .width = content_width,
-                        .height = content_height,
-                    }))
-                else if (child.kids_len > 0)
-                    self.measure_intrinsic_size(child_id, content_width, content_height, depth + 1)
-                else
-                    .{
-                        .width = self.resolve_length(child.style.width, content_width) orelse 0,
-                        .height = self.resolve_length(child.style.height, content_height) orelse 0,
-                    };
-                w = @max(w, cs.width);
-                h = @max(h, cs.height);
-            }
-            return .{
-                .width = explicit_w orelse (w + padding_h),
-                .height = explicit_h orelse (h + padding_v),
-            };
-        }
-
+        if (style.layers) return self.intrinsic_layers(node, box, depth);
         // Height-for-width: a wrap row fills the width and stacks lines, so its
         // intrinsic HEIGHT depends on how many lines the children break into at
-        // this width. The single-line sum below would under-report it and a parent
+        // this width. The single-line sum would under-report it and a parent
         // stacking a sibling underneath us would overlap.
-        if (is_row and style.flex_wrap != .no_wrap and node.kids_len > 1) {
-            const main_gap = self.resolve_px(style.column_gap);
-            const cross_gap = self.resolve_px(style.row_gap);
+        const wraps = style.flex_wrap != .no_wrap and node.kids_len > 1;
+        if (style.flex_direction.is_row() and wraps) {
             // Same release-safe cap as layout_flex_wrap; both passes must agree on
             // the line count, so assert the bound here too (dropping past it would
             // under-report the stacked height the parent reserves for us).
             std.debug.assert(node.kids_len <= MAX_FLEX_CHILDREN);
-            const cap = @min(node.kids_len, MAX_FLEX_CHILDREN);
-
-            // grid_cols path: ceil(n/cols) lines of equal tracks. Mirror the layout
-            // pass exactly (track width, count break) so the reported height matches
-            // what gets laid out - else a sibling below overlaps the last grid row.
-            if (style.grid_cols) |gc| {
-                const cols: usize = gc.resolve(content_width);
-                std.debug.assert(cols >= 1); // == 0 would never reset on_line
-                const cf: f32 = @floatFromInt(cols);
-                const track = @max((content_width - main_gap * (cf - 1)) / cf, 0);
-                var stacked: f32 = 0;
-                var line_cross: f32 = 0;
-                var on_line: usize = 0;
-                var lines: usize = 0;
-                for (self.kids_of(node)[0..cap]) |child_id| {
-                    if (on_line == cols) {
-                        stacked += line_cross;
-                        lines += 1;
-                        line_cross = 0;
-                        on_line = 0;
-                    }
-                    const cb = self.child_base(child_id, true, track, content_height, depth);
-                    line_cross = @max(line_cross, cb.cross);
-                    on_line += 1;
-                }
-                if (on_line > 0) {
-                    stacked += line_cross;
-                    lines += 1;
-                }
-                const gaps = cross_gap * @as(f32, @floatFromInt(if (lines > 1) lines - 1 else 0));
-                return .{
-                    .width = explicit_w orelse (content_width + padding_h),
-                    .height = explicit_h orelse (stacked + gaps + padding_v),
-                };
-            }
-
-            var line_main: f32 = 0;
-            var line_cross: f32 = 0;
-            var stacked: f32 = 0;
-            var lines: usize = 0;
-            var on_line: usize = 0;
-            for (self.kids_of(node)[0..cap]) |child_id| {
-                const cb = self.child_base(
-                    child_id,
-                    true,
-                    content_width,
-                    content_height,
-                    depth, // as the flex pass passes it, so the memo holds one answer
-                );
-                // Pack by effective extent (max of base + min_main), matching
-                // layout_flex_wrap exactly so the measured line count == the laid-out
-                // one; else the parent reserves too little and the next sibling overlaps.
-                const eff = @max(cb.main, cb.min_main);
-                const add = eff + (if (on_line > 0) main_gap else 0);
-                if (on_line > 0 and line_main + add > content_width) {
-                    stacked += line_cross;
-                    lines += 1;
-                    line_main = eff;
-                    line_cross = cb.cross;
-                    on_line = 1;
-                } else {
-                    line_main += add;
-                    line_cross = @max(line_cross, cb.cross);
-                    on_line += 1;
-                }
-            }
-            if (on_line > 0) {
-                stacked += line_cross;
-                lines += 1;
-            }
-            const gaps = cross_gap * @as(f32, @floatFromInt(if (lines > 1) lines - 1 else 0));
-            return .{
-                .width = explicit_w orelse (content_width + padding_h),
-                .height = explicit_h orelse (stacked + gaps + padding_v),
-            };
+            const kids = self.kids_of(node)[0..@min(node.kids_len, MAX_FLEX_CHILDREN)];
+            if (style.grid_cols) |gc| return self.intrinsic_grid(style, kids, gc, box, depth);
+            return self.intrinsic_wrap(style, kids, box, depth);
         }
+        return self.intrinsic_flex(node, box, depth);
+    }
 
-        const gap = if (is_row)
-            self.resolve_px(style.column_gap)
-        else
-            self.resolve_px(style.row_gap);
+    // A node's own extent for intrinsic sizing: what its style fixes, its padding, and the
+    // room its children get.
+    fn intrinsic_box(
+        self: *LayoutEngine,
+        style: *const Style,
+        avail_w: f32,
+        avail_h: f32,
+    ) IntrinsicBox {
+        const pad_h = self.resolve_px(style.padding.left) + self.resolve_px(style.padding.right);
+        const pad_v = self.resolve_px(style.padding.top) + self.resolve_px(style.padding.bottom);
+        const explicit_w = self.resolve_length(style.width, avail_w);
+        const explicit_h = self.resolve_length(style.height, avail_h);
+        const box: IntrinsicBox = .{
+            .explicit_w = explicit_w,
+            .explicit_h = explicit_h,
+            .pad_h = pad_h,
+            .pad_v = pad_v,
+            .content_w = @max(explicit_w orelse (avail_w - pad_h), 0),
+            .content_h = @max(explicit_h orelse (avail_h - pad_v), 0),
+        };
+        std.debug.assert(box.content_w >= 0 and box.content_h >= 0);
+        // By construction (@max drops a NaN), whatever the style holds.
+        std.debug.assert(!std.math.isNan(box.content_w) and !std.math.isNan(box.content_h));
+        return box;
+    }
 
+    // A layers box overlaps its children, so it is as big as the biggest one on each
+    // axis. Measuring it like a row would add their widths together.
+    fn intrinsic_layers(
+        self: *LayoutEngine,
+        node: *const LayoutNode,
+        box: IntrinsicBox,
+        depth: u32,
+    ) Size(f32) {
+        std.debug.assert(node.style.layers);
+        var w: f32 = 0;
+        var h: f32 = 0;
+        for (self.kids_of(node)) |child_id| {
+            const child = &self.nodes.items[child_id.index];
+            const cs: Size(f32) = if (child.measure_fn != null)
+                finite_size(self.leaf_measure(child_id, .{
+                    .width = box.content_w,
+                    .height = box.content_h,
+                }))
+            else if (child.kids_len > 0)
+                self.measure_intrinsic_size(child_id, box.content_w, box.content_h, depth + 1)
+            else
+                .{
+                    .width = self.resolve_length(child.style.width, box.content_w) orelse 0,
+                    .height = self.resolve_length(child.style.height, box.content_h) orelse 0,
+                };
+            w = @max(w, cs.width);
+            h = @max(h, cs.height);
+        }
+        std.debug.assert(w >= 0 and h >= 0);
+        return box.around(w, h);
+    }
+
+    // grid_cols: ceil(n/cols) lines of equal tracks. Mirror the layout pass exactly (track
+    // width, count break) so the reported height matches what gets laid out - else a sibling
+    // below overlaps the last grid row.
+    fn intrinsic_grid(
+        self: *LayoutEngine,
+        style: *const Style,
+        kids: []const LayoutId,
+        gc: tokens.GridCols,
+        box: IntrinsicBox,
+        depth: u32,
+    ) Size(f32) {
+        const main_gap = self.resolve_px(style.column_gap);
+        const cols: usize = gc.resolve(box.content_w);
+        std.debug.assert(cols >= 1); // == 0 would never reset on_line
+        const cf: f32 = @floatFromInt(cols);
+        const track = @max((box.content_w - main_gap * (cf - 1)) / cf, 0);
+        var lines = Lines{};
+        var on_line: usize = 0;
+        for (kids) |child_id| {
+            if (on_line == cols) {
+                lines.close();
+                on_line = 0;
+            }
+            const cb = self.child_base(child_id, true, track, box.content_h, depth);
+            lines.cross = @max(lines.cross, cb.cross);
+            on_line += 1;
+        }
+        if (on_line > 0) lines.close();
+        std.debug.assert(lines.count <= kids.len);
+        return box.around(box.content_w, lines.height(self.resolve_px(style.row_gap)));
+    }
+
+    // A wrap row packs its children greedily into lines at the content width.
+    fn intrinsic_wrap(
+        self: *LayoutEngine,
+        style: *const Style,
+        kids: []const LayoutId,
+        box: IntrinsicBox,
+        depth: u32,
+    ) Size(f32) {
+        const main_gap = self.resolve_px(style.column_gap);
+        std.debug.assert(style.flex_wrap != .no_wrap);
+        var lines = Lines{};
+        var line_main: f32 = 0;
+        var on_line: usize = 0;
+        for (kids) |child_id| {
+            // `depth` as the flex pass passes it, so the memo holds one answer.
+            const cb = self.child_base(child_id, true, box.content_w, box.content_h, depth);
+            // Pack by effective extent (max of base + min_main), matching
+            // layout_flex_wrap exactly so the measured line count == the laid-out
+            // one; else the parent reserves too little and the next sibling overlaps.
+            const eff = @max(cb.main, cb.min_main);
+            const add = eff + (if (on_line > 0) main_gap else 0);
+            if (on_line > 0 and line_main + add > box.content_w) {
+                lines.close();
+                line_main = eff;
+                lines.cross = cb.cross;
+                on_line = 1;
+            } else {
+                line_main += add;
+                lines.cross = @max(lines.cross, cb.cross);
+                on_line += 1;
+            }
+        }
+        if (on_line > 0) lines.close();
+        std.debug.assert(lines.count <= kids.len);
+        return box.around(box.content_w, lines.height(self.resolve_px(style.row_gap)));
+    }
+
+    // A row or column on one line: children add up on the main axis, the biggest sets the
+    // cross axis.
+    fn intrinsic_flex(
+        self: *LayoutEngine,
+        node: *const LayoutNode,
+        box: IntrinsicBox,
+        depth: u32,
+    ) Size(f32) {
+        const style = &node.style;
+        std.debug.assert(!style.layers);
+        const is_row = style.flex_direction.is_row();
+        const gap = self.resolve_px(if (is_row) style.column_gap else style.row_gap);
+        const cw = box.content_w;
+        const ch = box.content_h;
         var total_main: f32 = 0;
         var max_cross: f32 = 0;
-        var child_count: usize = 0;
         // Row children share the main-axis width; measure each at what's LEFT after the ones
         // before it, so a wrapping child (text next to a fixed key/indent) reports its real,
-        // taller height instead of a single line at the full width - otherwise a parent stacking
-        // a sibling underneath reserves too little and they overlap. Columns give every child the
-        // full width (they stack), so this narrowing is row-only and never enlarges the estimate.
+        // taller height instead of a single line at the full width - otherwise a parent
+        // stacking a sibling underneath reserves too little and they overlap. Columns give
+        // every child the full width (they stack), so this narrowing is row-only and never
+        // enlarges the estimate.
         var used_main: f32 = 0;
         // A growing child also shares the row with the fixed siblings AFTER it (a label before
         // a trailing button), so reserve their widths too when measuring it.
@@ -1450,42 +1476,29 @@ pub const LayoutEngine = struct {
         if (is_row) {
             for (self.kids_of(node)) |child_id| {
                 if (self.nodes.items[child_id.index].style.flex_grow > 0) continue;
-                fixed_after += self.measure_child(child_id, content_width, content_width, content_height, depth).width + gap;
+                fixed_after += self.measure_child(child_id, cw, cw, ch, depth).width + gap;
             }
         }
-
         for (self.kids_of(node)) |child_id| {
             const grows = self.nodes.items[child_id.index].style.flex_grow > 0;
-            if (is_row and !grows) fixed_after -= self.measure_child(child_id, content_width, content_width, content_height, depth).width + gap;
+            if (is_row and !grows) {
+                fixed_after -= self.measure_child(child_id, cw, cw, ch, depth).width + gap;
+            }
             const avail_w = if (!is_row)
-                content_width
+                cw
             else if (grows)
-                @max(content_width - used_main - @max(fixed_after, 0), 0)
+                @max(cw - used_main - @max(fixed_after, 0), 0)
             else
-                @max(content_width - used_main, 0);
-
-            const child_size = self.measure_child(child_id, avail_w, content_width, content_height, depth);
-
+                @max(cw - used_main, 0);
+            const child_size = self.measure_child(child_id, avail_w, cw, ch, depth);
             const child_main = if (is_row) child_size.width else child_size.height;
-            const child_cross = if (is_row) child_size.height else child_size.width;
-
             total_main += child_main;
-            max_cross = @max(max_cross, child_cross);
+            max_cross = @max(max_cross, if (is_row) child_size.height else child_size.width);
             if (is_row) used_main += child_main + gap;
-            child_count += 1;
         }
-
-        if (child_count > 1) {
-            total_main += gap * @as(f32, @floatFromInt(child_count - 1));
-        }
-
-        const final_width = if (is_row) total_main + padding_h else max_cross + padding_h;
-        const final_height = if (is_row) max_cross + padding_v else total_main + padding_v;
-
-        return .{
-            .width = explicit_w orelse final_width,
-            .height = explicit_h orelse final_height,
-        };
+        if (node.kids_len > 1) total_main += gap * @as(f32, @floatFromInt(node.kids_len - 1));
+        std.debug.assert(node.kids_start + node.kids_len <= self.kids.items.len);
+        return if (is_row) box.around(total_main, max_cross) else box.around(max_cross, total_main);
     }
 
     // One child's intrinsic size, offered `avail_w` across (percent widths resolve against
@@ -2275,6 +2288,42 @@ test "flex_basis overrides width as the main base" {
 // One node's measurements this compute, by packed proposal (pack_key). Four slots: on a 3000-row
 // dashboard a box's slots 0-3 caught 114k, 29, 210k and 90k repeats and slots 4-7 together
 // 155; a leaf needs three (108k, 30k, 18k; then 40). Past the last slot the newest replaces it.
+// A node's own extent while sizing it from its children (see intrinsic_box).
+const IntrinsicBox = struct {
+    explicit_w: ?f32,
+    explicit_h: ?f32,
+    pad_h: f32,
+    pad_v: f32,
+    content_w: f32,
+    content_h: f32,
+
+    // The box around content of this size: its fixed size where the style sets one.
+    fn around(b: IntrinsicBox, w: f32, h: f32) Size(f32) {
+        return .{
+            .width = b.explicit_w orelse (w + b.pad_h),
+            .height = b.explicit_h orelse (h + b.pad_v),
+        };
+    }
+};
+
+// Lines stacked on the cross axis by a wrap or grid measure.
+const Lines = struct {
+    stacked: f32 = 0,
+    cross: f32 = 0, // the open line's
+    count: usize = 0,
+
+    fn close(l: *Lines) void {
+        l.stacked += l.cross;
+        l.count += 1;
+        l.cross = 0;
+    }
+
+    fn height(l: Lines, gap: f32) f32 {
+        const gaps: f32 = @floatFromInt(if (l.count > 1) l.count - 1 else 0);
+        return l.stacked + gap * gaps;
+    }
+};
+
 // What one frame put in the engine, for trimming it.
 const Usage = struct {
     nodes: usize = 0,
@@ -2762,4 +2811,20 @@ test "the pool keeps its room while each frame's trees are big, and gives it bac
     try bar_and_body(&eng, 100); // and lays out (and skips) as before
     try std.testing.expect(eng.trimmed == null);
     try std.testing.expectEqual(@as(f32, 100), eng.get_bounds(eng.root).size.height);
+}
+
+test "intrinsic sizing of a bad style gives a number, not a crash" {
+    var eng = LayoutEngine.init(std.testing.allocator);
+    defer eng.deinit();
+    const nan = std.math.nan(f32);
+    var bad: Style = .{};
+    bad.padding.right = .{ .px = nan };
+    bad.padding.top = .{ .px = nan };
+    const root = try eng.add_node(bad);
+    const neg = try eng.add_node(.{ .width = .{ .px = -50 }, .height = .{ .px = -5 } });
+    try eng.add_child(root, neg);
+    eng.set_root(root);
+    eng.compute(.{ .width = 100, .height = 100 });
+    _ = eng.measure_intrinsic_unmemoed(root, 100, 100, 0);
+    try std.testing.expect(eng.live == 2);
 }
