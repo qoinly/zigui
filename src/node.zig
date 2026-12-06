@@ -462,6 +462,7 @@ pub const ScrollState = struct {
     snap_top: f32 = 0,
     // Set by virtual_list: the content was built for last frame's offset, so a frame that
     // moves the offset or resizes the viewport asks for one more to build the rows now shown.
+    // Never cleared: the state belongs to that one list for its life.
     windowed: bool = false,
 };
 
@@ -1276,9 +1277,6 @@ fn draw_scroll(
         };
         st.y = std.math.clamp(st.y, 0, eff_max_y);
     }
-    if (windowed_moved(st, was_y, was_vh)) if (pc) |p| {
-        p.animating = true;
-    };
     // Keyboard-aware scroll: when a text field is focused and the soft keyboard would cover
     // it (its bottom is below the keyboard line), nudge this scroll so the field sits just
     // above the keyboard - once per focus, so it never fights the user's own scrolling. The
@@ -1306,6 +1304,11 @@ fn draw_scroll(
                 p.kbd_scrolled_top = line;
             }
         }
+    };
+    // After the keyboard nudge too: it moves y as much as a scroll, and the rows near the field
+    // were built for the old offset.
+    if (windowed_moved(st, was_y, was_vh)) if (pc) |p| {
+        p.animating = true;
     };
 
     const prim0 = b.prims.items.len;

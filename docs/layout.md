@@ -170,15 +170,16 @@ spacers. Indices in `keep` past `count` or repeated are ignored.
 |---|---|---|---|
 | `count` | `usize` | required | number of rows |
 | `row_height` | `f32` | required | every row's height |
-| `overscan_px` | `f32` | `200` | rows built past each edge, in points |
+| `overscan_px` | `f32` | `200` | rows built past each edge, in points; the window also reaches ahead by this frame's wheel step or fling |
 | `keep` | `[]const usize` | `&.{}` | rows always built |
 | `grow`, `height`, `bar`, `bg` | | | as `ScrollOpts` |
 
 `zigui.virtual_ensure_visible(&state, index, row_height)` scrolls just enough to show a
-row (for arrow keys); `zigui.virtual_index_at(&state, count, row_height, y)` maps a point in
+row (for arrow keys; before the first frame lays the list out it can only scroll up, as the
+viewport height is not known yet); `zigui.virtual_index_at(&state, count, row_height, y)` maps a point in
 the viewport to a row. The state holds only the scroll: nothing per row. At most 1024 rows
 plus the `keep` ones are built a frame. Rows are chosen from the scroll offset, so a frame
-that moves it (a wheel step, a resize) asks for one more frame to build the rows it now
+that moves it (a wheel step, a resize, a keyboard lifting a field) asks for one more frame to build the rows it now
 shows; a list at rest draws no extra frames. A row height of 0 builds nothing. Offsets
 are `f32`, so past about 16 million points (500,000 rows of 32) a row's position is only
 exact to a point or two.

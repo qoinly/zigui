@@ -22,7 +22,8 @@ pub const VirtualListOpts = struct {
     count: usize,
     row_height: f32, // every row is this tall; the row's node is held to it
     // Rows built past each edge of the viewport, in points, so a fling or a wheel step
-    // shows rows that are already laid out.
+    // shows rows that are already laid out. The window also reaches ahead by the wheel step
+    // and fling distance pending this frame, so a step past the overscan leaves no blank strip.
     overscan_px: f32 = 200,
     // Rows built wherever the scroll is (focus, an anchored menu). Out of range or repeated
     // indices are ignored.
@@ -36,6 +37,8 @@ pub const VirtualListOpts = struct {
 // Until the viewport has been laid out once (viewport_h 0), plan for a tall screen; the next
 // frame narrows to the real height.
 const FIRST_VIEWPORT: f32 = 2400;
+// A fling's coast is planned over this long a frame: two at 60 Hz, so a dropped frame is covered.
+const COAST_FRAME_S: f32 = 1.0 / 30.0;
 // A flex container lays out at most 128 children (layout MAX_FLEX_CHILDREN): built rows and
 // spacers go in columns of this many, nested as deep as needed.
 const GROUP = 100;
@@ -44,12 +47,14 @@ const GROUP = 100;
 pub const MAX_BUILT = 1024;
 
 // The rows to build, ascending and unique: the window around the scroll offset, then the
-// kept ones. `out` is cleared first.
+// kept ones. `lead` is how far the offset will move this frame (positive is down), and the
+// window stretches that way by it. `out` is cleared first.
 pub fn plan(
     a: A,
     o: *const VirtualListOpts,
     y: f32,
     viewport_h: f32,
+    lead: f32,
     out: *std.ArrayList(usize),
 ) A.Error!void {
     out.clearRetainingCapacity();
@@ -61,8 +66,9 @@ pub fn plan(
     const content = @as(f32, @floatFromInt(o.count)) * o.row_height;
     const at = if (viewport_h > 0) @min(y, @max(content - viewport_h, 0)) else y;
     const over = @max(o.overscan_px, 0); // a negative or NaN overscan is none
-    const top = @max(at - over, 0);
-    const bottom = @max(at + view + over, 0);
+    const ahead = if (std.math.isFinite(lead)) lead else 0;
+    const top = @max(at - over + @min(ahead, 0), 0);
+    const bottom = @max(at + view + over + @max(ahead, 0), 0);
     const first: usize = @min(row_at(top, o.row_height), o.count - 1);
     const end: usize = @min(row_at(bottom, o.row_height) + 1, o.count, first + MAX_BUILT);
     try out.ensureTotalCapacity(a, end - first + o.keep.len);
@@ -101,7 +107,9 @@ pub fn virtual_list(
     const a = fc.arena;
     state.scroll.windowed = true;
     var built: std.ArrayList(usize) = .empty;
-    plan(a, &o, state.scroll.y, state.scroll.viewport_h, &built) catch @panic("node arena oom");
+    const lead = pending_move(fc.paint.wheel_dy, state.scroll.vel);
+    const sy = state.scroll.y;
+    plan(a, &o, sy, state.scroll.viewport_h, lead, &built) catch @panic("node arena oom");
     var kids: std.ArrayList(*Node) = .empty;
     kids.ensureTotalCapacity(a, built.items.len * 2 + 1) catch @panic("node arena oom");
     var next: usize = 0; // the first row not yet placed
@@ -119,6 +127,16 @@ pub fn virtual_list(
     const body = grouped(a, kids.items);
     const so: node.ScrollOpts = .{ .grow = o.grow, .height = o.height, .bar = o.bar, .bg = o.bg };
     return node.scroll(a, &state.scroll, so, body);
+}
+
+// How far the scroll will move when it is drawn this frame: the wheel step not yet applied
+// (draw_scroll subtracts it from y) and a touch fling's coast over a slow frame. It may be
+// for another scroll under the pointer; then the window is only a little wider this frame.
+fn pending_move(wheel_dy: f32, vel: f32) f32 {
+    comptime std.debug.assert(COAST_FRAME_S > 0 and COAST_FRAME_S < 1);
+    const coast = vel * COAST_FRAME_S;
+    std.debug.assert(std.math.isNan(coast) or vel == 0 or (coast > 0) == (vel > 0));
+    return -wheel_dy + coast;
 }
 
 // Rows [.. n) not built, as one box of their height.
@@ -142,7 +160,9 @@ fn grouped(a: A, kids: []const *Node) *Node {
     return grouped(a, outer);
 }
 
-// Scrolls just enough that `index` is fully in view (a keyboard move off the edge).
+// Scrolls just enough that `index` is fully in view (a keyboard move off the edge). Before the
+// list has been laid out once (viewport_h 0) the viewport is unknown, so it only scrolls up
+// to a row above the offset; a row below waits for a call after the first frame.
 pub fn ensure_visible(state: *VirtualListState, index: usize, row_height: f32) void {
     std.debug.assert(state.scroll.viewport_h >= 0);
     std.debug.assert(!std.math.isNan(state.scroll.viewport_h));
@@ -170,7 +190,7 @@ pub fn index_at(state: *const VirtualListState, count: usize, row_height: f32, y
 
 fn test_plan(o: VirtualListOpts, y: f32, viewport_h: f32) ![]usize {
     var out: std.ArrayList(usize) = .empty;
-    try plan(std.testing.allocator, &o, y, viewport_h, &out);
+    try plan(std.testing.allocator, &o, y, viewport_h, 0, &out);
     return out.toOwnedSlice(std.testing.allocator);
 }
 
@@ -240,4 +260,22 @@ test "a row height of 0 or NaN builds nothing and a negative overscan counts as 
     ensure_visible(&st, 3, 0);
     try std.testing.expectEqual(@as(f32, 0), st.scroll.y);
     try std.testing.expectEqual(@as(?usize, null), index_at(&st, 10, 20, std.math.nan(f32)));
+}
+
+test "the window reaches ahead by the pending move in its direction only" {
+    var out: std.ArrayList(usize) = .empty;
+    defer out.deinit(std.testing.allocator);
+    const o: VirtualListOpts = .{ .count = 1000, .row_height = 20, .overscan_px = 0 };
+    // A 300 pt wheel step down from 400 in a 100 view: rows 20 through 40, none above 20.
+    try plan(std.testing.allocator, &o, 400, 100, 300, &out);
+    try std.testing.expectEqual(@as(usize, 20), out.items[0]);
+    try std.testing.expectEqual(@as(usize, 40), out.items[out.items.len - 1]);
+    // The same step up: rows 5 through 25.
+    try plan(std.testing.allocator, &o, 400, 100, -300, &out);
+    try std.testing.expectEqual(@as(usize, 5), out.items[0]);
+    try std.testing.expectEqual(@as(usize, 25), out.items[out.items.len - 1]);
+    try plan(std.testing.allocator, &o, 400, 100, std.math.nan(f32), &out);
+    try std.testing.expectEqual(@as(usize, 6), out.items.len); // a NaN move is none
+    try std.testing.expectEqual(@as(f32, -120), pending_move(120, 0)); // wheel up moves y up
+    try std.testing.expectApproxEqAbs(@as(f32, 30), pending_move(0, 900), 0.001); // 1/30 s
 }
