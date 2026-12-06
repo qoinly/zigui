@@ -93,6 +93,8 @@ pub const Window = struct {
     id: u32 = 1, // window identity a shared view reads via window_id(); first is 1
     title: []const u8 = "", // slice into title_buf
     title_buf: [TITLE_MAX]u8 = undefined,
+    // The engine's trim ratio, kept until the frame arena can follow it (no ctx held).
+    arena_trim: ?f32 = null,
 
     fn set_title(self: *Window, s: []const u8) void {
         const n = @min(s.len, self.title_buf.len);
@@ -154,6 +156,18 @@ pub var applied_theme: ?types.Theme = null;
 // data is a tenth of that. Pure Zig and thread-safe, so the same on every OS, Windows included.
 pub const gpa = std.heap.smp_allocator;
 
+// The ratio to shrink the frame arena by this frame: the engine's trim, or one kept from a
+// frame that could not apply it because a ctx pointer was held across frames then.
+fn arena_ratio(pending: *?f32, trimmed: ?f32, held: bool) ?f32 {
+    if (trimmed) |r| pending.* = @min(pending.* orelse r, r);
+    if (held) return null;
+    const r = pending.*;
+    pending.* = null;
+    std.debug.assert(pending.* == null);
+    std.debug.assert(r == null or r.? < 1);
+    return r;
+}
+
 // Keeps the arena's capacity, or after the engine shrank its pool to `ratio` of it, shrinks
 // the arena alike, with room to spare (the arena also holds the frame's strings and lists,
 // which need not track the node count exactly; too little only costs one more grow).
@@ -198,7 +212,12 @@ pub fn WindowRunner(comptime State: type, comptime views: Views(State)) type {
             // engine has given back most of its pool (a big tree left a while ago), the frame
             // arena, which holds the views' nodes, gives back as much.
             w.eng.clear();
-            reset_frame_arena(&w.arena, w.eng.trimmed);
+            // A held press, back swipe or focused field keeps a ctx pointer across frames,
+            // which may point into the arena: shrink it only once none is held.
+            const held = pc.drag_ctx != null or pc.back_swipe_ctx != null or
+                pc.text_focus_ctx != null;
+            reset_frame_arena(&w.arena, arena_ratio(&w.arena_trim, w.eng.trimmed, held));
+
             pc.blur_modal = false; // an overlay re-arms it each frame while open
             pc.frost_count = 0; // the bars append their frost rects each frame
             pc.layer_count = 0; // so do the overlays their layer marks
@@ -541,4 +560,13 @@ test "the frame arena keeps its room, or shrinks as far as the engine's pool did
     reset_frame_arena(&arena, 0.1);
     try std.testing.expect(arena.queryCapacity() <= full * 15 / 100 + 1);
     try std.testing.expect(arena.queryCapacity() > 0);
+}
+
+test "the arena waits for a held press to end before it shrinks, then shrinks once" {
+    var pending: ?f32 = null;
+    try std.testing.expect(arena_ratio(&pending, null, false) == null);
+    try std.testing.expect(arena_ratio(&pending, 0.2, true) == null); // a drag holds a ctx
+    try std.testing.expect(arena_ratio(&pending, null, true) == null);
+    try std.testing.expectEqual(@as(?f32, 0.2), arena_ratio(&pending, null, false));
+    try std.testing.expect(arena_ratio(&pending, null, false) == null); // applied once
 }
