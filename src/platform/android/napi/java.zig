@@ -5,21 +5,24 @@
 const std = @import("std");
 const jni = @import("../jni.zig");
 const util = @import("util.zig");
-const custom_shell = @import("../custom_shell.zig");
+const background = @import("../../../background.zig");
 
 extern fn __android_log_write(prio: c_int, tag: [*:0]const u8, text: [*:0]const u8) c_int;
 
 pub const BODY_MAX: usize = 64 * 1024;
 pub const CHANNEL_MAX: usize = 64;
 pub const NAME_MAX: usize = 255;
-// Messages waiting for take(); a full queue drops what arrives, logged.
+// Messages waiting for take(); a full queue drops what arrives, logged. One channel holds
+// at most CHANNEL_QUEUE_MAX of them, so a channel nobody reads can't starve the others.
 const QUEUE_MAX = 32;
+pub const CHANNEL_QUEUE_MAX = 16;
 
 const Message = struct { channel_len: u8, channel: [CHANNEL_MAX]u8, body: []u8 };
 
 var g_lock = std.atomic.Value(bool).init(false);
 var g_queue: [QUEUE_MAX]Message = undefined;
 var g_len: usize = 0;
+var g_dropped = std.atomic.Value(u64).init(0);
 
 fn lock() void {
     while (g_lock.cmpxchgWeak(false, true, .acquire, .monotonic) != null) {
@@ -57,7 +60,8 @@ pub fn call(class: []const u8, method: []const u8, arg: []const u8) bool {
     return false;
 }
 
-// ZiguiBridge.nativePost: copy the message in and draw a frame so the app's take() sees it.
+// ZiguiBridge.nativePost, on whichever Java thread posted: copy the message in, then raise
+// the loop's completion edge (atomic) so the UI thread draws a frame and take() sees it.
 pub fn on_native_post(env: jni.JNIEnv, channel: jni.jobject, body: jni.jobject) void {
     const t = env.*;
     const channel_len: usize = @intCast(@max(0, t.GetArrayLength(env, channel)));
@@ -70,21 +74,32 @@ pub fn on_native_post(env: jni.JNIEnv, channel: jni.jobject, body: jni.jobject) 
     t.GetByteArrayRegion(env, channel, 0, @intCast(channel_len), &m.channel);
     t.GetByteArrayRegion(env, body, 0, @intCast(body_len), copy.ptr);
     lock();
-    const full = g_len == QUEUE_MAX;
+    var same: usize = 0;
+    for (g_queue[0..g_len]) |q| {
+        if (std.mem.eql(u8, q.channel[0..q.channel_len], m.channel[0..m.channel_len])) same += 1;
+    }
+    const full = g_len == QUEUE_MAX or same == CHANNEL_QUEUE_MAX;
     if (!full) {
         g_queue[g_len] = m;
         g_len += 1;
     }
+    std.debug.assert(g_len <= QUEUE_MAX);
     unlock();
     if (full) {
         std.heap.c_allocator.free(copy);
-        return drop("a message, the queue is full");
+        return drop("a message, its channel or the queue is full");
     }
-    custom_shell.request_redraw();
+    background.nudge();
 }
 
 fn drop(comptime what: []const u8) void {
+    _ = g_dropped.fetchAdd(1, .monotonic);
     _ = __android_log_write(5, "zigui", "napi.java: dropped " ++ what);
+}
+
+// How many messages were dropped since the app started.
+pub fn dropped() u64 {
+    return g_dropped.load(.monotonic);
 }
 
 // The oldest message on `channel`, copied into `out`; null when none waits. A body longer

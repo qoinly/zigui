@@ -487,9 +487,11 @@ while (zigui.napi.java.take("store", &buf)) |body| handle(body);
   An API that must run on Android's main thread (most do) is wrapped in
   `activity.runOnUiThread` by the Java side, since zigui's UI thread is the native one.
 - `ZiguiBridge.post(channel, body)` works from any thread. The body crosses as UTF-8, up to
-  `BODY_MAX` (64 KiB); a bigger one, or one arriving while 32 wait, is dropped and logged.
-  Each arrival draws a frame, so taking once per frame sees every message.
-- `take(channel, out)` returns the oldest message on that channel, in order.
+  `BODY_MAX` (64 KiB). Up to 32 messages wait, at most 16 of them on one channel; a bigger
+  body, or one arriving when its channel or the queue is full, is dropped and logged, and
+  `napi.java.dropped()` counts them. Each arrival draws a frame.
+- `take(channel, out)` returns the oldest message on that channel, in order. Drain each
+  channel with a loop every frame, as above.
 - With `shrink`, keep the called class in `pg_confs` (`-keep class com.example.Store { public
   static *; }`): R8 can't see a call made by name from native code. ZiguiBridge is kept by
   zigui.
