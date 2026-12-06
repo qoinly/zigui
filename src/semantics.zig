@@ -141,6 +141,9 @@ pub const Element = struct {
     range: [3]f32 = .{ 0, 0, 0 }, // min, max, now when has_range
     id: u32,
     hash: u32, // role, flags, range and strings: what a content change compares
+    // Role and label: what the user was told this element is. A bridge records it when it reads
+    // the element and hands it back to perform, which refuses if the id now names something else.
+    identity: u32,
     parent: u16,
     first_child: u16 = none,
     next_sibling: u16 = none,
@@ -386,16 +389,20 @@ pub const Action = enum {
 };
 
 // Runs an action on an element of the latest frame. False when the element is gone, stale, inert,
-// disabled, or has no such action. A true marks the window dirty; a bridge whose loop pauses
-// when idle still wakes it.
-pub fn perform(st: *State, id: u32, action: Action) bool {
+// disabled, hidden behind a modal, no longer what `identity` says the user was told (a positional
+// id that moved onto another control), or has no such action. A true marks the window dirty; a
+// bridge whose loop pauses when idle still wakes it.
+pub fn perform(st: *State, id: u32, action: Action, identity: u32) bool {
     if (comptime !enabled) return false;
     if (!st.fresh()) return false;
     const t = st.tables.?;
     const s = &t.snapshot;
     const i = t.maps[t.current_map].get(id) orelse return false;
     const e = &s.elements[i];
+    std.debug.assert(e.id == id);
     if (e.inert) return false;
+    if (i < s.exposed_start()) return false; // under an open modal, as it is to a finger
+    if (e.identity != identity) return false;
     const done = switch (action) {
         .activate => activate(st, s, e),
         .increment => call(s, e, .increment),
@@ -423,6 +430,8 @@ fn activate(st: *State, s: *const Snapshot, e: *const Element) bool {
     if (!e.visible() or st.paint == null) return false;
     const x = e.clip[0] + e.clip[2] / 2;
     const y = e.clip[1] + e.clip[3] / 2;
+    // Something else on top at its center would take the tap instead.
+    if (hit_test(st, x, y) != e.id) return false;
     st.paint.?.tap_at(x, y);
     return true;
 }
@@ -1025,6 +1034,7 @@ fn add_element(
         .clip = if (vis[2] > 0 and vis[3] > 0) vis else .{ vis[0], vis[1], 0, 0 },
         .id = id,
         .hash = 0,
+        .identity = 0,
         .parent = ctx.parent,
         .role = role,
         .depth = @intCast(@min(ctx.depth, 255)),
@@ -1069,6 +1079,7 @@ fn add_element(
     if (actionable and (el.label.len == 0 or el.fallback_label)) s.unlabeled +|= 1;
     el.action = add_action(w, n, sem, rect);
     el.hash = content_hash(s, &el);
+    el.identity = identity_hash(final_role, s.string(el.label));
     s.elements[index] = el;
     s.count += 1;
     if (sem) |x| if (x.screen) {
@@ -1209,6 +1220,14 @@ fn utf8_prefix(text: []const u8, max: usize) []const u8 {
     var end = max;
     while (end > 0 and (text[end] & 0xC0) == 0x80) end -= 1;
     return text[0..end];
+}
+
+fn identity_hash(role: Role, label: []const u8) u32 {
+    std.debug.assert(role != .none);
+    std.debug.assert(label.len <= label_bytes_max);
+    var h = std.hash.Wyhash.init(@backingInt(role));
+    h.update(label);
+    return @truncate(h.final());
 }
 
 fn content_hash(s: *const Snapshot, e: *const Element) u32 {
@@ -1441,6 +1460,12 @@ const Tap = struct {
     }
 };
 
+// What a bridge does: hand back the identity it read with the id.
+fn act(st: *State, id: u32, action: Action) bool {
+    const e = st.find(id) orelse return false;
+    return perform(st, id, action, e.identity);
+}
+
 fn id_of(s: *const Snapshot, label: []const u8) ?u32 {
     for (s.elements[0..s.count]) |*e| {
         if (std.mem.eql(u8, s.string(e.label), label)) return e.id;
@@ -1477,9 +1502,9 @@ test "a clickable row is one button labeled by its texts; loose text and heading
     try expect_element(s, 0, .heading, "History");
     try expect_element(s, 1, .button, "GET /users, 200 OK");
     try expect_element(s, 2, .text, "3 requests");
-    try std.testing.expect(perform(&t.semantics_state, s.elements[1].id, .activate));
+    try std.testing.expect(act(&t.semantics_state, s.elements[1].id, .activate));
     try std.testing.expectEqual(@as(u32, 1), tap.hits);
-    try std.testing.expect(!perform(&t.semantics_state, s.elements[0].id, .activate));
+    try std.testing.expect(!act(&t.semantics_state, s.elements[0].id, .activate));
 }
 
 test "an icon-only button reads the icon's name and counts as unlabeled; a label wins" {
@@ -1645,14 +1670,14 @@ test "a scroll exposes what is in view and a viewport beyond, and scrolls by pag
     for (s.elements[1..s.count]) |*e| visible += @intFromBool(e.visible());
     try std.testing.expect(visible >= 10 and visible <= 11);
     const row_id = id_of(s, "row 25").?;
-    try std.testing.expect(perform(&t.semantics_state, row_id, .scroll_forward));
+    try std.testing.expect(act(&t.semantics_state, row_id, .scroll_forward));
     try std.testing.expectEqual(@as(f32, 560), st.y);
     // The table describes the old offset now: nothing acts on it until the next frame.
-    try std.testing.expect(!perform(&t.semantics_state, row_id, .show));
+    try std.testing.expect(!act(&t.semantics_state, row_id, .show));
     _ = try t.collect_semantics();
     // Rows left out above and below moved, row 25 kept its id; showing it scrolls back.
     try std.testing.expectEqual(row_id, id_of(t.semantics_state.snapshot().?, "row 25").?);
-    try std.testing.expect(perform(&t.semantics_state, row_id, .show));
+    try std.testing.expect(act(&t.semantics_state, row_id, .show));
     try std.testing.expectEqual(@as(f32, 500), st.y);
 }
 
@@ -1701,7 +1726,7 @@ test "merge on a plain box makes a group; a labeled box below reads once; action
     const s = t.semantics_state.snapshot().?;
     try std.testing.expectEqual(@as(u16, 2), s.count);
     try expect_element(s, 0, .group, "Total, Price 4 dollars");
-    try std.testing.expect(perform(&t.semantics_state, s.elements[1].id, .increment));
+    try std.testing.expect(act(&t.semantics_state, s.elements[1].id, .increment));
     try std.testing.expectEqual(@as(u32, 1), tap.hits); // ctx came from the run state
 }
 
@@ -1722,4 +1747,57 @@ test "a clickable page holding controls is a tap catcher, not one button over ev
     try std.testing.expectEqual(@as(u16, 2), s.count);
     try expect_element(s, 0, .text, "Settings");
     try expect_element(s, 1, .button, "Wi-Fi");
+}
+
+test "an element under an open modal does not act, as it takes no finger" {
+    if (comptime !enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 400, 400);
+    defer t.deinit();
+    var tap: Tap = .{};
+    t.begin(&tap);
+    const click = zigui.on(Tap, Tap.hit);
+    const modal: Semantics = .{ .flags = .{ .modal = true }, .label = "Sheet" };
+    try t.layout(zigui.layers(&.{
+        zigui.row(.{ .on_click = click, .click_ctx = &tap }, &.{zigui.text("Behind", .{})}),
+        zigui.col(.{ .semantics = &modal }, &.{
+            zigui.row(.{ .on_click = click, .click_ctx = &tap }, &.{zigui.text("Inside", .{})}),
+        }),
+    }));
+    _ = try t.collect_semantics();
+    const s = t.semantics_state.snapshot().?;
+    try std.testing.expect(!act(&t.semantics_state, id_of(s, "Behind").?, .activate));
+    try std.testing.expectEqual(@as(u32, 0), tap.hits);
+    try std.testing.expect(act(&t.semantics_state, id_of(s, "Inside").?, .activate));
+    try std.testing.expectEqual(@as(u32, 1), tap.hits);
+}
+
+fn two_buttons(tap: *Tap, with_delete: bool) *Node {
+    const click = zigui.on(Tap, Tap.hit);
+    const cfg = node.Cfg{ .on_click = click, .click_ctx = tap };
+    const cancel = zigui.row(cfg, &.{zigui.text("Cancel", .{})});
+    if (!with_delete) return zigui.col(.{}, &.{cancel});
+    const delete = zigui.row(cfg, &.{zigui.text("Delete", .{})});
+    return zigui.col(.{}, &.{ delete, cancel });
+}
+
+test "a held id that moved onto another control is refused" {
+    if (comptime !enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 400, 400);
+    defer t.deinit();
+    var tap: Tap = .{};
+    t.begin(&tap);
+    try t.layout(two_buttons(&tap, false));
+    _ = try t.collect_semantics();
+    const cancel = t.semantics_state.snapshot().?.elements[0];
+    _ = t.arena.reset(.retain_capacity);
+    t.rects = .empty;
+    t.eng.clear();
+    t.begin(&tap);
+    try t.layout(two_buttons(&tap, true));
+    _ = try t.collect_semantics();
+    const s = t.semantics_state.snapshot().?;
+    // Unkeyed: "Delete" took the id "Cancel" had. The identity the reader holds says Cancel.
+    try std.testing.expectEqual(cancel.id, id_of(s, "Delete").?);
+    try std.testing.expect(!perform(&t.semantics_state, cancel.id, .activate, cancel.identity));
+    try std.testing.expectEqual(@as(u32, 0), tap.hits);
 }

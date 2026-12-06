@@ -96,14 +96,18 @@ after it (a toast in the hud) stays readable.
 
 When a screen reader activates an element, zigui runs, in order: its `actions.activate`, the
 box's `on_click`, or else a tap at the center of the element's visible part, through the same
-dispatch a finger uses. So a control that only registers a hit box inside its own drawing
-still works. A disabled element, one on a page mid-transition, and a container (text,
+dispatch a finger uses, and only if that element is the topmost one there. So a control that
+only registers a hit box inside its own drawing still works. A disabled element, one under an
+open modal, one on a page mid-transition, and a container (text,
 heading, dialog, group, list, scroll area, tab bar) do not activate: a dialog's tap outside
 is its `dismiss`, not its activation. So a clickable box keeps a control role (`.button`,
 `.link`, `.row`, ...) when you set one.
 
 Actions run between frames, against the last frame's tree, like taps do. If the window built
 another frame without collecting since, the action is refused and the screen reader retries.
+An action is also refused when the element's id now names something other than what the screen
+reader last read (see Identity): an unkeyed "Cancel" whose id an inserted "Delete" took is not
+pressed as "Delete".
 
 ## Identity
 
@@ -192,11 +196,20 @@ To answer the system's queries:
   strings with `string(e.label)` (UTF-8, not NUL-terminated). `rect` is the element in window
   points, `clip` its visible part (zero size: scrolled off; expose it as not visible).
   `st.find(id)` looks an element up by id between frames.
-- `perform(st, id, action)` for `activate`, `increment`, `decrement`, `dismiss`,
+- `perform(st, id, action, identity)` for `activate`, `increment`, `decrement`, `dismiss`,
   `long_press`, `scroll_forward`, `scroll_backward`, and `show` (scroll an element into view
   when the screen reader moves onto it). True if it ran; it marks the window dirty, and the
   bridge wakes its loop if the platform pauses it when idle. After a scroll the table is stale
-  until the next frame and further actions return false.
+  until the next frame and further actions return false. Elements before `exposed_start()`
+  (under a modal) never act.
+- **The identity check.** Each element carries `identity`, a hash of its role and label: what
+  the user was told it is. Ids can move (an unkeyed control's id goes to whatever now sits at
+  its position), so the bridge stores the identity next to the id every time it hands the
+  element's label or role to the platform (iOS: in the element object when VoiceOver reads its
+  label or traits; Android: when `createAccessibilityNodeInfo` builds the node), and passes the
+  stored value to `perform`. `perform` refuses when the element's current identity differs;
+  the platform then re-reads the element. Never pass the current identity from the table: that
+  defeats the check.
 - `hit_test(st, x, y)` returns the topmost exposed element under a point (touch exploration).
 
 Role mapping is the bridge's; keep it a comptime table with a test. On Android, never hand a
