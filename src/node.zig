@@ -75,10 +75,7 @@ pub const Node = struct {
     hover_bg: ?Rgba = null,
     border: ?Rgba = null,
     radius: f32 = 0,
-    corner_radii: ?[4]f32 = null, // per-corner tl,tr,bl,br; overrides `radius` when set
     border_width: f32 = 1,
-    border_dash: [2]f32 = .{ 0, 0 }, // dash px, gap px; (0,0) = solid
-    shadow: ?Shadow = null, // drawn under the box, in its shape
     // text (colour resolved at draw: explicit override, else muted/foreground)
     text: []const u8 = "",
     // The text's family and weight, resolved once a frame by shape_node for every measure
@@ -88,9 +85,6 @@ pub const Node = struct {
     muted: bool = false,
     font_size: f32 = 14,
     weight: FontWeight = .normal,
-    // Empty = the label default (system font / theme default resolved by the
-    // facade). Set to a registered family name to override per text node (mono).
-    font_family: []const u8 = "",
     leaf_measure: ?LeafMeasure = null,
     leaf_draw: ?LeafDraw = null,
     leaf_ctx: *anyopaque = undefined,
@@ -98,6 +92,36 @@ pub const Node = struct {
     // boxes/leaves.
     on_click: ?callbacks.ClickFn = null,
     click_ctx: ?*anyopaque = null,
+    // A text node clamps to one line with a trailing ellipsis instead of wrapping.
+    truncate: bool = false,
+    // Clip children to this node's box at draw time, WITHOUT the scroll viewport's layout override
+    // (min-size 0 / natural-height child). Layout (incl. flex_grow) is unchanged, so a grow child
+    // still fills the box; only what overflows the box is clipped. Use for a fixed/flex region whose
+    // content must not bleed past its bounds (e.g. a resizable pane) but that still grows to fit.
+    clip: bool = false,
+    children: []const *Node = &.{},
+    // nil until register; a stray draw before register then reads benign-empty
+    // bounds instead of UB.
+    id: LayoutId = LayoutId.nil,
+    // The fields few nodes set, kept out of line so a frame of plain boxes and text
+    // writes and walks less memory. In the frame arena with the node: never kept
+    // across frames. Read through ext().
+    extra: ?*const NodeExtra = null,
+
+    pub fn ext(n: *const Node) *const NodeExtra {
+        return n.extra orelse &no_extra;
+    }
+};
+
+const no_extra: NodeExtra = .{};
+
+pub const NodeExtra = struct {
+    corner_radii: ?[4]f32 = null, // per-corner tl,tr,bl,br; overrides `radius` when set
+    border_dash: [2]f32 = .{ 0, 0 }, // dash px, gap px; (0,0) = solid
+    shadow: ?Shadow = null, // drawn under the box, in its shape
+    // Empty = the label default (system font / theme default resolved by the
+    // facade). Set to a registered family name to override per text node (mono).
+    font_family: []const u8 = "",
     // Make this box draggable (e.g. a sidebar row): on_drag fires on press and each
     // pointer move with (x, y), on_drag_end on release, both with click_ctx. A drag
     // capture supersedes on_click, so do a plain-click action inside on_drag_end when
@@ -118,8 +142,6 @@ pub const Node = struct {
     // A label for the debug layout dump and overlay, so a node can be found by name.
     // Layout and drawing ignore it.
     name: []const u8 = "",
-    // A text node clamps to one line with a trailing ellipsis instead of wrapping.
-    truncate: bool = false,
     ink_center: bool = false, // a text node centers its glyph ink in its box (Txt.ink_center)
     // Laid-out absolute rect written at draw; lets a container anchor an overlay
     // (menu/popover) to itself, the way the kit triggers expose their rect_out.
@@ -135,12 +157,6 @@ pub const Node = struct {
     // This box and everything drawn after it cover all drawn before, text included: for an
     // overlay's scrim, which the text under it would otherwise show through.
     layer: bool = false,
-    // Clip children to this node's box at draw time, WITHOUT the scroll viewport's layout override
-    // (min-size 0 / natural-height child). Layout (incl. flex_grow) is unchanged, so a grow child
-    // still fills the box; only what overflows the box is clipped. Use for a fixed/flex region whose
-    // content must not bleed past its bounds (e.g. a resizable pane) but that still grows to fit.
-    clip: bool = false,
-    children: []const *Node = &.{},
     // A scroll viewport: clips its child to its box and offsets it by state.y.
     scroll: ?*ScrollState = null,
     scroll_bar: ScrollBar = .hidden,
@@ -151,9 +167,6 @@ pub const Node = struct {
     // A push transition: two full-width pages [base, pushed]; the base parallaxes left and
     // dims while pushed slides in over it. The eased progress 0..1. null = not a parallax.
     parallax_t: ?f32 = null,
-    // nil until register; a stray draw before register then reads benign-empty
-    // bounds instead of UB.
-    id: LayoutId = LayoutId.nil,
 };
 
 // Wrap a kit component as a leaf node. The component's adapter passes its measure
@@ -209,9 +222,9 @@ pub const Cfg = struct {
     rect_out: ?*[4]f32 = null,
     // Crisp custom overlay: mask body text-sprites behind this box (see Node).
     backdrop_mask: bool = false,
-    // Frosted glass behind this box; see Node.frost.
+    // Frosted glass behind this box; see NodeExtra.frost.
     frost: bool = false,
-    // Starts a z-order layer here; see Node.layer.
+    // Starts a z-order layer here; see NodeExtra.layer.
     layer: bool = false,
     // Clip children to this box at draw time (layout/grow unchanged); see Node.clip.
     clip: bool = false,
@@ -287,26 +300,58 @@ fn make(a: A, n: Node) *Node {
     return p;
 }
 
+// The out-of-line fields in the arena, for a node that sets at least one of them:
+// the builders test their options first, so most nodes carry no extra at all.
+fn extra_of(a: A, e: NodeExtra) *const NodeExtra {
+    const p = a.create(NodeExtra) catch @panic("node arena oom");
+    p.* = e;
+    std.debug.assert(p != &no_extra);
+    std.debug.assert(!std.meta.eql(p.*, no_extra));
+    return p;
+}
+
 // A `&.{...}` children literal is a STACK temporary that dies with the caller's
 // expression; dupe into the arena so the returned node owns it (else it dangles).
 fn own_kids(a: A, kids: []const *Node) []const *Node {
     return a.dupe(*Node, kids) catch @panic("node arena oom");
 }
 
+// Whether a box sets any field that lives in NodeExtra. Empty strings count as unset
+// whatever their address, so a plain row allocates nothing beyond its Node.
+fn box_has_extra(cfg: *const Cfg) bool {
+    // A field added to either struct must be weighed here: Cfg fields that land in
+    // NodeExtra need a term below, or the box drops them.
+    comptime std.debug.assert(@typeInfo(NodeExtra).@"struct".field_names.len == 20);
+    comptime std.debug.assert(@typeInfo(Cfg).@"struct".field_names.len == 37);
+    const dash = cfg.border_dash[0] != 0 or cfg.border_dash[1] != 0;
+    const drag = cfg.on_drag != null or cfg.on_drag_end != null or cfg.on_drag_cancel != null;
+    const draw = cfg.radii != null or dash or cfg.shadow != null or cfg.frost or cfg.layer;
+    const touch = drag or cfg.yield_vertical or cfg.on_long_press != null;
+    const tags = cfg.hover_id.len > 0 or cfg.name.len > 0 or cfg.rect_out != null;
+    return draw or touch or tags or cfg.backdrop_mask;
+}
+
 fn box(a: A, dir: FlexDirection, cfg: Cfg, kids: []const *Node) *Node {
-    return make(a, .{
+    // Built in place in the arena: a Node is a few hundred bytes, and a table writes
+    // tens of thousands a frame.
+    const n = a.create(Node) catch @panic("node arena oom");
+    n.* = .{
         .kind = .box,
         .style = style_of(cfg, dir),
         .bg = cfg.bg,
         .hover_bg = cfg.hover_bg,
         .border = cfg.border,
         .radius = cfg.radius,
-        .corner_radii = cfg.radii,
         .border_width = cfg.border_width,
-        .border_dash = cfg.border_dash,
-        .shadow = cfg.shadow,
         .on_click = cfg.on_click,
         .click_ctx = cfg.click_ctx,
+        .clip = cfg.clip,
+        .children = own_kids(a, kids),
+    };
+    if (box_has_extra(&cfg)) n.extra = extra_of(a, .{
+        .corner_radii = cfg.radii,
+        .border_dash = cfg.border_dash,
+        .shadow = cfg.shadow,
         .on_drag = cfg.on_drag,
         .on_drag_end = cfg.on_drag_end,
         .on_drag_cancel = cfg.on_drag_cancel,
@@ -317,10 +362,11 @@ fn box(a: A, dir: FlexDirection, cfg: Cfg, kids: []const *Node) *Node {
         .backdrop_mask = cfg.backdrop_mask,
         .frost = cfg.frost,
         .layer = cfg.layer,
-        .clip = cfg.clip,
         .name = cfg.name,
-        .children = own_kids(a, kids),
     });
+    std.debug.assert(n.children.len == kids.len);
+    std.debug.assert(n.ext().rect_out == cfg.rect_out);
+    return n;
 }
 
 pub fn col(a: A, cfg: Cfg, kids: []const *Node) *Node {
@@ -360,7 +406,8 @@ pub fn grid_cols(a: A, spec: tokens.GridCols, cfg: Cfg, kids: []const *Node) *No
 }
 
 pub fn text(a: A, s: []const u8, o: Txt) *Node {
-    return make(a, .{
+    const n = a.create(Node) catch @panic("node arena oom"); // in place, as box
+    n.* = .{
         .kind = .text,
         .text = s,
         .font_size = o.size,
@@ -368,9 +415,13 @@ pub fn text(a: A, s: []const u8, o: Txt) *Node {
         .muted = o.muted,
         .color = o.color,
         .truncate = o.truncate,
-        .ink_center = o.ink_center,
-        .font_family = o.font_family,
-    });
+    };
+    if (o.ink_center or o.font_family.len > 0) {
+        n.extra = extra_of(a, .{ .ink_center = o.ink_center, .font_family = o.font_family });
+    }
+    std.debug.assert(n.text.ptr == s.ptr);
+    std.debug.assert(n.ext().font_family.len == o.font_family.len);
+    return n;
 }
 
 pub fn spacer(a: A) *Node {
@@ -418,14 +469,16 @@ pub fn scroll(a: A, state: *ScrollState, o: ScrollOpts, child: *Node) *Node {
     // min-content height is the tall child, so a fixed-height ancestor can't bound
     // it and the content overflows the container instead of scrolling within it.
     style.min_height = .{ .px = 0 };
-    return make(a, .{
+    const n = make(a, .{
         .kind = .box,
         .style = style,
         .bg = o.bg,
-        .scroll = state,
-        .scroll_bar = o.bar,
+        .extra = extra_of(a, .{ .scroll = state, .scroll_bar = o.bar }),
         .children = own_kids(a, &.{child}),
     });
+    std.debug.assert(n.ext().scroll == state);
+    std.debug.assert(n.children.len == 1);
+    return n;
 }
 
 pub const SlideOpts = struct {
@@ -452,7 +505,7 @@ pub fn slide(a: A, o: SlideOpts, kids: []const *Node) *Node {
     return make(a, .{
         .kind = .box,
         .style = style_of(.{ .grow = 1, .width = o.width }, .row),
-        .slide_px = o.dx,
+        .extra = extra_of(a, .{ .slide_px = o.dx }),
         .children = own_kids(a, kids),
     });
 }
@@ -470,7 +523,7 @@ pub fn parallax(a: A, width: f32, t: f32, base: *Node, pushed: *Node) *Node {
     return make(a, .{
         .kind = .box,
         .style = style_of(.{ .grow = 1, .width = width }, .row),
-        .parallax_t = t,
+        .extra = extra_of(a, .{ .parallax_t = t }),
         .children = own_kids(a, &.{ base, pushed }),
     });
 }
@@ -522,7 +575,7 @@ fn text_measure(ctx: *anyopaque, proposal: geometry.SizeProposal) geometry.Size(
     std.debug.assert(n.kind == .text);
     const b = measure_b orelse return approx_text(n, proposal);
     var sty = label.Style{ .font_size = n.font_size, .weight = n.weight, .font_id = n.font_id };
-    if (n.font_family.len > 0) sty.font_family = n.font_family;
+    if (n.ext().font_family.len > 0) sty.font_family = n.ext().font_family;
     // A truncating label is a single clamped line, never wrapped: report a
     // single-line height (so flex cross-centering keeps it vertically centered
     // instead of top-anchored inside a two-line box) and a 0 min-content (free to
@@ -603,7 +656,7 @@ fn collect(eng: *LayoutEngine, a: A, n: *Node, depth: u32, out: *std.ArrayList(R
     if (depth > MAX_DEPTH) return;
     const r = eng.get_bounds(n.id);
     try out.append(a, .{
-        .name = n.name,
+        .name = n.ext().name,
         .kind = kind_name(@backingInt(n.kind)),
         .text = n.text,
         .depth = depth,
@@ -624,7 +677,7 @@ fn register_tree(eng: *LayoutEngine, b: ?*RenderBuilder, n: *Node, depth: u32) R
     if (b) |rb| shape_node(rb, n);
     if (n.kind == .text and n.text.len > 0) {
         const in = text_inputs(n);
-        const parts = [_][]const u8{ std.mem.asBytes(&in), n.text, n.font_family };
+        const parts = [_][]const u8{ std.mem.asBytes(&in), n.text, n.ext().font_family };
         n.id = try eng.add_measured_node(n.style, text_measure, n, &parts);
     } else {
         n.id = try eng.add_node(n.style);
@@ -680,6 +733,7 @@ fn draw_tree(
     std.debug.assert(depth <= MAX_DEPTH);
     if (depth > MAX_DEPTH) return;
     const r = eng.get_bounds(n.id);
+    const e = n.ext();
     const x = r.origin.x + ox;
     const y = r.origin.y + oy;
     if (g_cull) |c| if (!cull_overlaps(c, .{ x, y, r.size.width, r.size.height })) {
@@ -687,11 +741,12 @@ fn draw_tree(
     };
     // For a backdrop-masking box: everything in the sprite buffer now is "behind"
     // (the body); after this node's subtree draws, hide those sprites under its rect.
-    const mask_from: usize = if (n.backdrop_mask) b.sprites.items.len else 0;
-    if (n.layer) if (pc) |p| p.mark_layer(b);
+    const mask_from: usize = if (e.backdrop_mask) b.sprites.items.len else 0;
+    if (e.layer) if (pc) |p| p.mark_layer(b);
     // Register the click target before recursing so a clickable child (added
     // later) wins over a clickable parent in the newest-first hit walk.
-    if (pc) |p| if (n.on_click != null or n.on_drag != null or n.on_long_press != null or n.hover_id.len > 0) {
+    const target = n.on_click != null or e.on_drag != null or e.on_long_press != null;
+    if (pc) |p| if (target or e.hover_id.len > 0) {
         try p.add_hitbox(.{
             .x = x,
             .y = y,
@@ -699,21 +754,30 @@ fn draw_tree(
             .h = r.size.height,
             // A drag capture (on_point) supersedes on_click in the press dispatch, so a
             // draggable box does its click via on_drag_end (no-movement release).
-            .on_click = if (n.on_drag == null) n.on_click else null,
-            .on_point = n.on_drag,
-            .on_drag_end = n.on_drag_end,
-            .on_drag_cancel = n.on_drag_cancel,
-            .yield_vertical = n.yield_vertical,
-            .on_long_press = n.on_long_press,
-            .hover_id = n.hover_id,
+            .on_click = if (e.on_drag == null) n.on_click else null,
+            .on_point = e.on_drag,
+            .on_drag_end = e.on_drag_end,
+            .on_drag_cancel = e.on_drag_cancel,
+            .yield_vertical = e.yield_vertical,
+            .on_long_press = e.on_long_press,
+            .hover_id = e.hover_id,
             .ctx = n.click_ctx,
         });
     };
-    if (n.rect_out) |ro| ro.* = .{ x, y, r.size.width, r.size.height };
-    if (n.frost) if (pc) |p| frost(p, b, n, .{ x, y, r.size.width, r.size.height });
+    if (e.rect_out) |ro| ro.* = .{ x, y, r.size.width, r.size.height };
+    if (e.frost) if (pc) |p| frost(p, b, n, .{ x, y, r.size.width, r.size.height });
     if (comptime builtin.mode == .debug) {
         if (debug.any_on() and dbg_n < dbg_buf.len) {
-            dbg_buf[dbg_n] = .{ .x = x, .y = y, .w = r.size.width, .h = r.size.height, .depth = @intCast(@min(depth, 65535)), .kind = @backingInt(n.kind), .text = n.text, .name = n.name };
+            dbg_buf[dbg_n] = .{
+                .x = x,
+                .y = y,
+                .w = r.size.width,
+                .h = r.size.height,
+                .depth = @intCast(@min(depth, 65535)),
+                .kind = @backingInt(n.kind),
+                .text = n.text,
+                .name = e.name,
+            };
             dbg_n += 1;
         }
     }
@@ -723,21 +787,22 @@ fn draw_tree(
     } else null;
     switch (n.kind) {
         .box => {
-            if (n.shadow) |sh| {
+            if (e.shadow) |sh| {
                 if (sh.blur > 0) try draw_shadow(b, n, sh, .{ x, y, r.size.width, r.size.height });
             }
             const fill = hover_fill orelse n.bg;
             if (fill != null or n.border != null) {
                 var q = Quad.init(x, y, r.size.width, r.size.height);
                 if (fill) |bg| _ = q.set_background(bg);
-                if (n.corner_radii) |cr| {
+                if (e.corner_radii) |cr| {
                     _ = q.set_corner_radii(cr[0], cr[1], cr[2], cr[3]);
                 } else {
                     _ = q.set_corner_radius(n.radius);
                 }
                 if (n.border) |bc| {
                     _ = q.set_border_color(bc).set_border_width(n.border_width);
-                    if (n.border_dash[0] > 0) _ = q.set_border_dash(n.border_dash[0], n.border_dash[1]);
+                    const dash = e.border_dash;
+                    if (dash[0] > 0) _ = q.set_border_dash(dash[0], dash[1]);
                 }
                 try b.append_quad(q);
             }
@@ -749,35 +814,35 @@ fn draw_tree(
                 .color = text_color(theme, n),
                 .font_id = n.font_id,
             };
-            if (n.font_family.len > 0) sty.font_family = n.font_family;
+            if (e.font_family.len > 0) sty.font_family = e.font_family;
             const spr0 = b.sprites.items.len;
             if (n.truncate) {
                 _ = try label.render_clamped(b, x, y, n.text, r.size.width, sty);
             } else {
                 _ = try label.render_wrapped(b, x, y, n.text, sty, r.size.width);
             }
-            if (n.ink_center) center_ink(b.sprites.items[spr0..], x, r.size.width);
+            if (e.ink_center) center_ink(b.sprites.items[spr0..], x, r.size.width);
         },
         .leaf => if (n.leaf_draw) |d| {
             try d(b, n.leaf_ctx, .{ .origin = .{ .x = x, .y = y }, .size = r.size });
         },
     }
-    if (n.scroll) |st| {
+    if (e.scroll) |st| {
         const view = [4]f32{ x, y, r.size.width, r.size.height };
         try draw_scroll(b, eng, theme, n, depth, ox, oy, pc, view, st);
-        if (n.backdrop_mask) mask_backdrop(b, mask_from, view);
+        if (e.backdrop_mask) mask_backdrop(b, mask_from, view);
         return;
     }
-    if (n.slide_px) |dx| {
+    if (e.slide_px) |dx| {
         const view = [4]f32{ x, y, r.size.width, r.size.height };
         try draw_slide(b, eng, theme, n, depth, ox, oy, view, dx);
-        if (n.backdrop_mask) mask_backdrop(b, mask_from, view);
+        if (e.backdrop_mask) mask_backdrop(b, mask_from, view);
         return;
     }
-    if (n.parallax_t) |t| {
+    if (e.parallax_t) |t| {
         const view = [4]f32{ x, y, r.size.width, r.size.height };
         try draw_parallax(b, eng, theme, n, depth, .{ ox, oy }, view, t, pc);
-        if (n.backdrop_mask) mask_backdrop(b, mask_from, view);
+        if (e.backdrop_mask) mask_backdrop(b, mask_from, view);
         return;
     }
     if (n.clip) {
@@ -798,11 +863,11 @@ fn draw_tree(
         };
         for (b.sprites.items[spr0..]) |*s| s.clip_bounds = clip_isect(s.clip_bounds, view);
         for (b.color_sprites.items[cspr0..]) |*s| s.clip_bounds = clip_isect(s.clip_bounds, view);
-        if (n.backdrop_mask) mask_backdrop(b, mask_from, view);
+        if (e.backdrop_mask) mask_backdrop(b, mask_from, view);
         return;
     }
     for (n.children) |child| try draw_tree(b, eng, theme, child, depth + 1, ox, oy, pc);
-    if (n.backdrop_mask) mask_backdrop(b, mask_from, .{ x, y, r.size.width, r.size.height });
+    if (e.backdrop_mask) mask_backdrop(b, mask_from, .{ x, y, r.size.width, r.size.height });
 }
 
 // A frost takes one corner radius. A box whose top and bottom corners differ (a sheet: its
@@ -816,7 +881,7 @@ fn frost(p: *paint.PaintContext, b: *const RenderBuilder, n: *const Node, rect: 
     std.debug.assert(rect[2] >= 0);
     std.debug.assert(rect[3] >= 0);
     const one = [6]f32{ rect[0], rect[1], rect[2], rect[3], n.radius, 1 };
-    const cr = n.corner_radii orelse return p.add_frost(b, one);
+    const cr = n.ext().corner_radii orelse return p.add_frost(b, one);
     const top = @max(cr[0], cr[1]);
     const bottom = @max(cr[2], cr[3]);
     // Too short for two to cover its sides between the corners: the larger radius, as before.
@@ -834,7 +899,7 @@ fn draw_shadow(b: *RenderBuilder, n: *const Node, sh: Shadow, rect: [4]f32) Rend
     const e = sh.blur;
     var q = Quad.init(rect[0] - e, rect[1] + sh.y - e, rect[2] + 2 * e, rect[3] + 2 * e);
     _ = q.set_background(sh.color).set_shadow(sh.blur, sh.y);
-    if (n.corner_radii) |cr| {
+    if (n.ext().corner_radii) |cr| {
         _ = q.set_corner_radii(cr[0], cr[1], cr[2], cr[3]);
     } else {
         _ = q.set_corner_radius(n.radius);
@@ -1100,7 +1165,7 @@ fn draw_culled(
     const r = eng.get_bounds(n.id);
     const x = r.origin.x + ox;
     const y = r.origin.y + oy;
-    if (n.rect_out) |ro| ro.* = .{ x, y, r.size.width, r.size.height };
+    if (n.ext().rect_out) |ro| ro.* = .{ x, y, r.size.width, r.size.height };
     if (n.kind == .leaf) if (n.leaf_draw) |d| {
         const prims = b.prims.items.len;
         const sprites = b.sprites.items.len;
@@ -1112,8 +1177,8 @@ fn draw_culled(
     };
     // The children sit where draw_tree would put them: a scroll's under its offset, a
     // slide's beside its page. A parallax's depend on its clock, so they keep the box's.
-    const cx = ox + (n.slide_px orelse 0);
-    const cy = oy - if (n.scroll) |st| st.y else 0;
+    const cx = ox + (n.ext().slide_px orelse 0);
+    const cy = oy - if (n.ext().scroll) |st| st.y else 0;
     for (n.children) |child| try draw_culled(b, eng, child, depth + 1, cx, cy, pc);
 }
 
@@ -1205,7 +1270,8 @@ fn draw_scroll(
     for (b.sprites.items[spr0..]) |*s| s.clip_bounds = clip_isect(s.clip_bounds, view);
     for (b.color_sprites.items[cspr0..]) |*s| s.clip_bounds = clip_isect(s.clip_bounds, view);
 
-    if (max_y > 0 and n.scroll_bar == .auto) try draw_scrollbar(b, theme, view, content_h, st.y);
+    const bar = n.ext().scroll_bar;
+    if (max_y > 0 and bar == .auto) try draw_scrollbar(b, theme, view, content_h, st.y);
 }
 
 const SCROLLBAR_W: f32 = 6;
@@ -1430,7 +1496,7 @@ fn text_family(n: *const Node) []const u8 {
     std.debug.assert(n.kind == .text);
     const default = (label.Style{}).font_family;
     std.debug.assert(default.len > 0);
-    return if (n.font_family.len > 0) n.font_family else default;
+    return if (n.ext().font_family.len > 0) n.ext().font_family else default;
 }
 
 test "switching ligatures changes every text node's measure inputs" {
@@ -1440,4 +1506,48 @@ test "switching ligatures changes every text node's measure inputs" {
     const after = text_inputs(&n);
     try std.testing.expect(before.shaping != after.shaping);
     try std.testing.expect(!std.mem.eql(u8, std.mem.asBytes(&before), std.mem.asBytes(&after)));
+}
+
+test "a plain box or text carries no extra, a box with a rare field carries one" {
+    comptime std.debug.assert(@sizeOf(Node) <= 336); // the hot part a frame writes per node
+    var buf: [16 * 1024]u8 = undefined;
+    var fba = std.heap.FixedBufferAllocator.init(&buf);
+    const a = fba.allocator();
+    const plain = col(a, .{ .pad = .md, .bg = .{ .r = 1, .g = 1, .b = 1, .a = 1 } }, &.{});
+    try std.testing.expect(plain.extra == null);
+    try std.testing.expectEqual(@as(?*[4]f32, null), plain.ext().rect_out);
+    const label_node = text(a, "x", .{});
+    try std.testing.expect(label_node.extra == null);
+    var rect: [4]f32 = .{ 0, 0, 0, 0 };
+    const anchored = row(a, .{ .rect_out = &rect, .name = "anchor" }, &.{label_node});
+    try std.testing.expect(anchored.extra != null);
+    try std.testing.expectEqual(@as(?*[4]f32, &rect), anchored.ext().rect_out);
+    try std.testing.expectEqualStrings("anchor", anchored.ext().name);
+    const mono = text(a, "y", .{ .font_family = "mono" });
+    try std.testing.expectEqualStrings("mono", mono.ext().font_family);
+}
+
+test "every box option that lives in NodeExtra makes the box carry one" {
+    var buf: [64 * 1024]u8 = undefined;
+    var fba = std.heap.FixedBufferAllocator.init(&buf);
+    const a = fba.allocator();
+    const S = struct {
+        fn drag(_: ?*anyopaque, _: f32, _: f32) void {}
+        fn end(_: ?*anyopaque) void {}
+        fn press(_: ?*anyopaque) void {}
+    };
+    var rect: [4]f32 = .{ 0, 0, 0, 0 };
+    const black: Rgba = .{ .r = 0, .g = 0, .b = 0, .a = 1 };
+    const one_each = [_]Cfg{
+        .{ .radii = .{ 1, 1, 1, 1 } }, .{ .border_dash = .{ 2, 0 } },
+        .{ .border_dash = .{ 0, 2 } }, .{ .shadow = .{ .color = black, .blur = 2 } },
+        .{ .on_drag = S.drag },        .{ .on_drag_end = S.end },
+        .{ .on_drag_cancel = S.end },  .{ .yield_vertical = true },
+        .{ .on_long_press = S.press }, .{ .hover_id = "h" },
+        .{ .rect_out = &rect },        .{ .backdrop_mask = true },
+        .{ .frost = true },            .{ .layer = true },
+        .{ .name = "n" },
+    };
+    for (one_each) |cfg| try std.testing.expect(col(a, cfg, &.{}).extra != null);
+    try std.testing.expect(col(a, .{ .name = "", .hover_id = "" }, &.{}).extra == null);
 }

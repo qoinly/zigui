@@ -249,7 +249,7 @@ test "navigation bar: the body's width, the gesture inset filled only when run t
         try std.testing.expectEqual(@as(f32, 0), bar.children[0].style.height.px); // no rule
         const fill: f32 = if (to_bottom) 24 else 0; // 915 - 891
         try std.testing.expectEqual(fill, bar.children[2].style.height.px);
-        try std.testing.expect(bar.backdrop_mask);
+        try std.testing.expect(bar.ext().backdrop_mask);
     }
     // Set into a pane: the pane's ground under a one-pixel rule.
     var in_pane = o;

@@ -23,6 +23,10 @@ fn inc(app: *App) void { app.count += 1; }
   The frame supplies all three; you pass options and children.
 - The tree is built into a per-frame arena that resets after the draw. Never
   retain a `*Node` or a `*Frame` past the call - both die with the frame.
+- A `Node` holds the fields most nodes use. The rest (drag and long-press
+  handlers, `rect_out`, `name`, `hover_id`, shadow, corner radii, scroll, slide,
+  frost, layer, font family) sit in a `NodeExtra` allocated with the node only
+  when one is set; read them with `node.ext()`, which never returns null.
 
 There is no diff and no reconciliation. Rebuilding is the update. Identity for
 stateful widgets is the state pointer you keep in your own struct (see
