@@ -66,7 +66,11 @@ pub fn plan(
     const content = @as(f32, @floatFromInt(o.count)) * o.row_height;
     const at = if (viewport_h > 0) @min(y, @max(content - viewport_h, 0)) else y;
     const over = @max(o.overscan_px, 0); // a negative or NaN overscan is none
-    const ahead = if (std.math.isFinite(lead)) lead else 0;
+    // The window holds at most MAX_BUILT rows, cut from its far end. A lead longer than the
+    // room left past the viewport and overscan would push the viewport's own rows past the
+    // cut (a long step up), so it stretches only that far. Two rows spare for rounding.
+    const room = @max(@as(f32, MAX_BUILT - 2) * o.row_height - view - 2 * over, 0);
+    const ahead = if (std.math.isFinite(lead)) std.math.clamp(lead, -room, room) else 0;
     const top = @max(at - over + @min(ahead, 0), 0);
     const bottom = @max(at + view + over + @max(ahead, 0), 0);
     const first: usize = @min(row_at(top, o.row_height), o.count - 1);
@@ -278,4 +282,35 @@ test "the window reaches ahead by the pending move in its direction only" {
     try std.testing.expectEqual(@as(usize, 6), out.items.len); // a NaN move is none
     try std.testing.expectEqual(@as(f32, -120), pending_move(120, 0)); // wheel up moves y up
     try std.testing.expectApproxEqAbs(@as(f32, 30), pending_move(0, 900), 0.001); // 1/30 s
+}
+
+test "a long step up still builds the rows in the viewport" {
+    var out: std.ArrayList(usize) = .empty;
+    defer out.deinit(std.testing.allocator);
+    const o: VirtualListOpts = .{ .count = 100_000, .row_height = 20 };
+    // The audit's case: row 5000 at the top of a 100 view, the wheel 30000 up.
+    try plan(std.testing.allocator, &o, 100_000, 100, -30_000, &out);
+    try std.testing.expect(std.mem.indexOfScalar(usize, out.items, 5000) != null);
+    try std.testing.expect(std.mem.indexOfScalar(usize, out.items, 5004) != null);
+}
+
+test "for any lead the viewport's rows are inside the window" {
+    var out: std.ArrayList(usize) = .empty;
+    defer out.deinit(std.testing.allocator);
+    var prng = std.Random.DefaultPrng.init(0x5EED);
+    const rng = prng.random();
+    for (0..2000) |_| {
+        const h: f32 = @floatFromInt(rng.intRangeAtMost(u32, 8, 60));
+        const count = rng.intRangeAtMost(usize, 1, 200_000);
+        const view: f32 = @floatFromInt(rng.intRangeAtMost(u32, 50, 2000));
+        const total = @as(f32, @floatFromInt(count)) * h;
+        const y = rng.float(f32) * @max(total - view, 0);
+        const lead = (rng.float(f32) * 2 - 1) * 1e6;
+        const o: VirtualListOpts = .{ .count = count, .row_height = h };
+        try plan(std.testing.allocator, &o, y, view, lead, &out);
+        const seen_first = @min(row_at(y, h), count - 1);
+        const seen_last = @min(row_at(y + view, h), count - 1);
+        try std.testing.expect(out.items[0] <= seen_first);
+        try std.testing.expect(out.items[out.items.len - 1] >= seen_last);
+    }
 }
