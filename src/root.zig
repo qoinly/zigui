@@ -128,6 +128,9 @@ pub const semantics = struct {
     pub const Sink = impl.Sink;
     pub const EmitFn = impl.EmitFn;
     pub const announce = impl.announce;
+    // A non-zero u64 key from a string id (a record's uuid): for `Semantics.key` and a list
+    // tile's `key`.
+    pub const key_of = impl.key_of;
 };
 pub const Semantics = semantics.Semantics;
 

@@ -160,7 +160,8 @@ in its *scope*. A scope starts at a box with a `key`, at each `scroll`, and at t
   left out) does not move the ids of what is on screen.
 
 **Key per-item rows by the item, never by position or label.** A row that stands for a record
-(an invoice, a request, a contact) gets `.semantics = &.{ .key = record.id }` (a list tile:
+(an invoice, a request, a contact) gets `.semantics = &.{ .key = record.id }` (a string id:
+`zigui.semantics.key_of(record.id)`) (a list tile:
 `.key = record.id`); a `virtual_list`
 gets `.key = fn (key_ctx, index) u64` returning the id of the item at `index` (without it, rows
 are keyed by index). Then a Delete held by VoiceOver in row "Invoice 42" still deletes invoice
