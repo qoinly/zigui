@@ -8,7 +8,11 @@ zigui can tell you where everything landed. Two tools read the laid-out tree:
 - **The dump** writes one JSON line per node to the log, so you can check a
   layout as numbers instead of judging pixels.
 
-Both exist only in Debug builds. A release build compiles them out completely.
+Both exist only in Debug builds, or in a build made with `-Ddev_tools` (`iosApp` and
+`androidApk` take `.dev_tools = true`; `zigui.app` reads `-Ddev_tools`). An iOS simulator build
+is never Debug, so use `-Ddev_tools` there and set the toggle for the launch:
+`SIMCTL_CHILD_ZIGUI_DEBUG=semantics xcrun simctl launch --console-pty <udid> <bundle id>`.
+Otherwise a release build compiles them out completely.
 
 ## Turning it on
 

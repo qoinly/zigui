@@ -40,6 +40,13 @@ pub fn build(b: *std.Build) void {
     semantics_options.addOption(bool, "enabled", semantics_on);
     zigui.addOptions("semantics_options", semantics_options);
 
+    // -Ddev_tools keeps the debug overlay, dumps and semantics lint in a release build: the iOS
+    // simulator build is never Debug (docs/debugging.md).
+    const zigui_options = b.addOptions();
+    const dev_tools = b.option(bool, "dev_tools", "Debug tools in any build") orelse false;
+    zigui_options.addOption(bool, "dev_tools", dev_tools);
+    zigui.addOptions("zigui_options", zigui_options);
+
     const zigui_tests = b.addTest(.{ .root_module = zigui });
     const run_zigui_tests = b.addRunArtifact(zigui_tests);
 
@@ -320,6 +327,8 @@ pub const AndroidApkOptions = struct {
     pg_confs: []const std.Build.LazyPath = &.{},
     // Screen reader support; false compiles it out (docs/semantics.md).
     semantics: bool = true,
+    // The debug overlay, dumps and lint in this build too (docs/debugging.md).
+    dev_tools: bool = false,
 };
 
 // A library's res/ directory and the package its R class belongs to.
@@ -742,6 +751,7 @@ fn android_lib(
         .android_qr_scanner = opts.include_qr_scanner,
         .android_java_bridge = opts.include_java_bridge,
         .semantics = opts.semantics,
+        .dev_tools = opts.dev_tools,
     });
     const zigui = zigui_dep.module("zigui");
     const lib = b.addLibrary(.{
@@ -833,6 +843,8 @@ pub const IOSAppOptions = struct {
     include_swift_bridge: bool = false,
     // Screen reader support; false compiles it out (docs/semantics.md).
     semantics: bool = true,
+    // The debug overlay, dumps and lint in this build too (docs/debugging.md).
+    dev_tools: bool = false,
 };
 
 // Null on a non-macOS host: the simulator SDK and simctl come with Xcode, and resolving the SDK
@@ -855,6 +867,7 @@ pub fn iosApp(b: *std.Build, opts: IOSAppOptions) ?*std.Build.Step {
         .ios_bundle_id = opts.bundle_id,
         .ios_swift_bridge = opts.include_swift_bridge,
         .semantics = opts.semantics,
+        .dev_tools = opts.dev_tools,
     });
     const zigui = zigui_dep.module("zigui");
     const exe = b.addExecutable(.{
@@ -1043,6 +1056,7 @@ pub fn app(b: *std.Build, opts: AppOptions) void {
     const optimize = b.standardOptimizeOption(.{});
     const device = b.option([]const u8, "device", "device id for `zig build run`") orelse "";
     const semantics = b.option(bool, "semantics", "Screen reader support (default on)") orelse true;
+    const dev_tools = b.option(bool, "dev_tools", "Debug tools in any build") orelse false;
     var targets: [3]RunTarget = undefined;
     var n: u8 = 0;
     if (opts.desktop) |d| {
@@ -1068,6 +1082,7 @@ pub fn app(b: *std.Build, opts: AppOptions) void {
             .include_qr_scanner = a.include_qr_scanner,
             .include_java_bridge = a.include_java_bridge,
             .semantics = semantics,
+            .dev_tools = dev_tools,
         });
         targets[n] = .{ .name = "android", .step = run };
         n += 1;
@@ -1086,6 +1101,7 @@ pub fn app(b: *std.Build, opts: AppOptions) void {
             .frameworks = i.frameworks,
             .include_swift_bridge = i.include_swift_bridge,
             .semantics = semantics,
+            .dev_tools = dev_tools,
         });
         targets[n] = .{ .name = "ios", .step = run };
         n += 1;

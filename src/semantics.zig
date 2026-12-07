@@ -762,7 +762,7 @@ pub fn end_frame(st: *State) void {
     link(t);
     const change = diff(st, t);
     merge_pending(st, &change);
-    if (comptime builtin.mode == .debug) if (debug.semantics_dump_due()) dump(st);
+    if (comptime debug.tools) if (debug.semantics_dump_due()) dump(st);
     flush(st);
     remember(t);
 }
@@ -994,7 +994,7 @@ fn walk(w: *Walk, n: *Node, ctx: Context) void {
     kids.scope = scope;
     if (sem) |own| if (own.key != 0 and !own.key_derived) {
         kids.item_key = own.key;
-        if (comptime builtin.mode == .debug) note_key(w, ctx.scope.hash, own.key);
+        if (comptime debug.tools) note_key(w, ctx.scope.hash, own.key);
     };
     if (index != none) {
         kids.parent = index;
@@ -1593,7 +1593,7 @@ pub fn draw_overlay(
     b: *builder.RenderBuilder,
     from: u16,
 ) builder.RenderError!void {
-    if (comptime builtin.mode != .debug) return;
+    if (comptime !debug.tools) return;
     const s = st.snapshot() orelse return;
     const tint = color.Rgba.from_hex(0x30d158);
     const white = color.Rgba.from_hex(0xffffff);

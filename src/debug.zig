@@ -19,6 +19,10 @@ const builtin = @import("builtin");
 
 const is_android = builtin.abi == .android;
 
+// The overlay, dumps and lint: in Debug builds, and in any build made with -Ddev_tools (an iOS
+// simulator build is never Debug).
+pub const tools = builtin.mode == .debug or @import("zigui_options").dev_tools;
+
 pub const Mode = struct {
     boxes: bool = false,
     labels: bool = false,
@@ -31,13 +35,13 @@ pub const Mode = struct {
 var semantics_dump_pending: bool = false;
 
 pub inline fn semantics_on() bool {
-    if (comptime builtin.mode != .debug) return false;
+    if (comptime !tools) return false;
     return mode.semantics;
 }
 
 // True once per armed dump; the frame's end consumes it.
 pub fn semantics_dump_due() bool {
-    if (comptime builtin.mode != .debug) return false;
+    if (comptime !tools) return false;
     defer semantics_dump_pending = false;
     return semantics_dump_pending and mode.semantics;
 }
@@ -54,24 +58,24 @@ var inputs_dumped: u32 = 0;
 
 // Called by the input dispatch for every press and key.
 pub fn note_input() void {
-    if (comptime builtin.mode != .debug) return;
+    if (comptime !tools) return;
     inputs +%= 1;
 }
 
 pub inline fn overlay_on() bool {
-    if (comptime builtin.mode != .debug) return false;
+    if (comptime !tools) return false;
     return mode.boxes or mode.labels;
 }
 
 pub inline fn any_on() bool {
-    if (comptime builtin.mode != .debug) return false;
+    if (comptime !tools) return false;
     return mode.boxes or mode.labels or mode.dump;
 }
 
 // Read the platform toggle (cheap) and apply it. Call once per region render, with the
 // frame clock (null outside a running window).
 pub fn poll(now: ?f64) void {
-    if (comptime builtin.mode != .debug) return;
+    if (comptime !tools) return;
     var buf: [96]u8 = undefined;
     const raw = read(&buf);
     const changed = !std.mem.eql(u8, raw, prev[0..prev_len]);

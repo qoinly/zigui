@@ -834,7 +834,7 @@ fn draw_tree(
     };
     if (e.rect_out) |ro| ro.* = .{ x, y, r.size.width, r.size.height };
     if (e.frost) if (pc) |p| frost(p, b, n, .{ x, y, r.size.width, r.size.height });
-    if (comptime builtin.mode == .debug) {
+    if (comptime debug.tools) {
         if (debug.any_on() and dbg_n < dbg_buf.len) {
             dbg_buf[dbg_n] = .{
                 .x = x,
@@ -1432,7 +1432,7 @@ pub fn render_at(
     measure_b = b;
     defer measure_b = prev_measure_b;
     debug.poll(if (pc) |p| p.now_s else null);
-    if (comptime builtin.mode == .debug) {
+    if (comptime debug.tools) {
         if (debug.any_on()) dbg_n = 0;
     }
     const prev_cull = g_cull;
@@ -1447,11 +1447,11 @@ pub fn render_at(
         semantics.collect(&p.semantics, eng, root, .{ body.origin.x, body.origin.y });
         const area = [4]f32{ body.origin.x, body.origin.y, body.size.width, body.size.height };
         try semantics.draw_ring(&p.semantics, b, from, theme.primary, area);
-        if (comptime builtin.mode == .debug) {
+        if (comptime debug.tools) {
             if (debug.semantics_on()) try semantics.draw_overlay(&p.semantics, b, from);
         }
     };
-    if (comptime builtin.mode == .debug) {
+    if (comptime debug.tools) {
         if (debug.any_on()) try debug_flush(b, body);
     }
 }
