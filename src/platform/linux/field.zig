@@ -27,10 +27,34 @@ var g_buf: [FIELD_BUF_MAX]u8 = undefined;
 var g_len: usize = 0;
 var g_caret: usize = 0; // byte offset, always a codepoint boundary
 var g_anchor: usize = 0; // selection anchor; == caret means no selection
-// The text the app last read through value(). show() compares against it to tell the
-// app's own edits from the user's typing.
-var g_reported: [FIELD_BUF_MAX]u8 = undefined;
-var g_reported_len: usize = 0;
+// What the app may hold without having changed the text itself: the text it held at the last
+// show(), and every value it read since (hashed). The kit's own read stores the value into the
+// app's field, but the app may also peek at the live text while building its view, and keys
+// typed between the reads land too; so the app's text at the next show() can be any of them.
+// Only text that is none of these is the app's own edit (a Clear button, a reset on Escape).
+var g_shown: [FIELD_BUF_MAX]u8 = undefined;
+var g_shown_len: usize = 0;
+const READS_MAX = 16;
+var g_reads: [READS_MAX]u64 = undefined;
+var g_reads_len: usize = 0;
+
+fn note_read(text: []const u8) void {
+    const h = std.hash.Wyhash.hash(0, text);
+    if (g_reads_len == READS_MAX) {
+        std.mem.copyForwards(u64, g_reads[0 .. READS_MAX - 1], g_reads[1..READS_MAX]);
+        g_reads_len -= 1;
+    }
+    g_reads[g_reads_len] = h;
+    g_reads_len += 1;
+    std.debug.assert(g_reads_len <= READS_MAX);
+}
+
+fn was_read(text: []const u8) bool {
+    std.debug.assert(g_reads_len <= READS_MAX);
+    const h = std.hash.Wyhash.hash(0, text);
+    for (g_reads[0..g_reads_len]) |r| if (r == h) return true;
+    return false;
+}
 var g_special: ?shell_types.FieldKey = null; // Enter/Shift+Enter/Escape (and, under intercept, up/down/tab)
 var g_intercept: bool = false; // an open completion popup: forward up/down/tab instead of ignoring them
 
@@ -65,7 +89,7 @@ pub fn show(win: *anyopaque, initial: []const u8, is_secure: bool, numeric: bool
         // Select-all on seed, the windows EM_SETSEL behavior: typing replaces.
         g_anchor = 0;
         g_caret = g_len;
-    } else if (!std.mem.eql(u8, initial, g_reported[0..g_reported_len])) {
+    } else if (!std.mem.eql(u8, initial, g_shown[0..g_shown_len]) and !was_read(initial)) {
         // The app changed the text itself since the last value it read (a Clear button,
         // a reset on Escape). Take the new text, caret at the end, or the next poll
         // would hand the old text straight back.
@@ -74,6 +98,9 @@ pub fn show(win: *anyopaque, initial: []const u8, is_secure: bool, numeric: bool
         g_anchor = g_len;
         g_caret = g_len;
     }
+    g_shown_len = @min(initial.len, FIELD_BUF_MAX);
+    @memcpy(g_shown[0..g_shown_len], initial[0..g_shown_len]);
+    g_reads_len = 0;
     g_visible = true;
     g_win = win;
     g_id = id;
@@ -104,8 +131,7 @@ pub fn value(buf: []u8) []const u8 {
     std.debug.assert(g_len <= FIELD_BUF_MAX);
     const n = @min(g_len, buf.len);
     @memcpy(buf[0..n], g_buf[0..n]);
-    @memcpy(g_reported[0..n], g_buf[0..n]);
-    g_reported_len = n;
+    note_read(g_buf[0..n]);
     return buf[0..n];
 }
 
@@ -277,4 +303,41 @@ fn copy_selection(clipboard: Clipboard) void {
     if (g_secure) return; // never leak a password through the clipboard
     const sel = sel_range() orelse return;
     clipboard.write_string(g_buf[sel[0]..sel[1]]);
+}
+
+test "typing survives an app peeking at the live text before its field catches up" {
+    var owner: u8 = 0;
+    const win: *anyopaque = &owner;
+    const none: Clipboard = .{ .read_into = struct {
+        fn f(b: []u8) []const u8 {
+            return b[0..0];
+        }
+    }.f, .write_string = struct {
+        fn f(_: []const u8) void {}
+    }.f };
+    defer hide(win);
+    var buf: [FIELD_BUF_MAX]u8 = undefined;
+    show(win, "https://api/posts", false, false, 40);
+    try std.testing.expectEqualStrings("https://api/posts", value(&buf)); // the kit's pull
+    apply_key(.{ .code = .end, .mods = .{} }, none);
+    apply_key(.{ .code = .char, .ch = 'x', .mods = .{} }, none);
+    // The app reads the live text while building its view (a completion popup)...
+    try std.testing.expectEqualStrings("https://api/postsx", value(&buf));
+    // ...and its field still holds the old text at the next show: the typing stays.
+    show(win, "https://api/posts", false, false, 40);
+    try std.testing.expectEqualStrings("https://api/postsx", value(&buf));
+    show(win, "https://api/postsx", false, false, 40); // the app caught up
+    try std.testing.expectEqualStrings("https://api/postsx", value(&buf));
+    // Keys typed between the kit's read and the next show: the app holds the read value, one
+    // key behind, and the newer key stays.
+    apply_key(.{ .code = .char, .ch = 'y', .mods = .{} }, none);
+    show(win, "https://api/postsx", false, false, 40);
+    try std.testing.expectEqualStrings("https://api/postsxy", value(&buf));
+    apply_key(.{ .code = .char, .ch = 'z', .mods = .{} }, none);
+    try std.testing.expectEqualStrings("https://api/postsxyz", value(&buf)); // a peek
+    show(win, "https://api/postsxy", false, false, 40); // the app holds the last pull
+    try std.testing.expectEqualStrings("https://api/postsxyz", value(&buf));
+    // The app setting new text itself (a Clear button) still wins.
+    show(win, "", false, false, 40);
+    try std.testing.expectEqualStrings("", value(&buf));
 }
