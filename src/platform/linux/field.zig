@@ -40,6 +40,9 @@ var g_reads_len: usize = 0;
 
 fn note_read(text: []const u8) void {
     const h = std.hash.Wyhash.hash(0, text);
+    // A value read again (an app peeking once per row) is already known: kept once, so repeats
+    // can't push an earlier, different read out of the set.
+    for (g_reads[0..g_reads_len]) |r| if (r == h) return;
     if (g_reads_len == READS_MAX) {
         std.mem.copyForwards(u64, g_reads[0 .. READS_MAX - 1], g_reads[1..READS_MAX]);
         g_reads_len -= 1;
@@ -340,4 +343,27 @@ test "typing survives an app peeking at the live text before its field catches u
     // The app setting new text itself (a Clear button) still wins.
     show(win, "", false, false, 40);
     try std.testing.expectEqualStrings("", value(&buf));
+}
+
+test "reading the same text many times keeps an earlier read the app may still hold" {
+    var owner: u8 = 0;
+    const win: *anyopaque = &owner;
+    const none: Clipboard = .{ .read_into = struct {
+        fn f(b: []u8) []const u8 {
+            return b[0..0];
+        }
+    }.f, .write_string = struct {
+        fn f(_: []const u8) void {}
+    }.f };
+    defer hide(win);
+    var buf: [FIELD_BUF_MAX]u8 = undefined;
+    show(win, "a", false, false, 7);
+    apply_key(.{ .code = .end, .mods = .{} }, none);
+    apply_key(.{ .code = .char, .ch = 'b', .mods = .{} }, none);
+    try std.testing.expectEqualStrings("ab", value(&buf)); // the kit's pull: the app holds "ab"
+    apply_key(.{ .code = .char, .ch = 'c', .mods = .{} }, none);
+    var i: usize = 0;
+    while (i < 20) : (i += 1) _ = value(&buf); // the app peeks "abc" once per row
+    show(win, "ab", false, false, 7);
+    try std.testing.expectEqualStrings("abc", value(&buf));
 }
