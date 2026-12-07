@@ -144,6 +144,9 @@ in its *scope*. A scope starts at a box with a `key`, at each `scroll`, and at t
   segments by their index, a list tile by its `key` (the record's id) or else its title. All but
   a list tile's `key` are derived keys (`key_derived`): they keep ids steady, they do not name an
   item.
+- a `text_input` is keyed by its `TextField`'s address: keep each item's `TextField` at a stable
+  address (in the item's own state, not a slot reused by whatever row sits there), or its id and
+  the text VoiceOver is editing follow the slot instead of the item.
 - inside a `scroll`, ids follow the position in the tree, so content scrolled far away (and
   left out) does not move the ids of what is on screen.
 
