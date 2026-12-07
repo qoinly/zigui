@@ -1436,7 +1436,11 @@ pub fn color_text_field(
     font: ?[]const u8,
     font_size: f32,
 ) void {
-    if (spans.len == 0 or g_active_secure) return; // never color masked plaintext
+    std.debug.assert(font_size > 0);
+    if (g_active_secure) return; // never color masked plaintext
+    // A field with a face of its own (a mono URL) restyles with no tokens too, or its
+    // text falls back to the seed's system face as soon as it holds none.
+    if (spans.len == 0 and font == null) return;
     // Dirty gate: recolor only when the text changed. Mutating textStorage every
     // frame restarts NSTextView's caret-blink timer, so an idle field's caret would
     // never blink; skipping unchanged frames lets the native blink run. Reset to 0
