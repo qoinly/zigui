@@ -702,8 +702,22 @@ pub fn nav_page(
         stack.back_ok = false;
         if (!stack.trans_active) if (swipe_page(f, State, stack, state, dispatch)) |n| return n;
     }
-    if (!stack.trans_active) return dispatch(f, state, stack.current());
+    if (!stack.trans_active) return as_screen(fc.arena, dispatch(f, state, stack.current()), stack);
     return nav_transition(f, State, stack, state, dispatch);
+}
+
+// The settled page is a screen named by its route and depth: a push or a pop is a new screen to
+// a screen reader. A page that set its own semantics keeps them.
+fn as_screen(a: std.mem.Allocator, page: *node.Node, stack: *const NavStack) *node.Node {
+    std.debug.assert(stack.depth >= 1);
+    if (page.ext().semantics != null) return page;
+    const route = stack.current();
+    std.debug.assert(route.len < 1 << 16);
+    return node.with_semantics(a, page, &.{
+        .screen = true,
+        .key = @import("semantics.zig").key_of(route) +% stack.depth,
+        .key_derived = true,
+    });
 }
 
 // The pages under an interactive back swipe, or null when none is under way. A release past

@@ -5,6 +5,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const frame_ctx = @import("frame_ctx.zig");
 const node = @import("node.zig");
+const semantics = @import("semantics.zig");
 const cupertino = @import("cupertino/root.zig");
 const material = @import("material/root.zig");
 
@@ -38,6 +39,17 @@ const CUPERTINO_SPLIT: f32 = 8;
 // starts its content at body_inset; material stacks the bar above the body.
 pub fn page(f: anytype, bar: Bar, body: *node.Node) *node.Node {
     const fc = frame_ctx.get();
+    const whole = page_nodes(f, bar, body);
+    // A page is a screen: showing another one starts the screen reader over on it.
+    return node.with_semantics(fc.arena, whole, &.{
+        .screen = true,
+        .key = semantics.key_of(bar.title),
+        .key_derived = true,
+    });
+}
+
+fn page_nodes(f: anytype, bar: Bar, body: *node.Node) *node.Node {
+    const fc = frame_ctx.get();
     std.debug.assert(bar.actions.len <= cupertino.nav_bar_max_actions);
     // Both at once: the actions need the trailing control's width to step aside for it.
     const both = bar.actions.len > 0 and bar.trailing != null;
@@ -51,6 +63,7 @@ pub fn page(f: anytype, bar: Bar, body: *node.Node) *node.Node {
             .show_back = bar.show_back,
             .actions = bar.actions,
             .end_room = if (both) bar.trailing_width + CUPERTINO_SPLIT else 0,
+            .back_label = bar.back_label,
         });
         const end = bar.trailing orelse return node.layers(fc.arena, &.{ body, nav });
         const top: f32 = f.body.origin.y;
@@ -88,6 +101,7 @@ fn material_actions(
         .on_click = s.on_click,
         .ctx = s.ctx orelse state, // as cupertino's bar defaults it
         .rect_out = s.rect_out,
+        .label = s.label,
     };
     return out;
 }

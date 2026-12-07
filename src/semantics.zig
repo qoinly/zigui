@@ -1032,6 +1032,11 @@ fn walk(w: *Walk, n: *Node, ctx: Context) void {
         0;
     if (key != 0) scope = .{ .hash = mix(ctx.scope.hash, key), .counts = &counts };
     std.debug.assert(key == 0 or scope.counts == &counts);
+    // A page marks the screen whether or not it is an element of its own: its scope (its key)
+    // names it, so a push or a pop reads as a new screen.
+    if (sem) |own| if (own.screen) {
+        w.s.screen_id = to_id(mix(scope.hash, 0x5c));
+    };
 
     const clickable = acts(n);
     // A clickable box holding other controls catches taps around them (a page that drops the
@@ -1264,9 +1269,6 @@ fn add_element(
     el.identity = identity_hash(final_role, s.string(el.label), around, item);
     s.elements[index] = el;
     s.count += 1;
-    if (sem) |x| if (x.screen) {
-        s.screen_id = el.id;
-    };
     std.debug.assert(s.count <= max_elements);
     return index;
 }
@@ -2344,4 +2346,30 @@ test "a material app bar tells screen readers its back arrow, title and actions"
     try std.testing.expect(s.elements[3].rect[0] > s.elements[1].rect[0]);
     try std.testing.expect(act(&t.semantics_state, s.elements[3].id, .activate));
     try std.testing.expectEqual(@as(u32, 1), Hit.hits);
+}
+
+fn screen_page(key: u64, title: []const u8) *Node {
+    const sem: Semantics = .{ .screen = true, .key = key, .key_derived = true };
+    return zigui.col(.{ .semantics = &sem }, &.{zigui.text(title, .{})});
+}
+
+test "a page marked as a screen tells a push from a change on the same screen" {
+    if (comptime !enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 400, 400);
+    defer t.deinit();
+    t.begin(null);
+    try t.layout(screen_page(1, "Collections"));
+    _ = try t.collect_semantics();
+    _ = t.arena.reset(.retain_capacity);
+    t.rects = .empty;
+    t.eng.clear();
+    t.begin(null);
+    try t.layout(screen_page(1, "Collections (2)"));
+    try std.testing.expect(!(try t.collect_semantics()).screen);
+    _ = t.arena.reset(.retain_capacity);
+    t.rects = .empty;
+    t.eng.clear();
+    t.begin(null);
+    try t.layout(screen_page(2, "Request"));
+    try std.testing.expect((try t.collect_semantics()).screen);
 }

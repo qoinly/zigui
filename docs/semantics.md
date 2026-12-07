@@ -101,7 +101,8 @@ zigui.col(.{ .semantics = &.{ .hidden = true } }, &.{ ... }),
   plain box does.
 - `order_first` (`false`): read before the siblings built ahead of it (a floating bar).
 - `screen` (`false`): a navigation page; when a different one is shown, the screen reader
-  starts over on it.
+  starts over on it. The page's `key` names it (`adaptive.page` keys by its title and
+  `nav_page` by its route, and both set `screen` for you).
 - `actions` (from the box): `activate`, `increment`, `decrement`, `dismiss`, `long_press`,
   `ctx`; unset ones fall back to the box's `on_click`, `on_long_press`, `click_ctx`.
 - `emit` (`null`): for a custom leaf with several targets inside it, writes them through a
