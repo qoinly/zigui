@@ -350,6 +350,17 @@ pub fn show_text_field(
     return true;
 }
 
+// A new activity in the same process has its own EditText, which holds nothing yet: forget the
+// field the old one edited, so the focused field (or the next) seeds it and raises the keyboard.
+pub fn forget_text_field() void {
+    g_field_id = 0;
+    g_field_special = null;
+    g_field_password = false;
+    g_field_secure = false;
+    std.debug.assert(g_field_id == 0);
+    std.debug.assert(!g_field_password and !g_field_secure);
+}
+
 // The id the keyboard is raised under while a multi-line editor has focus (see ime delta mode).
 const DELTA_FIELD_ID: u32 = 0xFFFF_FFFF;
 

@@ -97,6 +97,8 @@ pub export fn ANativeActivity_onCreate(
     activity.callbacks.onNativeWindowResized = on_window_resized;
     activity.callbacks.onContentRectChanged = on_content_rect_changed;
     activity.callbacks.onWindowFocusChanged = on_window_focus_changed;
+    // An activity made again in this process: the old one's editor went with it.
+    if (g_activity != null) android_shell.forget_text_field();
     g_activity = activity;
     jni.set_thread(activity.env, activity.clazz); // text/IME use JNI on this thread
     // Run the app's main() now: it calls App.init/run, which register the
