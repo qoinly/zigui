@@ -11,6 +11,7 @@ const node = @import("node.zig");
 const paint = @import("window/paint.zig");
 const frame_ctx = @import("frame_ctx.zig");
 const debug = @import("debug.zig");
+const dev_type = @import("dev_type.zig");
 const primitives = @import("primitives.zig");
 const label_render = @import("render/label.zig");
 const builder = @import("render/builder.zig");
@@ -798,7 +799,18 @@ pub fn press_pending() bool {
     if (comptime !debug.tools) return false;
     std.debug.assert(press_pos <= press_text.len);
     std.debug.assert(press_loaded or press_pos == 0);
-    return press_loaded and press_pos < press_text.len;
+    return press_loaded and press_pos < press_text.len and !is_type_step(press_text, press_pos);
+}
+
+// The step that hands over to the type script: the presses after it run once the typing is done.
+const type_step = "{type}";
+
+fn is_type_step(text: []const u8, pos: usize) bool {
+    std.debug.assert(pos <= text.len);
+    const rest = text[pos..];
+    const end = std.mem.indexOfScalar(u8, rest, '|') orelse rest.len;
+    std.debug.assert(end <= rest.len);
+    return std.mem.eql(u8, rest[0..end], type_step);
 }
 
 fn press_step(st: *State) void {
@@ -822,6 +834,12 @@ fn press_step(st: *State) void {
     const end = std.mem.indexOfScalarPos(u8, press_text, press_pos, '|') orelse press_text.len;
     const want = press_text[press_pos..end];
     std.debug.assert(end >= press_pos);
+    if (std.mem.eql(u8, want, type_step)) {
+        if (!dev_type.done()) return pc.request_redraw_after(0.25);
+        press_pos = @min(end + 1, press_text.len);
+        press_next_s = st.now_s + press_interval_s;
+        return pc.request_redraw_after(press_interval_s);
+    }
     if (press_since_s < 0) press_since_s = st.now_s;
     const s = &st.tables.?.snapshot;
     const found = for (s.exposed()) |*e| {
@@ -2630,4 +2648,13 @@ test "kit leaves: a slider's range and label, marks' state, progress, badge and 
     try std.testing.expect(s.elements[5].flags.busy);
     try expect_element(s, 6, .text, "Beta");
     try expect_element(s, 7, .image, "RZ");
+}
+
+test "a press script's {type} step is found at its position only" {
+    const script = "Orders|{type}|Send";
+    try std.testing.expect(!is_type_step(script, 0));
+    try std.testing.expect(is_type_step(script, 7));
+    try std.testing.expect(!is_type_step(script, 14));
+    try std.testing.expect(is_type_step("{type}", 0));
+    try std.testing.expect(!is_type_step("{type}x|Send", 0));
 }

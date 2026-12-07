@@ -71,6 +71,14 @@ var interval_s: f64 = 0.08;
 var wait_s: f64 = 1; // before the first key, after the press script
 var next_s: f64 = -1;
 
+// Whether the type script has typed its last key (or has none): a press script's {type} step
+// waits for it.
+pub fn done() bool {
+    std.debug.assert(at <= script.len);
+    std.debug.assert(loaded or at == 0);
+    return loaded and at >= script.len;
+}
+
 // Start of a frame, before the views read the key queue: type the next key when it is due.
 // `press_pending` holds typing back while a press script is still running.
 pub fn step(pc: *paint.PaintContext, press_pending: bool) void {

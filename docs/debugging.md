@@ -64,7 +64,9 @@ the UI get key events. On iOS a key goes through the calls the soft keyboard mak
 holds it (the field's UITextField, or the view a multi-line editor types through); on macOS a
 focused field gets it through its field editor and anything else as a key-down. It waits for
 the press script to finish, so a press can focus the field first, then for
-`ZIGUI_TYPE_WAIT_MS` (default 1000) before the first key:
+`ZIGUI_TYPE_WAIT_MS` (default 1000) before the first key. A `{type}` step in the press script
+hands over early: typing starts there, and the presses after it run once the last key is typed
+(`Orders|Pre-request script|{type}|Send` focuses an editor, types, then sends):
 
 ```sh
 ZIGUI_TYPE_WAIT_MS=5000 ZIGUI_TYPE='const id = dover.uu{enter}.v4();{enter}' ./app
