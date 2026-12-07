@@ -4,8 +4,10 @@ import android.accessibilityservice.AccessibilityServiceInfo;
 import android.content.Context;
 import android.graphics.Rect;
 import android.os.Build;
+import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityNodeProvider;
@@ -34,6 +36,10 @@ public class ZiguiA11y extends View {
     // semantics_bridge.zig: action
     private static final int A_CLICK = 1, A_LONG_CLICK = 2, A_FORWARD = 4, A_BACKWARD = 8;
     private static final int A_DISMISS = 16, A_SHOW = 32;
+    // semantics_bridge.zig: Code
+    private static final int C_CLICK = 0, C_LONG_CLICK = 1, C_FORWARD = 2, C_BACKWARD = 3;
+    private static final int C_DISMISS = 4, C_SHOW = 5;
+    private static final int NONE = Integer.MIN_VALUE;
 
     // A record: the header, up to 1024 children and 32 KiB of text fit with room to spare.
     private final ByteBuffer buf =
@@ -41,6 +47,8 @@ public class ZiguiA11y extends View {
     private final AccessibilityManager am;
     private final int[] location = new int[2];
     private Provider provider;
+    private int focused = NONE; // the node holding the screen reader's focus
+    private int hovered = 0; // the element a finger exploring the screen is on (0: none)
 
     private final AccessibilityManager.TouchExplorationStateChangeListener touchListener =
         new AccessibilityManager.TouchExplorationStateChangeListener() {
@@ -114,6 +122,81 @@ public class ZiguiA11y extends View {
             if (len < 0) return null;
             return id == HOST_VIEW_ID ? root() : node(id);
         }
+
+        @Override
+        public AccessibilityNodeInfo findFocus(int kind) {
+            if (kind != AccessibilityNodeInfo.FOCUS_ACCESSIBILITY || focused == NONE) return null;
+            return createAccessibilityNodeInfo(focused);
+        }
+
+        @Override
+        public boolean performAction(int id, int action, Bundle args) {
+            if (id == HOST_VIEW_ID) return performAccessibilityAction(action, args);
+            switch (action) {
+                case AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS: return focus(id);
+                case AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS: return unfocus(id);
+                case AccessibilityNodeInfo.ACTION_CLICK: return run(id, C_CLICK);
+                case AccessibilityNodeInfo.ACTION_LONG_CLICK: return run(id, C_LONG_CLICK);
+                case AccessibilityNodeInfo.ACTION_SCROLL_FORWARD: return run(id, C_FORWARD);
+                case AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD: return run(id, C_BACKWARD);
+                case AccessibilityNodeInfo.ACTION_DISMISS: return run(id, C_DISMISS);
+                default:
+                    if (action == android.R.id.accessibilityActionShowOnScreen) {
+                        return run(id, C_SHOW);
+                    }
+                    return false;
+            }
+        }
+    }
+
+    private boolean focus(int id) {
+        if (focused == id) return false;
+        if (focused != NONE) unfocus(focused);
+        focused = id;
+        nativeFocus(id);
+        send(id, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED, 0);
+        return true;
+    }
+
+    private boolean unfocus(int id) {
+        if (focused != id) return false;
+        focused = NONE;
+        nativeFocus(0);
+        send(id, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED, 0);
+        return true;
+    }
+
+    // A refused action (the element changed since it was read) has the service read it again.
+    private boolean run(int id, int code) {
+        boolean done = nativePerform(id, code);
+        if (!done) {
+            send(id, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+                AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED);
+        } else if (code == C_CLICK) {
+            send(id, AccessibilityEvent.TYPE_VIEW_CLICKED, 0);
+        }
+        return done;
+    }
+
+    // Called from native as a finger exploring the screen moves onto another element (0: none).
+    public void hover(int id) {
+        if (id == hovered) return;
+        if (hovered != 0) send(hovered, AccessibilityEvent.TYPE_VIEW_HOVER_EXIT, 0);
+        hovered = id;
+        if (id != 0) send(id, AccessibilityEvent.TYPE_VIEW_HOVER_ENTER, 0);
+    }
+
+    private void send(int id, int type, int changes) {
+        if (!am.isEnabled() || getParent() == null) return;
+        AccessibilityEvent e = Build.VERSION.SDK_INT >= 30
+            ? new AccessibilityEvent(type) : AccessibilityEvent.obtain(type);
+        e.setPackageName(getContext().getPackageName());
+        e.setEnabled(true);
+        e.setSource(this, id);
+        if (changes != 0 || type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            e.setContentChangeTypes(changes);
+        }
+        getParent().requestSendAccessibilityEvent(this, e);
     }
 
     private AccessibilityNodeInfo root() {
@@ -145,6 +228,10 @@ public class ZiguiA11y extends View {
         bounds(info);
         flags(info, buf.getInt(BITS * 4), label, value);
         actions(info, buf.getInt(ACTIONS * 4), hint);
+        info.setAccessibilityFocused(id == focused);
+        info.addAction(id == focused
+            ? AccessibilityNodeInfo.AccessibilityAction.ACTION_CLEAR_ACCESSIBILITY_FOCUS
+            : AccessibilityNodeInfo.AccessibilityAction.ACTION_ACCESSIBILITY_FOCUS);
         int live = buf.getInt(LIVE * 4);
         if (live != 0) {
             info.setLiveRegion(live == 1 ? View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -230,4 +317,6 @@ public class ZiguiA11y extends View {
 
     private native void nativeSignal(boolean on, boolean touch, int sdk);
     private native int nativeFill(int id, ByteBuffer buf);
+    private native boolean nativePerform(int id, int code);
+    private native void nativeFocus(int id);
 }

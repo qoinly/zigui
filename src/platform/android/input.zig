@@ -17,6 +17,7 @@ const std = @import("std");
 const native = @import("native.zig");
 const custom_shell = @import("custom_shell.zig");
 const display_link = @import("display_link.zig");
+const a11y = @import("semantics_bridge.zig");
 
 pub fn on_queue_created(queue: *native.AInputQueue) void {
     std.debug.assert(@intFromPtr(queue) != 0);
@@ -118,6 +119,11 @@ fn dispatch(event: *native.AInputEvent) bool {
             d.on_exit(d.ctx); // first, so the pending tap drops (a cancel is not a release)
             d.on_up(d.ctx);
         },
+        // A finger exploring the screen under TalkBack: the element under it is read.
+        native.AMOTION_EVENT_ACTION_HOVER_ENTER,
+        native.AMOTION_EVENT_ACTION_HOVER_MOVE,
+        => return a11y.hover(x, y, false),
+        native.AMOTION_EVENT_ACTION_HOVER_EXIT => return a11y.hover(x, y, true),
         else => return false, // POINTER_DOWN/UP (multi-touch) has no single-pointer map
     }
     return true;

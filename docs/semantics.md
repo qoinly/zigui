@@ -215,7 +215,11 @@ the real `UITextField` in its place, so VoiceOver edits it like any UIKit field.
 on, so run it twice.
 
 On Android each element is a virtual view of the host, nested as the tree is, with the widget
-class TalkBack names it by (`android.widget.Button`, `Switch`, `EditText`, ...). Any service
+class TalkBack names it by (`android.widget.Button`, `Switch`, `EditText`, ...). Exploring by
+touch reads the element under the finger: NativeActivity takes the input, so touch
+exploration's hovers reach native, which tells the view what is under them. TalkBack's double
+tap activates, its scroll actions page a scroll area or step a slider, and moving onto an
+element scrolled out of view scrolls it in. Any service
 that reads the screen counts as a query: Voice Access, `uiautomator`, the Accessibility Scanner.
 `adb shell uiautomator dump --compressed /sdcard/u.xml` lists what TalkBack gets; the first
 call turns the tree on, so run it twice. A secret's value goes to accessibility tools only:

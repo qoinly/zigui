@@ -30,6 +30,10 @@ var g_held: Held = .{};
 // Values below API 34's data-sensitive flag are withheld unless touch exploration is on.
 var g_sdk: i32 = 0;
 var g_touch: bool = false;
+// The element a finger exploring the screen is on (0: none).
+var g_hovered: u32 = 0;
+// The element holding the screen reader's focus (0: none).
+var g_focus: u32 = 0;
 
 pub fn attach(st: *State) void {
     std.debug.assert(st.paint != null);
@@ -62,6 +66,8 @@ pub fn detach(st: *State) void {
     g_host = null;
     g_state = null;
     g_held.clear();
+    g_hovered = 0;
+    g_focus = 0;
 }
 
 pub fn publish(st: *State, change: *const semantics.Change) void {
@@ -122,6 +128,75 @@ fn on_fill(env_ptr: *anyopaque, _: *anyopaque, id: i32, buf: jni.jobject) callco
     return if (ok) @intCast(rec.len) else -1;
 }
 
+// The view's codes for the actions a service asks for (ZiguiA11y.performAction).
+pub const Code = enum(i32) { click, long_click, forward, backward, dismiss, show };
+
+// Run a service's action on node `id` with the identity held when it was read. A slider moves
+// by its increment and decrement where a list scrolls.
+pub fn action_of(code: Code, role: ?Role) semantics.Action {
+    std.debug.assert(@backingInt(code) >= 0);
+    const slider = role == .slider;
+    const a: semantics.Action = switch (code) {
+        .click => .activate,
+        .long_click => .long_press,
+        .forward => if (slider) .increment else .scroll_forward,
+        .backward => if (slider) .decrement else .scroll_backward,
+        .dismiss => .dismiss,
+        .show => .show,
+    };
+    std.debug.assert(slider or (a != .increment and a != .decrement));
+    return a;
+}
+
+fn on_perform(_: *anyopaque, _: *anyopaque, id: i32, code: i32) callconv(.c) u8 {
+    const st = g_state orelse return 0;
+    const c = std.enums.fromInt(Code, code) orelse return 0;
+    const done = run(st, &g_held, id, c);
+    if (done) custom_shell.request_redraw(); // the loop may be paused while idle
+    return @intFromBool(done);
+}
+
+// Never the table's current identity: what the service was told is what it acts on. A node it
+// never read here has nothing held, and does not act.
+pub fn run(st: *State, held: *const Held, id: i32, code: Code) bool {
+    std.debug.assert(id != host_id);
+    if (id <= 0) return false;
+    const uid: u32 = @intCast(id);
+    const identity = held.get(uid) orelse return false;
+    const role = if (st.find(uid)) |e| e.role else null;
+    const done = semantics.perform(st, uid, action_of(code, role), identity);
+    std.debug.assert(!done or st.find(uid) != null);
+    return done;
+}
+
+// The screen reader's focus moved (0: left the window). Moving onto an element scrolled out of
+// view scrolls it in, as a finger would to read it.
+fn on_focus(_: *anyopaque, _: *anyopaque, id: i32) callconv(.c) void {
+    std.debug.assert(id >= 0);
+    g_focus = @intCast(id);
+    const st = g_state orelse return;
+    if (g_focus == 0) return;
+    const e = st.find(g_focus) orelse return;
+    if (!e.visible()) if (g_held.get(g_focus)) |identity| {
+        if (semantics.perform(st, g_focus, .show, identity)) custom_shell.request_redraw();
+    };
+}
+
+// A finger exploring the screen (touch exploration's hover): tell the view which element it
+// is on, so TalkBack reads it. False when no screen reader explores (the event is not ours).
+pub fn hover(x: f32, y: f32, exit: bool) bool {
+    if (comptime !semantics.enabled) return false;
+    std.debug.assert(!std.math.isNan(x) and !std.math.isNan(y));
+    const st = g_state orelse return false;
+    if (!g_touch or !st.collecting or g_host == null) return false;
+    const under: u32 = if (exit) 0 else semantics.hit_test(st, x, y) orelse 0;
+    if (under == g_hovered) return true;
+    g_hovered = under;
+    const env = jni.thread_env() orelse return true;
+    call_host(env, "hover", "(I)V", &.{.{ .i = @intCast(under) }});
+    return true;
+}
+
 fn announcement(st: *const State) []const u8 {
     _ = st;
     return "";
@@ -131,6 +206,8 @@ comptime {
     if (semantics.enabled and builtin.abi.isAndroid()) {
         @export(&on_signal, .{ .name = "Java_io_qoinly_zigui_ZiguiA11y_nativeSignal" });
         @export(&on_fill, .{ .name = "Java_io_qoinly_zigui_ZiguiA11y_nativeFill" });
+        @export(&on_perform, .{ .name = "Java_io_qoinly_zigui_ZiguiA11y_nativePerform" });
+        @export(&on_focus, .{ .name = "Java_io_qoinly_zigui_ZiguiA11y_nativeFocus" });
     }
 }
 
@@ -504,6 +581,15 @@ test "a held identity is what was read, kept until it is read again" {
     try std.testing.expect(h.count <= semantics.max_elements);
 }
 
+test "a service's actions map to the element's: a slider steps where a list scrolls" {
+    try std.testing.expectEqual(semantics.Action.activate, action_of(.click, .button));
+    try std.testing.expectEqual(semantics.Action.increment, action_of(.forward, .slider));
+    try std.testing.expectEqual(semantics.Action.decrement, action_of(.backward, .slider));
+    try std.testing.expectEqual(semantics.Action.scroll_forward, action_of(.forward, .scroll_area));
+    try std.testing.expectEqual(semantics.Action.scroll_backward, action_of(.backward, null));
+    try std.testing.expectEqual(semantics.Action.show, action_of(.show, .text));
+}
+
 test "a secret's value is withheld from non-tools below API 34 unless a screen reader runs" {
     const base: Env = .{ .scale = 1, .sdk = 33, .touch = false, .announcement = "" };
     try std.testing.expect(withhold_value(true, base));
@@ -616,4 +702,43 @@ test "the announcer is a node only while it has something to say, and a full buf
     var cut = Record{ .buf = &small };
     cut.len = record_min;
     try std.testing.expectEqual(@as(usize, 2), cut.put_str("ab\u{e9}cd")); // never half an é
+}
+
+test "an action runs with the identity read, so an id taken by another control is refused" {
+    if (comptime !semantics.enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 400, 400);
+    defer t.deinit();
+    const Count = struct {
+        hits: u32 = 0,
+        fn hit(c: *@This()) void {
+            c.hits += 1;
+        }
+        fn box(c: *@This(), label: []const u8) *zigui.Node {
+            return zigui.col(.{ .on_click = zigui.on(@This(), hit), .click_ctx = c }, &.{
+                zigui.text(label, .{}),
+            });
+        }
+    };
+    var cancel: Count = .{};
+    var delete: Count = .{};
+    t.begin(null);
+    try t.layout(zigui.col(.{}, &.{cancel.box("Cancel")}));
+    _ = try t.collect_semantics();
+    const st = &t.semantics_state;
+    const id: i32 = @intCast(st.snapshot().?.elements[0].id);
+    var buf: [4096]u8 align(4) = undefined;
+    var r = Record{ .buf = &buf };
+    var held: Held = .{};
+    try std.testing.expect(!run(st, &held, id, .click)); // never read: nothing held
+    try std.testing.expect(fill(st, &held, test_env(1), id, &r));
+    try std.testing.expect(run(st, &held, id, .click));
+    try std.testing.expectEqual(@as(u32, 1), cancel.hits);
+
+    // A Delete built before it takes the id the service holds as Cancel.
+    t.begin(null);
+    try t.layout(zigui.col(.{}, &.{ delete.box("Delete"), cancel.box("Cancel") }));
+    _ = try t.collect_semantics();
+    try std.testing.expectEqual(@as(u32, @intCast(id)), st.snapshot().?.elements[0].id);
+    try std.testing.expect(!run(st, &held, id, .click));
+    try std.testing.expectEqual(@as(u32, 0), delete.hits);
 }
