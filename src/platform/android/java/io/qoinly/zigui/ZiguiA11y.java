@@ -273,7 +273,13 @@ public class ZiguiA11y extends View {
         info.setClassName(cls);
         bounds(info);
         flags(info, buf.getInt(BITS * 4), label, value);
-        actions(info, buf.getInt(ACTIONS * 4), hint);
+        int actions = buf.getInt(ACTIONS * 4);
+        actions(info, actions, hint);
+        // A container with nothing to say (a sheet's panel, which only dismisses) is no stop,
+        // though what it holds is.
+        int acts = A_CLICK | A_LONG_CLICK | A_FORWARD | A_BACKWARD;
+        info.setImportantForAccessibility(
+            (buf.getInt(BITS * 4) & FOCUSABLE) != 0 || (actions & acts) != 0);
         info.setAccessibilityFocused(id == focused);
         info.addAction(id == focused
             ? AccessibilityNodeInfo.AccessibilityAction.ACTION_CLEAR_ACCESSIBILITY_FOCUS

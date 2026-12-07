@@ -78,9 +78,10 @@ pub fn publish(st: *State, change: *const semantics.Change) void {
     const env = jni.thread_env() orelse return;
     if (change.announce) keep_announcement(st.announcement(), st.announce_live);
     var c = change.*;
-    // A new page names no element to start on (a sheet names its first): start at the top.
-    if (c.screen and c.focus == 0) if (st.snapshot()) |s| {
-        c.focus = first_stop(s);
+    // A new screen starts the reader on its first stop: from the element it names (a sheet's
+    // first, which may be its panel), else from the top of a new page.
+    if (c.screen) if (st.snapshot()) |s| {
+        c.focus = first_stop(s, c.focus);
     };
     var buf: [events_max]Event = undefined;
     for (plan(&c, &buf)) |ev| {
@@ -88,13 +89,19 @@ pub fn publish(st: *State, change: *const semantics.Change) void {
     }
 }
 
-// The first element a screen reader stops on, in reading order (0: none).
-pub fn first_stop(s: *const Snapshot) u32 {
+// The first element a screen reader stops on, in reading order, from element `from` (0: the
+// top). 0 when there is none.
+pub fn first_stop(s: *const Snapshot, from: u32) u32 {
     std.debug.assert(s.count <= semantics.max_elements);
-    for (s.exposed()) |*e| {
+    const top: usize = s.exposed_start();
+    var start = top;
+    if (from != 0) for (s.exposed(), top..) |*e, i| {
+        if (e.id == from) start = i;
+    };
+    for (s.elements[start..s.count]) |*e| {
         if (readable(e) and e.visible()) return e.id;
     }
-    std.debug.assert(s.exposed_start() <= s.count);
+    std.debug.assert(start <= s.count);
     return 0;
 }
 
@@ -745,12 +752,16 @@ test "a new page starts the reader on its first stop, past containers with nothi
     try t.layout(zigui.col(.{}, &.{
         zigui.scroll(&scroll_state, .{}, zigui.col(.{}, &.{
             zigui.text("Title", .{ .heading = true }),
+            zigui.text("Body", .{}),
         })),
     }));
     _ = try t.collect_semantics();
     const s = t.semantics_state.snapshot().?;
     try std.testing.expectEqual(semantics.Role.scroll_area, s.elements[0].role);
-    try std.testing.expectEqual(s.elements[1].id, first_stop(s));
+    try std.testing.expectEqual(s.elements[1].id, first_stop(s, 0));
+    try std.testing.expectEqual(s.elements[1].id, first_stop(s, s.elements[0].id));
+    try std.testing.expectEqual(s.elements[1].id, first_stop(s, s.elements[1].id));
+    try std.testing.expectEqual(s.elements[2].id, first_stop(s, s.elements[2].id)); // a sheet's
 }
 
 test "under an open modal only the dialog and what it holds are nodes" {
