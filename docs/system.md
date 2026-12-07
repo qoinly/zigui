@@ -197,11 +197,15 @@ The key never leaves the device: Android seals it with an AndroidKeyStore key (e
 this device only and readable after the first unlock, so it is not in backups and does not
 move to a new phone. Use it as the master key of the app's own encrypted storage.
 
-A key is never replaced on its own. On Android a sealed key whose Keystore key is gone reads as
-`.lost` on every call until the app calls `reset_key`, which sets the old blob aside as
-`zigui-secure/<alias>.seal.lost-<ms>`. On iOS a missing item is a first use, so a restore onto a new phone
-gets a new key and the app finds its old data sealed under a key it no longer has: offer the
-same way to start over there.
+A key is never replaced on its own. On Android a sealed key reads as `.lost` only when that will
+not change: its Keystore key is gone or invalidated, or the blob doesn't match it. A busy or
+restarting keystore reads as `.unavailable`, so try again later. `.lost` stays until the app
+calls `reset_key`, which sets the old blob aside as `zigui-secure/<alias>.seal.lost-<ms>` (with a
+`.gen` note of its Keystore alias) and makes the new key under the next alias, so the old
+Keystore key stays and the kept blob can still be opened. `tools/android/secure_store_check.sh`
+checks both against a device's real keystore. On iOS a missing item is a first use, so a
+restore onto a new phone gets a new key and the app finds its old data sealed under a key it no
+longer has: offer the same way to start over there.
 
 ### Android-only services
 

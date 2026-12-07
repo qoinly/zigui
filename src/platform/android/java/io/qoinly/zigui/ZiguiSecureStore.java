@@ -1,6 +1,8 @@
 package io.qoinly.zigui;
 
 import android.content.Context;
+import android.os.Build;
+import android.security.keystore.KeyPermanentlyInvalidatedException;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 
@@ -10,6 +12,7 @@ import java.io.FileOutputStream;
 import java.security.KeyStore;
 import java.security.SecureRandom;
 
+import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -37,46 +40,72 @@ public final class ZiguiSecureStore {
         return k != null && k.length == KEY_BYTES ? k : null;
     }
 
-    // The 32-byte key, made on first use; {LOST} when a kept key can't be unsealed; null when
-    // the Keystore can't be used now.
+    // The 32-byte key, made on first use; {LOST} when a kept key can't be unsealed again; null
+    // when the Keystore can't be used now (a busy or restarting keystore is never a lost key).
     public static byte[] getKey(Context ctx, String alias) {
-        String sealAlias = "zigui-seal-" + alias;
+        return getKey(ctx.getFilesDir(), alias);
+    }
+
+    static byte[] getKey(File filesDir, String alias) {
         try {
-            File file = sealFile(ctx, alias);
-            if (file.exists()) {
-                SecretKey seal = existingSealKey(sealAlias);
-                if (seal == null) return new byte[] {LOST};
-                byte[] blob = readAll(file);
-                int ivLen = blob.length > 0 ? blob[0] & 0xff : 0;
-                if (ivLen == 0 || 1 + ivLen >= blob.length) return new byte[] {LOST};
-                try {
-                    return unseal(seal, blob);
-                } catch (java.security.GeneralSecurityException e) {
-                    // A bad tag or a permanently invalidated key: this blob won't open again.
-                    return new byte[] {LOST};
-                }
+            File file = sealFile(filesDir, alias);
+            String sealAlias = sealAlias(alias, readGen(file.getParentFile(), alias));
+            if (!file.exists()) return create(getOrCreateSealKey(sealAlias), file);
+            SecretKey seal = existingSealKey(sealAlias);
+            if (seal == null) return new byte[] {LOST};
+            byte[] blob = readAll(file);
+            int ivLen = blob.length > 0 ? blob[0] & 0xff : 0;
+            if (ivLen == 0 || 1 + ivLen >= blob.length) return new byte[] {LOST};
+            try {
+                return unseal(seal, blob);
+            } catch (Exception e) {
+                return permanent(e) ? new byte[] {LOST} : null;
             }
-            return create(getOrCreateSealKey(sealAlias), file);
         } catch (Exception e) {
             return null;
         }
     }
 
-    // Puts a fresh key in place of a lost one. The old blob is renamed aside, not deleted, and
-    // the Keystore entry that no longer opens it is replaced. Only after the user agreed.
-    public static byte[] resetKey(Context ctx, String alias) {
-        String sealAlias = "zigui-seal-" + alias;
-        try {
-            File file = sealFile(ctx, alias);
-            if (file.exists()) {
-                File aside = new File(file.getParentFile(),
-                        alias + ".seal.lost-" + System.currentTimeMillis());
-                if (!file.renameTo(aside)) return null;
+    // Whether a failure to unseal will happen again on every try: the blob doesn't match its
+    // key, or the key was invalidated. Anything else (a busy keystore, a system error) is
+    // treated as passing, and on API 33+ a failure the keystore calls transient always is.
+    static boolean permanent(Throwable e) {
+        boolean found = false;
+        for (Throwable c = e; c != null; c = c.getCause()) {
+            if (Build.VERSION.SDK_INT >= 33 && c instanceof android.security.KeyStoreException
+                    && ((android.security.KeyStoreException) c).isTransientFailure()) {
+                return false;
             }
+            if (c instanceof AEADBadTagException) found = true;
+            if (c instanceof KeyPermanentlyInvalidatedException) found = true;
+        }
+        return found;
+    }
+
+    // Puts a fresh key in place of a lost one, only after the user agreed. The old blob is
+    // renamed aside with a note of its key's generation, and its Keystore entry stays: the new
+    // key is made under the next generation's alias, so the old blob still opens if it can.
+    public static byte[] resetKey(Context ctx, String alias) {
+        return resetKey(ctx.getFilesDir(), alias);
+    }
+
+    static byte[] resetKey(File filesDir, String alias) {
+        try {
+            File file = sealFile(filesDir, alias);
+            File dir = file.getParentFile();
+            dir.mkdirs();
+            int gen = readGen(dir, alias);
             KeyStore ks = KeyStore.getInstance(KEYSTORE);
             ks.load(null);
-            if (ks.containsAlias(sealAlias)) ks.deleteEntry(sealAlias);
-            return create(getOrCreateSealKey(sealAlias), file);
+            int next = gen + 1;
+            while (ks.containsAlias(sealAlias(alias, next))) next++; // left by a reset cut short
+            if (file.exists()) {
+                File aside = freeAside(dir, alias);
+                if (aside == null || !file.renameTo(aside)) return null;
+                writeAll(new File(dir, aside.getName() + GEN), Integer.toString(gen).getBytes());
+            }
+            writeGen(dir, alias, next); // first: a blob is never sealed under an unrecorded alias
+            return create(getOrCreateSealKey(sealAlias(alias, next)), file);
         } catch (Exception e) {
             return null;
         }
@@ -86,16 +115,49 @@ public final class ZiguiSecureStore {
     // blob restored without its Keystore key can't be opened. A blob an older build kept in the
     // files dir itself moves in.
     private static final String DIR = "zigui-secure";
+    // Beside a blob: the generation of the Keystore alias that seals it (none: generation 0).
+    private static final String GEN = ".gen";
 
-    private static File sealFile(Context ctx, String alias) {
-        File dir = new File(ctx.getFilesDir(), DIR);
+    private static File sealFile(File filesDir, String alias) {
+        File dir = new File(filesDir, DIR);
         File file = new File(dir, alias + ".seal");
-        File legacy = new File(ctx.getFilesDir(), alias + ".seal");
+        File legacy = new File(filesDir, alias + ".seal");
         if (!file.exists() && legacy.exists()) {
             dir.mkdirs();
             if (!legacy.renameTo(file)) return legacy;
         }
         return file;
+    }
+
+    static String sealAlias(String alias, int gen) {
+        return gen == 0 ? "zigui-seal-" + alias : "zigui-seal-" + alias + "-" + gen;
+    }
+
+    private static int readGen(File dir, String alias) throws Exception {
+        File f = new File(dir, alias + ".seal" + GEN);
+        if (!f.exists()) return 0;
+        int gen = Integer.parseInt(new String(readAll(f)).trim());
+        if (gen < 0) throw new java.io.IOException("bad generation");
+        return gen;
+    }
+
+    private static void writeGen(File dir, String alias, int gen) throws Exception {
+        File tmp = new File(dir, alias + ".seal" + GEN + ".tmp");
+        writeAll(tmp, Integer.toString(gen).getBytes());
+        if (!tmp.renameTo(new File(dir, alias + ".seal" + GEN))) {
+            throw new java.io.IOException("generation not recorded");
+        }
+    }
+
+    // <alias>.seal.lost-<ms>, with a count after it when that name is taken: a rename never
+    // lands on a blob set aside before.
+    private static File freeAside(File dir, String alias) {
+        String base = alias + ".seal.lost-" + System.currentTimeMillis();
+        for (int i = 0; i < 1000; i++) {
+            File f = new File(dir, i == 0 ? base : base + "-" + i);
+            if (!f.exists() && !new File(dir, f.getName() + GEN).exists()) return f;
+        }
+        return null;
     }
 
     private static byte[] create(SecretKey seal, File file) throws Exception {
