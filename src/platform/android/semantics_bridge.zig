@@ -157,7 +157,9 @@ fn keep_announcement(text: []const u8, live: semantics.Live) void {
 }
 
 fn on_announced(_: *anyopaque, _: *anyopaque) callconv(.c) void {
+    std.debug.assert(g_announce_len <= g_announce.len);
     g_announce_len = 0;
+    std.debug.assert(g_state == null or announcement(g_state.?).len == 0);
 }
 
 fn call_host(
@@ -183,13 +185,13 @@ fn call_host(
 
 // The services changed: `on` when touch exploration or Switch Access runs.
 fn on_signal(_: *anyopaque, _: *anyopaque, on: u8, touch: u8, sdk: i32) callconv(.c) void {
-    std.debug.assert(sdk >= 0);
-    std.debug.assert(on <= 1 and touch <= 1);
-    g_sdk = sdk;
+    g_sdk = @max(sdk, 0);
     g_touch = touch != 0;
+    std.debug.assert(g_sdk >= 0);
     const st = g_state orelse return;
     semantics.set_signal(st, on != 0);
     if (on == 0) semantics.set_ring(st, 0); // the reader stopped: its cursor goes with it
+    std.debug.assert(st.signal == (on != 0));
 }
 
 // Write node `id` into the view's direct buffer: the record's length, or -1 for no such node.
@@ -204,6 +206,7 @@ fn on_fill(env_ptr: *anyopaque, _: *anyopaque, id: i32, buf: jni.jobject) callco
     const cap = t.GetDirectBufferCapacity(env, buf);
     if (cap < record_min) return -1;
     var rec = Record{ .buf = base[0..@intCast(cap)] };
+    std.debug.assert(rec.buf.len >= record_min);
     const ok = fill(st, &g_held, .{
         .scale = custom_shell.surface_scale(),
         .sdk = g_sdk,
@@ -237,17 +240,19 @@ pub fn action_of(code: Code, role: ?Role) semantics.Action {
 
 fn on_perform(_: *anyopaque, _: *anyopaque, id: i32, code: i32) callconv(.c) u8 {
     const st = g_state orelse return 0;
+    std.debug.assert(st.attached);
     const c = std.enums.fromInt(Code, code) orelse return 0;
     const done = run(st, &g_held, id, c);
     if (done) custom_shell.request_redraw(); // the loop may be paused while idle
+    std.debug.assert(!done or id > 0);
     return @intFromBool(done);
 }
 
 // Never the table's current identity: what the service was told is what it acts on. A node it
 // never read here has nothing held, and does not act.
 pub fn run(st: *State, held: *const Held, id: i32, code: Code) bool {
-    std.debug.assert(id != host_id);
-    if (id <= 0) return false;
+    std.debug.assert(held.count <= semantics.max_elements);
+    if (id <= 0) return false; // the host or the announcer: no element
     const uid: u32 = @intCast(id);
     const identity = held.get(uid) orelse return false;
     const role = if (st.find(uid)) |e| e.role else null;
@@ -259,9 +264,9 @@ pub fn run(st: *State, held: *const Held, id: i32, code: Code) bool {
 // The screen reader's focus moved (0: left the window). Moving onto an element scrolled out of
 // view scrolls it in, as a finger would to read it.
 fn on_focus(_: *anyopaque, _: *anyopaque, id: i32) callconv(.c) void {
-    std.debug.assert(id >= 0);
-    g_focus = @intCast(id);
+    g_focus = if (id > 0) @intCast(id) else 0; // the announcer (0) is no element to ring
     const st = g_state orelse return;
+    std.debug.assert(st.attached);
     // NativeActivity owns the surface, so the system's own cursor never shows: zigui rings it.
     semantics.set_ring(st, g_focus);
     if (g_focus == 0) return;
@@ -269,6 +274,7 @@ fn on_focus(_: *anyopaque, _: *anyopaque, id: i32) callconv(.c) void {
     if (!e.visible()) if (g_held.get(g_focus)) |identity| {
         if (semantics.perform(st, g_focus, .show, identity)) custom_shell.request_redraw();
     };
+    std.debug.assert(st.ring == g_focus);
 }
 
 // A finger exploring the screen (touch exploration's hover): tell the view which element it
@@ -281,6 +287,7 @@ pub fn hover(x: f32, y: f32, exit: bool) bool {
     const under: u32 = if (exit) 0 else semantics.hit_test(st, x, y) orelse 0;
     if (under == g_hovered) return true;
     g_hovered = under;
+    std.debug.assert(under == 0 or st.find(under) != null);
     const env = jni.thread_env() orelse return true;
     call_host(env, "hover", "(I)V", &.{.{ .i = @intCast(under) }});
     return true;
@@ -381,6 +388,7 @@ pub const Record = struct {
         if (r.len + 4 > r.buf.len) return false;
         std.mem.writeInt(i32, r.buf[r.len..][0..4], v, .native);
         r.len += 4;
+        std.debug.assert(r.len <= r.buf.len);
         return true;
     }
 
@@ -398,6 +406,7 @@ pub const Record = struct {
     // The ids written after the header, for tests.
     pub fn child(r: *const Record, i: usize) i32 {
         std.debug.assert(i < @as(usize, @intCast(r.get(slot.child_count))));
+        std.debug.assert((slot.count + i) * 4 + 4 <= r.len);
         return r.get(slot.count + i);
     }
 
@@ -407,6 +416,7 @@ pub const Record = struct {
         const lens = [_]usize{ slot.class_len, slot.label_len, slot.value_len, slot.hint_len };
         var at: usize = (slot.count + @as(usize, @intCast(r.get(slot.child_count)))) * 4;
         for (lens[0..which]) |l| at += @intCast(r.get(l));
+        std.debug.assert(at + @as(usize, @intCast(r.get(lens[which]))) <= r.len);
         return r.buf[at..][0..@intCast(r.get(lens[which]))];
     }
 };
@@ -473,6 +483,7 @@ fn fill_announcer(env: Env, r: *Record) bool {
     r.set(slot.bottom, 1);
     r.set(slot.class_len, @intCast(r.put_str("android.widget.TextView")));
     r.set(slot.label_len, @intCast(r.put_str(env.announcement)));
+    std.debug.assert(r.len > record_min);
     return true;
 }
 
@@ -573,6 +584,7 @@ fn actions(s: *const Snapshot, e: *const Element) i32 {
 
 // Controls a double tap activates.
 fn clickable(role: Role) bool {
+    std.debug.assert(@backingInt(role) < std.enums.values(Role).len);
     return switch (role) {
         .button, .link, .checkbox, .switch_, .radio, .tab, .text_field, .search_field => true,
         .row, .image, .slider => true,
@@ -582,6 +594,7 @@ fn clickable(role: Role) bool {
 
 // Containers with nothing to say are not stops; a titled dialog or group is (as on iOS).
 fn readable(e: *const Element) bool {
+    std.debug.assert(e.id != 0);
     return switch (e.role) {
         .none, .scroll_area, .list => false,
         .dialog, .group, .row, .tab_bar => e.label.len > 0,
@@ -620,6 +633,7 @@ pub const Held = struct {
     count: u32 = 0,
 
     pub fn clear(h: *Held) void {
+        std.debug.assert(h.count <= semantics.max_elements);
         @memset(&h.ids, 0);
         h.count = 0;
         std.debug.assert(h.get(1) == null);

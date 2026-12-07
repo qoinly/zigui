@@ -615,6 +615,7 @@ pub fn draw_ring(
     if (st.ring == 0) return;
     const s = st.snapshot() orelse return;
     std.debug.assert(from <= s.count);
+    std.debug.assert(bounds[2] >= 0 and bounds[3] >= 0);
     for (s.elements[from..s.count]) |*e| {
         if (e.id != st.ring) continue;
         const r = ring_rect(e, bounds) orelse return;
@@ -626,6 +627,7 @@ pub fn draw_ring(
 }
 
 fn corner_radius(n: *const Node) f32 {
+    std.debug.assert(!std.math.isNan(n.radius));
     const cr = n.ext().corner_radii orelse return @max(n.radius, 0);
     const r = @max(@max(cr[0], cr[1]), @max(cr[2], cr[3]));
     std.debug.assert(!std.math.isNan(r));
