@@ -83,8 +83,9 @@ pub fn step(pc: *paint.PaintContext, press_pending: bool) void {
         const ms: u32 = @intFromFloat(interval_s * 1000);
         if (script.len > 0) log.info("type: {d} bytes, a key every {d} ms", .{ script.len, ms });
     }
-    if (at >= script.len or press_pending) return;
-    if (next_s < 0) next_s = pc.now_s + wait_s;
+    if (at >= script.len) return;
+    next_s = due_s(next_s, pc.now_s, press_pending, wait_s);
+    if (next_s < 0) return;
     if (pc.now_s < next_s) return pc.request_redraw_after(next_s - pc.now_s);
     const s = next(script, at) orelse {
         log.info("type: stopped at byte {d} (not UTF-8)", .{at});
@@ -104,7 +105,27 @@ pub fn step(pc: *paint.PaintContext, press_pending: bool) void {
     pc.request_redraw_after(interval_s);
 }
 
+// When the next key is due, or -1 while a press script runs. The wait before the first key
+// starts when the presses end: a frame drawn before the press script loaded already set it, and
+// counted from launch it ran out mid-script, so the first key beat the press focusing its field.
+pub fn due_s(next_s_now: f64, now_s: f64, press_pending: bool, wait: f64) f64 {
+    std.debug.assert(wait >= 0);
+    std.debug.assert(now_s >= 0);
+    if (press_pending) return -1;
+    return if (next_s_now < 0) now_s + wait else next_s_now;
+}
+
 const testing = std.testing;
+
+test "the first key waits from the end of the press script, not from launch" {
+    var due = due_s(-1, 0.1, false, 1); // the first frame, before the press script loaded
+    try testing.expectEqual(@as(f64, 1.1), due);
+    due = due_s(due, 0.2, true, 1); // the presses run for seconds
+    try testing.expectEqual(@as(f64, -1), due);
+    due = due_s(due, 6.0, false, 1); // the last press focused the field
+    try testing.expectEqual(@as(f64, 7.0), due);
+    try testing.expectEqual(@as(f64, 7.0), due_s(due, 6.5, false, 1)); // a set time holds
+}
 
 test "the type script reads text, named keys and a doubled brace" {
     const t = "a{enter}é{{x}{nope}{tab}";
