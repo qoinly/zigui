@@ -68,7 +68,9 @@ fn page_nodes(f: anytype, bar: Bar, body: *node.Node) *node.Node {
         const end = bar.trailing orelse return node.layers(fc.arena, &.{ body, nav });
         const top: f32 = f.body.origin.y;
         std.debug.assert(top >= 0);
-        const end_row = trailing_row(top, cupertino.nav_row_height, cupertino_edge, end);
+        const row = trailing_row(top, cupertino.nav_row_height, cupertino_edge, end);
+        // In the bar, so read with it: after the bar's own buttons, before the page.
+        const end_row = node.with_semantics(fc.arena, row, &.{ .order_first = true });
         return node.layers(fc.arena, &.{ body, nav, end_row });
     }
     const app_bar = material.app_bar(bar.title, .{
