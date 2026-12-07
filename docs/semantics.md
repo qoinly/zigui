@@ -31,7 +31,9 @@ Most of an app reads correctly from its tree alone:
   value is never exposed), the tab bar (tabs, the active one selected), segmented controls
   (tabs, the chosen one selected), `adaptive.choice` and `material.radio` (radio marks),
   `adaptive.toggle` (a switch mark), bottom sheets and alerts (modal dialogs; a sheet's tap
-  outside is its dismiss, so VoiceOver's two-finger scrub closes it).
+  outside is its dismiss, so VoiceOver's two-finger scrub closes it), `material.app_bar` (its
+  back arrow named by `back_label`, its title as a heading, a menu title as a button, the
+  subtitle, and its actions named by their `label`, else the icon's name).
 - **Reading order** is tree order: `row` left to right, `col` top to bottom, `layers` in draw
   order (overlays last).
 

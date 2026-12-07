@@ -12,6 +12,7 @@ const callbacks = @import("../callbacks.zig");
 const custom_paint = @import("../window/paint.zig");
 const types = @import("../window/types.zig");
 const app_bar_kit = @import("app_bar.zig");
+const semantics = @import("../semantics.zig");
 
 // The app bar's height; content below it sizes against it.
 pub const app_bar_height = app_bar_kit.BAR_H;
@@ -25,6 +26,7 @@ pub const AppBar = struct {
     end_room: f32 = 0, // kept clear past the actions, for a control the caller places there
     on_title: ?callbacks.ClickFn = null, // a tappable title with a chevron (a switcher)
     title_ctx: ?*anyopaque = null, // defaults to the run state
+    back_label: []const u8 = "", // the back arrow's name for a screen reader, in the app's words
 };
 
 const AppBarSpec = struct {
@@ -55,6 +57,22 @@ const AppBarSpec = struct {
             .title_ctx = self.o.title_ctx,
         });
     }
+
+    fn emit(ctx: *anyopaque, r: geometry.BoundsF, sink: *semantics.Sink) void {
+        const self: *AppBarSpec = @ptrCast(@alignCast(ctx));
+        std.debug.assert(r.size.height >= 0);
+        std.debug.assert(self.title.len < std.math.maxInt(u32));
+        app_bar_kit.emit(sink, r, self.title, .{
+            .show_back = self.o.show_back,
+            .subtitle = self.o.subtitle,
+            .actions = self.o.actions,
+            .end_room = self.o.end_room,
+            .paint = self.paint,
+            .on_title = self.o.on_title,
+            .title_ctx = self.o.title_ctx,
+            .back_label = self.o.back_label,
+        });
+    }
 };
 
 // The flat app bar: takes app_bar_height at the top of the page.
@@ -65,7 +83,9 @@ pub fn app_bar(title: []const u8, o: AppBar) *node.Node {
     if (spec.o.title_ctx == null) spec.o.title_ctx = fc.state;
     spec.o.actions = with_state(fc.arena, o.actions, fc.state);
     std.debug.assert(spec.o.title_ctx != null or spec.o.on_title == null);
-    return node.leaf(fc.arena, AppBarSpec.measure, AppBarSpec.draw, spec);
+    const bar = node.leaf(fc.arena, AppBarSpec.measure, AppBarSpec.draw, spec);
+    // Drawn in one leaf: it writes its back arrow, title and actions for screen readers itself.
+    return node.with_semantics(fc.arena, bar, &.{ .role = .none, .emit = AppBarSpec.emit });
 }
 
 // The actions with a null ctx given the run state, as the title's: copied into the frame, so

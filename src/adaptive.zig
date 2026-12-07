@@ -22,6 +22,7 @@ pub const Bar = struct {
     large: bool = false, // cupertino's large title, collapsing with `scroll`; material has one
     scroll: ?*node.ScrollState = null,
     show_back: bool = false, // raises the back request handle_back pops, on either bar
+    back_label: []const u8 = "", // the back button's name for a screen reader, in the app's words
     trailing: ?*node.Node = null, // a control at the bar's end, centered in its row
     actions: []const BarAction = &.{}, // bar buttons (at most 3), before `trailing` if both
     // The trailing control's width: with both set, the actions end this far (plus a gap)
@@ -62,6 +63,7 @@ pub fn page(f: anytype, bar: Bar, body: *node.Node) *node.Node {
         .subtitle = bar.subtitle,
         .actions = material_actions(fc.arena, bar.actions, fc.state),
         .end_room = if (both) bar.trailing_width + material_edge else 0,
+        .back_label = bar.back_label,
     });
     const head = if (bar.trailing) |end| node.layers(fc.arena, &.{
         app_bar,

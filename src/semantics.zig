@@ -2250,3 +2250,33 @@ test "a focus ring follows the element's corners and stays inside the region" {
     e.clip = .{ 10, 20, 0, 0 }; // scrolled off
     try std.testing.expectEqual(@as(?[5]f32, null), ring_rect(&e, .{ 0, 0, 400, 400 }));
 }
+
+test "a material app bar tells screen readers its back arrow, title and actions" {
+    if (comptime !enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 400, 400);
+    defer t.deinit();
+    const Hit = struct {
+        var hits: u32 = 0;
+        fn hit(_: ?*anyopaque) void {
+            hits += 1;
+        }
+    };
+    var tap: Tap = .{};
+    t.begin(&tap);
+    try t.layout(zigui.col(.{}, &.{zigui.material.app_bar("Inbox", .{
+        .show_back = true,
+        .back_label = "Back",
+        .subtitle = "3 new",
+        .actions = &.{.{ .icon = .trash, .on_click = Hit.hit, .label = "Delete" }},
+    })}));
+    _ = try t.collect_semantics();
+    const s = t.semantics_state.snapshot().?;
+    try std.testing.expectEqual(@as(u16, 4), s.count);
+    try expect_element(s, 0, .button, "Back");
+    try expect_element(s, 1, .heading, "Inbox");
+    try expect_element(s, 2, .text, "3 new");
+    try expect_element(s, 3, .button, "Delete");
+    try std.testing.expect(s.elements[3].rect[0] > s.elements[1].rect[0]);
+    try std.testing.expect(act(&t.semantics_state, s.elements[3].id, .activate));
+    try std.testing.expectEqual(@as(u32, 1), Hit.hits);
+}

@@ -12,6 +12,8 @@ const icon_render = @import("../render/icon.zig");
 const custom_paint = @import("../window/paint.zig");
 const Quad = @import("../primitives.zig").Quad;
 const request_back = @import("../kit/navigator.zig").request_back;
+const semantics = @import("../semantics.zig");
+const geometry = @import("../geometry.zig");
 
 // The Material 3 small top app bar: a 64dp band, a 22sp regular title (Title Large) 16dp
 // from the start, or 72dp past a back arrow; the arrow and the end actions are 24dp icons
@@ -35,6 +37,7 @@ pub const Action = struct {
     on_click: *const fn (ctx: ?*anyopaque) void,
     ctx: ?*anyopaque = null,
     rect_out: ?*[4]f32 = null,
+    label: []const u8 = "", // what a screen reader calls it; empty reads the icon's name
 };
 
 pub const AppBarOptions = struct {
@@ -47,6 +50,7 @@ pub const AppBarOptions = struct {
     // follows it and a tap on either fires this with title_ctx.
     on_title: ?*const fn (ctx: ?*anyopaque) void = null,
     title_ctx: ?*anyopaque = null,
+    back_label: []const u8 = "", // the back arrow's name for a screen reader, in the app's words
 };
 
 const TITLE_CHEVRON: f32 = 16; // the down chevron after a tappable title
@@ -234,4 +238,61 @@ fn title_menu(
     const box_y = at.mid - TITLE_CHEVRON / 2;
     const c = TITLE_CHEVRON;
     _ = try icon_render.render_icon_centered_xy(b, chevron_x, box_y, c, c, ic, glyph);
+}
+
+// What a screen reader gets from the bar, from the geometry `render` draws: the back arrow,
+// the title (a heading, or a button when it opens a menu), the subtitle and the actions.
+pub fn emit(sink: *semantics.Sink, r: geometry.BoundsF, title: []const u8, opts: AppBarOptions) void {
+    std.debug.assert(r.size.width >= 0);
+    std.debug.assert(opts.end_room >= 0);
+    const x = r.origin.x;
+    const y = r.origin.y;
+    const w = r.size.width;
+    const slot_y = y + (BAR_H - SLOT) / 2;
+    var title_x = x + TITLE_X;
+    if (opts.show_back) if (opts.paint) |p| {
+        sink.add(&.{
+            .role = .button,
+            .label = opts.back_label,
+            .fallback = "arrow_left",
+            .actions = .{ .activate = request_back, .ctx = p },
+        }, bounds(x + SLOT_INSET, slot_y, SLOT, SLOT));
+        title_x = x + TITLE_X_BACK;
+    };
+    const n_actions: f32 = @floatFromInt(opts.actions.len);
+    const actions_w = if (opts.actions.len > 0) SLOT * n_actions + SLOT_INSET else 0;
+    const end_w = opts.end_room + if (opts.actions.len > 0) actions_w else TITLE_X;
+    const room = @max(x + w - end_w - title_x, 0);
+    const two = opts.subtitle.len > 0;
+    const lines_top = y + (BAR_H - TITLE_LINE - SUBTITLE_LINE) / 2;
+    const title_y = if (two) lines_top else y;
+    const title_h = if (two) TITLE_LINE else BAR_H;
+    if (opts.on_title) |cb| {
+        sink.add(&.{
+            .role = .button,
+            .label = title,
+            .actions = .{ .activate = cb, .ctx = opts.title_ctx },
+        }, bounds(title_x, title_y, room, title_h));
+    } else if (title.len > 0) {
+        sink.add(&.{ .role = .heading, .label = title }, bounds(title_x, title_y, room, title_h));
+    }
+    if (two) {
+        const line = bounds(title_x, lines_top + TITLE_LINE, room, SUBTITLE_LINE);
+        sink.add(&.{ .role = .text, .label = opts.subtitle }, line);
+    }
+    for (opts.actions, 0..) |a, i| {
+        const ax = x + w - opts.end_room - actions_w + SLOT * @as(f32, @floatFromInt(i));
+        sink.add(&.{
+            .role = .button,
+            .label = a.label,
+            .fallback = @tagName(a.icon),
+            .actions = .{ .activate = a.on_click, .ctx = a.ctx },
+        }, bounds(ax, slot_y, SLOT, SLOT));
+    }
+}
+
+fn bounds(x: f32, y: f32, w: f32, h: f32) geometry.BoundsF {
+    std.debug.assert(w >= 0 and h >= 0);
+    std.debug.assert(!std.math.isNan(x) and !std.math.isNan(y));
+    return .{ .origin = .{ .x = x, .y = y }, .size = .{ .width = w, .height = h } };
 }
