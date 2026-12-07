@@ -11,6 +11,7 @@ import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityNodeProvider;
+import android.widget.EditText;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -55,6 +56,12 @@ public class ZiguiA11y extends View {
     private Provider provider;
     private int focused = NONE; // the node holding the screen reader's focus
     private int hovered = 0; // the element a finger exploring the screen is on (0: none)
+    // While a field edits one line, the activity's real EditText stands in the tree in its place,
+    // so a screen reader edits, reads and moves the cursor in a real field, as on iOS.
+    private final ZiguiActivity activity;
+    private final EditText edit;
+    private int field = 0; // the field it stands in for (0: none)
+    private boolean editFocused; // it holds the screen reader's focus
 
     private final AccessibilityManager.TouchExplorationStateChangeListener touchListener =
         new AccessibilityManager.TouchExplorationStateChangeListener() {
@@ -68,6 +75,18 @@ public class ZiguiA11y extends View {
 
     public ZiguiA11y(ZiguiActivity activity) {
         super(activity);
+        this.activity = activity;
+        edit = activity.editor();
+        edit.setAccessibilityDelegate(new StandIn());
+        // The editor sits beside this view: standing in, it is read in its field's place only.
+        View frame = (View) edit.getParent();
+        if (frame != null) frame.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override
+            public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.removeChild(edit);
+            }
+        });
         setWillNotDraw(true);
         setFocusable(false);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
@@ -102,6 +121,7 @@ public class ZiguiA11y extends View {
     }
 
     private void report() {
+        activity.serviceOn = am.isEnabled();
         boolean touch = am.isEnabled() && am.isTouchExplorationEnabled();
         nativeSignal(touch || switchAccess(), touch, Build.VERSION.SDK_INT);
     }
@@ -227,9 +247,74 @@ public class ZiguiA11y extends View {
     // Called from native as a finger exploring the screen moves onto another element (0: none).
     public void hover(int id) {
         if (id == hovered) return;
-        if (hovered != 0) send(hovered, AccessibilityEvent.TYPE_VIEW_HOVER_EXIT, 0);
+        if (hovered != 0) hoverEvent(hovered, AccessibilityEvent.TYPE_VIEW_HOVER_EXIT);
         hovered = id;
-        if (id != 0) send(id, AccessibilityEvent.TYPE_VIEW_HOVER_ENTER, 0);
+        if (id != 0) hoverEvent(id, AccessibilityEvent.TYPE_VIEW_HOVER_ENTER);
+    }
+
+    private void hoverEvent(int id, int type) {
+        if (field != 0 && id == field) edit.sendAccessibilityEvent(type); else send(id, type, 0);
+    }
+
+    // Called from native as a single-line edit starts (the field's id) or ends (0). The reader
+    // follows: onto the real field as it starts, back to the field's node as it ends.
+    public void field(int id) {
+        if (id == field) return;
+        int was = field;
+        boolean had = editFocused;
+        field = id;
+        edit.setImportantForAccessibility(id != 0
+            ? IMPORTANT_FOR_ACCESSIBILITY_YES : IMPORTANT_FOR_ACCESSIBILITY_NO);
+        send(HOST, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+            AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE);
+        if (!am.isEnabled() || !am.isTouchExplorationEnabled()) return;
+        if (id != 0) {
+            edit.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
+        } else if (had) {
+            edit.performAccessibilityAction(
+                AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS, null);
+            focus(was);
+        }
+    }
+
+    // The editor's node, in its field's place: the field's bounds, parent and name. Its text,
+    // cursor, password masking and editing actions are the EditText's own.
+    private final class StandIn extends View.AccessibilityDelegate {
+        @Override
+        public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+            super.onInitializeAccessibilityNodeInfo(host, info);
+            if (field == 0 || nativeFill(field, buf) < 0) return;
+            int parent = buf.getInt(PARENT * 4);
+            if (parent == View.NO_ID) info.setParent(ZiguiA11y.this);
+            else info.setParent(ZiguiA11y.this, parent);
+            bounds(info);
+            int n = buf.getInt(CHILD_COUNT * 4);
+            int at = (SLOTS + n) * 4 + buf.getInt(CLASS_LEN * 4);
+            if (Build.VERSION.SDK_INT >= 26) {
+                info.setHintText(string(at, buf.getInt(LABEL_LEN * 4)));
+            }
+            int bits = buf.getInt(BITS * 4);
+            if ((bits & SENSITIVE) != 0) {
+                if (Build.VERSION.SDK_INT >= 34) info.setAccessibilityDataSensitive(true);
+                // The native rule withheld the value from this service: so does the editor.
+                if (buf.getInt(VALUE_LEN * 4) == 0) info.setText("");
+            }
+            info.setVisibleToUser((bits & VISIBLE) != 0);
+        }
+
+        @Override
+        public boolean performAccessibilityAction(View host, int action, Bundle args) {
+            // The reader's previous node lets go inside super, so the ring moves after it.
+            boolean done = super.performAccessibilityAction(host, action, args);
+            if (action == AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS && done && field != 0) {
+                editFocused = true;
+                nativeFocus(field);
+            } else if (action == AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS) {
+                if (editFocused && focused == NONE) nativeFocus(0);
+                editFocused = false;
+            }
+            return done;
+        }
     }
 
     private void send(int id, int type, int changes) {
@@ -249,9 +334,16 @@ public class ZiguiA11y extends View {
         AccessibilityNodeInfo info = Build.VERSION.SDK_INT >= 30
             ? new AccessibilityNodeInfo(this) : AccessibilityNodeInfo.obtain(this);
         onInitializeAccessibilityNodeInfo(info);
-        int n = buf.getInt(CHILD_COUNT * 4);
-        for (int i = 0; i < n; i++) info.addChild(this, buf.getInt((SLOTS + i) * 4));
+        children(info);
         return info;
+    }
+
+    private void children(AccessibilityNodeInfo info) {
+        int n = buf.getInt(CHILD_COUNT * 4);
+        for (int i = 0; i < n; i++) {
+            int child = buf.getInt((SLOTS + i) * 4);
+            if (field != 0 && child == field) info.addChild(edit); else info.addChild(this, child);
+        }
     }
 
     private AccessibilityNodeInfo node(int id) {
@@ -260,8 +352,8 @@ public class ZiguiA11y extends View {
         info.setPackageName(getContext().getPackageName());
         int parent = buf.getInt(PARENT * 4);
         if (parent == View.NO_ID) info.setParent(this); else info.setParent(this, parent);
+        children(info);
         int n = buf.getInt(CHILD_COUNT * 4);
-        for (int i = 0; i < n; i++) info.addChild(this, buf.getInt((SLOTS + i) * 4));
         int at = (SLOTS + n) * 4;
         String cls = string(at, buf.getInt(CLASS_LEN * 4));
         at += buf.getInt(CLASS_LEN * 4);

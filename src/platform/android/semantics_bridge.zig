@@ -34,6 +34,8 @@ var g_touch: bool = false;
 var g_hovered: u32 = 0;
 // The element holding the screen reader's focus (0: none).
 var g_focus: u32 = 0;
+// The field the activity's real EditText stands in for while it edits (0: none).
+var g_field: u32 = 0;
 
 pub fn attach(st: *State) void {
     std.debug.assert(st.paint != null);
@@ -68,6 +70,7 @@ pub fn detach(st: *State) void {
     g_held.clear();
     g_hovered = 0;
     g_focus = 0;
+    g_field = 0;
     g_announce_len = 0;
 }
 
@@ -83,6 +86,7 @@ pub fn publish(st: *State, change: *const semantics.Change) void {
     if (c.screen) if (st.snapshot()) |s| {
         c.focus = first_stop(s, c.focus);
     };
+    stand_in(st, env);
     var buf: [events_max]Event = undefined;
     for (plan(&c, &buf)) |ev| {
         call_host(env, "event", "(II)V", &.{ .{ .i = @backingInt(ev.kind) }, .{ .i = ev.id } });
@@ -102,6 +106,41 @@ pub fn first_stop(s: *const Snapshot, from: u32) u32 {
         if (readable(e) and e.visible()) return e.id;
     }
     std.debug.assert(start <= s.count);
+    return 0;
+}
+
+// The keyboard came up or went down. The focused flag may have reached the table a frame before
+// it (or comes a frame after, and publish catches it), so check here too.
+pub fn sync_field() void {
+    if (comptime !(semantics.enabled and builtin.abi.isAndroid())) return;
+    const st = g_state orelse return;
+    if (g_host == null or !st.collecting) return;
+    const env = jni.thread_env() orelse return;
+    stand_in(st, env);
+}
+
+// Tell the view which field its EditText stands in for, when that changed.
+fn stand_in(st: *const State, env: jni.JNIEnv) void {
+    std.debug.assert(g_host != null);
+    std.debug.assert(st == g_state.?);
+    const s = st.snapshot() orelse return;
+    const field = edit_field(s, custom_shell.text_line_active());
+    if (field == g_field) return;
+    g_field = field;
+    call_host(env, "field", "(I)V", &.{.{ .i = @intCast(field) }});
+}
+
+// The field a single-line edit is in (0: none): the focused text or search field, while the
+// activity's EditText holds its text. That EditText then stands in the tree in its place, so a
+// screen reader edits a real field, as on iOS. A multi-line editor keeps only a filler there.
+pub fn edit_field(s: *const Snapshot, line_editing: bool) u32 {
+    std.debug.assert(s.count <= semantics.max_elements);
+    std.debug.assert(s.exposed_start() <= s.count);
+    if (!line_editing) return 0;
+    for (s.exposed()) |*e| {
+        const field = e.role == .text_field or e.role == .search_field;
+        if (field and e.flags.focused) return e.id;
+    }
     return 0;
 }
 
@@ -801,6 +840,36 @@ test "a new page starts the reader on its first stop, past containers with nothi
     try std.testing.expectEqual(s.elements[1].id, first_stop(s, s.elements[0].id));
     try std.testing.expectEqual(s.elements[1].id, first_stop(s, s.elements[1].id));
     try std.testing.expectEqual(s.elements[2].id, first_stop(s, s.elements[2].id)); // a sheet's
+}
+
+test "the real EditText stands in for the focused field only while it edits one line" {
+    if (comptime !semantics.enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 400, 400);
+    defer t.deinit();
+    t.begin(null);
+    try t.layout(zigui.col(.{}, &.{
+        zigui.col(.{ .semantics = &.{ .role = .text_field, .label = "Name" } }, &.{}),
+        zigui.col(.{ .semantics = &.{
+            .role = .search_field,
+            .label = "Search",
+            .flags = .{ .focused = true },
+        } }, &.{}),
+    }));
+    _ = try t.collect_semantics();
+    const s = t.semantics_state.snapshot().?;
+    try std.testing.expectEqual(s.elements[1].id, edit_field(s, true));
+    try std.testing.expectEqual(@as(u32, 0), edit_field(s, false)); // a multi-line editor's filler
+    t.begin(null);
+    try t.layout(zigui.col(.{}, &.{
+        zigui.col(.{ .semantics = &.{ .role = .text_field, .label = "Name" } }, &.{}),
+        zigui.col(.{ .semantics = &.{
+            .role = .button,
+            .label = "Go",
+            .flags = .{ .focused = true },
+        } }, &.{}),
+    }));
+    _ = try t.collect_semantics();
+    try std.testing.expectEqual(@as(u32, 0), edit_field(t.semantics_state.snapshot().?, true));
 }
 
 test "under an open modal only the dialog and what it holds are nodes" {

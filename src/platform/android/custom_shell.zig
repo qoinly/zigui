@@ -20,6 +20,7 @@ const jni = @import("jni.zig");
 const ime = @import("ime.zig");
 const display_link = @import("display_link.zig");
 const clipboard = @import("napi/clipboard.zig");
+const a11y = @import("semantics_bridge.zig");
 
 pub const KeyMods = shell_types.KeyMods;
 pub const KeyCode = shell_types.KeyCode;
@@ -339,6 +340,7 @@ pub fn show_text_field(
         g_field_password = password;
         g_field_secure = secure;
         ime.show_keyboard(initial, password, secure, kind);
+        a11y.sync_field();
     } else if (secure != g_field_secure or password != g_field_password) {
         // A reveal toggled while the field keeps the keyboard.
         g_field_password = password;
@@ -366,6 +368,13 @@ pub fn theme_applied(theme: types.Theme) void {
     table.CallVoidMethodA(env, activity, method, &args);
 }
 
+// Whether a single-line field edits through the activity's editor, which then holds its text.
+pub fn text_line_active() bool {
+    std.debug.assert(DELTA_FIELD_ID != 0); // 0 means no field holds the keyboard
+    std.debug.assert(g_field_special == null or g_field_id != 0); // a Return needs a field
+    return g_field_id != 0 and g_field_id != DELTA_FIELD_ID;
+}
+
 // Whether a multi-line editor holds the keyboard (its editing keys are handled natively).
 pub fn text_delta_active() bool {
     return g_field_id == DELTA_FIELD_ID;
@@ -379,6 +388,7 @@ pub fn show_text_delta() bool {
         g_field_password = false;
         g_field_secure = false;
         ime.show_keyboard_delta();
+        a11y.sync_field();
     }
     std.debug.assert(g_field_id == DELTA_FIELD_ID and !g_field_password);
     return true;
@@ -401,6 +411,7 @@ pub fn hide_text_field(handle: CustomShellHandle) void {
         g_field_password = false;
         g_field_secure = false;
         ime.hide_keyboard();
+        a11y.sync_field();
     }
     std.debug.assert(g_field_id == 0);
 }

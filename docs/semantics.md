@@ -234,7 +234,11 @@ class TalkBack names it by (`android.widget.Button`, `Switch`, `EditText`, ...).
 touch reads the element under the finger: NativeActivity takes the input, so touch
 exploration's hovers reach native, which tells the view what is under them. TalkBack's double
 tap activates, its scroll actions page a scroll area or step a slider, and moving onto an
-element scrolled out of view scrolls it in. NativeActivity owns the surface, so the system's
+element scrolled out of view scrolls it in. A field being edited on one line is the
+activity's real `EditText` in its place, so TalkBack edits it like any Android field: it moves
+the cursor by character or word (the kit draws the caret where it lands), reads a password as
+dots, and goes back to the field's node when editing ends. A multi-line editor stays a node of
+its own. NativeActivity owns the surface, so the system's
 cursor never shows on it: zigui rings the element TalkBack is on itself, a 3 pt stroke in the
 theme's `primary` that follows the element's corners, at least 4 pt round
 (`semantics.set_ring`, for any bridge whose platform draws no cursor). Changes reach the

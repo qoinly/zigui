@@ -63,6 +63,11 @@ public class ZiguiActivity extends NativeActivity {
     private boolean refilling;
     private int editDeleted;
     private String editInserted = "";
+    // An accessibility service runs (set by ZiguiA11y): only then can a cursor move with no edit.
+    boolean serviceOn;
+    private boolean changing; // inside a text change, which reports its own caret
+    private boolean placing; // the shell itself placing the caret, which it reports itself
+    private int reported = -1; // the caret last reported to native
     private Object layoutComponent; // androidx.window.extensions.layout.WindowLayoutComponent
     private Consumer<Object> layoutConsumer;
     private Method addLayoutListener;
@@ -79,7 +84,17 @@ public class ZiguiActivity extends NativeActivity {
         // screen with no field focused, where nothing would hide it again.
         int adjust = getWindow().getAttributes().softInputMode & WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST;
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN | adjust);
-        edit = new EditText(this);
+        edit = new EditText(this) {
+            // A screen reader moves the cursor by character or word without changing the text,
+            // so no TextWatcher hears it; the kit draws its caret from what is reported.
+            @Override
+            protected void onSelectionChanged(int start, int end) {
+                super.onSelectionChanged(start, end);
+                if (!serviceOn || delta || refilling || changing || placing || !hasFocus()) return;
+                if (start == reported) return; // the caret an edit just reported
+                report(getText().toString(), start);
+            }
+        };
         edit.setFocusable(true);
         edit.setFocusableInTouchMode(true);
         // 1x1 so it never visibly paints over the native surface, but still has a
@@ -105,16 +120,19 @@ public class ZiguiActivity extends NativeActivity {
             }
         });
         edit.addTextChangedListener(new TextWatcher() {
-            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {
+                changing = true;
+            }
             public void onTextChanged(CharSequence s, int start, int before, int count) {
                 if (!delta || refilling) return;
                 editDeleted += before;
                 editInserted += s.subSequence(start, start + count).toString();
             }
             public void afterTextChanged(Editable s) {
+                changing = false;
                 if (!delta) {
                     if (refilling) return; // the editor clearing a secret, not the user typing
-                    nativeOnText(s.toString(), edit.getSelectionStart());
+                    report(s.toString(), edit.getSelectionStart());
                     return;
                 }
                 if (refilling) return;
@@ -172,7 +190,8 @@ public class ZiguiActivity extends NativeActivity {
 
     // Called from native on the first frame when screen reader support is built in: the view
     // that hands accessibility services the semantics tree. By name, as the class is packaged
-    // only with that support. The hidden editor is no screen reader stop of its own.
+    // only with that support. The hidden editor is no screen reader stop of its own, but stands in
+    // for the field it edits (see ZiguiA11y.field).
     public Object a11yHost() {
         try {
             Class<?> c = Class.forName("io.qoinly.zigui.ZiguiA11y", true, getClassLoader());
@@ -198,6 +217,7 @@ public class ZiguiActivity extends NativeActivity {
     ) {
         runOnUiThread(new Runnable() {
             public void run() {
+                placing = true;
                 setDelta(false);
                 plainInputType = inputTypeFor(kind);
                 imeAction = kind == KIND_URL
@@ -213,7 +233,8 @@ public class ZiguiActivity extends NativeActivity {
                 edit.setSelection(initial.length());
                 // setText reported the caret at the start; the kit draws it where typing goes.
                 // The kit counts bytes and clamps to the text, so past the end lands at the end.
-                nativeOnText(initial, Integer.MAX_VALUE);
+                report(initial, Integer.MAX_VALUE);
+                placing = false;
                 edit.requestFocus();
                 attachImeRide();
                 InputMethodManager imm =
@@ -235,9 +256,11 @@ public class ZiguiActivity extends NativeActivity {
                 Editable e = edit.getText();
                 int a = Math.max(0, Math.min(start, e.length()));
                 int b = Math.max(a, Math.min(end, e.length()));
+                placing = true;
                 e.replace(a, b, text);
                 edit.setSelection(a + text.length());
-                nativeOnText(e.toString(), a + text.length());
+                placing = false;
+                report(e.toString(), a + text.length());
                 InputMethodManager imm =
                     (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
                 imm.restartInput(edit);
@@ -273,7 +296,9 @@ public class ZiguiActivity extends NativeActivity {
                 if (delta) return;
                 if (secretField && !password) forgetSecret(); // no longer a secret: drop it first
                 secretField = password;
+                placing = true;
                 applySecure(masked);
+                placing = false;
             }
         });
     }
@@ -296,7 +321,7 @@ public class ZiguiActivity extends NativeActivity {
         // A new input type puts the caret at the start; keep it where typing goes.
         if (end < 0) end = edit.length();
         edit.setSelection(end);
-        nativeOnText(edit.getText().toString(), end);
+        report(edit.getText().toString(), end);
     }
 
     // What a field holds decides what the keyboard offers. Text gets suggestions; a URL the
@@ -341,6 +366,16 @@ public class ZiguiActivity extends NativeActivity {
                 | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
             : plainInputType);
         refilling = false;
+    }
+
+    private void report(String text, int caret) {
+        reported = caret;
+        nativeOnText(text, caret);
+    }
+
+    // The hidden editor, for ZiguiA11y: it stands in the tree for the field it edits.
+    EditText editor() {
+        return edit;
     }
 
     // Dark status and navigation bar icons over a light app, light icons over a dark one.
