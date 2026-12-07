@@ -41,6 +41,20 @@ The value is a list of words:
 On Android the property is read every frame, so the overlay appears on the next
 redraw. Touch the screen or scroll if the app is idle.
 
+## Driving the app by label
+
+With the tools in the build, a press script activates controls by their screen-reader label,
+one every 1.5 s, the way VoiceOver's double tap does, and dumps the semantics tree 1 s after each:
+
+```sh
+SIMCTL_CHILD_ZIGUI_DEBUG=semantics SIMCTL_CHILD_ZIGUI_PRESS="History|Settings" \
+  xcrun simctl launch --console-pty <udid> <bundle id>
+adb shell setprop debug.zigui.press "History|Settings"   # Android, before launch
+```
+
+Each step logs `press "History": done` (or `not found` after 4 s, or `refused`). It needs
+the `semantics` toggle on, which builds the tree.
+
 ## Reading a dump
 
 A dump covers every region of one frame: the titlebar if the app draws one, the

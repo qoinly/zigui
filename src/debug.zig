@@ -116,6 +116,30 @@ fn has(hay: []const u8, needle: []const u8) bool {
     return std.mem.indexOf(u8, hay, needle) != null;
 }
 
+// The press script (docs/debugging.md): ZIGUI_PRESS, or debug.zigui.press on Android. Labels
+// separated by '|', each activated in turn through the semantics tree.
+pub fn press_script(buf: []u8) []const u8 {
+    if (comptime !tools) return "";
+    std.debug.assert(buf.len >= 92);
+    if (comptime is_android) {
+        const n = __system_property_get("debug.zigui.press", @ptrCast(buf.ptr));
+        return if (n <= 0) "" else buf[0..@intCast(n)];
+    }
+    if (comptime builtin.link_libc) {
+        const v = std.mem.span(std.c.getenv("ZIGUI_PRESS") orelse return "");
+        const n = @min(v.len, buf.len);
+        @memcpy(buf[0..n], v[0..n]);
+        return buf[0..n];
+    }
+    return "";
+}
+
+// Dump the semantics tree again at the next frame's end (a press script step landed).
+pub fn arm_semantics_dump() void {
+    if (comptime !tools) return;
+    semantics_dump_pending = mode.semantics;
+}
+
 fn read(buf: []u8) []const u8 {
     if (comptime is_android) return read_prop(buf);
     if (comptime builtin.link_libc) {

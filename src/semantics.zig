@@ -765,6 +765,61 @@ pub fn end_frame(st: *State) void {
     if (comptime debug.tools) if (debug.semantics_dump_due()) dump(st);
     flush(st);
     remember(t);
+    if (comptime debug.tools) press_step(st);
+}
+
+// Dev tools: a press script drives the app through its semantics tree, the way a screen reader
+// would, with no touch injection (the iOS simulator offers none to an agent). One step a second,
+// each by exact label among the exposed elements; a step not found within press_wait_s is
+// skipped. Its globals are dev-tools state, one app-wide script.
+const press_interval_s: f64 = 1.5;
+const press_wait_s: f64 = 4;
+var press_buf: [256]u8 = undefined;
+var press_text: []const u8 = "";
+var press_loaded = false;
+var press_pos: usize = 0;
+var press_next_s: f64 = 0;
+var press_since_s: f64 = -1;
+// After a step, the tree is dumped once the screen has settled (a push slides for ~0.4 s).
+const press_settle_s: f64 = 1;
+var press_dump_s: f64 = -1;
+
+fn press_step(st: *State) void {
+    std.debug.assert(st.collecting);
+    if (!press_loaded) {
+        press_loaded = true;
+        press_text = debug.press_script(&press_buf);
+        press_next_s = st.now_s + press_interval_s;
+    }
+    const pc = st.paint orelse return;
+    if (press_dump_s >= 0) {
+        if (st.now_s >= press_dump_s) {
+            press_dump_s = -1;
+            debug.arm_semantics_dump();
+            pc.request_redraw();
+        } else pc.request_redraw_after(press_dump_s - st.now_s);
+    }
+    if (press_pos >= press_text.len) return;
+    if (st.now_s < press_next_s) return pc.request_redraw_after(press_next_s - st.now_s);
+    const end = std.mem.indexOfScalarPos(u8, press_text, press_pos, '|') orelse press_text.len;
+    const want = press_text[press_pos..end];
+    std.debug.assert(end >= press_pos);
+    if (press_since_s < 0) press_since_s = st.now_s;
+    const s = &st.tables.?.snapshot;
+    const found = for (s.exposed()) |*e| {
+        if (activatable(e.role) and std.mem.eql(u8, s.string(e.label), want)) break e;
+    } else null;
+    if (found == null and st.now_s - press_since_s < press_wait_s) {
+        return pc.request_redraw_after(0.25);
+    }
+    const done = if (found) |e| perform(st, e.id, .activate, e.identity) else false;
+    const outcome = if (found == null) "not found" else if (done) "done" else "refused";
+    log.info("press \"{s}\": {s}", .{ want, outcome });
+    press_pos = @min(end + 1, press_text.len);
+    press_since_s = -1;
+    press_next_s = st.now_s + press_interval_s;
+    press_dump_s = st.now_s + press_settle_s;
+    pc.request_redraw_after(press_settle_s);
 }
 
 fn link(t: *Tables) void {
