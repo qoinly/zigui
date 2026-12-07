@@ -321,7 +321,12 @@ public class ZiguiA11y extends View {
             if ((bits & SENSITIVE) != 0 && Build.VERSION.SDK_INT >= 34) {
                 info.setAccessibilityDataSensitive(true);
             }
-            if ((bits & WITHHELD) != 0) info.setText("");
+            if ((bits & WITHHELD) != 0) {
+                info.setText("");
+                info.removeAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_COPY);
+                info.removeAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CUT);
+                info.removeAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_SELECTION);
+            }
             info.setVisibleToUser((bits & VISIBLE) != 0);
         }
 
@@ -340,6 +345,11 @@ public class ZiguiA11y extends View {
 
         @Override
         public boolean performAccessibilityAction(View host, int action, Bundle args) {
+            // A withheld value is not to be selected and copied out either; pasting in is fine.
+            boolean takes = action == AccessibilityNodeInfo.ACTION_COPY
+                || action == AccessibilityNodeInfo.ACTION_CUT
+                || action == AccessibilityNodeInfo.ACTION_SET_SELECTION;
+            if (takes && withheld()) return false;
             // The reader's previous node lets go inside super, so the ring moves after it.
             boolean done = super.performAccessibilityAction(host, action, args);
             if (action == AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS && done && field != 0) {
