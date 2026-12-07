@@ -44,7 +44,8 @@ fn call(alias: []const u8, comptime method: [:0]const u8, buf: *[KEY_LEN]u8) ?us
     const env = c.env;
     const t = env.*;
 
-    const cls = util.load_app_class(env, c.activity, "io.qoinly.zigui.ZiguiSecureStore") orelse return null;
+    const name = "io.qoinly.zigui.ZiguiSecureStore";
+    const cls = util.load_app_class(env, c.activity, name) orelse return null;
     defer t.DeleteLocalRef(env, cls);
     const sig = "(Landroid/content/Context;Ljava/lang/String;)[B";
     const mid = t.GetStaticMethodID(env, cls, method, sig) orelse {

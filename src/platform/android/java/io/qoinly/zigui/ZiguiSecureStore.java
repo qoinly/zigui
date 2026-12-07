@@ -47,9 +47,8 @@ public final class ZiguiSecureStore {
                 SecretKey seal = existingSealKey(sealAlias);
                 if (seal == null) return new byte[] {LOST};
                 byte[] blob = readAll(file);
-                if (blob.length < 2 || (blob[0] & 0xff) == 0 || 1 + (blob[0] & 0xff) >= blob.length) {
-                    return new byte[] {LOST};
-                }
+                int ivLen = blob.length > 0 ? blob[0] & 0xff : 0;
+                if (ivLen == 0 || 1 + ivLen >= blob.length) return new byte[] {LOST};
                 try {
                     return unseal(seal, blob);
                 } catch (java.security.GeneralSecurityException e) {
