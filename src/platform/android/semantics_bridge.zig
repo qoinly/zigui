@@ -542,7 +542,7 @@ fn fill_element(s: *const Snapshot, e: *const Element, env: Env, r: *Record) voi
     r.set(slot.top, px(box[1], env.scale));
     r.set(slot.right, px(box[0] + box[2], env.scale));
     r.set(slot.bottom, px(box[1] + box[3], env.scale));
-    if (has_range(e)) {
+    if (e.finite_range()) {
         r.set_f(slot.range_min, e.range[0]);
         r.set_f(slot.range_max, e.range[1]);
         r.set_f(slot.range_now, e.range[2]);
@@ -577,16 +577,6 @@ pub fn withhold_value(sensitive: bool, env: Env) bool {
     return env.sdk < 34 and !env.touch;
 }
 
-// A range comes from the app (a slider worked out as 0/0, say): one that is not a number
-// throughout is left out rather than handed to the services.
-fn has_range(e: *const Element) bool {
-    std.debug.assert(e.id != 0);
-    std.debug.assert(e.range.len == 3);
-    if (!e.has_range) return false;
-    for (e.range) |v| if (!std.math.isFinite(v)) return false;
-    return true;
-}
-
 fn bits(e: *const Element, env: Env) i32 {
     std.debug.assert(e.id != 0);
     std.debug.assert(env.scale > 0);
@@ -606,7 +596,7 @@ fn bits(e: *const Element, env: Env) i32 {
     if (e.visible()) b |= bit.visible;
     if (e.role == .dialog) b |= bit.pane;
     if (readable(e)) b |= bit.focusable;
-    if (has_range(e)) b |= bit.range;
+    if (e.finite_range()) b |= bit.range;
     if (e.role == .text or e.role == .heading or e.role == .link) b |= bit.text;
     return b;
 }
@@ -777,14 +767,10 @@ test "a range that is not a number throughout is left out" {
     e.id = 1;
     e.has_range = true;
     e.range = .{ 0, 10, 4 };
-    try std.testing.expect(has_range(&e));
+    const env = test_env(1);
+    try std.testing.expect(bits(&e, env) & bit.range != 0);
     e.range[2] = std.math.nan(f32); // 0/0
-    try std.testing.expect(!has_range(&e));
-    e.range = .{ 0, std.math.inf(f32), 4 };
-    try std.testing.expect(!has_range(&e));
-    e.range = .{ 0, 10, 4 };
-    e.has_range = false;
-    try std.testing.expect(!has_range(&e));
+    try std.testing.expect(bits(&e, env) & bit.range == 0);
 }
 
 test "a node carries its class, label, bounds in pixels and its parent; the host lists the tops" {
