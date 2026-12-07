@@ -93,10 +93,11 @@ search)` and stacks the bar on top with `layers`.
 - `show_back` adds a 44pt glass back button raising the back request; `on_back` instead calls
   the app's own handler (an app without a `NavStack`). `on_action` + `action_icon` add a glass
   button at the right. `ctx` reaches `on_back` / `on_action` (default: the run state).
-  `back_label` and `action_label` name those two buttons for a screen reader. `actions` (up to
-  3 `NavBarAction`s: `icon`, `label`, `on_click`, `ctx`, `rect_out`) is a trailing group
-  instead: one is the glass circle, more share one glass capsule (see `adaptive.page`).
-  `end_room` keeps that many points clear past the group, for a control placed there by hand.
+  `back_label` and `action_label` name those two buttons for a screen reader (the back one
+  reads "Back" when unnamed). `actions` (up to 3 `NavBarAction`s: `icon`, `label`, `on_click`,
+  `ctx`, `rect_out`) is a trailing group instead: one is the glass circle, more share one
+  glass capsule (see `adaptive.page`). `end_room` keeps that many points clear past the group,
+  for a control placed there by hand.
 - `frost` (default on) is the scroll edge: once `scroll` content runs under the bar, a frost
   band covers it down to 10pt below the nav row, closed by a one-pixel hairline, edge to edge
   in landscape too. At rest (offset 0) it is gone, so a pushed page needs `scroll` for it; a

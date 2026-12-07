@@ -229,11 +229,13 @@ pub fn emit_semantics(
     const top: f32 = @floatCast(custom_shell.safe_area_insets().top);
     const y = top + (IOS_NAV_H - CIRCLE_D) / 2;
     const back_at = [3]f32{ x + IOS_EDGE, y, CIRCLE_D };
+    // Unnamed, the back button reads "Back", as material's arrow does and UIKit's would.
+    const back_words = if (opts.back_label.len > 0) opts.back_label else "Back";
     if (opts.show_back) {
-        const go_back = BarButton{ .words = opts.back_label, .icon = .chevron_left };
+        const go_back = BarButton{ .words = back_words, .icon = .chevron_left };
         add_button(sink, back_at, go_back, navigator.request_back, back_ctx);
     } else if (opts.on_back) |cb| {
-        const go_back = BarButton{ .words = opts.back_label, .icon = .chevron_left };
+        const go_back = BarButton{ .words = back_words, .icon = .chevron_left };
         add_button(sink, back_at, go_back, cb, opts.ctx);
     }
     emit_title(sink, x, w, top, opts);
