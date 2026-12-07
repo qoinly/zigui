@@ -170,7 +170,12 @@ pub fn section(a: A, t: *const Theme, o: Section, tiles: []const *Node) *Node {
     // section gap above it as well left 36dp under the app bar, over twice what Android uses.
     kids.add(vgap(a, if (o.first and o.flush) 0 else if (o.first) EDGE else LABEL_ABOVE));
     if (o.header) |h| {
-        const sty = node.Txt{ .size = HEADER_SIZE, .weight = .medium, .color = t.primary };
+        const sty = node.Txt{
+            .size = HEADER_SIZE,
+            .weight = .medium,
+            .color = t.primary,
+            .heading = true, // a screen reader jumps between sections by it
+        };
         kids.add(node.row(a, .{}, &.{ gap(a, EDGE + 4), node.text(a, h, sty) }));
         kids.add(vgap(a, LABEL_BELOW));
     }

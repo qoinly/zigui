@@ -348,6 +348,7 @@ pub fn section(a: A, t: *const Theme, o: Section, tiles: []const *Node) *Node {
             .size = TITLE_SIZE,
             .weight = .semi_bold,
             .color = t.muted_foreground,
+            .heading = true, // a screen reader jumps between sections by it
         };
         kids.add(node.row(a, .{}, &.{ gap(a, MARGIN + EDGE), node.text(a, h, sty) }));
         kids.add(vgap(a, HEADER_BELOW));

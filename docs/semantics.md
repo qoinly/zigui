@@ -26,6 +26,8 @@ Most of an app reads correctly from its tree alone:
   reads the icon's name (`trash`); the lint reports it.
 - **A scroll** is a scroll area. Content scrolled up to one viewport past its edges is still
   exposed, so a screen reader can move onto it and scroll it in; further content is not.
+- **Section headers** of `adaptive.list_section` (and the cupertino and material ones) are
+  headings.
 - **Kit widgets** say what they are: `button` (its label, disabled, busy while loading),
   `text_input` (a text field labeled by its placeholder, its text as the value; a password's
   value is never exposed), the tab bar (tabs, the active one selected), segmented controls
