@@ -1445,6 +1445,8 @@ pub fn render_at(
     if (comptime semantics.enabled) if (pc) |p| if (p.semantics.collecting) {
         const from = semantics.count(&p.semantics);
         semantics.collect(&p.semantics, eng, root, .{ body.origin.x, body.origin.y });
+        const area = [4]f32{ body.origin.x, body.origin.y, body.size.width, body.size.height };
+        try semantics.draw_ring(&p.semantics, b, from, theme.primary, area);
         if (comptime builtin.mode == .debug) {
             if (debug.semantics_on()) try semantics.draw_overlay(&p.semantics, b, from);
         }

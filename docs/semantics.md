@@ -219,7 +219,10 @@ class TalkBack names it by (`android.widget.Button`, `Switch`, `EditText`, ...).
 touch reads the element under the finger: NativeActivity takes the input, so touch
 exploration's hovers reach native, which tells the view what is under them. TalkBack's double
 tap activates, its scroll actions page a scroll area or step a slider, and moving onto an
-element scrolled out of view scrolls it in. Any service
+element scrolled out of view scrolls it in. NativeActivity owns the surface, so the system's
+cursor never shows on it: zigui rings the element TalkBack is on itself, a 3 pt stroke in the
+theme's `primary` that follows the element's corners (`semantics.set_ring`, for any bridge
+whose platform draws no cursor). Any service
 that reads the screen counts as a query: Voice Access, `uiautomator`, the Accessibility Scanner.
 `adb shell uiautomator dump --compressed /sdcard/u.xml` lists what TalkBack gets; the first
 call turns the tree on, so run it twice. A secret's value goes to accessibility tools only:

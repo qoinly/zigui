@@ -104,6 +104,7 @@ fn on_signal(_: *anyopaque, _: *anyopaque, on: u8, touch: u8, sdk: i32) callconv
     g_touch = touch != 0;
     const st = g_state orelse return;
     semantics.set_signal(st, on != 0);
+    if (on == 0) semantics.set_ring(st, 0); // the reader stopped: its cursor goes with it
 }
 
 // Write node `id` into the view's direct buffer: the record's length, or -1 for no such node.
@@ -175,6 +176,8 @@ fn on_focus(_: *anyopaque, _: *anyopaque, id: i32) callconv(.c) void {
     std.debug.assert(id >= 0);
     g_focus = @intCast(id);
     const st = g_state orelse return;
+    // NativeActivity owns the surface, so the system's own cursor never shows: zigui rings it.
+    semantics.set_ring(st, g_focus);
     if (g_focus == 0) return;
     const e = st.find(g_focus) orelse return;
     if (!e.visible()) if (g_held.get(g_focus)) |identity| {

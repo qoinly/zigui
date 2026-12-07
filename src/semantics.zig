@@ -143,6 +143,7 @@ pub const Element = struct {
     rect: [4]f32, // window points, unclipped
     clip: [4]f32, // the visible part; zero size when scrolled off screen
     range: [3]f32 = .{ 0, 0, 0 }, // min, max, now when has_range
+    radius: f32 = 0, // the box's largest corner radius: a focus ring follows its shape
     id: u32,
     hash: u32, // role, flags, range and strings: what a content change compares
     // Role and label: what the user was told this element is. A bridge records it when it reads
@@ -317,6 +318,9 @@ pub const State = struct {
     announce_text: [announce_bytes]u8 = undefined,
     announce_len: u16 = 0,
     announce_live: Live = .polite,
+    // The element a screen reader's cursor is on, ringed by zigui (0: none). Set by a bridge
+    // whose platform draws no cursor over the app's own surface (Android's NativeActivity).
+    ring: u32 = 0,
     // A per-window object the bridge may keep, typed by the bridge.
     bridge_ctx: ?*anyopaque = null,
     oom_logged: bool = false,
@@ -567,6 +571,65 @@ pub fn hit_test(st: *const State, x: f32, y: f32) ?u32 {
         if (x >= c[0] and x < c[0] + c[2] and y >= c[1] and y < c[1] + c[3]) return e.id;
     }
     return null;
+}
+
+// A bridge whose platform draws no screen reader cursor names the element to ring (0: none).
+pub fn set_ring(st: *State, id: u32) void {
+    if (comptime !enabled) return;
+    std.debug.assert(st.attached);
+    if (st.ring == id) return;
+    st.ring = id;
+    if (st.paint) |p| p.request_redraw();
+    std.debug.assert(st.ring == id);
+}
+
+// The ring's stroke, in points: thick enough to find at a glance, as the system's own cursors.
+pub const ring_width: f32 = 3;
+
+// The ring around an element: centered on its visible edge and following its corners, kept
+// inside `bounds` (the region) so an element flush with the screen edge still shows all of it.
+// x, y, w, h, radius; null when the element is scrolled off.
+pub fn ring_rect(e: *const Element, bounds: [4]f32) ?[5]f32 {
+    std.debug.assert(bounds[2] >= 0 and bounds[3] >= 0);
+    if (!e.visible()) return null;
+    const half = ring_width / 2;
+    const x0 = @max(e.clip[0] - half, bounds[0]);
+    const y0 = @max(e.clip[1] - half, bounds[1]);
+    const x1 = @min(e.clip[0] + e.clip[2] + half, bounds[0] + bounds[2]);
+    const y1 = @min(e.clip[1] + e.clip[3] + half, bounds[1] + bounds[3]);
+    if (x1 - x0 < ring_width * 2 or y1 - y0 < ring_width * 2) return null;
+    const r = @min(e.radius + half, (y1 - y0) / 2, (x1 - x0) / 2);
+    std.debug.assert(r >= 0);
+    return .{ x0, y0, x1 - x0, y1 - y0, r };
+}
+
+// Rings the screen reader's element if this region added it (drawn over the region it is in).
+pub fn draw_ring(
+    st: *const State,
+    b: *builder.RenderBuilder,
+    from: u16,
+    color_: color.Rgba,
+    bounds: [4]f32,
+) builder.RenderError!void {
+    if (comptime !enabled) return;
+    if (st.ring == 0) return;
+    const s = st.snapshot() orelse return;
+    std.debug.assert(from <= s.count);
+    for (s.elements[from..s.count]) |*e| {
+        if (e.id != st.ring) continue;
+        const r = ring_rect(e, bounds) orelse return;
+        var q = primitives.Quad.init(r[0], r[1], r[2], r[3]);
+        _ = q.set_border_color(color_).set_border_width(ring_width).set_corner_radius(r[4]);
+        try b.append_quad(q);
+        return;
+    }
+}
+
+fn corner_radius(n: *const Node) f32 {
+    const cr = n.ext().corner_radii orelse return @max(n.radius, 0);
+    const r = @max(@max(cr[0], cr[1]), @max(cr[2], cr[3]));
+    std.debug.assert(!std.math.isNan(r));
+    return @max(r, 0);
 }
 
 // Speak `text` once, without an element (a toast, "Copied"). App-wide: there is one voice.
@@ -1096,6 +1159,7 @@ fn add_element(
         .depth = @intCast(@min(ctx.depth, 255)),
         .flags = .{},
         .inert = ctx.inert,
+        .radius = corner_radius(n),
     };
     const explicit = if (sem) |x| x.label else "";
     if (explicit.len > 0) {
@@ -2158,4 +2222,31 @@ test "list tiles with one title, keyed by their record, keep their ids across an
     try std.testing.expect(perform(&t.semantics_state, before.id, .activate, before.identity));
     try std.testing.expectEqual(@as(u32, 1), tap.hits);
     try std.testing.expect(t.semantics_state.snapshot().?.elements[0].id != before.id);
+}
+
+test "a focus ring follows the element's corners and stays inside the region" {
+    var e = Element{
+        .rect = .{ 10, 20, 100, 40 },
+        .clip = .{ 10, 20, 100, 40 },
+        .id = 1,
+        .hash = 0,
+        .identity = 0,
+        .parent = none,
+        .role = .button,
+        .depth = 0,
+        .flags = .{},
+        .radius = 8,
+    };
+    const r = ring_rect(&e, .{ 0, 0, 400, 400 }).?;
+    try std.testing.expectEqual(@as(f32, 8.5), r[0]);
+    try std.testing.expectEqual(@as(f32, 103), r[2]);
+    try std.testing.expectEqual(@as(f32, 9.5), r[4]);
+    e.clip = .{ 0, 0, 400, 50 }; // flush with the region's edges
+    const edge = ring_rect(&e, .{ 0, 0, 400, 400 }).?;
+    try std.testing.expectEqual(@as(f32, 0), edge[0]);
+    try std.testing.expectEqual(@as(f32, 400), edge[2]);
+    e.radius = 100; // a pill: the radius stops at half the height
+    try std.testing.expectEqual(@as(f32, 25.75), ring_rect(&e, .{ 0, 0, 400, 400 }).?[4]);
+    e.clip = .{ 10, 20, 0, 0 }; // scrolled off
+    try std.testing.expectEqual(@as(?[5]f32, null), ring_rect(&e, .{ 0, 0, 400, 400 }));
 }
