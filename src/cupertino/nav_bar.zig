@@ -162,19 +162,20 @@ pub fn render(b: *RenderBuilder, x: f32, y: f32, w: f32, opts: Options) RenderEr
         if (search_a > 0.01) try render_search(b, x, w, search_y, hint, search_a, opts.theme);
     }
     // Circle glass buttons (additive, any style): back at the left, optional action right.
-    const button_y = top + (IOS_NAV_H - CIRCLE_D) / 2;
-    const back_x = x + IOS_EDGE;
-    if (opts.show_back) {
-        const back = navigator.request_back;
-        if (opts.paint) |p| try circle_button(b, back_x, button_y, .chevron_left, back, p, opts);
-    } else if (opts.on_back) |cb| {
-        try circle_button(b, back_x, button_y, .chevron_left, cb, opts.ctx, opts);
+    // Placed by `geometry`, which the screen reader's elements read too.
+    const geo = geometry(x, w, top, opts);
+    if (geo.back) |at| {
+        if (opts.show_back) {
+            const back = navigator.request_back;
+            if (opts.paint) |p| try circle_button(b, at[0], at[1], .chevron_left, back, p, opts);
+        } else if (opts.on_back) |cb| {
+            try circle_button(b, at[0], at[1], .chevron_left, cb, opts.ctx, opts);
+        }
     }
-    if (opts.on_action) |cb| {
-        const ax = x + w - IOS_EDGE - opts.end_room - CIRCLE_D;
-        if (opts.action_icon) |ic| try circle_button(b, ax, button_y, ic, cb, opts.ctx, opts);
-    }
-    if (opts.actions.len > 0) try action_group(b, x + w - IOS_EDGE - opts.end_room, button_y, opts);
+    if (geo.single) |at| if (opts.on_action) |cb| if (opts.action_icon) |ic| {
+        try circle_button(b, at[0], at[1], ic, cb, opts.ctx, opts);
+    };
+    if (opts.actions.len > 0) try action_group(b, geo, opts);
     return SizeF.init(w, 0);
 }
 
@@ -213,6 +214,63 @@ fn lift_of(style: Style, offset: f32) f32 {
     return if (style == .large) @min(@max(offset, 0), IOS_LARGE_ROW) else 0;
 }
 
+// Where the bar's controls sit, for its drawing and its screen-reader elements alike: one
+// source, so a VoiceOver cursor lands on what is drawn. Rects are x, y, w, h in window points.
+pub const Geometry = struct {
+    back: ?[4]f32 = null,
+    title: ?[4]f32 = null, // the large title's row, or the inline title's room in the nav row
+    single: ?[4]f32 = null, // on_action's circle
+    slots: [MAX_ACTIONS][4]f32 = undefined, // each of `actions`, in order
+    slot_count: u8 = 0,
+    group_x: f32 = 0, // the actions' capsule starts here (glyphs are placed from it)
+};
+
+pub fn geometry(x: f32, w: f32, top: f32, opts: Options) Geometry {
+    std.debug.assert(w > 0);
+    std.debug.assert(opts.actions.len <= MAX_ACTIONS);
+    var g: Geometry = .{};
+    const y = top + (IOS_NAV_H - CIRCLE_D) / 2;
+    if (opts.show_back or opts.on_back != null) g.back = .{ x + IOS_EDGE, y, CIRCLE_D, CIRCLE_D };
+    if (opts.style != .none and opts.title.len > 0) g.title = title_rect(x, w, top, opts);
+    const right = x + w - IOS_EDGE - opts.end_room;
+    if (opts.on_action != null and opts.action_icon != null) {
+        g.single = .{ right - CIRCLE_D, y, CIRCLE_D, CIRCLE_D };
+    }
+    const n = opts.actions.len;
+    if (n == 0) return g;
+    const gw = if (n == 1) CIRCLE_D else group_width(n);
+    const slot = gw / @as(f32, @floatFromInt(n));
+    g.group_x = right - gw;
+    for (0..n) |i| {
+        g.slots[i] = .{ g.group_x + slot * @as(f32, @floatFromInt(i)), y, slot, CIRCLE_D };
+    }
+    g.slot_count = @intCast(n);
+    std.debug.assert(g.slot_count <= MAX_ACTIONS);
+    return g;
+}
+
+// The large title while it shows more than the inline one; else the inline title's room.
+fn title_rect(x: f32, w: f32, top: f32, opts: Options) [4]f32 {
+    std.debug.assert(w > 0);
+    std.debug.assert(top >= 0);
+    const offset = if (opts.scroll) |sc| sc.y else 0;
+    const collapse = std.math.clamp(offset / IOS_LARGE_ROW, 0, 1);
+    const swap = swap_of(offset);
+    const large = large_alpha(opts.style, swap, collapse) >= small_alpha(opts.style, swap);
+    if (large) {
+        const large_top = top + IOS_NAV_H - lift_of(opts.style, offset);
+        return .{ x + IOS_EDGE, large_top, w - 2 * IOS_EDGE, IOS_LARGE_ROW };
+    }
+    const room = title_room(x, w, opts);
+    return .{ room[0], top, room[1] - room[0], IOS_NAV_H };
+}
+
+// Unnamed, the back button reads "Back", as material's arrow does and UIKit's would.
+pub fn back_words(opts: Options) []const u8 {
+    std.debug.assert(opts.back_label.len < 1 << 16);
+    return if (opts.back_label.len > 0) opts.back_label else "Back";
+}
+
 // The bar to a screen reader, in reading order: the back button, the title (a heading), the
 // trailing buttons; at the places render draws them. `back_ctx` is the paint context the
 // navigator's back request takes.
@@ -227,49 +285,30 @@ pub fn emit_semantics(
     std.debug.assert(opts.actions.len <= MAX_ACTIONS);
     if (builtin.os.tag != .ios) return;
     const top: f32 = @floatCast(custom_shell.safe_area_insets().top);
-    const y = top + (IOS_NAV_H - CIRCLE_D) / 2;
-    const back_at = [3]f32{ x + IOS_EDGE, y, CIRCLE_D };
-    // Unnamed, the back button reads "Back", as material's arrow does and UIKit's would.
-    const back_words = if (opts.back_label.len > 0) opts.back_label else "Back";
-    if (opts.show_back) {
-        const go_back = BarButton{ .words = back_words, .icon = .chevron_left };
-        add_button(sink, back_at, go_back, navigator.request_back, back_ctx);
-    } else if (opts.on_back) |cb| {
-        const go_back = BarButton{ .words = back_words, .icon = .chevron_left };
-        add_button(sink, back_at, go_back, cb, opts.ctx);
-    }
-    emit_title(sink, x, w, top, opts);
-    if (opts.on_action) |cb| if (opts.action_icon) |ic| {
-        const at = [3]f32{ x + w - IOS_EDGE - opts.end_room - CIRCLE_D, y, CIRCLE_D };
-        add_button(sink, at, .{ .words = opts.action_label, .icon = ic }, cb, opts.ctx);
-    };
-    const n = opts.actions.len;
-    if (n == 0) return;
-    const right = x + w - IOS_EDGE - opts.end_room;
-    const gw = if (n == 1) CIRCLE_D else group_width(n);
-    const slot = gw / @as(f32, @floatFromInt(n));
-    for (opts.actions, 0..) |a, i| {
-        const at = [3]f32{ right - gw + slot * @as(f32, @floatFromInt(i)), y, slot };
-        const button = BarButton{ .words = a.label, .icon = a.icon };
-        add_button(sink, at, button, a.on_click, a.ctx orelse opts.ctx);
-    }
+    emit_at(sink, geometry(x, w, top, opts), opts, back_ctx);
 }
 
-fn emit_title(sink: *semantics.Sink, x: f32, w: f32, top: f32, opts: Options) void {
-    std.debug.assert(w > 0);
-    std.debug.assert(top >= 0);
-    if (opts.style == .none or opts.title.len == 0) return;
-    const offset = if (opts.scroll) |sc| sc.y else 0;
-    const collapse = std.math.clamp(offset / IOS_LARGE_ROW, 0, 1);
-    const swap = swap_of(offset);
-    const large = large_alpha(opts.style, swap, collapse) >= small_alpha(opts.style, swap);
-    const room = title_room(x, w, opts);
-    const large_top = top + IOS_NAV_H - lift_of(opts.style, offset);
-    const rect: [4]f32 = if (large)
-        .{ x + IOS_EDGE, large_top, w - 2 * IOS_EDGE, IOS_LARGE_ROW }
-    else
-        .{ room[0], top, room[1] - room[0], IOS_NAV_H };
-    sink.add(&.{ .role = .heading, .label = opts.title, .value = opts.subtitle }, bounds(rect));
+// What emit_semantics writes for a placed bar, on any host: tests read it there.
+pub fn emit_at(sink: *semantics.Sink, g: Geometry, opts: Options, back_ctx: ?*anyopaque) void {
+    std.debug.assert(g.slot_count == opts.actions.len);
+    std.debug.assert(g.back == null or opts.show_back or opts.on_back != null);
+    if (g.back) |at| {
+        const go_back = BarButton{ .words = back_words(opts), .icon = .chevron_left };
+        if (opts.show_back) {
+            add_button(sink, at, go_back, navigator.request_back, back_ctx);
+        } else if (opts.on_back) |cb| add_button(sink, at, go_back, cb, opts.ctx);
+    }
+    if (g.title) |rect| {
+        sink.add(&.{ .role = .heading, .label = opts.title, .value = opts.subtitle }, bounds(rect));
+    }
+    if (g.single) |at| if (opts.on_action) |cb| {
+        const button = BarButton{ .words = opts.action_label, .icon = opts.action_icon.? };
+        add_button(sink, at, button, cb, opts.ctx);
+    };
+    for (opts.actions, 0..) |a, i| {
+        const button = BarButton{ .words = a.label, .icon = a.icon };
+        add_button(sink, g.slots[i], button, a.on_click, a.ctx orelse opts.ctx);
+    }
 }
 
 const BarButton = struct { words: []const u8, icon: Icon };
@@ -277,7 +316,7 @@ const BarButton = struct { words: []const u8, icon: Icon };
 // One bar button at (x, y) and `w` wide: its words, else its icon's name (the lint reports it).
 fn add_button(
     sink: *semantics.Sink,
-    at: [3]f32,
+    at: [4]f32,
     button: BarButton,
     cb: callbacks.ClickFn,
     ctx: ?*anyopaque,
@@ -292,7 +331,7 @@ fn add_button(
         .key = semantics.key_of(name),
         .key_derived = true,
         .actions = .{ .activate = cb, .ctx = ctx },
-    }, bounds(.{ at[0], at[1], at[2], CIRCLE_D }));
+    }, bounds(at));
 }
 
 fn bounds(r: [4]f32) @import("../geometry.zig").BoundsF {
@@ -321,30 +360,30 @@ fn title_room(x: f32, w: f32, opts: Options) [2]f32 {
     return .{ left, @max(right, left) };
 }
 
-// The trailing buttons in one glass capsule ending at `right`, each glyph on its own slot.
-fn action_group(b: *RenderBuilder, right: f32, y: f32, opts: Options) RenderError!void {
+// The trailing buttons in one glass capsule (more than one) at their geometry slots, each
+// glyph on its own slot.
+fn action_group(b: *RenderBuilder, g: Geometry, opts: Options) RenderError!void {
     std.debug.assert(opts.actions.len <= MAX_ACTIONS);
     std.debug.assert(opts.on_action == null); // one trailing control set
+    std.debug.assert(g.slot_count == opts.actions.len);
     const n = opts.actions.len;
     if (n == 1) {
         const a = opts.actions[0];
-        const cx = right - CIRCLE_D;
-        if (a.rect_out) |r| r.* = .{ cx, y, CIRCLE_D, CIRCLE_D };
-        return circle_button(b, cx, y, a.icon, a.on_click, a.ctx orelse opts.ctx, opts);
+        const at = g.slots[0];
+        if (a.rect_out) |r| r.* = at;
+        return circle_button(b, at[0], at[1], a.icon, a.on_click, a.ctx orelse opts.ctx, opts);
     }
-    const gw = group_width(n);
-    const gx = right - gw;
-    try glass(b, gx, y, gw, opts);
-    const slot = gw / @as(f32, @floatFromInt(n));
+    const y = g.slots[0][1];
+    try glass(b, g.group_x, y, group_width(n), opts);
     for (opts.actions, 0..) |a, i| {
-        const center = gx + GROUP_END + GROUP_PITCH * @as(f32, @floatFromInt(i));
-        const sx = gx + slot * @as(f32, @floatFromInt(i));
-        if (a.rect_out) |r| r.* = .{ sx, y, slot, CIRCLE_D };
+        const center = g.group_x + GROUP_END + GROUP_PITCH * @as(f32, @floatFromInt(i));
+        const at = g.slots[i];
+        if (a.rect_out) |r| r.* = at;
         if (opts.paint) |p| try p.add_hitbox(.{
-            .x = sx,
-            .y = y,
-            .w = slot,
-            .h = CIRCLE_D,
+            .x = at[0],
+            .y = at[1],
+            .w = at[2],
+            .h = at[3],
             .on_click = a.on_click,
             .ctx = a.ctx orelse opts.ctx,
         });
