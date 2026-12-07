@@ -40,6 +40,12 @@ public class ZiguiA11y extends View {
     private static final int C_CLICK = 0, C_LONG_CLICK = 1, C_FORWARD = 2, C_BACKWARD = 3;
     private static final int C_DISMISS = 4, C_SHOW = 5;
     private static final int NONE = Integer.MIN_VALUE;
+    private static final int HOST = AccessibilityNodeProvider.HOST_VIEW_ID;
+    // semantics_bridge.zig: EventKind, and the announcer's node
+    private static final int E_STRUCTURE = 0, E_CHANGED = 1, E_SCREEN = 2, E_LIVE = 3;
+    private static final int E_ANNOUNCE = 4, ANNOUNCER = 0;
+    // An announcement stays a node this long: long enough to be read, not to be landed on later.
+    private static final long ANNOUNCE_MS = 6000;
 
     // A record: the header, up to 1024 children and 32 KiB of text fit with room to spare.
     private final ByteBuffer buf =
@@ -85,6 +91,7 @@ public class ZiguiA11y extends View {
 
     // Called from native when the window closes.
     public void detach() {
+        removeCallbacks(announced);
         am.removeTouchExplorationStateChangeListener(touchListener);
         am.removeAccessibilityStateChangeListener(stateListener);
         if (servicesListener != null) {
@@ -120,7 +127,7 @@ public class ZiguiA11y extends View {
         public AccessibilityNodeInfo createAccessibilityNodeInfo(int id) {
             int len = nativeFill(id, buf);
             if (len < 0) return null;
-            return id == HOST_VIEW_ID ? root() : node(id);
+            return id == HOST ? root() : node(id);
         }
 
         @Override
@@ -131,7 +138,7 @@ public class ZiguiA11y extends View {
 
         @Override
         public boolean performAction(int id, int action, Bundle args) {
-            if (id == HOST_VIEW_ID) return performAccessibilityAction(action, args);
+            if (id == HOST) return performAccessibilityAction(action, args);
             switch (action) {
                 case AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS: return focus(id);
                 case AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS: return unfocus(id);
@@ -178,6 +185,45 @@ public class ZiguiA11y extends View {
         return done;
     }
 
+    private final Runnable announced = new Runnable() {
+        public void run() {
+            nativeAnnounced();
+            send(HOST, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+                AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE);
+        }
+    };
+
+    // Called from native at the end of a frame that changed what the services were told.
+    public void event(int kind, int id) {
+        switch (kind) {
+            case E_STRUCTURE:
+                send(HOST, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+                    AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE);
+                break;
+            case E_CHANGED:
+                send(id, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+                    AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED);
+                break;
+            case E_SCREEN: // a sheet opened or the page changed: the reader starts over there
+                send(HOST, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+                    AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE);
+                if (id > 0 && am.isTouchExplorationEnabled()) focus(id);
+                break;
+            case E_LIVE:
+                send(id, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+                    AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT);
+                break;
+            case E_ANNOUNCE: // the announcer joins the tree and its live region reads out
+                removeCallbacks(announced);
+                send(HOST, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+                    AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE);
+                send(ANNOUNCER, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+                    AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT);
+                postDelayed(announced, ANNOUNCE_MS);
+                break;
+        }
+    }
+
     // Called from native as a finger exploring the screen moves onto another element (0: none).
     public void hover(int id) {
         if (id == hovered) return;
@@ -192,7 +238,7 @@ public class ZiguiA11y extends View {
             ? new AccessibilityEvent(type) : AccessibilityEvent.obtain(type);
         e.setPackageName(getContext().getPackageName());
         e.setEnabled(true);
-        e.setSource(this, id);
+        if (id == HOST) e.setSource(this); else e.setSource(this, id);
         if (changes != 0 || type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
             e.setContentChangeTypes(changes);
         }
@@ -319,4 +365,5 @@ public class ZiguiA11y extends View {
     private native int nativeFill(int id, ByteBuffer buf);
     private native boolean nativePerform(int id, int code);
     private native void nativeFocus(int id);
+    private native void nativeAnnounced();
 }

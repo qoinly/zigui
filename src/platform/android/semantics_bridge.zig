@@ -68,11 +68,89 @@ pub fn detach(st: *State) void {
     g_held.clear();
     g_hovered = 0;
     g_focus = 0;
+    g_announce_len = 0;
 }
 
 pub fn publish(st: *State, change: *const semantics.Change) void {
     std.debug.assert(g_state == st);
     std.debug.assert(change.any());
+    if (g_host == null) return;
+    const env = jni.thread_env() orelse return;
+    if (change.announce) keep_announcement(st.announcement(), st.announce_live);
+    var c = change.*;
+    // A new page names no element to start on (a sheet names its first): start at the top.
+    if (c.screen and c.focus == 0) if (st.snapshot()) |s| {
+        c.focus = first_stop(s);
+    };
+    var buf: [events_max]Event = undefined;
+    for (plan(&c, &buf)) |ev| {
+        call_host(env, "event", "(II)V", &.{ .{ .i = @backingInt(ev.kind) }, .{ .i = ev.id } });
+    }
+}
+
+// The first element a screen reader stops on, in reading order (0: none).
+pub fn first_stop(s: *const Snapshot) u32 {
+    std.debug.assert(s.count <= semantics.max_elements);
+    for (s.exposed()) |*e| {
+        if (readable(e) and e.visible()) return e.id;
+    }
+    std.debug.assert(s.exposed_start() <= s.count);
+    return 0;
+}
+
+// What the view sends (ZiguiA11y.event): the window's content or screen changed, a node's
+// content changed, a live node or the announcer has something to read.
+pub const EventKind = enum(i32) { structure, changed, screen, live, announce };
+pub const Event = struct { kind: EventKind, id: i32 };
+const events_max = 2 + semantics.changed_ids_max + 8 + 1;
+
+// The events for one batch, in order: the tree first (a new screen moves the reader to `focus`,
+// else a changed structure has it re-read the window), then the nodes whose content changed
+// (a changed structure already covers them), the live ones, and the announcement.
+pub fn plan(change: *const semantics.Change, out: *[events_max]Event) []const Event {
+    std.debug.assert(change.any());
+    std.debug.assert(change.changed_count <= semantics.changed_ids_max);
+    var n: usize = 0;
+    const whole = change.structure or change.changed_overflow;
+    if (change.screen) {
+        out[n] = .{ .kind = .screen, .id = @intCast(change.focus) };
+        n += 1;
+    } else if (whole) {
+        out[n] = .{ .kind = .structure, .id = host_id };
+        n += 1;
+    }
+    if (!whole and !change.screen) for (change.changed[0..change.changed_count]) |id| {
+        out[n] = .{ .kind = .changed, .id = @intCast(id) };
+        n += 1;
+    };
+    for (change.live[0..change.live_count]) |id| {
+        out[n] = .{ .kind = .live, .id = @intCast(id) };
+        n += 1;
+    }
+    if (change.announce) {
+        out[n] = .{ .kind = .announce, .id = announcer_id };
+        n += 1;
+    }
+    return out[0..n];
+}
+
+// The announcer reads from here until the view lets it go (a few seconds after it spoke).
+var g_announce: [256]u8 = undefined;
+var g_announce_len: usize = 0;
+var g_announce_live: semantics.Live = .polite;
+
+fn keep_announcement(text: []const u8, live: semantics.Live) void {
+    std.debug.assert(live != .off or text.len == 0);
+    var n = @min(text.len, g_announce.len);
+    while (n > 0 and n < text.len and text[n] & 0xC0 == 0x80) n -= 1;
+    @memcpy(g_announce[0..n], text[0..n]);
+    g_announce_len = n;
+    g_announce_live = if (live == .off) .polite else live;
+    std.debug.assert(g_announce_len <= g_announce.len);
+}
+
+fn on_announced(_: *anyopaque, _: *anyopaque) callconv(.c) void {
+    g_announce_len = 0;
 }
 
 fn call_host(
@@ -124,6 +202,7 @@ fn on_fill(env_ptr: *anyopaque, _: *anyopaque, id: i32, buf: jni.jobject) callco
         .sdk = g_sdk,
         .touch = g_touch,
         .announcement = announcement(st),
+        .announce_live = g_announce_live,
     }, id, &rec);
     std.debug.assert(rec.len <= rec.buf.len);
     return if (ok) @intCast(rec.len) else -1;
@@ -201,8 +280,9 @@ pub fn hover(x: f32, y: f32, exit: bool) bool {
 }
 
 fn announcement(st: *const State) []const u8 {
-    _ = st;
-    return "";
+    std.debug.assert(st == g_state.?);
+    std.debug.assert(g_announce_len <= g_announce.len);
+    return g_announce[0..g_announce_len];
 }
 
 comptime {
@@ -211,6 +291,7 @@ comptime {
         @export(&on_fill, .{ .name = "Java_io_qoinly_zigui_ZiguiA11y_nativeFill" });
         @export(&on_perform, .{ .name = "Java_io_qoinly_zigui_ZiguiA11y_nativePerform" });
         @export(&on_focus, .{ .name = "Java_io_qoinly_zigui_ZiguiA11y_nativeFocus" });
+        @export(&on_announced, .{ .name = "Java_io_qoinly_zigui_ZiguiA11y_nativeAnnounced" });
     }
 }
 
@@ -328,6 +409,7 @@ pub const Env = struct {
     sdk: i32,
     touch: bool, // touch exploration runs
     announcement: []const u8,
+    announce_live: semantics.Live = .polite,
 };
 
 // Writes node `id` (the host, the announcer or an exposed element). False when there is none.
@@ -379,7 +461,7 @@ fn fill_announcer(env: Env, r: *Record) bool {
     if (env.announcement.len == 0) return false;
     r.set(slot.parent, host_id);
     r.set(slot.bits, bit.enabled | bit.visible | bit.text);
-    r.set(slot.live, 1);
+    r.set(slot.live, @backingInt(env.announce_live));
     r.set(slot.right, 1);
     r.set(slot.bottom, 1);
     r.set(slot.class_len, @intCast(r.put_str("android.widget.TextView")));
@@ -654,6 +736,23 @@ test "a node carries its class, label, bounds in pixels and its parent; the host
     try std.testing.expect(!fill(st, &held, test_env(2), 0x7fff_fff0, &r)); // no such element
 }
 
+test "a new page starts the reader on its first stop, past containers with nothing to say" {
+    if (comptime !semantics.enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 400, 400);
+    defer t.deinit();
+    var scroll_state: zigui.ScrollState = .{};
+    t.begin(null);
+    try t.layout(zigui.col(.{}, &.{
+        zigui.scroll(&scroll_state, .{}, zigui.col(.{}, &.{
+            zigui.text("Title", .{ .heading = true }),
+        })),
+    }));
+    _ = try t.collect_semantics();
+    const s = t.semantics_state.snapshot().?;
+    try std.testing.expectEqual(semantics.Role.scroll_area, s.elements[0].role);
+    try std.testing.expectEqual(s.elements[1].id, first_stop(s));
+}
+
 test "under an open modal only the dialog and what it holds are nodes" {
     if (comptime !semantics.enabled) return error.SkipZigTest;
     var t = testing_layout.Layout.init(std.testing.allocator, 400, 400);
@@ -744,4 +843,37 @@ test "an action runs with the identity read, so an id taken by another control i
     try std.testing.expectEqual(@as(u32, @intCast(id)), st.snapshot().?.elements[0].id);
     try std.testing.expect(!run(st, &held, id, .click));
     try std.testing.expectEqual(@as(u32, 0), delete.hits);
+}
+
+test "a batch reads the tree first, then changed, live and the announcement" {
+    var c: semantics.Change = .{};
+    c.changed[0] = 5;
+    c.changed_count = 1;
+    c.live[0] = 7;
+    c.live_count = 1;
+    c.announce = true;
+    var buf: [events_max]Event = undefined;
+    const a = plan(&c, &buf);
+    try std.testing.expectEqual(@as(usize, 3), a.len);
+    try std.testing.expectEqual(EventKind.changed, a[0].kind);
+    try std.testing.expectEqual(@as(i32, 5), a[0].id);
+    try std.testing.expectEqual(EventKind.live, a[1].kind);
+    try std.testing.expectEqual(EventKind.announce, a[2].kind);
+
+    c.structure = true; // the window is re-read: its changed nodes with it
+    const b = plan(&c, &buf);
+    try std.testing.expectEqual(EventKind.structure, b[0].kind);
+    try std.testing.expectEqual(EventKind.live, b[1].kind);
+
+    c.screen = true; // a new screen moves the reader to its first element
+    c.focus = 9;
+    const d = plan(&c, &buf);
+    try std.testing.expectEqual(EventKind.screen, d[0].kind);
+    try std.testing.expectEqual(@as(i32, 9), d[0].id);
+    try std.testing.expectEqual(EventKind.live, d[1].kind);
+
+    var full: semantics.Change = .{ .changed_overflow = true };
+    for (0..semantics.changed_ids_max) |i| full.changed[i] = @intCast(i + 1);
+    full.changed_count = semantics.changed_ids_max;
+    try std.testing.expectEqual(@as(usize, 1), plan(&full, &buf).len); // overflow: the window
 }
