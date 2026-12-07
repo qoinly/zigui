@@ -585,6 +585,8 @@ pub fn set_ring(st: *State, id: u32) void {
 
 // The ring's stroke, in points: thick enough to find at a glance, as the system's own cursors.
 pub const ring_width: f32 = 3;
+// The least corner the ring rounds, in points, so a square element's ring still reads as one.
+pub const ring_min_radius: f32 = 4;
 
 // The ring around an element: centered on its visible edge and following its corners, kept
 // inside `bounds` (the region) so an element flush with the screen edge still shows all of it.
@@ -598,7 +600,7 @@ pub fn ring_rect(e: *const Element, bounds: [4]f32) ?[5]f32 {
     const y1 = @min(e.clip[1] + e.clip[3] + half, bounds[1] + bounds[3]);
     // Scrolled off (a zero-size clip) or too thin to show a ring: none.
     if (x1 - x0 < ring_width * 2 or y1 - y0 < ring_width * 2) return null;
-    const r = @min(e.radius + half, (y1 - y0) / 2, (x1 - x0) / 2);
+    const r = @min(@max(e.radius, ring_min_radius) + half, (y1 - y0) / 2, (x1 - x0) / 2);
     std.debug.assert(r >= 0);
     return .{ x0, y0, x1 - x0, y1 - y0, r };
 }
@@ -2247,6 +2249,8 @@ test "a focus ring follows the element's corners and stays inside the region" {
     const edge = ring_rect(&e, .{ 0, 0, 400, 400 }).?;
     try std.testing.expectEqual(@as(f32, 0), edge[0]);
     try std.testing.expectEqual(@as(f32, 400), edge[2]);
+    e.radius = 0; // a square element: the ring still rounds a little
+    try std.testing.expectEqual(@as(f32, 5.5), ring_rect(&e, .{ 0, 0, 400, 400 }).?[4]);
     e.radius = 100; // a pill: the radius stops at half the height
     try std.testing.expectEqual(@as(f32, 25.75), ring_rect(&e, .{ 0, 0, 400, 400 }).?[4]);
     e.clip = .{ 10, 20, 0, 0 }; // scrolled off

@@ -223,13 +223,14 @@ exploration's hovers reach native, which tells the view what is under them. Talk
 tap activates, its scroll actions page a scroll area or step a slider, and moving onto an
 element scrolled out of view scrolls it in. NativeActivity owns the surface, so the system's
 cursor never shows on it: zigui rings the element TalkBack is on itself, a 3 pt stroke in the
-theme's `primary` that follows the element's corners (`semantics.set_ring`, for any bridge
-whose platform draws no cursor). Changes reach the services as content-change events: the
-window's when the structure changed, a node's when its label, value or state did, a live
-node's so TalkBack reads it. A new screen starts the reader on its first stop (a sheet's,
-past its panel); a container with nothing to say is no stop. `announce` is read through a live region that is a node of the tree for six
-seconds, long enough to be read and not landed on later. Any service
-that reads the screen counts as a query: Voice Access, `uiautomator`, the Accessibility Scanner.
+theme's `primary` that follows the element's corners, at least 4 pt round
+(`semantics.set_ring`, for any bridge whose platform draws no cursor). Changes reach the
+services as content-change events: the window's when the structure changed, a node's when its
+label, value or state did, a live node's so TalkBack reads it. A new screen starts the reader
+on its first stop (a sheet's, past its panel); a container with nothing to say is no stop.
+`announce` is read through a live region that is a node of the tree for six seconds, long
+enough to be read and not landed on later. Any service that reads the screen counts as a query:
+Voice Access, `uiautomator`, the Accessibility Scanner.
 `adb shell uiautomator dump --compressed /sdcard/u.xml` lists what TalkBack gets; the first
 call turns the tree on, so run it twice. A secret's value goes to accessibility tools only:
 the node is data-sensitive on API 34 and later, and below that the value is left out unless
