@@ -879,8 +879,16 @@ pub const Renderer = struct {
             objc.OBJC_ASSOCIATION_RETAIN_NONATOMIC,
         );
         objc.msg_send(void, command_buffer, "addCompletedHandler:", .{&frame_completed_block});
-        objc.msg_send(void, command_buffer, "presentDrawable:", .{drawable});
-        objc.msg_send(void, command_buffer, "commit", .{});
+        // A layer presenting with the transaction (a resize step) is presented once the
+        // work is scheduled, so the frame lands with the window's new geometry.
+        if (objc.msg_send(bool, self.layer, "presentsWithTransaction", .{})) {
+            objc.msg_send(void, command_buffer, "commit", .{});
+            objc.msg_send(void, command_buffer, "waitUntilScheduled", .{});
+            objc.msg_send(void, drawable, "present", .{});
+        } else {
+            objc.msg_send(void, command_buffer, "presentDrawable:", .{drawable});
+            objc.msg_send(void, command_buffer, "commit", .{});
+        }
         committed = true;
         self.set_index = (self.set_index + 1) % @as(u32, max_frames_in_flight);
         self.dirty = false;

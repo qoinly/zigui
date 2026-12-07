@@ -1559,8 +1559,9 @@ fn redraw_thunk(ctx: *anyopaque) void {
     paint.request_redraw();
 }
 
-// Full paint cycle, run synchronously from WM_SIZE so a live resize re-renders
-// at each step instead of stretching the last frame.
+// Full paint cycle, run synchronously from a resize step (WM_SIZE, an AppKit
+// live-resize setFrameSize:) so it re-renders at each step instead of stretching
+// the last frame.
 fn paint_now_thunk(ctx: *anyopaque) void {
     std.debug.assert(@intFromPtr(ctx) != 0);
     const paint: *PaintContext = @ptrCast(@alignCast(ctx));
@@ -1581,7 +1582,7 @@ pub fn start_paint_loop(
     paint.run_state = run_state;
     if (builtin.os.tag == .windows) g_resize_state = run_state;
     custom_shell.register_hit_test(hit_test_thunk, redraw_thunk, @ptrCast(paint));
-    if (builtin.os.tag != .macos) custom_shell.register_paint_now(paint_now_thunk);
+    custom_shell.register_paint_now(paint_now_thunk);
     custom_shell.register_mouse_dispatch(.{
         .on_move = mouse_move_thunk,
         .on_exit = mouse_exit_thunk,

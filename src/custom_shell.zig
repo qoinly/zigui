@@ -173,7 +173,7 @@ pub fn register_hit_test(hit_test_cb: HitTestFn, redraw_cb: RedrawFn, ctx: *anyo
 }
 
 pub fn register_paint_now(cb: RedrawFn) void {
-    if (builtin.os.tag != .macos) impl.register_paint_now(cb);
+    impl.register_paint_now(cb);
 }
 
 // Touch routes a finger drag through a single handler that scrolls the region

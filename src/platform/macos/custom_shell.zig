@@ -251,6 +251,12 @@ var g_hit_ctx: ?*anyopaque = null;
 var g_redraw: ?RedrawFn = null;
 var g_titlebar_band_h: f32 = 0;
 
+var g_paint_now: ?RedrawFn = null;
+
+pub fn register_paint_now(cb: RedrawFn) void {
+    g_paint_now = cb;
+}
+
 pub fn register_hit_test(hit_test_cb: HitTestFn, redraw_cb: RedrawFn, ctx: *anyopaque) void {
     g_hit_test = hit_test_cb;
     g_hit_ctx = ctx;
@@ -641,6 +647,32 @@ fn custom_body_update_tracking_areas_imp(self: Id, _: Sel) callconv(.c) void {
     objc.msg_send(void, self, "addTrackingArea:", .{ta});
 }
 
+fn custom_body_super(self: Id) objc.objc_super {
+    const cls = g_custom_body_class.?;
+    const super_class = objc.class_getSuperclass(cls).?;
+    return .{ .receiver = self, .super_class = super_class };
+}
+
+// AppKit commits each resize step's new geometry (a live drag, a tile, a zoom) in
+// its own CATransaction. A frame presented later from the display link shows the
+// old drawable stretched, or the window behind it, for a beat, so the frame for
+// the new size renders right here and is presented inside that transaction.
+fn custom_body_set_frame_size_imp(self: Id, sel: Sel, size: NSSize) callconv(.c) void {
+    std.debug.assert(size.width >= 0);
+    std.debug.assert(size.height >= 0);
+    const old: NSRect = objc.msg_send(NSRect, self, "frame", .{});
+    var super = custom_body_super(self);
+    objc.msg_send_super_sel(void, &super, sel, .{size});
+    if (old.size.width == size.width and old.size.height == size.height) return;
+    const paint_now = g_paint_now orelse return;
+    const ctx = objc.get_ivar(anyopaque, self, CTX_IVAR) orelse return;
+    const layer = objc.msg_send(?Id, self, "layer", .{}) orelse return;
+    std.debug.assert(!objc.msg_send(bool, layer, "presentsWithTransaction", .{}));
+    objc.msg_send(void, layer, "setPresentsWithTransaction:", .{objc.YES});
+    paint_now(ctx);
+    objc.msg_send(void, layer, "setPresentsWithTransaction:", .{objc.NO});
+}
+
 fn ensure_custom_body_class() ?Class {
     if (g_custom_body_class) |c| return c;
     const NSView_cls = objc.get_class("NSView") orelse return null;
@@ -648,6 +680,12 @@ fn ensure_custom_body_class() ?Class {
     const ptr_align: u8 = @ctz(@as(usize, @alignOf(?*anyopaque)));
     _ = objc.class_addIvar(cls, CTX_IVAR, @sizeOf(?*anyopaque), ptr_align, "^v");
     _ = objc.class_addMethod(cls, objc.sel("isFlipped"), @ptrCast(&is_flipped_yes_imp), "B@:");
+    _ = objc.class_addMethod(
+        cls,
+        objc.sel("setFrameSize:"),
+        @ptrCast(&custom_body_set_frame_size_imp),
+        "v@:{CGSize=dd}",
+    );
     _ = objc.class_addMethod(
         cls,
         objc.sel("mouseDown:"),
