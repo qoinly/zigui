@@ -73,6 +73,17 @@ the same `state` pointer you passed to `run` comes back on every call and is
 what callbacks receive. (On Android and iOS `run` does not block - the framework owns
 the loop - so the state must outlive `main`; see [On Android](#on-android).)
 
+On Linux, if the compositor or X server goes away while the app runs (it crashed or
+restarted, the session ended), `run` logs it and returns `error.DisplayLost` instead of
+blocking. The window is gone, so save what needs saving and exit non-zero:
+
+```zig
+app.run(&state, views) catch |e| {
+    save_everything(&state);
+    return e;
+};
+```
+
 ### Views
 
 `Views` has one required region and three optional ones. Each is a view fn that

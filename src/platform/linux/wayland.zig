@@ -57,6 +57,7 @@ const Fns = struct {
     wl_display_dispatch: *const fn (*wl_display) callconv(.c) c_int,
     wl_display_flush: *const fn (*wl_display) callconv(.c) c_int,
     wl_display_get_fd: *const fn (*wl_display) callconv(.c) c_int,
+    wl_display_get_error: *const fn (*wl_display) callconv(.c) c_int,
     wl_display_prepare_read: *const fn (*wl_display) callconv(.c) c_int,
     wl_display_read_events: *const fn (*wl_display) callconv(.c) c_int,
     wl_display_cancel_read: *const fn (*wl_display) callconv(.c) void,
@@ -1106,6 +1107,13 @@ pub fn prepare_read() ?u32 {
         dispatched += @intCast(n);
     }
     return dispatched;
+}
+
+// The errno the connection died with (EPIPE when the compositor went away), 0 while it lives.
+pub fn display_error() i32 {
+    std.debug.assert(g_loaded);
+    std.debug.assert(conn.display != null);
+    return @intCast(fns.wl_display_get_error(conn.display.?));
 }
 
 pub fn read_events() void {

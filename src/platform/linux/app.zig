@@ -15,6 +15,28 @@ const paint = @import("../../window/paint.zig");
 const pollfd = extern struct { fd: i32, events: i16, revents: i16 };
 extern "c" fn poll(fds: [*]pollfd, count: c_ulong, timeout_ms: c_int) c_int;
 const POLLIN: i16 = 1;
+const POLLERR: i16 = 8;
+const POLLHUP: i16 = 16;
+const POLLNVAL: i16 = 32;
+
+// Set when the display server went away under the running app (the compositor or X server
+// exited or crashed): run_forever then returns instead of polling a dead socket, which reports
+// readable at once forever and spun a core at 100%. App.run turns it into error.DisplayLost.
+pub var display_lost: bool = false;
+
+fn lose_display(server: []const u8, code: i32, revents: i16) void {
+    std.debug.assert(!display_lost);
+    std.debug.assert(server.len > 0);
+    const fmt = "{s}: the display connection was lost (error {d}, poll 0x{x}); quitting";
+    std.log.err(fmt, .{ server, code, @as(u16, @bitCast(revents)) });
+    display_lost = true;
+}
+
+fn hung_up(fd: pollfd) bool {
+    std.debug.assert(fd.fd >= 0);
+    std.debug.assert(fd.events != 0);
+    return (fd.revents & (POLLHUP | POLLERR | POLLNVAL)) != 0;
+}
 // Tick cadence: ~120Hz polling halves worst-case input latency vs one display
 // frame; an idle tick costs two reads and a dirty check, and the FIFO
 // swapchain paces real presents to the refresh rate.
@@ -118,7 +140,10 @@ pub const App = struct {
         while (!wl.quit_requested) {
             // prepare_read drains queued events first; quit is set by listeners
             // on this thread, so the flag is re-checked every iteration.
-            const dispatched = wl.prepare_read() orelse break; // the compositor hung up: quit
+            const dispatched = wl.prepare_read() orelse {
+                lose_display("wayland", wl.display_error(), 0);
+                break;
+            };
             // Events another reader queued during the last tick were just handled; they may
             // have asked for a frame, so tick again before sleeping.
             if (dispatched > 0) timeout = 0;
@@ -133,6 +158,10 @@ pub const App = struct {
                 wl.read_events();
             } else {
                 wl.cancel_read();
+            }
+            if (hung_up(fds[0]) or wl.display_error() != 0) {
+                lose_display("wayland", wl.display_error(), fds[0].revents);
+                break;
             }
             if (wake >= 0 and (fds[1].revents & POLLIN) != 0) loop.drain_wake(wake);
             wayland_shell.flush_configures();
@@ -161,6 +190,10 @@ pub const App = struct {
                 .{ .fd = wake, .events = POLLIN, .revents = 0 },
             };
             _ = poll(&fds, if (wake >= 0) 2 else 1, timeout);
+            if (hung_up(fds[0]) or xcb.connection_error() != 0) {
+                lose_display("x11", xcb.connection_error(), fds[0].revents);
+                break;
+            }
             if (wake >= 0 and (fds[1].revents & POLLIN) != 0) loop.drain_wake(wake);
             x11_shell.process_events();
             shell.tick_key_repeat();
@@ -171,6 +204,13 @@ pub const App = struct {
             loop.tick_all();
             timeout = adaptive_timeout();
         }
+    }
+
+    // Whether run_forever returned because the display server went away, not a quit.
+    pub fn lost_display(self: App) bool {
+        _ = self;
+        std.debug.assert(!display_lost or backend.active == .wayland or backend.active == .x11);
+        return display_lost;
     }
 
     pub fn quit(self: App) void {

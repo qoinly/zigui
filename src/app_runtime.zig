@@ -456,6 +456,10 @@ pub const App = struct {
         self.win.pc.request_redraw();
         self.win.handle.focus();
         self.rt.run_forever();
+        // Only the Linux backends can lose their display server while running.
+        if (comptime @hasDecl(platform_app.App, "lost_display")) {
+            if (self.rt.lost_display()) return error.DisplayLost;
+        }
     }
 
     // Registers a handler called (with the user state + window id) when a non-main

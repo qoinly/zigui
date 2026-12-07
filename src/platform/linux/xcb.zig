@@ -510,6 +510,13 @@ pub fn connection_fd() i32 {
     return @intCast(fns.xcb_get_file_descriptor(conn.?));
 }
 
+// Nonzero once the connection to the X server is broken (the server went away, an I/O error).
+pub fn connection_error() i32 {
+    std.debug.assert(g_loaded);
+    std.debug.assert(conn != null);
+    return @intCast(fns.xcb_connection_has_error(conn.?));
+}
+
 // Caller owns the event and must release it with free_event.
 pub fn poll_event() ?*GenericEvent {
     std.debug.assert(conn != null);
