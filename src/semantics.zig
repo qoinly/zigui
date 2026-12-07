@@ -1727,6 +1727,10 @@ const Tap = struct {
     fn hit(t: *Tap) void {
         t.hits += 1;
     }
+    fn hit_ctx(ctx: ?*anyopaque) void {
+        const t: *Tap = @ptrCast(@alignCast(ctx.?));
+        t.hits += 1;
+    }
 };
 
 // What a bridge does: hand back the identity it read with the id.
@@ -2395,4 +2399,226 @@ test "a range that is not a number throughout is not finite" {
     try std.testing.expect(!e.finite_range());
     e.has_range = false;
     try std.testing.expect(!e.finite_range());
+}
+
+// ---- the widgets' semantics ----
+
+const nav_bar_kit = @import("cupertino/nav_bar.zig");
+const types_for_tests = @import("window/types.zig");
+const test_theme = types_for_tests.Theme.default_dark();
+
+fn nav_options(back: []const u8, scroll: ?*node.ScrollState) nav_bar_kit.Options {
+    const actions = [_]nav_bar_kit.Action{
+        .{ .icon = .search, .label = "Search", .on_click = Tap.hit_ctx },
+        .{ .icon = .plus, .on_click = Tap.hit_ctx },
+    };
+    return .{
+        .title = "Requests",
+        .style = .large,
+        .scroll = scroll,
+        .on_back = Tap.hit_ctx,
+        .back_label = back,
+        .actions = &actions,
+        .theme = &test_theme,
+    };
+}
+
+test "the cupertino bar's geometry: back at the edge, actions sharing a capsule, the title row" {
+    const g = nav_bar_kit.geometry(0, 402, 62, nav_options("", null));
+    try std.testing.expectEqualSlices(f32, &.{ 16, 62, 44, 44 }, &g.back.?);
+    // Two actions: a 100 pt capsule (23 + 54 + 23) ending 16 pt from the edge, a slot each.
+    try std.testing.expectEqual(@as(u8, 2), g.slot_count);
+    try std.testing.expectEqualSlices(f32, &.{ 286, 62, 50, 44 }, &g.slots[0]);
+    try std.testing.expectEqualSlices(f32, &.{ 336, 62, 50, 44 }, &g.slots[1]);
+    try std.testing.expectEqualSlices(f32, &.{ 16, 106, 370, 52 }, &g.title.?);
+    // Scrolled past its row, the title is the inline one, between the back and the capsule.
+    var sc: node.ScrollState = .{ .y = 100 };
+    const inline_g = nav_bar_kit.geometry(0, 402, 62, nav_options("", &sc));
+    try std.testing.expectEqualSlices(f32, &.{ 72, 62, 202, 44 }, &inline_g.title.?);
+}
+
+const BarProbe = struct {
+    opts: nav_bar_kit.Options,
+    fn measure(b: *builder.RenderBuilder, ctx: *anyopaque) geometry.SizeF {
+        _ = b;
+        _ = ctx;
+        return geometry.SizeF.init(0, 0);
+    }
+    fn draw(b: *builder.RenderBuilder, ctx: *anyopaque, r: BoundsF) builder.RenderError!void {
+        _ = b;
+        _ = ctx;
+        _ = r;
+    }
+    fn emit(ctx: *anyopaque, r: BoundsF, sink: *Sink) void {
+        const self: *BarProbe = @ptrCast(@alignCast(ctx));
+        _ = r;
+        nav_bar_kit.emit_at(sink, nav_bar_kit.geometry(0, 402, 62, self.opts), self.opts, null);
+    }
+};
+
+fn bar_page(probe: *BarProbe) *Node {
+    const fc = frame_ctx.active().?;
+    const leaf = node.leaf(fc.arena, BarProbe.measure, BarProbe.draw, probe);
+    const bar = node.with_semantics(fc.arena, leaf, &.{ .emit = BarProbe.emit, .order_first = true });
+    return zigui.layers(&.{ zigui.col(.{}, &.{zigui.text("Body", .{})}), bar });
+}
+
+test "the cupertino bar reads back, title, actions, before the page, at its geometry" {
+    if (comptime !enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 402, 874);
+    defer t.deinit();
+    var tap: Tap = .{};
+    t.begin(&tap);
+    var probe = BarProbe{ .opts = nav_options("", null) };
+    probe.opts.ctx = &tap;
+    try t.layout(bar_page(&probe));
+    _ = try t.collect_semantics();
+    const s = t.semantics_state.snapshot().?;
+    try expect_element(s, 0, .button, "Back"); // unnamed: "Back"
+    try std.testing.expectEqualSlices(f32, &.{ 16, 62, 44, 44 }, &s.elements[0].rect);
+    try expect_element(s, 1, .heading, "Requests");
+    try expect_element(s, 2, .button, "Search");
+    try expect_element(s, 3, .button, "plus"); // an unlabeled action reads its icon
+    try std.testing.expect(s.elements[3].fallback_label);
+    try std.testing.expectEqualSlices(f32, &.{ 336, 62, 50, 44 }, &s.elements[3].rect);
+    try expect_element(s, 4, .text, "Body"); // the page after its bar
+    try std.testing.expect(act(&t.semantics_state, s.elements[0].id, .activate));
+    try std.testing.expectEqual(@as(u32, 1), tap.hits);
+}
+
+test "a named back button reads its name; the real bar is read first and emits" {
+    if (comptime !enabled) return error.SkipZigTest;
+    try std.testing.expectEqualStrings("Close", nav_bar_kit.back_words(nav_options("Close", null)));
+    try std.testing.expectEqualStrings("Back", nav_bar_kit.back_words(nav_options("", null)));
+    var t = testing_layout.Layout.init(std.testing.allocator, 402, 874);
+    defer t.deinit();
+    t.begin(null);
+    const bar = zigui.cupertino.nav_bar("Requests", .{ .show_back = true });
+    const sem = bar.ext().semantics.?;
+    try std.testing.expect(sem.order_first);
+    try std.testing.expect(sem.emit != null);
+    try t.layout(bar);
+}
+
+const StepCount = struct {
+    up: u32 = 0,
+    down: u32 = 0,
+    ends: u32 = 0,
+    fn inc(s: *StepCount) void {
+        s.up += 1;
+    }
+    fn dec(s: *StepCount) void {
+        s.down += 1;
+    }
+    fn end(s: *StepCount) void {
+        s.ends += 1;
+    }
+};
+
+test "a stepper is one adjustable value: a swipe steps once and ends the press" {
+    if (comptime !enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 400, 400);
+    defer t.deinit();
+    var steps: StepCount = .{};
+    t.begin(&steps);
+    var st: zigui.cupertino.StepperState = .{};
+    const frame = struct { time: f64 = 0 }{};
+    try t.layout(zigui.cupertino.stepper(frame, .{
+        .state = &st,
+        .can_dec = false,
+        .on_dec = zigui.on(StepCount, StepCount.dec),
+        .on_inc = zigui.on(StepCount, StepCount.inc),
+        .on_end = zigui.on(StepCount, StepCount.end),
+        .label = "Request timeout",
+        .value = "30s",
+    }));
+    _ = try t.collect_semantics();
+    const s = t.semantics_state.snapshot().?;
+    try std.testing.expectEqual(@as(u16, 1), s.count);
+    try expect_element(s, 0, .slider, "Request timeout");
+    try std.testing.expectEqualStrings("30s", s.string(s.elements[0].value));
+    try std.testing.expect(act(&t.semantics_state, s.elements[0].id, .increment));
+    try std.testing.expectEqual(@as(u32, 1), steps.up);
+    try std.testing.expectEqual(@as(u32, 1), steps.ends);
+    // At its limit a side does nothing, as a finger's press there.
+    _ = act(&t.semantics_state, s.elements[0].id, .decrement);
+    try std.testing.expectEqual(@as(u32, 0), steps.down);
+}
+
+test "a cupertino switch row is one switch named by its title, flipped by activation" {
+    if (comptime !enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 400, 400);
+    defer t.deinit();
+    var tap: Tap = .{};
+    t.begin(&tap);
+    var pc: paint.PaintContext = undefined; // the switch reads the clock and sets animating
+    pc.now_s = 0;
+    pc.animating = false;
+    t.fc.paint = &pc;
+    var sw: zigui.cupertino.SwitchState = .{};
+    try t.layout(zigui.cupertino.list_tile(.{
+        .title = "Wi-Fi",
+        .switch_state = &sw,
+        .switch_on = true,
+        .on_click = zigui.on(Tap, Tap.hit),
+        .ctx = &tap,
+    }));
+    _ = try t.collect_semantics();
+    const s = t.semantics_state.snapshot().?;
+    try std.testing.expectEqual(@as(u16, 1), s.count);
+    try expect_element(s, 0, .switch_, "Wi-Fi");
+    try std.testing.expect(s.elements[0].flags.checked == .on);
+    try std.testing.expect(act(&t.semantics_state, s.elements[0].id, .activate));
+    try std.testing.expectEqual(@as(u32, 1), tap.hits);
+}
+
+const Moved = struct {
+    to: f32 = -1,
+    fn change(ctx: ?*anyopaque, index: usize, value: f32) void {
+        const m: *Moved = @ptrCast(@alignCast(ctx.?));
+        std.debug.assert(index == 0);
+        m.to = value;
+    }
+};
+
+test "kit leaves: a slider's range and label, marks' state, progress, badge and avatar" {
+    if (comptime !enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 400, 600);
+    defer t.deinit();
+    var tap: Tap = .{};
+    var moved: Moved = .{};
+    t.begin(&tap);
+    var ss: @import("kit/slider.zig").SliderState = .{};
+    const hit = zigui.on(Tap, Tap.hit);
+    try t.layout(zigui.col(.{}, &.{
+        zigui.slider(&.{0.4}, &ss, .{ .label = "Volume", .on_change = Moved.change, .ctx = &moved }),
+        zigui.checkbox(true, "Subscribe", .{ .on_change = hit, .ctx = &tap }),
+        zigui.radio(false, "Monthly", .{ .on_change = hit, .ctx = &tap }),
+        zigui.toggle(false, "Wi-Fi", .{ .on_change = hit, .ctx = &tap }),
+        zigui.progress(0.6, 8),
+        zigui.progress_indeterminate(8),
+        zigui.badge("Beta", .default),
+        zigui.avatar("RZ", 32),
+    }));
+    _ = try t.collect_semantics();
+    const s = t.semantics_state.snapshot().?;
+    try std.testing.expectEqual(@as(u16, 8), s.count);
+    try expect_element(s, 0, .slider, "Volume");
+    try std.testing.expect(s.elements[0].finite_range());
+    try std.testing.expectEqual(@as(f32, 0.4), s.elements[0].range[2]);
+    try std.testing.expect(act(&t.semantics_state, s.elements[0].id, .increment));
+    try std.testing.expectApproxEqAbs(@as(f32, 0.5), moved.to, 1e-6);
+    try expect_element(s, 1, .checkbox, "Subscribe");
+    try std.testing.expect(s.elements[1].flags.checked == .on);
+    try expect_element(s, 2, .radio, "Monthly");
+    try std.testing.expect(s.elements[2].flags.checked == .off and !s.elements[2].flags.selected);
+    try expect_element(s, 3, .switch_, "Wi-Fi");
+    try std.testing.expect(act(&t.semantics_state, s.elements[3].id, .activate));
+    try std.testing.expectEqual(@as(u32, 1), tap.hits);
+    try expect_element(s, 4, .progress, "");
+    try std.testing.expectEqual(@as(f32, 0.6), s.elements[4].range[2]);
+    try std.testing.expect(!s.elements[4].flags.busy);
+    try std.testing.expect(s.elements[5].flags.busy);
+    try expect_element(s, 6, .text, "Beta");
+    try expect_element(s, 7, .image, "RZ");
 }

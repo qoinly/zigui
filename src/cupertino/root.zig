@@ -144,7 +144,6 @@ pub fn list_tile(o: ListTile) *node.Node {
             .role = .switch_,
             .key = if (o.key != 0) o.key else semantics.key_of(o.title),
             .key_derived = o.key == 0,
-            .merge = true,
             .flags = .{ .checked = if (o.switch_on) .on else .off },
             .actions = .{ .activate = flip, .ctx = oo.ctx },
         });
