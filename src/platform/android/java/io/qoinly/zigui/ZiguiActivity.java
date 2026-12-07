@@ -63,8 +63,6 @@ public class ZiguiActivity extends NativeActivity {
     private boolean refilling;
     private int editDeleted;
     private String editInserted = "";
-    // An accessibility service runs (set by ZiguiA11y): only then can a cursor move with no edit.
-    boolean serviceOn;
     private boolean changing; // inside a text change, which reports its own caret
     private boolean placing; // the shell itself placing the caret, which it reports itself
     private int reported = -1; // the caret last reported to native
@@ -85,12 +83,13 @@ public class ZiguiActivity extends NativeActivity {
         int adjust = getWindow().getAttributes().softInputMode & WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST;
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN | adjust);
         edit = new EditText(this) {
-            // A screen reader moves the cursor by character or word without changing the text,
-            // so no TextWatcher hears it; the kit draws its caret from what is reported.
+            // A cursor moved with no edit (arrow keys, the keyboard's cursor control, a screen
+            // reader by character or word) reaches no TextWatcher; the kit draws its caret from
+            // what is reported.
             @Override
             protected void onSelectionChanged(int start, int end) {
                 super.onSelectionChanged(start, end);
-                if (!serviceOn || delta || refilling || changing || placing || !hasFocus()) return;
+                if (delta || refilling || changing || placing || !hasFocus()) return;
                 if (start == reported) return; // the caret an edit just reported
                 report(getText().toString(), start);
             }

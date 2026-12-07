@@ -231,31 +231,30 @@ on, so run it twice.
 
 On Android each element is a virtual view of the host, nested as the tree is, with the widget
 class TalkBack names it by (`android.widget.Button`, `Switch`, `EditText`, ...). Exploring by
-touch reads the element under the finger: NativeActivity takes the input, so touch
-exploration's hovers reach native, which tells the view what is under them. TalkBack's double
-tap activates, its scroll actions page a scroll area or step a slider, and moving onto an
-element scrolled out of view scrolls it in. A field being edited on one line is the
-activity's real `EditText` in its place, so TalkBack edits it like any Android field: it moves
-the cursor by character or word (the kit draws the caret where it lands), reads a password as
-dots, and goes back to the field's node when editing ends. A multi-line editor stays a node of
-its own. NativeActivity owns the surface, so the system's
-cursor never shows on it: zigui rings the element TalkBack is on itself, a 3 pt stroke in the
-theme's `primary` that follows the element's corners, at least 4 pt round
-(`semantics.set_ring`, for any bridge whose platform draws no cursor). Changes reach the
+touch reads the element under the finger: NativeActivity takes the input, so touch exploration's
+hovers reach native, which tells the view what is under them. TalkBack's double tap activates,
+its scroll actions page a scroll area or step a slider, and moving onto an element scrolled out
+of view scrolls it in. A field being edited on one line is the activity's real `EditText` in its
+place, so TalkBack edits it like any Android field: it moves the cursor by character or word
+(the kit draws the caret where it lands), reads a password as dots, and goes back to the field's
+node when editing ends. A multi-line editor stays a node of its own. NativeActivity owns the
+surface, so the system's cursor never shows on it: zigui rings the element TalkBack is on
+itself, a 3 pt stroke in the theme's `primary` that follows the element's corners, at least 4 pt
+round (`semantics.set_ring`, for any bridge whose platform draws no cursor). Changes reach the
 services as content-change events: the window's when the structure changed, a node's when its
-label, value or state did, a live node's so TalkBack reads it. A new screen starts the reader
-on its first stop (a sheet's, past its panel); a container with nothing to say is no stop.
-`announce` is read through a live region that is a node of the tree for six seconds, long
-enough to be read and not landed on later. Any service that reads the screen counts as a query:
-Voice Access, `uiautomator`, the Accessibility Scanner. So does a service that is no reader but
-stays on and reads the screen now and then (an automation app, say): each read keeps the tree
-on for 30 s, and it stays on while the reads keep coming. On the phone emulator that costs the
-frames that draw 23 to 33 µs each (median; 54 µs at the 95th percentile), building and
-diffing 8 to 16 elements in a ReleaseSmall Dover; an idle window draws nothing and pays nothing.
-`adb shell uiautomator dump --compressed /sdcard/u.xml` lists what TalkBack gets; the first
-call turns the tree on, so run it twice. A secret's value goes to accessibility tools only:
-the node is data-sensitive on API 34 and later, and below that the value is left out unless
-touch exploration runs.
+label, value or state did, a live node's so TalkBack reads it. A new screen starts the reader on
+its first stop (a sheet's, past its panel); a container with nothing to say is no stop.
+`announce` is read through a live region that is a node of the tree for six seconds, long enough
+to be read and not landed on later. Any service that reads the screen counts as a query: Voice
+Access, `uiautomator`, the Accessibility Scanner. So does a service that is no reader but stays
+on and reads the screen now and then (an automation app, say): each read keeps the tree on for
+30 s, and it stays on while the reads keep coming. On the phone emulator that costs the frames
+that draw 23 to 33 µs each (median; 54 µs at the 95th percentile), building and diffing 8 to 16
+elements in a ReleaseSmall Dover; an idle window draws nothing and pays nothing.
+`adb shell uiautomator dump --compressed /sdcard/u.xml` lists what TalkBack gets; the first call
+turns the tree on, so run it twice. A secret's value goes to accessibility tools only: the node
+is data-sensitive on API 34 and later, and below that the value is left out unless touch
+exploration runs. The edits typed into a secret field (with their text) follow the same rule.
 
 ## Writing a bridge
 

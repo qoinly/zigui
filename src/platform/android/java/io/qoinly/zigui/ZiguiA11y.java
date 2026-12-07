@@ -33,7 +33,7 @@ public class ZiguiA11y extends View {
     private static final int ENABLED = 1, SELECTED = 2, CHECKABLE = 4, CHECKED = 8;
     private static final int FOCUSED = 16, HEADING = 32, EDITABLE = 64, PASSWORD = 128;
     private static final int SENSITIVE = 256, VISIBLE = 512, PANE = 1024, FOCUSABLE = 2048;
-    private static final int RANGE = 4096, TEXT = 8192;
+    private static final int RANGE = 4096, TEXT = 8192, WITHHELD = 16384;
     // semantics_bridge.zig: action
     private static final int A_CLICK = 1, A_LONG_CLICK = 2, A_FORWARD = 4, A_BACKWARD = 8;
     private static final int A_DISMISS = 16, A_SHOW = 32;
@@ -58,8 +58,8 @@ public class ZiguiA11y extends View {
     private int hovered = 0; // the element a finger exploring the screen is on (0: none)
     // While a field edits one line, the activity's real EditText stands in the tree in its place,
     // so a screen reader edits, reads and moves the cursor in a real field, as on iOS.
-    private final ZiguiActivity activity;
     private final EditText edit;
+    private final View frame; // the editor's parent, which leaves it out while it stands in
     private int field = 0; // the field it stands in for (0: none)
     private boolean editFocused; // it holds the screen reader's focus
 
@@ -75,11 +75,10 @@ public class ZiguiA11y extends View {
 
     public ZiguiA11y(ZiguiActivity activity) {
         super(activity);
-        this.activity = activity;
         edit = activity.editor();
         edit.setAccessibilityDelegate(new StandIn());
         // The editor sits beside this view: standing in, it is read in its field's place only.
-        View frame = (View) edit.getParent();
+        frame = (View) edit.getParent();
         if (frame != null) frame.setAccessibilityDelegate(new View.AccessibilityDelegate() {
             @Override
             public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
@@ -111,6 +110,10 @@ public class ZiguiA11y extends View {
     // Called from native when the window closes.
     public void detach() {
         removeCallbacks(announced);
+        field = 0;
+        standIn(false);
+        edit.setAccessibilityDelegate(null);
+        if (frame != null) frame.setAccessibilityDelegate(null);
         am.removeTouchExplorationStateChangeListener(touchListener);
         am.removeAccessibilityStateChangeListener(stateListener);
         if (servicesListener != null) {
@@ -121,7 +124,6 @@ public class ZiguiA11y extends View {
     }
 
     private void report() {
-        activity.serviceOn = am.isEnabled();
         boolean touch = am.isEnabled() && am.isTouchExplorationEnabled();
         nativeSignal(touch || switchAccess(), touch, Build.VERSION.SDK_INT);
     }
@@ -263,8 +265,7 @@ public class ZiguiA11y extends View {
         int was = field;
         boolean had = editFocused;
         field = id;
-        edit.setImportantForAccessibility(id != 0
-            ? IMPORTANT_FOR_ACCESSIBILITY_YES : IMPORTANT_FOR_ACCESSIBILITY_NO);
+        standIn(id != 0 && nativeFill(id, buf) >= 0 && (buf.getInt(BITS * 4) & SENSITIVE) != 0);
         send(HOST, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
             AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE);
         if (!am.isEnabled() || !am.isTouchExplorationEnabled()) return;
@@ -275,6 +276,29 @@ public class ZiguiA11y extends View {
                 AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS, null);
             focus(was);
         }
+    }
+
+    // The editor joins the tree while it stands in, and is no service's to read once it is done.
+    // A secret's edits reach accessibility tools only (API 34+): its events, not just its node.
+    private void standIn(boolean secret) {
+        edit.setImportantForAccessibility(field != 0
+            ? IMPORTANT_FOR_ACCESSIBILITY_YES : IMPORTANT_FOR_ACCESSIBILITY_NO);
+        if (Build.VERSION.SDK_INT >= 34) {
+            edit.setAccessibilityDataSensitive(secret
+                ? ACCESSIBILITY_DATA_SENSITIVE_YES : ACCESSIBILITY_DATA_SENSITIVE_AUTO);
+        }
+    }
+
+    // The native rule withholds the field's value from the services that run: below API 34
+    // with no screen reader, where a secret cannot be kept from the ones that are not tools.
+    private boolean withheld() {
+        return field != 0 && nativeFill(field, buf) >= 0 && (buf.getInt(BITS * 4) & WITHHELD) != 0;
+    }
+
+    private static void strip(AccessibilityEvent event) {
+        event.getText().clear();
+        event.setBeforeText(null);
+        event.setContentDescription(null);
     }
 
     // The editor's node, in its field's place: the field's bounds, parent and name. Its text,
@@ -294,12 +318,24 @@ public class ZiguiA11y extends View {
                 info.setHintText(string(at, buf.getInt(LABEL_LEN * 4)));
             }
             int bits = buf.getInt(BITS * 4);
-            if ((bits & SENSITIVE) != 0) {
-                if (Build.VERSION.SDK_INT >= 34) info.setAccessibilityDataSensitive(true);
-                // The native rule withheld the value from this service: so does the editor.
-                if (buf.getInt(VALUE_LEN * 4) == 0) info.setText("");
+            if ((bits & SENSITIVE) != 0 && Build.VERSION.SDK_INT >= 34) {
+                info.setAccessibilityDataSensitive(true);
             }
+            if ((bits & WITHHELD) != 0) info.setText("");
             info.setVisibleToUser((bits & VISIBLE) != 0);
+        }
+
+        // A text or selection change carries the text, and the text before it: not a withheld one.
+        @Override
+        public void onInitializeAccessibilityEvent(View host, AccessibilityEvent event) {
+            super.onInitializeAccessibilityEvent(host, event);
+            if (withheld()) strip(event);
+        }
+
+        @Override
+        public void onPopulateAccessibilityEvent(View host, AccessibilityEvent event) {
+            super.onPopulateAccessibilityEvent(host, event);
+            if (withheld()) strip(event);
         }
 
         @Override

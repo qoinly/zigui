@@ -387,6 +387,7 @@ pub const bit = struct {
     pub const focusable: i32 = 1 << 11; // a stop for the screen reader
     pub const range: i32 = 1 << 12;
     pub const text: i32 = 1 << 13; // the label is the node's text, not its description
+    pub const withheld: i32 = 1 << 14; // a secret's value this service may not have, nor its edits
 };
 
 pub const action = struct {
@@ -601,6 +602,7 @@ fn bits(e: *const Element, env: Env) i32 {
     if (field) b |= bit.editable;
     if (field and f.sensitive) b |= bit.password;
     if (f.sensitive) b |= bit.sensitive;
+    if (withhold_value(f.sensitive, env)) b |= bit.withheld;
     if (e.visible()) b |= bit.visible;
     if (e.role == .dialog) b |= bit.pane;
     if (readable(e)) b |= bit.focusable;
@@ -755,6 +757,12 @@ test "a secret's value is withheld from non-tools below API 34 unless a screen r
     var api34 = base;
     api34.sdk = 34;
     try std.testing.expect(!withhold_value(true, api34));
+    // The view leaves the text out of a field's edit events by the same rule.
+    var e = std.mem.zeroes(Element);
+    e.id = 1;
+    e.flags.sensitive = true;
+    try std.testing.expect(bits(&e, base) & bit.withheld != 0);
+    try std.testing.expect(bits(&e, touch) & bit.withheld == 0);
 }
 
 const testing_layout = @import("../../testing.zig");
