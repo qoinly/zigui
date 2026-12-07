@@ -122,6 +122,9 @@ pub const TitlebarOptions = struct {
     separator: bool = true,
     title: []const u8 = "", // optional text drawn past the traffic-light cluster
     content_left: f64 = 16, // body content-left pad; the close button aligns here
+    // Fullscreen drops the band so the body fills the screen; an app whose band is
+    // its toolbar keeps it, at full height and without the window-control gutter.
+    keep_in_fullscreen: bool = false,
 };
 
 // The longest app id a window carries; a longer one is cut to this.

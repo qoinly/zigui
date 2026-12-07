@@ -263,6 +263,12 @@ pub fn register_hit_test(hit_test_cb: HitTestFn, redraw_cb: RedrawFn, ctx: *anyo
     g_redraw = redraw_cb; // occlusion flips poke exactly the flipped window with it
 }
 
+fn window_is_fullscreen(view: Id) bool {
+    const win = objc.msg_send(?Id, view, "window", .{}) orelse return false;
+    const mask: NSUInteger = objc.msg_send(NSUInteger, win, "styleMask", .{});
+    return (mask & NSWindowStyleMaskFullScreen) != 0;
+}
+
 fn is_flipped_yes_imp(_: Id, _: Sel) callconv(.c) bool {
     return true;
 }
@@ -282,7 +288,8 @@ fn custom_body_mouse_down_imp(self: Id, _: Sel, event: Id) callconv(.c) void {
     // A press on the title-band background (not over a titlebar control) belongs to
     // AppKit: it owns window drag AND the double-click zoom/minimize the system
     // preference selects. Our full-size body view would otherwise swallow both.
-    if (g_titlebar_band_h > 0 and ly < g_titlebar_band_h) {
+    // Fullscreen has no window to drag or zoom: a kept band is plain app content there.
+    if (g_titlebar_band_h > 0 and ly < g_titlebar_band_h and !window_is_fullscreen(self)) {
         const over_ctrl = if (g_hit_test) |ht| blk: {
             std.debug.assert(g_hit_ctx != null); // set together with g_hit_test
             break :blk ht(view_ctx(self, g_hit_ctx.?), lx, ly, g_titlebar_band_h);

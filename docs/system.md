@@ -65,7 +65,12 @@ const on = zigui.fullscreen();
 | `set_fullscreen(enable)` | toggle native fullscreen on the current window |
 | `fullscreen()` | whether the current window is fullscreen |
 
-The custom title band hides while fullscreen and comes back on exit. On mobile,
+The custom title band hides while fullscreen and comes back on exit; the `titlebar` view
+is not built while it is hidden. An app whose band is its toolbar keeps it with
+`.titlebar_in_fullscreen = true` in `App.Options` (or `WindowOptions`): the band keeps its
+height, drops the window-control gutter (the OS hides those controls), and `f.titlebar`
+spans the full width past `content_left`. On macOS the menu bar and the system title strip
+still slide over it while the pointer is at the top edge. On mobile,
 edge-to-edge / immersive mode is `napi.display.immersive` instead (below). To
 minimize or hide the window, see [Window controls](app-window.md#window-controls).
 

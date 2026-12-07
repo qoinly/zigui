@@ -89,6 +89,79 @@ pub const MAX_RAW_EVENTS = 256;
 // after content_left so the titlebar content region clears them.
 const TRAFFIC_CLUSTER_W: f32 = 72;
 
+pub const TitlebarBand = struct {
+    height: f32,
+    content: geometry.BoundsF, // where the app's titlebar view lays out; empty with no band
+    window_controls: bool, // the band draws Windows/Linux caption buttons
+};
+
+// The title band for this frame. Windowed, macOS keeps a left gutter for its traffic
+// lights and Windows/Linux a right cluster for the caption buttons they draw. In
+// fullscreen the band is gone unless the app keeps it; a kept band has no window
+// controls (the OS hides them), so its content spans the full width.
+pub fn titlebar_band(tbar: types.TitlebarOptions, fullscreen: bool, pane_w: f32) TitlebarBand {
+    std.debug.assert(pane_w >= 0);
+    std.debug.assert(tbar.height >= 0);
+    const empty: geometry.BoundsF = .{ .origin = .{}, .size = .{} };
+    if (!tbar.enabled or (fullscreen and !tbar.keep_in_fullscreen)) {
+        return .{ .height = 0, .content = empty, .window_controls = false };
+    }
+    const height: f32 = @floatCast(tbar.height);
+    const content_left: f32 = @floatCast(tbar.content_left);
+    const controls = !fullscreen;
+    const left = if (controls and builtin.os.tag == .macos)
+        content_left + TRAFFIC_CLUSTER_W
+    else
+        content_left;
+    const right_cluster: f32 = if (controls) custom_shell.CAPTION_CLUSTER_W else 0;
+    const band: TitlebarBand = .{
+        .height = height,
+        .content = .{
+            .origin = .{ .x = left, .y = 0 },
+            .size = .{ .width = @max(pane_w - left - right_cluster, 0), .height = height },
+        },
+        .window_controls = controls and builtin.os.tag != .macos,
+    };
+    std.debug.assert(band.content.size.width <= pane_w);
+    return band;
+}
+
+test "a fullscreen window drops the band unless the app keeps it" {
+    const tbar: types.TitlebarOptions = .{ .height = 44 };
+    const windowed = titlebar_band(tbar, false, 1200);
+    try std.testing.expectEqual(@as(f32, 44), windowed.height);
+    try std.testing.expectEqual(builtin.os.tag != .macos, windowed.window_controls);
+
+    const hidden = titlebar_band(tbar, true, 1200);
+    try std.testing.expectEqual(@as(f32, 0), hidden.height);
+    try std.testing.expectEqual(@as(f32, 0), hidden.content.size.width);
+    try std.testing.expect(!hidden.window_controls);
+
+    var kept_tbar = tbar;
+    kept_tbar.keep_in_fullscreen = true;
+    const kept = titlebar_band(kept_tbar, true, 1200);
+    try std.testing.expectEqual(@as(f32, 44), kept.height);
+    try std.testing.expectEqual(@as(f32, 44), kept.content.size.height);
+    try std.testing.expect(!kept.window_controls);
+    // No traffic-light gutter or caption cluster: the content spans past content_left.
+    try std.testing.expectEqual(@as(f32, 16), kept.content.origin.x);
+    try std.testing.expectEqual(@as(f32, 1200 - 16), kept.content.size.width);
+    try std.testing.expect(kept.content.origin.x <= windowed.content.origin.x);
+    try std.testing.expect(kept.content.size.width >= windowed.content.size.width);
+
+    const kept_windowed = titlebar_band(kept_tbar, false, 1200);
+    try std.testing.expectEqual(windowed.content.origin.x, kept_windowed.content.origin.x);
+    try std.testing.expectEqual(windowed.content.size.width, kept_windowed.content.size.width);
+}
+
+test "a disabled band stays empty, and a narrow pane never goes negative" {
+    const off = titlebar_band(.{ .enabled = false, .keep_in_fullscreen = true }, true, 800);
+    try std.testing.expectEqual(@as(f32, 0), off.height);
+    const narrow = titlebar_band(.{ .height = 37 }, false, 10);
+    try std.testing.expectEqual(@as(f32, 0), narrow.content.size.width);
+    try std.testing.expectEqual(@as(f32, 37), narrow.height);
+}
+
 // Point size for the Windows caption-button glyphs (Segoe Fluent Icons).
 const CAPTION_GLYPH_PT: f32 = 10;
 
@@ -1062,33 +1135,26 @@ pub const PaintContext = struct {
         self.hitboxes.clearRetainingCapacity();
         self.hit_clip = null;
 
-        const tbar = self.handle.titlebar;
-        // Fullscreen hides the window chrome, so drop our custom band too and let the
-        // body fill the whole screen.
-        const band_on = tbar.enabled and !self.handle.is_fullscreen();
-        const top: f32 = if (band_on) @floatCast(tbar.height) else 0;
-        // macOS reserves a left gutter for the repositioned traffic lights;
-        // Windows and Linux draw their window controls in the band's right
-        // cluster, so their content starts at content_left with no gutter.
-        const tb_content_x: f32 = if (builtin.os.tag == .macos)
-            @floatCast(tbar.content_left + TRAFFIC_CLUSTER_W)
-        else
-            @floatCast(tbar.content_left);
+        const band = titlebar_band(self.handle.titlebar, self.handle.is_fullscreen(), pane_w);
+        const band_on = band.height > 0;
+        const top = band.height;
         // Band chrome first (bg + separator) so the consumer's titlebar content
         // draws on top. The library owns only the band and the traffic lights.
         if (band_on) {
             const th = self.handle.theme;
-            var band = Quad.init(0, 0, pane_w, top);
-            _ = band.set_background(th.background);
-            self.prims.append(self.allocator, .{ .quad = band }) catch {};
-            if (tbar.separator) {
+            var band_quad = Quad.init(0, 0, pane_w, top);
+            _ = band_quad.set_background(th.background);
+            self.prims.append(self.allocator, .{ .quad = band_quad }) catch {};
+            if (self.handle.titlebar.separator) {
                 var sep = Quad.init(0, top - 1, pane_w, 1);
                 _ = sep.set_background(th.border);
                 self.prims.append(self.allocator, .{ .quad = sep }) catch {};
             }
             // Windows and Linux draw their window controls into the band; macOS
             // uses native traffic lights repositioned by the platform layer.
-            if (builtin.os.tag != .macos) self.draw_caption_buttons(pane_w, top);
+            if (builtin.os.tag != .macos and band.window_controls) {
+                self.draw_caption_buttons(pane_w, top);
+            }
         }
         // Safe-area insets carve the body in from the surface edges (the mobile
         // system bars); zero on desktop, so the body math below is unchanged there.
@@ -1114,15 +1180,7 @@ pub const PaintContext = struct {
                     .height = pane_h - top - insets.top - insets.bottom,
                 },
             },
-            // Windows reserves the right cluster for the window-control buttons so
-            // consumer titlebar content does not draw under them.
-            .titlebar = if (band_on) .{
-                .origin = .{ .x = tb_content_x, .y = 0 },
-                .size = .{
-                    .width = @max(pane_w - tb_content_x - custom_shell.CAPTION_CLUSTER_W, 0),
-                    .height = top,
-                },
-            } else .{ .origin = .{}, .size = .{} },
+            .titlebar = band.content,
         };
     }
 
@@ -1141,8 +1199,11 @@ pub const PaintContext = struct {
         // An open modal wins: the whole page behind it blurs, frosted bars included, and its
         // marker has already moved the backdrop split past them.
         if (self.blur_modal) {
-            const tbar = self.handle.titlebar;
-            const crisp_top: f32 = if (tbar.enabled) @floatCast(tbar.height) else 0;
+            const crisp_top = titlebar_band(
+                self.handle.titlebar,
+                self.handle.is_fullscreen(),
+                self.last_pane_w,
+            ).height;
             self.renderer.draw_frame_modal(
                 clear,
                 self.prims.items,

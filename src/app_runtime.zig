@@ -184,6 +184,16 @@ fn reset_frame_arena(arena: *std.heap.ArenaAllocator, ratio: ?f32) void {
     std.debug.assert(arena.queryCapacity() <= @max(limit, 1));
 }
 
+fn titlebar_options(height: ?f32, in_fullscreen: bool) types.TitlebarOptions {
+    if (height) |h| std.debug.assert(h >= 0);
+    const tbar: types.TitlebarOptions = .{
+        .height = if (height) |h| h else (types.TitlebarOptions{}).height,
+        .keep_in_fullscreen = in_fullscreen,
+    };
+    std.debug.assert(tbar.enabled);
+    return tbar;
+}
+
 // The per-frame render bridge for one window, specialized on the view set. The
 // display link hands back the *Window as its context, so every callback drives
 // exactly the window it belongs to (no shared current-window global). Public so
@@ -274,9 +284,14 @@ pub fn WindowRunner(comptime State: type, comptime views: Views(State)) type {
                 null;
             pc.block_hover = ov_root != null;
             pc.block_keys = ov_root != null; // a modal owns the keyboard; body text areas go inert
+            // No band this frame (fullscreen drops it): the view would lay out in an
+            // empty rect and spill over the body, so it is not built at all.
+            const band_shown = raw.titlebar.size.width > 0 and raw.titlebar.size.height > 0;
             if (views.titlebar) |titlebar_view| {
-                const tb_root = titlebar_view(&f, st);
-                try node.render_at(&w.eng, &builder, &w.theme, tb_root, raw.titlebar, pc);
+                if (band_shown) {
+                    const tb_root = titlebar_view(&f, st);
+                    try node.render_at(&w.eng, &builder, &w.theme, tb_root, raw.titlebar, pc);
+                }
             }
             const body_root = views.body(&f, st);
             // iOS content is edge-to-edge per Apple's HIG: render the body into the full
@@ -337,6 +352,8 @@ pub const App = struct {
         theme: ?types.Theme = null,
         feel: types.Feel = .liquid_glass,
         titlebar_height: ?f32 = null,
+        // Keep the title band in fullscreen (an app whose toolbar lives there).
+        titlebar_in_fullscreen: bool = false,
     };
 
     // What open_window takes: just the window's identity. Its state + views come
@@ -350,6 +367,8 @@ pub const App = struct {
         min_size: ?[2]f32 = null,
         theme: ?types.Theme = null,
         titlebar_height: ?f32 = null,
+        // Keep the title band in fullscreen (an app whose toolbar lives there).
+        titlebar_in_fullscreen: bool = false,
         feel: types.Feel = .liquid_glass,
     };
 
@@ -377,7 +396,7 @@ pub const App = struct {
             .chrome = .custom,
             .feel = opts.feel,
             .theme = theme,
-            .titlebar = if (opts.titlebar_height) |h| .{ .height = h } else .{},
+            .titlebar = titlebar_options(opts.titlebar_height, opts.titlebar_in_fullscreen),
         });
         errdefer handle.deinit();
 
@@ -501,7 +520,7 @@ pub const App = struct {
             .chrome = .custom,
             .feel = opts.feel,
             .theme = theme,
-            .titlebar = if (opts.titlebar_height) |h| .{ .height = h } else .{},
+            .titlebar = titlebar_options(opts.titlebar_height, opts.titlebar_in_fullscreen),
         });
         errdefer handle.deinit();
 

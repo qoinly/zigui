@@ -22,6 +22,7 @@ defer app.deinit();
 | `theme` | `?Theme` | `null` | starting theme; null uses `default_dark` |
 | `feel` | `Feel` | `.liquid_glass` | window chrome feel (see below) |
 | `titlebar_height` | `?f32` | `null` | custom title-band height; null uses the platform default |
+| `titlebar_in_fullscreen` | `bool` | `false` | keep the title band in fullscreen (see [Fullscreen](system.md#fullscreen)) |
 
 On Wayland a compositor finds a window's icon and groups its windows by the toplevel's app id,
 matched to the `.desktop` file of the same name. Set `app_id` to that file's name without
@@ -80,7 +81,7 @@ builds a node tree for its region.
 | Field | Type | Default | Meaning |
 |---|---|---|---|
 | `body` | `fn (*Frame, State) *Node` | required | main content, below the title band |
-| `titlebar` | `?fn (*Frame, State) *Node` | `null` | fills the title band (past the traffic lights) |
+| `titlebar` | `?fn (*Frame, State) *Node` | `null` | fills the title band (past the traffic lights); not called while the band is hidden |
 | `overlay` | `?fn (*Frame, State) ?*Node` | `null` | modal/anchored layer; non-null blocks the body |
 | `hud` | `?fn (*Frame, State) ?*Node` | `null` | non-modal top layer; never blocks body hover |
 
@@ -262,6 +263,7 @@ pub fn open_window(opts: WindowOptions, state, comptime views) !void
 | `theme` | `?Theme` | `null` | starting theme; null uses `default_dark` |
 | `feel` | `Feel` | `.liquid_glass` | window chrome feel (`.flat` / `.liquid_glass` / `.transparent`) |
 | `titlebar_height` | `?f32` | `null` | custom title-band height |
+| `titlebar_in_fullscreen` | `bool` | `false` | keep the title band in fullscreen |
 
 Each window runs its own render loop and routes its own input, so callbacks reach
 the right state. The shared text editor follows the key window, so typing never

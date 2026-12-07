@@ -688,7 +688,8 @@ fn hit_test(hwnd: win32.HWND, l: win32.LPARAM) win32.LRESULT {
     }
 
     const band_px: i32 = @intFromFloat(g_titlebar_height * scale);
-    if (py < band_px) {
+    // Fullscreen draws no caption buttons and has no window to drag, as on Linux.
+    if (py < band_px and !g_fullscreen) {
         switch (caption_button_at(px, cw, scale)) {
             .close => return win32.HTCLOSE,
             .maximize => return win32.HTMAXBUTTON,
