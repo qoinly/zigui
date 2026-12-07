@@ -482,6 +482,42 @@ pub fn text_field_special() ?shell_types.FieldKey {
     return g_field_special;
 }
 
+// Dev tools (dev_type.zig): a typed key. A single-line field edits through the hidden EditText,
+// as the keyboard's own commits do (its change comes back through nativeOnText); Return goes
+// the way the keyboard's does. A multi-line editor and the rest of the UI get the key event,
+// as nativeOnDelta delivers the keyboard's edits.
+pub fn dev_inject_key(ev: KeyEvent) void {
+    std.debug.assert(DELTA_FIELD_ID != 0);
+    if (g_field_id != 0 and g_field_id != DELTA_FIELD_ID) return field_key(ev);
+    const d = mouse_dispatch() orelse return;
+    d.on_key(d.ctx, ev);
+    request_redraw();
+    std.debug.assert(ev.code != .char or ev.ch != 0);
+}
+
+fn field_key(ev: KeyEvent) void {
+    std.debug.assert(g_field_id != 0);
+    const caret = ime.caret();
+    switch (ev.code) {
+        .char => {
+            var b: [4]u8 = undefined;
+            const n = std.unicode.utf8Encode(ev.ch, &b) catch return;
+            ime.replace(caret, caret, b[0..n]);
+        },
+        .backspace => {
+            var vb: [ime.FIELD_BUF_MAX]u8 = undefined;
+            const v = ime.value(&vb);
+            if (caret == 0 or caret > v.len) return;
+            var a = caret - 1;
+            while (a > 0 and (v[a] & 0xC0) == 0x80) a -= 1;
+            ime.replace(a, caret, "");
+        },
+        .enter => report_return(),
+        else => {}, // the hidden editor moves its own caret; arrows are not typed here
+    }
+    std.debug.assert(g_field_id != DELTA_FIELD_ID);
+}
+
 // No completion-popup interception yet. Stubs so the shared shell facade's
 // os.tag == .linux branches resolve on Android (see custom_shell.zig).
 pub fn set_field_intercept(on: bool) void {

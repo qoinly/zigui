@@ -136,6 +136,19 @@ pub fn set_field_intercept(on: bool) void {
 }
 
 // Replace bytes [a, b) of the focused field with `text` (accept a completion). No-op elsewhere.
+// Dev tools (dev_type.zig): a key typed into whatever has keyboard focus, through the same path a
+// real key or IME commit takes. False where the platform has no hook yet: iOS and macOS route it
+// into their own text input (UIKeyInput / NSTextInputClient insertText) when they gain one.
+pub fn dev_inject_key(ev: KeyEvent) bool {
+    std.debug.assert(ev.code != .char or ev.ch != 0);
+    if (comptime builtin.abi.isAndroid() or builtin.os.tag == .linux) {
+        impl.dev_inject_key(ev);
+        return true;
+    }
+    std.debug.assert(builtin.os.tag != .linux);
+    return false;
+}
+
 pub fn text_field_replace(a: usize, b: usize, text: []const u8) void {
     if (builtin.os.tag == .linux or builtin.os.tag == .macos) impl.text_field_replace(a, b, text);
 }

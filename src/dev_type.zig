@@ -1,0 +1,135 @@
+// Dev tools: the type script (docs/debugging.md). ZIGUI_TYPE, or debug.zigui.type on Android, is
+// typed into whatever has keyboard focus, one key per interval, through the platform's own text
+// path (custom_shell.dev_inject_key), the way a person at the keyboard would: a focused native
+// field edits through its editor, a multi-line editor gets key events. It starts once the press
+// script (ZIGUI_PRESS) has finished, so a press can focus the field first.
+//
+// Syntax: the text as typed, with {enter} {tab} {backspace} {esc} {left} {right} {up} {down}
+// for those keys, and {{ for a literal {. A brace that names no key is typed as written.
+
+const std = @import("std");
+const debug = @import("debug.zig");
+const custom_shell = @import("custom_shell.zig");
+const paint = @import("window/paint.zig");
+
+const log = std.log.scoped(.zigui_type);
+
+pub const KeyCode = custom_shell.KeyCode;
+pub const Token = union(enum) { char: u21, key: KeyCode };
+pub const Step = struct { token: Token, end: usize };
+
+const specials = [_]struct { name: []const u8, code: KeyCode }{
+    .{ .name = "enter", .code = .enter },
+    .{ .name = "tab", .code = .tab },
+    .{ .name = "backspace", .code = .backspace },
+    .{ .name = "esc", .code = .escape },
+    .{ .name = "left", .code = .left },
+    .{ .name = "right", .code = .right },
+    .{ .name = "up", .code = .up },
+    .{ .name = "down", .code = .down },
+};
+
+// The token at `pos` and where the next one starts; null at the end (or on invalid UTF-8, which
+// ends the script rather than typing garbage).
+pub fn next(text: []const u8, pos: usize) ?Step {
+    std.debug.assert(pos <= text.len);
+    if (pos == text.len) return null;
+    if (text[pos] == '{') {
+        const doubled = pos + 1 < text.len and text[pos + 1] == '{';
+        if (doubled) return .{ .token = .{ .char = '{' }, .end = pos + 2 };
+        if (std.mem.indexOfScalarPos(u8, text, pos, '}')) |close| {
+            const name = text[pos + 1 .. close];
+            for (specials) |s| {
+                if (!std.mem.eql(u8, s.name, name)) continue;
+                return .{ .token = .{ .key = s.code }, .end = close + 1 };
+            }
+        }
+    }
+    const n = std.unicode.utf8ByteSequenceLength(text[pos]) catch return null;
+    if (pos + n > text.len) return null;
+    const cp = std.unicode.utf8Decode(text[pos .. pos + n]) catch return null;
+    std.debug.assert(n >= 1 and n <= 4);
+    return .{ .token = .{ .char = cp }, .end = pos + n };
+}
+
+pub fn event_of(t: Token) custom_shell.KeyEvent {
+    const ev: custom_shell.KeyEvent = switch (t) {
+        .char => |cp| if (cp == '\n') .{ .code = .enter } else .{ .code = .char, .ch = cp },
+        .key => |k| .{ .code = k },
+    };
+    std.debug.assert(ev.code != .char or ev.ch != 0 or t.char == 0);
+    std.debug.assert(t != .key or ev.code == t.key);
+    return ev;
+}
+
+// Run state: one app-wide script, read once.
+var script_buf: [256]u8 = undefined;
+var script: []const u8 = "";
+var loaded = false;
+var at: usize = 0;
+var interval_s: f64 = 0.08;
+var wait_s: f64 = 1; // before the first key, after the press script
+var next_s: f64 = -1;
+
+// Start of a frame, before the views read the key queue: type the next key when it is due.
+// `press_pending` holds typing back while a press script is still running.
+pub fn step(pc: *paint.PaintContext, press_pending: bool) void {
+    if (comptime !debug.tools) return;
+    if (!loaded) {
+        loaded = true;
+        script = debug.type_script(&script_buf);
+        interval_s = debug.type_interval_s();
+        wait_s = debug.type_wait_s();
+        const ms: u32 = @intFromFloat(interval_s * 1000);
+        if (script.len > 0) log.info("type: {d} bytes, a key every {d} ms", .{ script.len, ms });
+    }
+    if (at >= script.len or press_pending) return;
+    if (next_s < 0) next_s = pc.now_s + wait_s;
+    if (pc.now_s < next_s) return pc.request_redraw_after(next_s - pc.now_s);
+    const s = next(script, at) orelse {
+        log.info("type: stopped at byte {d} (not UTF-8)", .{at});
+        at = script.len;
+        return;
+    };
+    std.debug.assert(s.end > at and s.end <= script.len);
+    if (!custom_shell.dev_inject_key(event_of(s.token))) {
+        at = script.len;
+        log.info("type: this platform has no type hook yet", .{});
+        return;
+    }
+    at = s.end;
+    std.debug.assert(interval_s > 0);
+    next_s = pc.now_s + interval_s;
+    if (at >= script.len) log.info("type: done", .{});
+    pc.request_redraw_after(interval_s);
+}
+
+const testing = std.testing;
+
+test "the type script reads text, named keys and a doubled brace" {
+    const t = "a{enter}é{{x}{nope}{tab}";
+    var p: usize = 0;
+    var got: [16]Token = undefined;
+    var n: usize = 0;
+    while (next(t, p)) |s| : (n += 1) {
+        got[n] = s.token;
+        p = s.end;
+    }
+    const want = [_]Token{
+        .{ .char = 'a' }, .{ .key = .enter }, .{ .char = 0xe9 }, .{ .char = '{' },
+        .{ .char = 'x' }, .{ .char = '}' },   .{ .char = '{' },  .{ .char = 'n' },
+        .{ .char = 'o' }, .{ .char = 'p' },   .{ .char = 'e' },  .{ .char = '}' },
+        .{ .key = .tab },
+    };
+    try testing.expectEqual(want.len, n);
+    for (want, got[0..n]) |w, g| try testing.expectEqualDeep(w, g);
+    try testing.expectEqual(@as(?Step, null), next("\xff", 0)); // not UTF-8: stop
+}
+
+test "a typed newline is the Enter key, everything else a character" {
+    try testing.expectEqual(KeyCode.enter, event_of(.{ .char = '\n' }).code);
+    const e = event_of(.{ .char = 'q' });
+    try testing.expectEqual(KeyCode.char, e.code);
+    try testing.expectEqual(@as(u21, 'q'), e.ch);
+    try testing.expectEqual(KeyCode.backspace, event_of(.{ .key = .backspace }).code);
+}

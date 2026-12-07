@@ -1271,6 +1271,20 @@ fn on_keyboard_key(
     if (dispatch_key(key)) arm_key_repeat(key);
 }
 
+// Dev tools: a typed key (dev_type.zig) takes the tail of dispatch_key, so a focused native field
+// edits it through its own editor and anything else gets the widget key event.
+pub fn inject_key(event: KeyEvent) void {
+    std.debug.assert(event.code != .char or event.ch != 0);
+    if (field.consumes_key(g_keyboard_focus)) {
+        field.apply_key(event, field_clipboard);
+        if (g_redraw) |cb| if (g_ctx) |ctx| cb(ctx);
+        return;
+    }
+    const d = g_dispatch orelse return;
+    d.on_key(ctx_for(g_keyboard_focus, d.ctx), event);
+    std.debug.assert(event.code != .char or event.ch != 0);
+}
+
 // The sym/mods translation shared by real presses and synthesized repeats.
 // Returns whether the key produced an event - the gate for arming repeat,
 // so a bare modifier press never repeats.

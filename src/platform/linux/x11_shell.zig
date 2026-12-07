@@ -1163,6 +1163,21 @@ fn on_key_press(ev: *const xcb.InputDeviceEvent) void {
     if (g_dispatch) |d| d.on_key(ctx_for(win, d.ctx), event);
 }
 
+// Dev tools: a typed key (dev_type.zig) takes the tail of on_key_press, so a focused native field
+// edits it through its own editor and anything else gets the widget key event.
+pub fn inject_key(event: shell_types.KeyEvent) void {
+    std.debug.assert(event.code != .char or event.ch != 0);
+    const win = g_keyboard_focus;
+    if (field.consumes_key(win)) {
+        field.apply_key(event, field_clipboard);
+        request_redraw();
+        return;
+    }
+    const d = g_dispatch orelse return;
+    d.on_key(ctx_for(win, d.ctx), event);
+    std.debug.assert(event.code != .char or event.ch != 0);
+}
+
 // Server-side autorepeat re-sends KeyPress while held; outside a grab a
 // release carries no input of its own, so no client repeat timer exists.
 fn on_key_release(ev: *const xcb.InputDeviceEvent) void {

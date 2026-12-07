@@ -134,6 +134,54 @@ pub fn press_script(buf: []u8) []const u8 {
     return "";
 }
 
+// The type script (dev_type.zig): ZIGUI_TYPE, or debug.zigui.type on Android (an Android
+// property holds at most 91 bytes).
+pub fn type_script(buf: []u8) []const u8 {
+    if (comptime !tools) return "";
+    std.debug.assert(buf.len >= 92);
+    const out = setting(buf, "debug.zigui.type", "ZIGUI_TYPE");
+    std.debug.assert(out.len <= buf.len);
+    return out;
+}
+
+// The pause between typed keys: ZIGUI_TYPE_MS (debug.zigui.type_ms on Android), 80 ms by default.
+pub fn type_interval_s() f64 {
+    return ms_setting("debug.zigui.type_ms", "ZIGUI_TYPE_MS", 80, 10, 5000);
+}
+
+// The wait before the first key, after the press script if any: ZIGUI_TYPE_WAIT_MS
+// (debug.zigui.type_wait_ms on Android), 1 s by default, time to focus the field by hand.
+pub fn type_wait_s() f64 {
+    return ms_setting("debug.zigui.type_wait_ms", "ZIGUI_TYPE_WAIT_MS", 1000, 0, 120000);
+}
+
+fn ms_setting(prop: [*:0]const u8, env: [*:0]const u8, default: u32, lo: u32, hi: u32) f64 {
+    std.debug.assert(lo <= default and default <= hi);
+    var b: [92]u8 = undefined;
+    const raw = if (comptime tools) setting(&b, prop, env) else "";
+    const ms = std.fmt.parseInt(u32, std.mem.trim(u8, raw, " "), 10) catch default;
+    const clamped = @min(@max(ms, lo), hi);
+    std.debug.assert(clamped >= lo and clamped <= hi);
+    return @as(f64, @floatFromInt(clamped)) / 1000;
+}
+
+// A dev setting: an Android system property, else an environment variable.
+fn setting(buf: []u8, prop: [*:0]const u8, env: [*:0]const u8) []const u8 {
+    std.debug.assert(buf.len >= 92);
+    if (comptime is_android) {
+        const n = __system_property_get(prop, @ptrCast(buf.ptr));
+        return if (n <= 0) "" else buf[0..@intCast(n)];
+    }
+    if (comptime builtin.link_libc) {
+        const v = std.mem.span(std.c.getenv(env) orelse return "");
+        const n = @min(v.len, buf.len);
+        @memcpy(buf[0..n], v[0..n]);
+        std.debug.assert(n <= buf.len);
+        return buf[0..n];
+    }
+    return "";
+}
+
 // Dump the semantics tree again at the next frame's end (a press script step landed).
 pub fn arm_semantics_dump() void {
     if (comptime !tools) return;

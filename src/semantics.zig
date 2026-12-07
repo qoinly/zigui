@@ -792,6 +792,15 @@ var press_since_s: f64 = -1;
 const press_settle_s: f64 = 1;
 var press_dump_s: f64 = -1;
 
+// Whether a press script is still running (the type script waits for it). False when there is
+// none, or the tree is not collected so it never starts.
+pub fn press_pending() bool {
+    if (comptime !debug.tools) return false;
+    std.debug.assert(press_pos <= press_text.len);
+    std.debug.assert(press_loaded or press_pos == 0);
+    return press_loaded and press_pos < press_text.len;
+}
+
 fn press_step(st: *State) void {
     std.debug.assert(st.collecting);
     if (!press_loaded) {

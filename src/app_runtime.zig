@@ -10,6 +10,8 @@ const geometry = @import("geometry.zig");
 const display_link = @import("display_link.zig");
 const frame_ctx = @import("frame_ctx.zig");
 const semantics = @import("semantics.zig");
+const debug = @import("debug.zig");
+const dev_type = @import("dev_type.zig");
 const background = @import("background.zig");
 const custom_shell = @import("custom_shell.zig");
 const fold_mod = @import("fold.zig");
@@ -248,6 +250,9 @@ pub fn WindowRunner(comptime State: type, comptime views: Views(State)) type {
             pc.animating = false;
             pc.body_to_bottom = false;
             keyboard_frame_start(pc, raw.height);
+            // A typed key joins this frame's key queue before the views read it, as a real
+            // key from between frames does (the queue is cleared once the frame is built).
+            if (comptime debug.tools) dev_type.step(pc, semantics.press_pending());
             var fc = frame_ctx.FrameCtx{
                 .arena = w.arena.allocator(),
                 .theme = &w.theme,
