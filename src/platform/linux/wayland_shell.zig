@@ -52,6 +52,8 @@ const TOPLEVEL_STATES_MAX: u32 = 64;
 const XDG_TOPLEVEL_STATE_MAXIMIZED: u32 = 1;
 const XDG_TOPLEVEL_STATE_FULLSCREEN: u32 = 2;
 const XDG_TOPLEVEL_STATE_ACTIVATED: u32 = 4;
+const XDG_TOPLEVEL_STATE_TILED_LEFT: u32 = 5;
+const XDG_TOPLEVEL_STATE_TILED_BOTTOM: u32 = 8;
 
 extern "c" fn memfd_create(name: [*:0]const u8, flags: c_uint) c_int;
 extern "c" fn ftruncate(fd: c_int, length: i64) c_int;
@@ -104,6 +106,11 @@ pub const ShellWindow = struct {
     activated: bool = false,
     maximized: bool = false,
     fullscreen: bool = false,
+    tiled: bool = false, // snapped to an edge: the compositor's size is binding, as when maximized
+    // The app's minimum size, sent as xdg_toplevel.set_min_size. A floating window never takes a
+    // configured size under it: an interactive resize may still offer one.
+    min_w: i32 = 0,
+    min_h: i32 = 0,
     // Integer scale of the output the surface last entered; the renderer
     // sizes its buffers point * scale and declares it via set_buffer_scale.
     scale: i32 = 1,
@@ -338,11 +345,9 @@ fn create_protocol_objects(win: *ShellWindow, opts: types.NativeShellOptions) Er
     wl.toplevel_set_title(win.toplevel.?, @ptrCast(&title_buf));
     var id_buf: [types.MAX_APP_ID + 1]u8 = undefined;
     wl.toplevel_set_app_id(win.toplevel.?, app_id_z(opts.app_id, &id_buf));
-    wl.toplevel_set_min_size(
-        win.toplevel.?,
-        @intFromFloat(opts.min_width),
-        @intFromFloat(opts.min_height),
-    );
+    win.min_w = @intFromFloat(opts.min_width);
+    win.min_h = @intFromFloat(opts.min_height);
+    wl.toplevel_set_min_size(win.toplevel.?, win.min_w, win.min_h);
 }
 
 fn init_shm(win: *ShellWindow) Error!void {
@@ -623,6 +628,7 @@ fn on_toplevel_configure(
     win.activated = false;
     win.maximized = false;
     win.fullscreen = false;
+    win.tiled = false;
     if (states) |array| {
         const entries: u32 = @intCast(@min(array.size / 4, TOPLEVEL_STATES_MAX));
         if (array.data) |raw| {
@@ -633,6 +639,7 @@ fn on_toplevel_configure(
                     XDG_TOPLEVEL_STATE_MAXIMIZED => win.maximized = true,
                     XDG_TOPLEVEL_STATE_FULLSCREEN => win.fullscreen = true,
                     XDG_TOPLEVEL_STATE_ACTIVATED => win.activated = true,
+                    XDG_TOPLEVEL_STATE_TILED_LEFT...XDG_TOPLEVEL_STATE_TILED_BOTTOM => win.tiled = true,
                     else => {},
                 }
             }
@@ -653,6 +660,27 @@ fn on_toplevel_configure(
         win.pending_w = win.saved_w;
         win.pending_h = win.saved_h;
     }
+    const floating = !zoomed and !win.tiled;
+    win.pending_w = floating_size(win.pending_w, win.min_w, floating);
+    win.pending_h = floating_size(win.pending_h, win.min_h, floating);
+}
+
+// A configured size for a floating window, never under the app's minimum (the protocol lets a
+// client pick a larger floating size). Maximized, fullscreen and tiled sizes are binding, so
+// those pass through; so does 0, the compositor leaving the size to the client.
+fn floating_size(size: i32, min: i32, floating: bool) i32 {
+    std.debug.assert(min >= 0);
+    if (!floating or size <= 0) return size;
+    const out = @max(size, min);
+    std.debug.assert(out >= min);
+    return out;
+}
+
+test "a floating window keeps its minimum; maximized, fullscreen and tiled sizes are binding" {
+    try std.testing.expectEqual(@as(i32, 900), floating_size(470, 900, true));
+    try std.testing.expectEqual(@as(i32, 1200), floating_size(1200, 900, true));
+    try std.testing.expectEqual(@as(i32, 0), floating_size(0, 900, true)); // the client picks
+    try std.testing.expectEqual(@as(i32, 470), floating_size(470, 900, false));
 }
 
 fn on_toplevel_close(data: ?*anyopaque, toplevel: ?*wl.wl_proxy) callconv(.c) void {
