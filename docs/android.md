@@ -190,8 +190,8 @@ same process: a returning task, "Don't keep activities", a configuration change 
 manifest does not take. The App from the first run keeps going, and the new
 activity's surface reaches it (the old activity's late surface destroy is ignored).
 The keyboard starts over with the new activity: a focused field raises it again, and
-its height comes from the new window, not the old one. So a `main` that loads stores or starts threads does that once and returns at once
-after:
+its height comes from the new window, not the old one. So a `main` that loads stores or
+starts threads does that once and returns at once after:
 
 ```zig
 var started = false;
