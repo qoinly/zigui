@@ -352,13 +352,17 @@ pub fn show_text_field(
 
 // A new activity in the same process has its own EditText, which holds nothing yet: forget the
 // field the old one edited, so the focused field (or the next) seeds it and raises the keyboard.
+// The old keyboard's height and animation go with it: the new window reports its own insets.
 pub fn forget_text_field() void {
     g_field_id = 0;
     g_field_special = null;
     g_field_password = false;
     g_field_secure = false;
+    g_ime_px = 0;
+    g_ime_moving = false;
     std.debug.assert(g_field_id == 0);
     std.debug.assert(!g_field_password and !g_field_secure);
+    std.debug.assert(g_ime_px == 0 and !g_ime_moving);
 }
 
 // The id the keyboard is raised under while a multi-line editor has focus (see ime delta mode).
