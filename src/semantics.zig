@@ -164,6 +164,14 @@ pub const Element = struct {
     inert: bool = false,
     fallback_label: bool = false, // the label came from `fallback`
 
+    // The range is set and a number throughout: an app's 0/0 is left out, never read as "nan".
+    pub fn finite_range(e: *const Element) bool {
+        std.debug.assert(e.range.len == 3);
+        if (!e.has_range) return false;
+        for (e.range) |v| if (!std.math.isFinite(v)) return false;
+        return true;
+    }
+
     pub fn visible(e: *const Element) bool {
         return e.clip[2] > 0 and e.clip[3] > 0;
     }
@@ -2375,4 +2383,16 @@ test "a page marked as a screen tells a push from a change on the same screen" {
     t.begin(null);
     try t.layout(screen_page(2, "Request"));
     try std.testing.expect((try t.collect_semantics()).screen);
+}
+
+test "a range that is not a number throughout is not finite" {
+    var e = std.mem.zeroes(Element);
+    e.id = 1;
+    e.has_range = true;
+    e.range = .{ 0, 1, 0.4 };
+    try std.testing.expect(e.finite_range());
+    e.range[2] = std.math.nan(f32);
+    try std.testing.expect(!e.finite_range());
+    e.has_range = false;
+    try std.testing.expect(!e.finite_range());
 }

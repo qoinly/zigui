@@ -354,7 +354,7 @@ fn get_value(self: Id, _: Sel) callconv(.c) ?Id {
         .off => ns_string("0"),
         .none, .mixed => null,
     };
-    if (e.has_range and e.range[1] > e.range[0]) {
+    if (e.finite_range() and e.range[1] > e.range[0]) {
         var buf: [16]u8 = undefined;
         const pct = (e.range[2] - e.range[0]) / (e.range[1] - e.range[0]) * 100;
         const shown = std.math.clamp(pct, 0, 100);
