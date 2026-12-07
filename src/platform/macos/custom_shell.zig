@@ -697,12 +697,34 @@ fn custom_body_will_start_live_resize_imp(self: Id, sel: Sel) callconv(.c) void 
     var super = custom_body_super(self);
     objc.msg_send_super_sel(void, &super, sel, .{});
     custom_body_present_with_transaction(self, true);
+    g_live_resize_view = self;
 }
 
 fn custom_body_did_end_live_resize_imp(self: Id, sel: Sel) callconv(.c) void {
     var super = custom_body_super(self);
     objc.msg_send_super_sel(void, &super, sel, .{});
-    custom_body_present_with_transaction(self, false);
+    end_live_resize(self);
+}
+
+// The body view in a live resize, if any; AppKit runs one at a time.
+var g_live_resize_view: ?Id = null;
+
+fn end_live_resize(view: Id) void {
+    custom_body_present_with_transaction(view, false);
+    if (g_live_resize_view) |resizing| {
+        if (@intFromPtr(resizing) == @intFromPtr(view)) g_live_resize_view = null;
+    }
+}
+
+// Should AppKit ever skip viewDidEndLiveResize for a window that stays open, the resize mode
+// would make every frame wait on the main thread for good; the paint tick ends it once the
+// view is no longer resizing. Costs one query a frame, and only while a resize is on.
+fn end_missed_live_resize(view: Id) void {
+    const resizing = g_live_resize_view orelse return;
+    if (@intFromPtr(resizing) != @intFromPtr(view)) return;
+    if (objc.msg_send(bool, view, "inLiveResize", .{})) return;
+    end_live_resize(view);
+    std.debug.assert(g_live_resize_view == null);
 }
 
 // A live resize gets a third drawable: one waits in the uncommitted transaction and one is
@@ -922,6 +944,7 @@ pub const CustomShellHandle = struct {
     }
 
     pub fn sync_drawable_size(self: CustomShellHandle) NSSize {
+        end_missed_live_resize(self.content_view);
         const size = self.get_content_size();
         const scale: CGFloat = objc.msg_send(CGFloat, self.window, "backingScaleFactor", .{});
         const drawable = CGSize{ .width = size.width * scale, .height = size.height * scale };
@@ -1964,4 +1987,41 @@ test "the context ivar lives on the body view, found under the window's root vie
     const count = objc.msg_send(NSUInteger, objc.msg_send(Id, root, "subviews", .{}), "count", .{});
     try std.testing.expect(count > ROOT_SUBVIEWS_MAX);
     try std.testing.expect(body_view_of(root) == null);
+}
+
+test "a live resize AppKit never ends is ended by the paint tick, for that view only" {
+    const CAMetalLayer = objc.get_class("CAMetalLayer") orelse return error.SkipZigTest;
+    const body_class = ensure_custom_body_class() orelse return error.SkipZigTest;
+    const frame: NSRect = .{
+        .origin = .{ .x = 0, .y = 0 },
+        .size = .{ .width = 10, .height = 10 },
+    };
+    const body = objc.msg_send(Id, objc.alloc(body_class), "initWithFrame:", .{frame});
+    defer objc.msg_send(void, body, "release", .{});
+    const other = objc.msg_send(Id, objc.alloc(body_class), "initWithFrame:", .{frame});
+    defer objc.msg_send(void, other, "release", .{});
+    objc.msg_send(void, body, "setWantsLayer:", .{objc.YES});
+    const layer = objc.msg_send(Id, CAMetalLayer, "layer", .{});
+    objc.msg_send(void, body, "setLayer:", .{layer});
+
+    custom_body_will_start_live_resize_imp(body, objc.sel("viewWillStartLiveResize"));
+    try std.testing.expect(objc.msg_send(bool, layer, "presentsWithTransaction", .{}));
+    const drawables_live = objc.msg_send(NSUInteger, layer, "maximumDrawableCount", .{});
+    try std.testing.expectEqual(LIVE_RESIZE_DRAWABLES, drawables_live);
+
+    // Another window's tick leaves this resize alone.
+    end_missed_live_resize(other);
+    try std.testing.expect(g_live_resize_view != null);
+    try std.testing.expect(objc.msg_send(bool, layer, "presentsWithTransaction", .{}));
+
+    // No viewDidEndLiveResize came and the view is not resizing (it has no window).
+    end_missed_live_resize(body);
+    try std.testing.expect(g_live_resize_view == null);
+    try std.testing.expect(!objc.msg_send(bool, layer, "presentsWithTransaction", .{}));
+    const drawables_idle = objc.msg_send(NSUInteger, layer, "maximumDrawableCount", .{});
+    try std.testing.expectEqual(metal.max_frames_in_flight, drawables_idle);
+
+    // With the mode off the tick does nothing.
+    end_missed_live_resize(body);
+    try std.testing.expect(g_live_resize_view == null);
 }
