@@ -1047,6 +1047,7 @@ var g_active_id: u32 = 0;
 var g_field_owner: ?Id = null;
 
 const NSFocusRingTypeNone: NSUInteger = 1;
+const NSLineBreakByClipping: NSUInteger = 2;
 const NSNumberFormatterDecimalStyle: NSUInteger = 1;
 
 // Rejecting non-numeric keystrokes is what makes a number input numeric, not the
@@ -1100,6 +1101,14 @@ fn ensure_field(content_view: Id, secure: bool) ?Id {
     objc.msg_send(void, f, "setEditable:", .{objc.YES});
     objc.msg_send(void, f, "setSelectable:", .{objc.YES});
     objc.msg_send(void, f, "setFocusRingType:", .{NSFocusRingTypeNone});
+    // initWithFrame: builds a wrapping cell, so a long value would break onto a second
+    // line inside the one-line box; every input here is one line that scrolls with the caret.
+    const cell = objc.msg_send(Id, f, "cell", .{});
+    std.debug.assert(@intFromPtr(cell) != 0);
+    objc.msg_send(void, cell, "setWraps:", .{objc.NO});
+    objc.msg_send(void, cell, "setScrollable:", .{objc.YES});
+    objc.msg_send(void, cell, "setUsesSingleLineMode:", .{objc.YES});
+    objc.msg_send(void, cell, "setLineBreakMode:", .{NSLineBreakByClipping});
     objc.msg_send(void, f, "setHidden:", .{objc.YES});
     if (ensure_field_delegate()) |d| objc.msg_send(void, f, "setDelegate:", .{d});
     objc.msg_send(void, content_view, "addSubview:", .{f});
