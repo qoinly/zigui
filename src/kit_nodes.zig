@@ -161,7 +161,8 @@ const BadgeSpec = struct {
 pub fn badge(a: A, theme: *const Theme, text: []const u8, variant: Variant) *Node {
     const spec = a.create(BadgeSpec) catch @panic("node arena oom");
     spec.* = .{ .theme = theme, .text = text, .variant = variant };
-    return node.leaf_pure(a, BadgeSpec.measure, BadgeSpec.draw, spec);
+    const n = node.leaf_pure(a, BadgeSpec.measure, BadgeSpec.draw, spec);
+    return node.with_semantics(a, n, &.{ .role = .text, .label = text });
 }
 
 const AvatarSpec = struct {
@@ -184,7 +185,8 @@ const AvatarSpec = struct {
 pub fn avatar(a: A, theme: *const Theme, initials: []const u8, size: f32) *Node {
     const spec = a.create(AvatarSpec) catch @panic("node arena oom");
     spec.* = .{ .theme = theme, .initials = initials, .size = size };
-    return node.leaf_pure(a, AvatarSpec.measure, AvatarSpec.draw, spec);
+    const n = node.leaf_pure(a, AvatarSpec.measure, AvatarSpec.draw, spec);
+    return node.with_semantics(a, n, &.{ .role = .image, .label = initials });
 }
 
 // Shared wiring for the simple toggle/select leaves (checkbox, switch, radio):
@@ -224,7 +226,8 @@ const CheckboxSpec = struct {
 pub fn checkbox(a: A, theme: *const Theme, checked: bool, label: []const u8, w: Wire) *Node {
     const spec = a.create(CheckboxSpec) catch @panic("node arena oom");
     spec.* = .{ .theme = theme, .checked = checked, .label = label, .w = w };
-    return node.leaf(a, CheckboxSpec.measure, CheckboxSpec.draw, spec);
+    const n = node.leaf(a, CheckboxSpec.measure, CheckboxSpec.draw, spec);
+    return node.with_semantics(a, n, &mark_semantics(.checkbox, checked, label, w));
 }
 
 const RadioSpec = struct {
@@ -255,7 +258,10 @@ const RadioSpec = struct {
 pub fn radio(a: A, theme: *const Theme, selected: bool, label: []const u8, w: Wire) *Node {
     const spec = a.create(RadioSpec) catch @panic("node arena oom");
     spec.* = .{ .theme = theme, .selected = selected, .label = label, .w = w };
-    return node.leaf(a, RadioSpec.measure, RadioSpec.draw, spec);
+    const n = node.leaf(a, RadioSpec.measure, RadioSpec.draw, spec);
+    var sem = mark_semantics(.radio, selected, label, w);
+    sem.flags.selected = selected;
+    return node.with_semantics(a, n, &sem);
 }
 
 // Switch, exposed as `toggle` because switch is a keyword.
@@ -287,7 +293,24 @@ const ToggleSpec = struct {
 pub fn toggle(a: A, theme: *const Theme, on: bool, label: []const u8, w: Wire) *Node {
     const spec = a.create(ToggleSpec) catch @panic("node arena oom");
     spec.* = .{ .theme = theme, .on = on, .label = label, .w = w };
-    return node.leaf(a, ToggleSpec.measure, ToggleSpec.draw, spec);
+    const n = node.leaf(a, ToggleSpec.measure, ToggleSpec.draw, spec);
+    return node.with_semantics(a, n, &mark_semantics(.switch_, on, label, w));
+}
+
+// A checkbox, radio or switch leaf: its label, its state, and its change as the activation.
+// Without paint the leaf takes no taps, so it is read but does not act.
+fn mark_semantics(role: semantics.Role, on: bool, label: []const u8, w: Wire) semantics.Semantics {
+    std.debug.assert(role == .checkbox or role == .radio or role == .switch_);
+    std.debug.assert(label.len <= semantics.label_bytes_max * 64);
+    const live = w.paint != null;
+    return .{
+        .role = role,
+        .label = label,
+        .key = semantics.key_of(label),
+        .key_derived = true,
+        .flags = .{ .checked = if (on) .on else .off, .disabled = !live },
+        .actions = .{ .activate = if (live) w.on_change else null, .ctx = w.ctx },
+    };
 }
 
 // keys borrowed by ptr+len; the literal must outlive the frame (string literals
@@ -610,7 +633,10 @@ pub fn progress(a: A, theme: *const Theme, value: f32, height: f32) *Node {
     const spec = a.create(ProgressSpec) catch @panic("node arena oom");
     spec.* = .{ .theme = theme, .value = value, .height = height };
     // Determinate: no clock, so a culled bar is skipped; the indeterminate one keeps ticking.
-    return node.leaf_pure(a, ProgressSpec.measure, ProgressSpec.draw, spec);
+    const n = node.leaf_pure(a, ProgressSpec.measure, ProgressSpec.draw, spec);
+    const now = std.math.clamp(value, 0, 1);
+    const range: semantics.Range = .{ .min = 0, .max = 1, .now = now };
+    return node.with_semantics(a, n, &.{ .role = .progress, .range = range });
 }
 
 pub fn progress_indeterminate(
@@ -627,7 +653,8 @@ pub fn progress_indeterminate(
         .indeterminate = true,
         .paint = paint,
     };
-    return node.leaf(a, ProgressSpec.measure, ProgressSpec.draw, spec);
+    const n = node.leaf(a, ProgressSpec.measure, ProgressSpec.draw, spec);
+    return node.with_semantics(a, n, &.{ .role = .progress, .flags = .{ .busy = true } });
 }
 
 const SpinnerSpec = struct {
@@ -1177,8 +1204,49 @@ pub fn slider(
 ) *Node {
     const spec = a.create(SliderSpec) catch @panic("node arena oom");
     spec.* = .{ .theme = theme, .values = values, .state = state, .o = o };
-    return node.leaf(a, SliderSpec.measure, SliderSpec.draw, spec);
+    const n = node.leaf(a, SliderSpec.measure, SliderSpec.draw, spec);
+    // One thumb adjusts by a step from a screen reader; a range reads its ends only.
+    if (!semantics.building() or values.len != 1) return n;
+    const step = a.create(SliderStep) catch @panic("node arena oom");
+    step.* = .{ .value = values[0], .step = if (o.step > 0) o.step else 0.1, .o = o };
+    const live = o.on_change != null and o.paint != null and !o.disabled;
+    return node.with_semantics(a, n, &.{
+        .role = .slider,
+        .key = @intFromPtr(state),
+        .key_derived = true,
+        .range = .{ .min = 0, .max = 1, .now = std.math.clamp(values[0], 0, 1) },
+        .flags = .{ .disabled = !live },
+        .actions = .{
+            .increment = if (live) SliderStep.up else null,
+            .decrement = if (live) SliderStep.down else null,
+            .ctx = step,
+        },
+    });
 }
+
+// A screen reader's step on a one-thumb slider: the arena record its increment and decrement
+// carry, since a semantics action takes only a ctx.
+const SliderStep = struct {
+    value: f32,
+    step: f32,
+    o: Slider,
+
+    fn up(ctx: ?*anyopaque) void {
+        move(ctx, 1);
+    }
+
+    fn down(ctx: ?*anyopaque) void {
+        move(ctx, -1);
+    }
+
+    fn move(ctx: ?*anyopaque, direction: f32) void {
+        const self: *SliderStep = @ptrCast(@alignCast(ctx.?));
+        std.debug.assert(self.step > 0);
+        std.debug.assert(direction == 1 or direction == -1);
+        const cb = self.o.on_change orelse return;
+        cb(self.o.ctx, 0, std.math.clamp(self.value + direction * self.step, 0, 1));
+    }
+};
 
 // The clickable trigger box; the dropdown panel is select.content, drawn by the
 // consumer in its overlay layer at the rect this writes to rect_out.
