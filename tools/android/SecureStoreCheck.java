@@ -55,6 +55,9 @@ public final class SecureStoreCheck {
         File[] aside = new File(root, "zigui-secure").listFiles(
                 (d, n) -> n.startsWith(alias + ".seal.lost-") && !n.endsWith(".gen"));
         check(aside != null && aside.length == 1, "one blob set aside");
+        File note = new File(aside[0].getPath() + ".gen");
+        check(note.exists() && new String(java.nio.file.Files.readAllBytes(note.toPath()))
+                .equals("0"), "with a note of its key's generation");
         flip(aside[0]);
         String other = alias + "-back";
         File dir = new File(root, "zigui-secure");

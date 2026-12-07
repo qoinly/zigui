@@ -101,8 +101,14 @@ public final class ZiguiSecureStore {
             while (ks.containsAlias(sealAlias(alias, next))) next++; // left by a reset cut short
             if (file.exists()) {
                 File aside = freeAside(dir, alias);
-                if (aside == null || !file.renameTo(aside)) return null;
-                writeAll(new File(dir, aside.getName() + GEN), Integer.toString(gen).getBytes());
+                if (aside == null) return null;
+                // The note first: a blob set aside without one would read as generation 0.
+                File note = new File(dir, aside.getName() + GEN);
+                writeAtomic(note, Integer.toString(gen).getBytes());
+                if (!file.renameTo(aside)) {
+                    note.delete();
+                    return null;
+                }
             }
             writeGen(dir, alias, next); // first: a blob is never sealed under an unrecorded alias
             return create(getOrCreateSealKey(sealAlias(alias, next)), file);
@@ -142,11 +148,14 @@ public final class ZiguiSecureStore {
     }
 
     private static void writeGen(File dir, String alias, int gen) throws Exception {
-        File tmp = new File(dir, alias + ".seal" + GEN + ".tmp");
-        writeAll(tmp, Integer.toString(gen).getBytes());
-        if (!tmp.renameTo(new File(dir, alias + ".seal" + GEN))) {
-            throw new java.io.IOException("generation not recorded");
-        }
+        writeAtomic(new File(dir, alias + ".seal" + GEN), Integer.toString(gen).getBytes());
+    }
+
+    // Whole or not at all: written beside, then renamed in.
+    private static void writeAtomic(File f, byte[] data) throws Exception {
+        File tmp = new File(f.getParentFile(), f.getName() + ".tmp");
+        writeAll(tmp, data);
+        if (!tmp.renameTo(f)) throw new java.io.IOException("not written: " + f.getName());
     }
 
     // <alias>.seal.lost-<ms>, with a count after it when that name is taken: a rename never
