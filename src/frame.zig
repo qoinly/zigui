@@ -132,9 +132,10 @@ const SlotMailbox = struct {
 
 // Imported CV texture refs in flight, released as the ring cycles past. A ref is
 // dropped only after the ring has moved max_frames_in_flight + 1 slots on, by which
-// point the command buffer that last sampled it has completed (the drawable pool is
-// the throttle, one step behind the build-phase import) - so the IOSurface is never
-// recycled mid-read. Derived from the pinned pool depth so the two cannot drift.
+// point the command buffer that last sampled it has completed (the renderer's frame
+// semaphore, max_frames_in_flight deep, is the throttle, one step behind the build-phase
+// import; a live resize's extra drawable doesn't loosen it) - so the IOSurface is never
+// recycled mid-read. Derived from the same depth so the two cannot drift.
 const ring_count: u8 = @intCast(renderer.max_frames_in_flight + 1);
 
 const CvSlot = struct {

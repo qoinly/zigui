@@ -4,6 +4,7 @@ const types = @import("../../window/types.zig");
 const input = @import("../../input.zig");
 const geometry = @import("../../geometry.zig");
 const display_link = @import("../../display_link.zig");
+const metal = @import("metal.zig");
 
 const Id = objc.Id;
 const Sel = objc.Sel;
@@ -675,10 +676,48 @@ fn custom_body_set_frame_size_imp(self: Id, sel: Sel, size: NSSize) callconv(.c)
     const ctx = objc.get_ivar(anyopaque, self, CTX_IVAR) orelse return;
     const layer = objc.msg_send(?Id, self, "layer", .{}) orelse return;
     // A resize nested inside this frame's own paint is drawn by the outer one.
-    if (objc.msg_send(bool, layer, "presentsWithTransaction", .{})) return;
-    objc.msg_send(void, layer, "setPresentsWithTransaction:", .{objc.YES});
+    if (g_resize_painting) return;
+    g_resize_painting = true;
+    defer g_resize_painting = false;
+    // A live resize keeps the flag on throughout; a one-off resize turns it on for this frame.
+    const live = objc.msg_send(bool, layer, "presentsWithTransaction", .{});
+    if (!live) objc.msg_send(void, layer, "setPresentsWithTransaction:", .{objc.YES});
     paint_now(ctx);
-    objc.msg_send(void, layer, "setPresentsWithTransaction:", .{objc.NO});
+    if (!live) objc.msg_send(void, layer, "setPresentsWithTransaction:", .{objc.NO});
+}
+
+// Set while a resize step paints, so a resize nested in that paint is left to it.
+var g_resize_painting: bool = false;
+
+// During a live resize the window server holds an asynchronous present until the window's
+// next transaction commits, and that commit needs the main thread: a later frame waiting in
+// nextDrawable would stall up to its 1 s timeout. So every frame of a live resize, the
+// display link's included, presents with the transaction.
+fn custom_body_will_start_live_resize_imp(self: Id, sel: Sel) callconv(.c) void {
+    var super = custom_body_super(self);
+    objc.msg_send_super_sel(void, &super, sel, .{});
+    custom_body_present_with_transaction(self, true);
+}
+
+fn custom_body_did_end_live_resize_imp(self: Id, sel: Sel) callconv(.c) void {
+    var super = custom_body_super(self);
+    objc.msg_send_super_sel(void, &super, sel, .{});
+    custom_body_present_with_transaction(self, false);
+}
+
+// A live resize gets a third drawable: one waits in the uncommitted transaction and one is
+// on screen, so with only two each step's nextDrawable waits a display refresh for the
+// compositor to let one go. The frame semaphore still bounds the GPU work to two frames.
+const LIVE_RESIZE_DRAWABLES: NSUInteger = 3;
+
+fn custom_body_present_with_transaction(self: Id, on: bool) void {
+    const layer = objc.msg_send(?Id, self, "layer", .{}) orelse return;
+    std.debug.assert(@intFromPtr(layer) != 0);
+    const drawables = if (on) LIVE_RESIZE_DRAWABLES else metal.max_frames_in_flight;
+    objc.msg_send(void, layer, "setPresentsWithTransaction:", .{if (on) objc.YES else objc.NO});
+    objc.msg_send(void, layer, "setMaximumDrawableCount:", .{drawables});
+    std.debug.assert(objc.msg_send(bool, layer, "presentsWithTransaction", .{}) == on);
+    std.debug.assert(objc.msg_send(NSUInteger, layer, "maximumDrawableCount", .{}) == drawables);
 }
 
 fn ensure_custom_body_class() ?Class {
@@ -693,6 +732,18 @@ fn ensure_custom_body_class() ?Class {
         objc.sel("setFrameSize:"),
         @ptrCast(&custom_body_set_frame_size_imp),
         "v@:{CGSize=dd}",
+    );
+    _ = objc.class_addMethod(
+        cls,
+        objc.sel("viewWillStartLiveResize"),
+        @ptrCast(&custom_body_will_start_live_resize_imp),
+        "v@:",
+    );
+    _ = objc.class_addMethod(
+        cls,
+        objc.sel("viewDidEndLiveResize"),
+        @ptrCast(&custom_body_did_end_live_resize_imp),
+        "v@:",
     );
     _ = objc.class_addMethod(
         cls,

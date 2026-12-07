@@ -147,6 +147,55 @@ const MAX_FRAMES = 8;
 // full-window drawable (~15 MB at 1200x800@2x) and nextDrawable rarely contends.
 pub const max_frames_in_flight: NSUInteger = 2;
 
+// A drawable presented with the transaction reaches the compositor only when CoreAnimation
+// commits that transaction, from a main run-loop observer at this order. Until then it and
+// the one on screen are both held, and with two drawables a nextDrawable on the main thread
+// would wait out its 1 s timeout for a commit that can't run. So a frame presented in the
+// transaction blocks further draws until an observer ordered right after the commit counts
+// it; a skipped frame stays dirty and draws on the next tick.
+const CA_COMMIT_ORDER: isize = 2_000_000;
+const RUN_LOOP_BEFORE_WAITING: u64 = 1 << 5;
+const RUN_LOOP_EXIT: u64 = 1 << 7;
+var g_commit_epoch: u64 = 0;
+var g_commit_observer: ?*anyopaque = null;
+
+const RunLoopObserverFn = *const fn (?*anyopaque, u64, ?*anyopaque) callconv(.c) void;
+extern "c" fn CFRunLoopGetMain() ?*anyopaque;
+extern "c" fn CFRunLoopObserverCreate(
+    allocator: ?*anyopaque,
+    activities: u64,
+    repeats: u8,
+    order: isize,
+    callout: RunLoopObserverFn,
+    context: ?*anyopaque,
+) ?*anyopaque;
+extern "c" fn CFRunLoopAddObserver(rl: *anyopaque, observer: *anyopaque, mode: *anyopaque) void;
+extern "c" var kCFRunLoopCommonModes: *anyopaque;
+
+fn commit_observed(_: ?*anyopaque, activity: u64, _: ?*anyopaque) callconv(.c) void {
+    std.debug.assert(activity & (RUN_LOOP_BEFORE_WAITING | RUN_LOOP_EXIT) != 0);
+    g_commit_epoch +%= 1;
+}
+
+// Created once, on the first frame presented with a transaction; it lives as long as the
+// main run loop does.
+fn ensure_commit_observer() void {
+    if (g_commit_observer != null) return;
+    const main_loop = CFRunLoopGetMain() orelse return;
+    const activities = RUN_LOOP_BEFORE_WAITING | RUN_LOOP_EXIT;
+    const observer = CFRunLoopObserverCreate(
+        null,
+        activities,
+        1,
+        CA_COMMIT_ORDER + 1,
+        &commit_observed,
+        null,
+    ) orelse return;
+    CFRunLoopAddObserver(main_loop, observer, kCFRunLoopCommonModes);
+    g_commit_observer = observer;
+    std.debug.assert(g_commit_observer != null);
+}
+
 // How long a frame waits for the GPU to hand back its instance set before it is dropped and
 // retried on the next vsync (still dirty), so a hung GPU never parks the main thread.
 const FRAME_WAIT_NS: i64 = 250 * std.time.ns_per_ms;
@@ -279,6 +328,9 @@ pub const Renderer = struct {
     ring_offset: usize = 0,
     frame_offset: usize = 0,
     dirty: bool = true,
+    // The commit epoch this layer last presented a frame in its transaction; drawing waits
+    // until that transaction commits.
+    transaction_epoch: ?u64 = null,
     blit_pipeline_state: ?Id = null,
     frost_pipeline_state: ?Id = null,
     // This frame's frost uniforms, copied into each draw's command (setVertexBytes): no
@@ -747,6 +799,10 @@ pub const Renderer = struct {
         }
 
         if (!self.dirty) return;
+        if (self.transaction_epoch) |epoch| {
+            if (epoch == g_commit_epoch) return;
+            self.transaction_epoch = null;
+        }
 
         const wait_until = dispatch_time(DISPATCH_TIME_NOW, FRAME_WAIT_NS);
         if (dispatch_semaphore_wait(self.frame_semaphore, wait_until) != 0) return;
@@ -882,9 +938,11 @@ pub const Renderer = struct {
         // A layer presenting with the transaction (a resize step) is presented once the
         // work is scheduled, so the frame lands with the window's new geometry.
         if (objc.msg_send(bool, self.layer, "presentsWithTransaction", .{})) {
+            ensure_commit_observer();
             objc.msg_send(void, command_buffer, "commit", .{});
             objc.msg_send(void, command_buffer, "waitUntilScheduled", .{});
             objc.msg_send(void, drawable, "present", .{});
+            self.transaction_epoch = g_commit_epoch;
         } else {
             objc.msg_send(void, command_buffer, "presentDrawable:", .{drawable});
             objc.msg_send(void, command_buffer, "commit", .{});
