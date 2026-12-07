@@ -591,12 +591,12 @@ pub const ring_width: f32 = 3;
 // x, y, w, h, radius; null when the element is scrolled off.
 pub fn ring_rect(e: *const Element, bounds: [4]f32) ?[5]f32 {
     std.debug.assert(bounds[2] >= 0 and bounds[3] >= 0);
-    if (!e.visible()) return null;
     const half = ring_width / 2;
     const x0 = @max(e.clip[0] - half, bounds[0]);
     const y0 = @max(e.clip[1] - half, bounds[1]);
     const x1 = @min(e.clip[0] + e.clip[2] + half, bounds[0] + bounds[2]);
     const y1 = @min(e.clip[1] + e.clip[3] + half, bounds[1] + bounds[3]);
+    // Scrolled off (a zero-size clip) or too thin to show a ring: none.
     if (x1 - x0 < ring_width * 2 or y1 - y0 < ring_width * 2) return null;
     const r = @min(e.radius + half, (y1 - y0) / 2, (x1 - x0) / 2);
     std.debug.assert(r >= 0);
