@@ -185,6 +185,23 @@ fn on_tap(app: *App) void {
 `f.body` is already inset past the status and navigation bars. There is one
 fullscreen surface: no extra windows and no custom window chrome.
 
+`main` runs on every `onCreate`, and Android can create the activity again in the
+same process: a returning task, "Don't keep activities", a configuration change the
+manifest does not take. The App from the first run keeps going, and the new
+activity's surface reaches it (the old activity's late surface destroy is ignored),
+so a `main` that loads stores or starts threads does that once and returns at once
+after:
+
+```zig
+var started = false;
+
+pub fn main() !void {
+    if (started) return;
+    // load, start threads, App.init, run
+    started = true;
+}
+```
+
 `examples/android-app` is a full working app driving the kit and the native APIs.
 
 ### Typing

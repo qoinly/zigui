@@ -163,7 +163,11 @@ fn on_window_created(activity: *Activity, window: *Window) callconv(.c) void {
 
 fn on_window_destroyed(activity: *Activity, window: *Window) callconv(.c) void {
     _ = activity;
-    _ = window;
+    std.debug.assert(@intFromPtr(window) != 0);
+    // An activity made again in this process gets its surface before the old one lets go of
+    // its own: that late destroy is the old surface's, and the new window stays.
+    if (g_window.native != window) return;
+    std.debug.assert(g_window.in_use);
     notify_lost();
     android_shell.clear_window();
     g_window = .{};
