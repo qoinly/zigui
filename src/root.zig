@@ -1474,4 +1474,5 @@ test {
     _ = @import("kit/bottom_sheet.zig");
     _ = @import("kit/floating_tab_bar.zig");
     _ = @import("window/paint.zig");
+    if (builtin.os.tag == .macos) _ = @import("platform/macos/custom_shell.zig");
 }

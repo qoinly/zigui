@@ -945,9 +945,29 @@ fn window_occlusion_imp(_: Id, _: Sel, notif: Id) callconv(.c) void {
     const cb = g_redraw orelse return;
     const win = objc.msg_send(Id, notif, "object", .{});
     if (@intFromPtr(win) == 0) return;
-    const cv = objc.msg_send(?Id, win, "contentView", .{}) orelse return;
-    const ctx = objc.get_ivar(anyopaque, cv, CTX_IVAR) orelse return;
+    const root = objc.msg_send(?Id, win, "contentView", .{}) orelse return;
+    const body = body_view_of(root) orelse return;
+    const ctx = objc.get_ivar(anyopaque, body, CTX_IVAR) orelse return;
     cb(ctx);
+}
+
+// The window's content view is the plain root (or glass) view; the body view that
+// holds the context ivar is its subview. Reading the ivar off the root finds none.
+const ROOT_SUBVIEWS_MAX: NSUInteger = 16;
+
+fn body_view_of(root: Id) ?Id {
+    std.debug.assert(@intFromPtr(root) != 0);
+    const body_class = g_custom_body_class orelse return null;
+    if (objc.msg_send(bool, root, "isKindOfClass:", .{body_class})) return root;
+    const subviews = objc.msg_send(?Id, root, "subviews", .{}) orelse return null;
+    const count = objc.msg_send(NSUInteger, subviews, "count", .{});
+    std.debug.assert(count <= ROOT_SUBVIEWS_MAX);
+    var i: NSUInteger = 0;
+    while (i < count) : (i += 1) {
+        const view = objc.msg_send(Id, subviews, "objectAtIndex:", .{i});
+        if (objc.msg_send(bool, view, "isKindOfClass:", .{body_class})) return view;
+    }
+    return null;
 }
 
 // Fired when any of our windows is closing; the runtime stops that window's
@@ -965,7 +985,7 @@ fn window_will_close_imp(_: Id, _: Sel, notif: Id) callconv(.c) void {
     const win = objc.msg_send(Id, notif, "object", .{});
     var cv: ?Id = null;
     if (@intFromPtr(win) != 0) {
-        cv = objc.msg_send(?Id, win, "contentView", .{});
+        if (objc.msg_send(?Id, win, "contentView", .{})) |root| cv = body_view_of(root);
         if (cv) |v| release_editor_if_owned(v);
     }
     if (g_window_close) |cb| {
@@ -1855,4 +1875,26 @@ pub fn display_bounds(index: u32) geometry.BoundsF {
         @floatCast(f.size.width),
         @floatCast(f.size.height),
     );
+}
+
+test "the context ivar lives on the body view, found under the window's root view" {
+    const NSView = objc.get_class("NSView") orelse return error.SkipZigTest;
+    const body_class = ensure_custom_body_class() orelse return error.SkipZigTest;
+    const frame: NSRect = .{
+        .origin = .{ .x = 0, .y = 0 },
+        .size = .{ .width = 10, .height = 10 },
+    };
+    const root = objc.msg_send(Id, objc.alloc(NSView), "initWithFrame:", .{frame});
+    defer objc.msg_send(void, root, "release", .{});
+    const body = objc.msg_send(Id, objc.alloc(body_class), "initWithFrame:", .{frame});
+    defer objc.msg_send(void, body, "release", .{});
+    objc.msg_send(void, root, "addSubview:", .{body});
+    var marker: u8 = 0;
+    objc.set_ivar(body, CTX_IVAR, @as(?*anyopaque, @ptrCast(&marker)));
+    try std.testing.expect(objc.get_ivar(anyopaque, root, CTX_IVAR) == null);
+    const found = body_view_of(root) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@intFromPtr(body), @intFromPtr(found));
+    try std.testing.expectEqual(@intFromPtr(body), @intFromPtr(body_view_of(body).?));
+    const ctx = objc.get_ivar(anyopaque, found, CTX_IVAR) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@intFromPtr(&marker), @intFromPtr(ctx));
 }
