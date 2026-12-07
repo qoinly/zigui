@@ -18,28 +18,108 @@ import javax.crypto.spec.GCMParameterSpec;
 // A hardware-backed secret store: returns a stable 32-byte key for an alias, generated
 // once and kept across launches. The raw key never sits in the clear on disk - it is
 // sealed with an AES-GCM key held in the AndroidKeyStore (non-extractable, TEE-backed
-// where present), and only the sealed blob lives in the app's private files dir. The
-// native side reads this through one JNI call; a failure returns null (vars stay off).
+// where present), and only the sealed blob lives in the app's files dir (zigui-secure/). The
+// native side reads this through JNI; a failure returns null (secrets stay off), and a key that
+// was kept but can't be unsealed again reads as lost rather than being quietly replaced.
 public final class ZiguiSecureStore {
     private static final String KEYSTORE = "AndroidKeyStore";
     private static final String TRANSFORM = "AES/GCM/NoPadding";
     private static final int KEY_BYTES = 32;
     private static final int TAG_BITS = 128;
 
+    // The one byte getKey returns when the kept key can not be read back: the sealed blob is
+    // there, but its AndroidKeyStore key is gone (a restored backup, a cleared Keystore) or no
+    // longer opens it. Nothing is regenerated then; only resetKey replaces it.
+    private static final byte LOST = 1;
+
     public static byte[] getOrCreateKey(Context ctx, String alias) {
+        byte[] k = getKey(ctx, alias);
+        return k != null && k.length == KEY_BYTES ? k : null;
+    }
+
+    // The 32-byte key, made on first use; {LOST} when a kept key can't be unsealed; null when
+    // the Keystore can't be used now.
+    public static byte[] getKey(Context ctx, String alias) {
+        String sealAlias = "zigui-seal-" + alias;
         try {
-            SecretKey seal = getOrCreateSealKey("zigui-seal-" + alias);
-            File file = new File(ctx.getFilesDir(), alias + ".seal");
+            File file = sealFile(ctx, alias);
             if (file.exists()) {
-                return unseal(seal, readAll(file));
+                SecretKey seal = existingSealKey(sealAlias);
+                if (seal == null) return new byte[] {LOST};
+                byte[] blob = readAll(file);
+                if (blob.length < 2 || (blob[0] & 0xff) == 0 || 1 + (blob[0] & 0xff) >= blob.length) {
+                    return new byte[] {LOST};
+                }
+                try {
+                    return unseal(seal, blob);
+                } catch (java.security.GeneralSecurityException e) {
+                    // A bad tag or a permanently invalidated key: this blob won't open again.
+                    return new byte[] {LOST};
+                }
             }
-            byte[] key = new byte[KEY_BYTES];
-            new SecureRandom().nextBytes(key);
-            writeAll(file, seal(seal, key));
-            return key;
+            return create(getOrCreateSealKey(sealAlias), file);
         } catch (Exception e) {
             return null;
         }
+    }
+
+    // Puts a fresh key in place of a lost one. The old blob is renamed aside, not deleted, and
+    // the Keystore entry that no longer opens it is replaced. Only after the user agreed.
+    public static byte[] resetKey(Context ctx, String alias) {
+        String sealAlias = "zigui-seal-" + alias;
+        try {
+            File file = sealFile(ctx, alias);
+            if (file.exists()) {
+                File aside = new File(file.getParentFile(),
+                        alias + ".seal.lost-" + System.currentTimeMillis());
+                if (!file.renameTo(aside)) return null;
+            }
+            KeyStore ks = KeyStore.getInstance(KEYSTORE);
+            ks.load(null);
+            if (ks.containsAlias(sealAlias)) ks.deleteEntry(sealAlias);
+            return create(getOrCreateSealKey(sealAlias), file);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    // The sealed blobs live in one folder an app can leave out of backups with one rule: a
+    // blob restored without its Keystore key can't be opened. A blob an older build kept in the
+    // files dir itself moves in.
+    private static final String DIR = "zigui-secure";
+
+    private static File sealFile(Context ctx, String alias) {
+        File dir = new File(ctx.getFilesDir(), DIR);
+        File file = new File(dir, alias + ".seal");
+        File legacy = new File(ctx.getFilesDir(), alias + ".seal");
+        if (!file.exists() && legacy.exists()) {
+            dir.mkdirs();
+            if (!legacy.renameTo(file)) return legacy;
+        }
+        return file;
+    }
+
+    private static byte[] create(SecretKey seal, File file) throws Exception {
+        File dir = file.getParentFile();
+        if (dir != null) dir.mkdirs();
+        byte[] key = new byte[KEY_BYTES];
+        new SecureRandom().nextBytes(key);
+        writeAll(file, seal(seal, key));
+        return key;
+    }
+
+    private static SecretKey existingSealKey(String alias) throws Exception {
+        KeyStore ks = KeyStore.getInstance(KEYSTORE);
+        ks.load(null);
+        KeyStore.Entry entry;
+        try {
+            entry = ks.getEntry(alias, null);
+        } catch (java.security.UnrecoverableEntryException e) {
+            return null; // there, but it can't be used again
+        }
+        return entry instanceof KeyStore.SecretKeyEntry
+                ? ((KeyStore.SecretKeyEntry) entry).getSecretKey()
+                : null;
     }
 
     // The AndroidKeyStore AES key that seals the master key - created on first use and

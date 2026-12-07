@@ -2,21 +2,46 @@
 // generic password. It stays on this device only (not in backups, not moved to a new
 // phone, the way the Android Keystore-sealed key never leaves its device) and is readable
 // after the first unlock, so work that runs while the phone is locked still finds it.
-// False when the keychain can not provide the key: the caller keeps its secrets
-// unavailable rather than using a key that would change on the next launch.
+// Unavailable when the keychain can not provide the key: the caller keeps its secrets
+// unavailable rather than using a key that would change on the next launch. A missing item is
+// a first use here (a restore onto a new phone looks the same), so a key never reads as lost.
 const std = @import("std");
+const KeyState = @import("../../../napi/secure.zig").KeyState;
 
 const SERVICE = "zigui.secure";
 const KEY_LEN = 32;
 
-pub fn get_or_create_key(alias: []const u8, out: *[KEY_LEN]u8) bool {
+pub fn get_key(alias: []const u8, out: *[KEY_LEN]u8) KeyState {
     std.debug.assert(alias.len > 0);
     std.debug.assert(alias.len <= 256);
     switch (copy_existing(alias, out)) {
-        .found => return true,
-        .failed => return false,
+        .found => return .ok,
+        .failed => return .unavailable,
         .missing => {},
     }
+    return if (create(alias, out)) .ok else .unavailable;
+}
+
+// Deletes the alias's item and makes a fresh key. Only after the user agreed to start over.
+pub fn reset_key(alias: []const u8, out: *[KEY_LEN]u8) bool {
+    std.debug.assert(alias.len > 0);
+    std.debug.assert(alias.len <= 256);
+    const service = cf_string(SERVICE) orelse return false;
+    defer CFRelease(service);
+    const account = cf_string(alias) orelse return false;
+    defer CFRelease(account);
+    const keys = [_]CFTypeRef{ kSecClass, kSecAttrService, kSecAttrAccount };
+    const values = [_]CFTypeRef{ kSecClassGenericPassword, service, account };
+    const query = cf_dict(&keys, &values) orelse return false;
+    defer CFRelease(query);
+    const status = SecItemDelete(query);
+    if (status != errSecSuccess and status != errSecItemNotFound) return false;
+    return create(alias, out);
+}
+
+fn create(alias: []const u8, out: *[KEY_LEN]u8) bool {
+    std.debug.assert(alias.len > 0);
+    std.debug.assert(alias.len <= 256);
     var fresh: [KEY_LEN]u8 = undefined;
     defer std.crypto.secureZero(u8, &fresh); // a key copy left on the stack is a key leaked
     if (SecRandomCopyBytes(null, KEY_LEN, &fresh) != errSecSuccess) return false;
@@ -127,6 +152,7 @@ extern "c" var kCFTypeDictionaryValueCallBacks: anyopaque;
 
 extern "c" fn SecItemCopyMatching(query: CFTypeRef, result: *CFTypeRef) OSStatus;
 extern "c" fn SecItemAdd(attributes: CFTypeRef, result: ?*CFTypeRef) OSStatus;
+extern "c" fn SecItemDelete(query: CFTypeRef) OSStatus;
 extern "c" fn SecRandomCopyBytes(rnd: ?*const anyopaque, count: usize, bytes: [*]u8) c_int;
 extern "c" fn CFRelease(cf: CFTypeRef) void;
 extern "c" fn CFStringCreateWithBytes(

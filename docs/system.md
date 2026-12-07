@@ -188,12 +188,20 @@ from your own frames, see `zigui.qr` in [kit/display.md](kit/display.md#qr_code)
 
 | Call | What it does |
 |---|---|
-| `napi.secure.get_or_create_key(alias, out)` | a stable 32-byte key for `alias`, made on first use; `false` when the platform can not provide one (keep secrets off then, never fall back to an unstable key) |
+| `napi.secure.get_key(alias, out)` | a stable 32-byte key for `alias`, made on first use: `.ok`; `.unavailable` when the platform can not provide one now (keep secrets off then, never fall back to an unstable key); `.lost` when a key was kept but can't be read back (Android: its Keystore key is gone, as after a restored backup) |
+| `napi.secure.reset_key(alias, out)` | a fresh key in place of the kept one, `false` on failure; what the old key sealed stays sealed, so only after the user agreed to start over |
+| `napi.secure.get_or_create_key(alias, out)` | `get_key(...) == .ok` |
 
 The key never leaves the device: Android seals it with an AndroidKeyStore key (enable
 `include_secure_store`, see [docs/android.md](android.md)); iOS keeps it in the keychain,
 this device only and readable after the first unlock, so it is not in backups and does not
 move to a new phone. Use it as the master key of the app's own encrypted storage.
+
+A key is never replaced on its own. On Android a sealed key whose Keystore key is gone reads as
+`.lost` on every call until the app calls `reset_key`, which sets the old blob aside as
+`zigui-secure/<alias>.seal.lost-<ms>`. On iOS a missing item is a first use, so a restore onto a new phone
+gets a new key and the app finds its old data sealed under a key it no longer has: offer the
+same way to start over there.
 
 ### Android-only services
 

@@ -151,6 +151,27 @@ has the keyboard. Add `smallestScreenSize|screenLayout` for foldables.
 Declare a `<uses-permission>` for each native API you call (`VIBRATE`,
 `POST_NOTIFICATIONS`, `USE_BIOMETRIC`, the SMS permissions, and so on).
 
+An app on `napi.secure` keeps each key sealed by an AndroidKeyStore key, as
+`zigui-secure/<alias>.seal` in its files dir. Backups never carry the Keystore key, so a
+restored blob can't be opened and `napi.secure.get_key` reads it as `.lost`. Leave the folder
+out of backups with `android:fullBackupContent` (API 30 and lower) and
+`android:dataExtractionRules` (31 and up), and a restore starts with a new key instead:
+
+```xml
+<!-- res/xml/backup_rules.xml (fullBackupContent) -->
+<full-backup-content>
+    <exclude domain="file" path="zigui-secure/" />
+</full-backup-content>
+
+<!-- res/xml/data_extraction_rules.xml (dataExtractionRules) -->
+<data-extraction-rules>
+    <cloud-backup><exclude domain="file" path="zigui-secure/" /></cloud-backup>
+    <device-transfer><exclude domain="file" path="zigui-secure/" /></device-transfer>
+</data-extraction-rules>
+```
+
+A blob an older build kept in the files dir itself moves into the folder on its next read.
+
 ## App shape
 
 The view API is identical to desktop; the lifecycle differences are in
