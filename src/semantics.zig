@@ -1611,9 +1611,13 @@ fn lint(st: *const State, s: *const Snapshot) void {
     if (s.dropped > 0) log.warn("semantics lint: {d} over the caps", .{s.dropped});
 }
 
+// A control a screen reader can activate lies under the point: a scroll area's or a dialog's
+// own actions do not count, they cover the whole screen.
 fn covered(s: *const Snapshot, x: f32, y: f32) bool {
+    std.debug.assert(!std.math.isNan(x) and !std.math.isNan(y));
     for (s.elements[0..s.count]) |*e| {
-        if (e.action == none) continue;
+        if (!activatable(e.role)) continue;
+        if (e.action == none and !tappable(e.role)) continue;
         const c = e.clip;
         if (x >= c[0] and x < c[0] + c[2] and y >= c[1] and y < c[1] + c[3]) return true;
     }
