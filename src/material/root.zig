@@ -26,7 +26,7 @@ pub const AppBar = struct {
     end_room: f32 = 0, // kept clear past the actions, for a control the caller places there
     on_title: ?callbacks.ClickFn = null, // a tappable title with a chevron (a switcher)
     title_ctx: ?*anyopaque = null, // defaults to the run state
-    back_label: []const u8 = "", // the back arrow's name for a screen reader, in the app's words
+    back_label: []const u8 = "", // the back arrow's name for a screen reader (else "Back")
 };
 
 const AppBarSpec = struct {

@@ -2270,8 +2270,7 @@ test "a material app bar tells screen readers its back arrow, title and actions"
     var tap: Tap = .{};
     t.begin(&tap);
     try t.layout(zigui.col(.{}, &.{zigui.material.app_bar("Inbox", .{
-        .show_back = true,
-        .back_label = "Back",
+        .show_back = true, // no back_label: the platform's word
         .subtitle = "3 new",
         .actions = &.{.{ .icon = .trash, .on_click = Hit.hit, .label = "Delete" }},
     })}));
@@ -2279,6 +2278,7 @@ test "a material app bar tells screen readers its back arrow, title and actions"
     const s = t.semantics_state.snapshot().?;
     try std.testing.expectEqual(@as(u16, 4), s.count);
     try expect_element(s, 0, .button, "Back");
+    try std.testing.expect(!s.elements[0].fallback_label);
     try expect_element(s, 1, .heading, "Inbox");
     try expect_element(s, 2, .text, "3 new");
     try expect_element(s, 3, .button, "Delete");

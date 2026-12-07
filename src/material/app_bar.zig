@@ -50,7 +50,7 @@ pub const AppBarOptions = struct {
     // follows it and a tap on either fires this with title_ctx.
     on_title: ?*const fn (ctx: ?*anyopaque) void = null,
     title_ctx: ?*anyopaque = null,
-    back_label: []const u8 = "", // the back arrow's name for a screen reader, in the app's words
+    back_label: []const u8 = "", // the back arrow's name for a screen reader (else "Back")
 };
 
 const TITLE_CHEVRON: f32 = 16; // the down chevron after a tappable title
@@ -242,7 +242,12 @@ fn title_menu(
 
 // What a screen reader gets from the bar, from the geometry `render` draws: the back arrow,
 // the title (a heading, or a button when it opens a menu), the subtitle and the actions.
-pub fn emit(sink: *semantics.Sink, r: geometry.BoundsF, title: []const u8, opts: AppBarOptions) void {
+pub fn emit(
+    sink: *semantics.Sink,
+    r: geometry.BoundsF,
+    title: []const u8,
+    opts: AppBarOptions,
+) void {
     std.debug.assert(r.size.width >= 0);
     std.debug.assert(opts.end_room >= 0);
     const x = r.origin.x;
@@ -253,8 +258,7 @@ pub fn emit(sink: *semantics.Sink, r: geometry.BoundsF, title: []const u8, opts:
     if (opts.show_back) if (opts.paint) |p| {
         sink.add(&.{
             .role = .button,
-            .label = opts.back_label,
-            .fallback = "arrow_left",
+            .label = if (opts.back_label.len > 0) opts.back_label else "Back",
             .actions = .{ .activate = request_back, .ctx = p },
         }, bounds(x + SLOT_INSET, slot_y, SLOT, SLOT));
         title_x = x + TITLE_X_BACK;
