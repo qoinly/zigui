@@ -52,8 +52,8 @@ const TOPLEVEL_STATES_MAX: u32 = 64;
 const XDG_TOPLEVEL_STATE_MAXIMIZED: u32 = 1;
 const XDG_TOPLEVEL_STATE_FULLSCREEN: u32 = 2;
 const XDG_TOPLEVEL_STATE_ACTIVATED: u32 = 4;
-const XDG_TOPLEVEL_STATE_TILED_LEFT: u32 = 5;
-const XDG_TOPLEVEL_STATE_TILED_BOTTOM: u32 = 8;
+const TILED_FIRST: u32 = 5; // xdg_toplevel tiled_left, then right, top, bottom
+const TILED_LAST: u32 = 8;
 
 extern "c" fn memfd_create(name: [*:0]const u8, flags: c_uint) c_int;
 extern "c" fn ftruncate(fd: c_int, length: i64) c_int;
@@ -639,7 +639,7 @@ fn on_toplevel_configure(
                     XDG_TOPLEVEL_STATE_MAXIMIZED => win.maximized = true,
                     XDG_TOPLEVEL_STATE_FULLSCREEN => win.fullscreen = true,
                     XDG_TOPLEVEL_STATE_ACTIVATED => win.activated = true,
-                    XDG_TOPLEVEL_STATE_TILED_LEFT...XDG_TOPLEVEL_STATE_TILED_BOTTOM => win.tiled = true,
+                    TILED_FIRST...TILED_LAST => win.tiled = true,
                     else => {},
                 }
             }
