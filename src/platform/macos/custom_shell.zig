@@ -674,7 +674,8 @@ fn custom_body_set_frame_size_imp(self: Id, sel: Sel, size: NSSize) callconv(.c)
     const paint_now = g_paint_now orelse return;
     const ctx = objc.get_ivar(anyopaque, self, CTX_IVAR) orelse return;
     const layer = objc.msg_send(?Id, self, "layer", .{}) orelse return;
-    std.debug.assert(!objc.msg_send(bool, layer, "presentsWithTransaction", .{}));
+    // A resize nested inside this frame's own paint is drawn by the outer one.
+    if (objc.msg_send(bool, layer, "presentsWithTransaction", .{})) return;
     objc.msg_send(void, layer, "setPresentsWithTransaction:", .{objc.YES});
     paint_now(ctx);
     objc.msg_send(void, layer, "setPresentsWithTransaction:", .{objc.NO});
