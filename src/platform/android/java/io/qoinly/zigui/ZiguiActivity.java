@@ -170,6 +170,27 @@ public class ZiguiActivity extends NativeActivity {
         }
     }
 
+    // Called from native on the first frame when screen reader support is built in: the view
+    // that hands accessibility services the semantics tree. By name, as the class is packaged
+    // only with that support. The hidden editor is no screen reader stop of its own.
+    public Object a11yHost() {
+        try {
+            Class<?> c = Class.forName("io.qoinly.zigui.ZiguiA11y", true, getClassLoader());
+            Object host = c.getConstructor(ZiguiActivity.class).newInstance(this);
+            edit.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            // The theme's action bar sits under the native surface, never seen: never read.
+            int bar = getResources().getIdentifier("action_bar_container", "id", "android");
+            View barView = bar != 0 ? getWindow().getDecorView().findViewById(bar) : null;
+            if (barView != null) {
+                barView.setImportantForAccessibility(
+                    View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            }
+            return host;
+        } catch (ReflectiveOperationException e) {
+            return null;
+        }
+    }
+
     // Called from native when a text field gains focus: seed the editor with the
     // field's current value and raise the keyboard.
     public void showKeyboard(

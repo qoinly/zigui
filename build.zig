@@ -530,6 +530,13 @@ fn android_java(
         zigui_files.path(b.fmt("{s}/ZiguiBroadcast.java", .{java_dir})),
         "io/qoinly/zigui/ZiguiBroadcast.java",
     );
+    // The screen readers' view, created by the activity by name on the first frame.
+    if (opts.semantics) {
+        _ = java_tree.addCopyFile(
+            zigui_files.path(b.fmt("{s}/ZiguiA11y.java", .{java_dir})),
+            "io/qoinly/zigui/ZiguiA11y.java",
+        );
+    }
     if (opts.include_accessibility) {
         _ = java_tree.addCopyFile(
             zigui_files.path(b.fmt("{s}/ZiguiAccessibilityService.java", .{java_dir})),

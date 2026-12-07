@@ -201,7 +201,8 @@ the system's accessibility API. A platform without a bridge yet builds the tree 
 
 - iOS: UIAccessibility, through the Metal view's `accessibilityElements`. On for VoiceOver,
   Switch Control, or any query.
-- Android: planned, an AccessibilityNodeProvider on a host view.
+- Android: an AccessibilityNodeProvider on `ZiguiA11y`, a View that fills the window and draws
+  nothing. On for TalkBack (touch exploration), Switch Access, or any query.
 - macOS, Linux, Windows: planned.
 
 Any query includes Voice Control, the Accessibility Inspector and `idb`. On iOS the elements are
@@ -212,6 +213,14 @@ the real `UITextField` in its place, so VoiceOver edits it like any UIKit field.
 
 `idb ui describe-all` on a simulator lists what VoiceOver gets; the first call turns the tree
 on, so run it twice.
+
+On Android each element is a virtual view of the host, nested as the tree is, with the widget
+class TalkBack names it by (`android.widget.Button`, `Switch`, `EditText`, ...). Any service
+that reads the screen counts as a query: Voice Access, `uiautomator`, the Accessibility Scanner.
+`adb shell uiautomator dump --compressed /sdcard/u.xml` lists what TalkBack gets; the first
+call turns the tree on, so run it twice. A secret's value goes to accessibility tools only:
+the node is data-sensitive on API 34 and later, and below that the value is left out unless
+touch exploration runs.
 
 ## Writing a bridge
 

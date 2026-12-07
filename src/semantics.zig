@@ -351,6 +351,10 @@ const announce_bytes = 256;
 // collects nothing unless the debug overlay asks (no signal, no query).
 const bridge = if (!enabled) no_bridge else switch (builtin.os.tag) {
     .ios => @import("platform/ios/semantics_bridge.zig"),
+    .linux => if (builtin.abi.isAndroid())
+        @import("platform/android/semantics_bridge.zig")
+    else
+        no_bridge,
     else => no_bridge,
 };
 
@@ -1573,6 +1577,7 @@ const testing_layout = @import("testing.zig");
 
 test {
     _ = @import("platform/ios/semantics_bridge.zig"); // its role table is pure: test it anywhere
+    _ = @import("platform/android/semantics_bridge.zig"); // so are its records
 }
 
 const zigui = @import("root.zig");
