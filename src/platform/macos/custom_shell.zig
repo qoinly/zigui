@@ -5,6 +5,7 @@ const input = @import("../../input.zig");
 const geometry = @import("../../geometry.zig");
 const display_link = @import("../../display_link.zig");
 const metal = @import("metal.zig");
+const debug = @import("../../debug.zig");
 
 const Id = objc.Id;
 const Sel = objc.Sel;
@@ -607,6 +608,53 @@ fn custom_body_key_down_imp(self: Id, _: Sel, event: Id) callconv(.c) void {
             .ctrl = (flags & MOD_CONTROL) != 0,
         },
     });
+}
+
+// Dev tools (dev_type.zig): a typed key. A focused native field edits through its field editor
+// the way the input system hands it a key, a character as inserted text and any other key as its
+// command; anything else gets the key event keyDown: makes, for the window's first responder.
+pub fn dev_inject_key(ev: KeyEvent) void {
+    comptime std.debug.assert(debug.tools);
+    std.debug.assert(ev.code != .char or ev.ch != 0);
+    if (g_visible) {
+        const f = (if (g_active_secure) g_secure_field else g_field) orelse return;
+        const editor = objc.msg_send(?Id, f, "currentEditor", .{}) orelse return;
+        return editor_key(editor, ev);
+    }
+    const d = g_mouse_dispatch orelse return;
+    const NSApp = objc.get_class("NSApplication") orelse return;
+    const app = objc.msg_send(Id, NSApp, "sharedApplication", .{});
+    const window = objc.msg_send(?Id, app, "keyWindow", .{}) orelse
+        objc.msg_send(?Id, app, "mainWindow", .{});
+    const first = if (window) |w| objc.msg_send(?Id, w, "firstResponder", .{}) else null;
+    d.on_key(if (first) |v| view_ctx(v, d.ctx) else d.ctx, ev);
+}
+
+const NSNotFound: NSUInteger = std.math.maxInt(NSInteger);
+
+fn editor_key(editor: Id, ev: KeyEvent) void {
+    std.debug.assert(@intFromPtr(editor) != 0);
+    std.debug.assert(g_visible);
+    const command: [:0]const u8 = switch (ev.code) {
+        .char => {
+            var utf8: [4]u8 = undefined;
+            const n = std.unicode.utf8Encode(ev.ch, &utf8) catch return;
+            var buf: [8]u8 = undefined;
+            const text = nsstring_from_stack(&buf, utf8[0..n]);
+            const none = NSRange{ .location = NSNotFound, .length = 0 };
+            return objc.msg_send(void, editor, "insertText:replacementRange:", .{ text, none });
+        },
+        .enter => "insertNewline:",
+        .tab => "insertTab:",
+        .backspace => "deleteBackward:",
+        .escape => "cancelOperation:",
+        .left => "moveLeft:",
+        .right => "moveRight:",
+        .up => "moveUp:",
+        .down => "moveDown:",
+        else => return,
+    };
+    objc.msg_send(void, editor, "doCommandBySelector:", .{objc.sel(command)});
 }
 
 fn custom_body_key_up_imp(_: Id, _: Sel, event: Id) callconv(.c) void {

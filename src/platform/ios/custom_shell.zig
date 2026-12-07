@@ -18,6 +18,7 @@ const shell_types = @import("../linux/shell_types.zig");
 const types = @import("../../window/types.zig");
 const geometry = @import("../../geometry.zig");
 const ios_app = @import("app.zig");
+const debug = @import("../../debug.zig");
 
 pub const KeyMods = shell_types.KeyMods;
 pub const FieldKey = shell_types.FieldKey;
@@ -439,6 +440,52 @@ fn field_should_return(_: objc.Id, _: objc.Sel, _: objc.Id) callconv(.c) bool {
     g_field_special = .enter;
     request_redraw();
     return false;
+}
+
+// Dev tools (dev_type.zig): a typed key, through the calls the soft keyboard makes on whatever
+// holds it: the UITextField of a single-line field or the key-input view of a multi-line editor.
+// With neither, the kit gets the key event, as a hardware keyboard's key reaches it.
+pub fn dev_inject_key(ev: KeyEvent) void {
+    comptime std.debug.assert(debug.tools);
+    std.debug.assert(!(g_visible and g_delta)); // one holder of the keyboard at a time
+    if (g_visible) {
+        const f = g_field orelse return;
+        // The keyboard's Return asks the field's delegate; it never inserts a newline there.
+        if (ev.code == .enter) {
+            const d = g_field_delegate orelse return;
+            _ = objc.msg_send(bool, d, "textFieldShouldReturn:", .{f});
+            return;
+        }
+        _ = keyboard_key(f, ev);
+        return request_redraw();
+    }
+    if (g_delta) {
+        if (key_input.responder()) |v| if (keyboard_key(v, ev)) return;
+    }
+    const d = g_dispatch orelse return;
+    d.on_key(d.ctx, ev);
+    request_redraw();
+}
+
+// The UIKeyInput call the keyboard makes for `ev`: Return and Tab arrive as their characters.
+// False for a key the soft keyboard has none for (the arrows, Escape).
+fn keyboard_key(holder: objc.Id, ev: KeyEvent) bool {
+    std.debug.assert(@intFromPtr(holder) != 0);
+    std.debug.assert(ev.code != .char or ev.ch != 0);
+    var utf8: [4]u8 = undefined;
+    const text: []const u8 = switch (ev.code) {
+        .char => utf8[0 .. std.unicode.utf8Encode(ev.ch, &utf8) catch return true],
+        .enter => "\n",
+        .tab => "\t",
+        .backspace => {
+            objc.msg_send(void, holder, "deleteBackward", .{});
+            return true;
+        },
+        else => return false,
+    };
+    var buf: [8]u8 = undefined;
+    objc.msg_send(void, holder, "insertText:", .{ns_string_stack(&buf, text)});
+    return true;
 }
 
 // A multi-line editor holds the keyboard (key_input): its typing arrives as key events.

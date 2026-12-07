@@ -31,6 +31,15 @@ pub fn retake() void {
     _ = objc.msg_send(bool, v, "becomeFirstResponder", .{});
 }
 
+// The view while it holds the keyboard, for dev tools to type through the calls it receives.
+pub fn responder() ?objc.Id {
+    const v = g_view orelse return null;
+    std.debug.assert(@intFromPtr(v) != 0);
+    if (!objc.msg_send(bool, v, "isFirstResponder", .{})) return null;
+    std.debug.assert(g_view != null);
+    return v;
+}
+
 pub fn hide() void {
     const v = g_view orelse return;
     std.debug.assert(@intFromPtr(v) != 0);

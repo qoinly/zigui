@@ -60,23 +60,27 @@ the `semantics` toggle on, which builds the tree.
 With the tools in the build, a type script types into whatever has keyboard focus, one key at a
 time, through the platform's own text path: a focused native field edits through its editor (on
 Android the hidden EditText, as the keyboard's commits do), a multi-line editor and the rest of
-the UI get key events. It waits for the press script to finish, so a press can focus the field
-first, then for `ZIGUI_TYPE_WAIT_MS` (default 1000) before the first key:
+the UI get key events. On iOS a key goes through the calls the soft keyboard makes on whatever
+holds it (the field's UITextField, or the view a multi-line editor types through); on macOS a
+focused field gets it through its field editor and anything else as a key-down. It waits for
+the press script to finish, so a press can focus the field first, then for
+`ZIGUI_TYPE_WAIT_MS` (default 1000) before the first key:
 
 ```sh
 ZIGUI_TYPE_WAIT_MS=5000 ZIGUI_TYPE='const id = dover.uu{enter}.v4();{enter}' ./app
 adb shell "setprop debug.zigui.type 'dover.uu{enter}.v4();'"   # Android, before launch
-SIMCTL_CHILD_ZIGUI_TYPE='...' xcrun simctl launch ...          # iOS: not wired yet
+SIMCTL_CHILD_ZIGUI_TYPE='...' xcrun simctl launch ...          # iOS
 ```
 
 The text is typed as written, with `{enter}` `{tab}` `{backspace}` `{esc}` `{left}` `{right}`
 `{up}` `{down}` for those keys and `{{` for a literal `{`; a newline types Enter. Keys are
 `ZIGUI_TYPE_MS` apart (default 80, 10 to 5000), and on Android the same three settings are
 the properties `debug.zigui.type`, `debug.zigui.type_ms` and `debug.zigui.type_wait_ms`
-(a property holds at most 91 bytes). The log says `type: N bytes, a key every M ms` when it
-starts and `type: done` at the end. Linux (X11 and Wayland) and Android type today; on iOS and
-macOS it logs `type: this platform has no type hook yet` (`custom_shell.dev_inject_key` is the
-seam).
+(a property holds at most 91 bytes); on iOS each one takes the `SIMCTL_CHILD_` prefix. The log
+says `type: N bytes, a key every M ms` when it starts and `type: done` at the end. Linux (X11
+and Wayland), Android, iOS and macOS type; on Windows it logs
+`type: this platform has no type hook yet`. The soft keyboard has no arrow or Escape keys, so
+on iOS those reach a focused field not at all and a multi-line editor as key events.
 
 ## Reading a dump
 
