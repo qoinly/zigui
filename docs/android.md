@@ -170,7 +170,9 @@ out of backups with `android:fullBackupContent` (API 30 and lower) and
 </data-extraction-rules>
 ```
 
-A blob an older build kept in the files dir itself moves into the folder on its next read.
+A blob an older build kept in the files dir itself moves into the folder on its next read. The
+move is one way: a build from before it looks for the blob in the files dir, finds none and
+makes a new key, so what the old key sealed no longer opens after a downgrade.
 
 ## App shape
 
