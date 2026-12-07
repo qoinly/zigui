@@ -230,7 +230,11 @@ label, value or state did, a live node's so TalkBack reads it. A new screen star
 on its first stop (a sheet's, past its panel); a container with nothing to say is no stop.
 `announce` is read through a live region that is a node of the tree for six seconds, long
 enough to be read and not landed on later. Any service that reads the screen counts as a query:
-Voice Access, `uiautomator`, the Accessibility Scanner.
+Voice Access, `uiautomator`, the Accessibility Scanner. So does a service that is no reader but
+stays on and reads the screen now and then (an automation app, say): each read keeps the tree
+on for 30 s, and it stays on while the reads keep coming. On the phone emulator that costs the
+frames that draw 23 to 33 µs each (median; 54 µs at the 95th percentile), building and
+diffing 8 to 16 elements in a ReleaseSmall Dover; an idle window draws nothing and pays nothing.
 `adb shell uiautomator dump --compressed /sdcard/u.xml` lists what TalkBack gets; the first
 call turns the tree on, so run it twice. A secret's value goes to accessibility tools only:
 the node is data-sensitive on API 34 and later, and below that the value is left out unless
