@@ -30,7 +30,8 @@ Most of an app reads correctly from its tree alone:
   headings.
 - **Kit widgets** say what they are: `button` (its label, disabled, busy while loading),
   `text_input` (a text field labeled by its placeholder, its text as the value; a password's
-  value is never exposed), the tab bar (tabs, the active one selected), segmented controls
+  value is never exposed), an editable `textarea` (a text field named by its `label`; activating
+  it focuses it, as a tap does), the tab bar (tabs, the active one selected), segmented controls
   (tabs, the chosen one selected), `adaptive.choice` and `material.radio` (radio marks),
   `adaptive.toggle` (a switch mark), bottom sheets and alerts (modal dialogs; a sheet's tap
   outside is its dismiss, so VoiceOver's two-finger scrub closes it), `material.app_bar` (its

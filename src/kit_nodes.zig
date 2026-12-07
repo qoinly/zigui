@@ -825,6 +825,8 @@ pub const Ta = struct {
     folding: bool = false,
     font_family: []const u8 = "SF Mono",
     font_size: f32 = 13,
+    // What a screen reader calls an editable textarea, a text field; the press script finds it by.
+    label: []const u8 = "",
     on_focus: ?callbacks.FocusFn = null,
     // Fired on a fresh click with the clicked byte offset (a read-only viewer can act on the token
     // under the cursor, e.g. a JSON value -> add an assertion). ctx is the same one on_focus gets.
@@ -959,7 +961,14 @@ pub fn textarea(a: A, theme: *const Theme, state: *textarea_kit.TextAreaState, o
     spec.* = .{ .theme = theme, .state = state, .o = o };
     const n = node.leaf(a, TextareaSpec.measure, TextareaSpec.draw, spec);
     if (o.grow > 0) n.style.flex_grow = o.grow; // fill the flex parent's remaining main axis
-    return n;
+    if (o.read_only) return n;
+    std.debug.assert(!o.read_only);
+    return node.with_semantics(a, n, &.{
+        .role = .text_field,
+        .label = o.label,
+        .key = @intFromPtr(state),
+        .flags = .{ .focused = state.focused },
+    });
 }
 
 pub const AlertOpt = struct {

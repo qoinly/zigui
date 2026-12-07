@@ -212,6 +212,7 @@ fn view(f: *zigui.Frame, app: *App) *zigui.Node {
 | `active_match` | `i32` | `-1` | index into `match_ranges` drawn brighter (the current hit) |
 | `font_family` | `[]const u8` | `"SF Mono"` | editor font family |
 | `font_size` | `f32` | `13` | editor font size |
+| `label` | `[]const u8` | `""` | what a screen reader calls an editable textarea (a text field); a read-only one is not one |
 | `caret_out` | `?*[4]f32` | `null` | window-abs caret rect, for anchoring a completion popup |
 | `completion` | `?*Completion` | `null` | inline-completion popup nav state (see below) |
 | `snippet` | `?*Snippet` | `null` | active snippet tabstop nav state (see below) |
