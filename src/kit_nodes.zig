@@ -1157,6 +1157,8 @@ pub fn toggle_group(
 // values slice; on_change(ctx, index, value) reports a moved thumb and the caller
 // stores values[index] = value.
 pub const Slider = struct {
+    // What a screen reader calls it ("Volume"); the value it reads is the thumb's position.
+    label: []const u8 = "",
     paint: ?*custom_paint.PaintContext = null,
     step: f32 = 0,
     disabled: bool = false,
@@ -1212,6 +1214,7 @@ pub fn slider(
     const live = o.on_change != null and o.paint != null and !o.disabled;
     return node.with_semantics(a, n, &.{
         .role = .slider,
+        .label = o.label,
         .key = @intFromPtr(state),
         .key_derived = true,
         .range = .{ .min = 0, .max = 1, .now = std.math.clamp(values[0], 0, 1) },

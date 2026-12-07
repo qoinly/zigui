@@ -35,11 +35,11 @@ Most of an app reads correctly from its tree alone:
   back arrow named by `back_label`, else "Back", its title as a heading, a menu title as a button, the
   subtitle, and its actions named by their `label`, else the icon's name), `badge` (text),
   `avatar` (an image named by its initials), `checkbox`, `radio` and `toggle` (their label and
-  state, a change as the activation), `slider` (a value 0 to 1; one thumb steps by `step`,
-  else a tenth, on a swipe), `progress` (its value; the indeterminate one busy),
-  `cupertino.nav_bar` (back named by `back_label`, title, actions by `label`), a cupertino
-  switch row (one switch named by its title) and `cupertino.stepper` (an adjustable value
-  named by its `label`, showing its `value`).
+  state, a change as the activation), `slider` (named by its `label`, a value 0 to 1; one thumb
+  steps by `step`, else a tenth, on a swipe), `progress` (its value; the indeterminate one
+  busy), `cupertino.nav_bar` (back named by `back_label`, title, actions by `label`), a
+  cupertino switch row (one switch named by its title) and `cupertino.stepper` (an adjustable
+  value named by its `label`, showing its `value`).
 - **Reading order** is tree order: `row` left to right, `col` top to bottom, `layers` in draw
   order (overlays last).
 
