@@ -793,11 +793,12 @@ fn press_step(st: *State) void {
     }
     const pc = st.paint orelse return;
     if (press_dump_s >= 0) {
-        if (st.now_s >= press_dump_s) {
+        const settled = !st.tables.?.snapshot.transient or st.now_s >= press_dump_s + press_wait_s;
+        if (st.now_s >= press_dump_s and settled) {
             press_dump_s = -1;
             debug.arm_semantics_dump();
             pc.request_redraw();
-        } else pc.request_redraw_after(press_dump_s - st.now_s);
+        } else pc.request_redraw_after(@max(press_dump_s - st.now_s, 0.2));
     }
     if (press_pos >= press_text.len) return;
     if (st.now_s < press_next_s) return pc.request_redraw_after(press_next_s - st.now_s);
@@ -1598,6 +1599,8 @@ fn lint(st: *const State, s: *const Snapshot) void {
             role_name(e.role), e.rect[0], e.rect[1], e.rect[2], e.rect[3], reads, s.string(e.label),
         });
     }
+    // Mid-transition a page's hit boxes and elements are not where they rest: no verdict.
+    if (s.transient) return;
     if (st.paint) |pc| for (pc.hitboxes.items) |hb| {
         if (hb.on_click == null and hb.on_point == null) continue;
         if (covered(s, hb.x + hb.w / 2, hb.y + hb.h / 2)) continue;
