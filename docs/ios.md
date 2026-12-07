@@ -267,6 +267,14 @@ VoiceOver, Switch Control and Voice Control read the app through its semantics t
 widgets and clickable boxes need nothing, icon-only buttons need a label. See
 [Screen readers](semantics.md). The tree costs nothing while none of them runs.
 
+A text field that is not being edited carries trait bit `1 << 18` besides its label and
+value. UIKit has no public trait for a text field that is not a `UITextField`; this bit is its
+own undocumented text-entry trait (WebKit sets it on web fields), and with it VoiceOver says
+"text field". It is a hint only: if a future iOS drops or reuses the bit, the field still
+reads with its label and value, it just stops saying "text field", and removing the bit
+from `semantics_bridge.zig` changes nothing else. A field being edited is the real
+`UITextField`, which needs no such bit.
+
 ## Limitations
 
 - Simulator only - no real-device build (code signing + `devicectl`) yet.

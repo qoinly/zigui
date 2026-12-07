@@ -463,7 +463,7 @@ fn view(f: *zigui.Frame, app: *App) *zigui.Node {
 
 | Option | Type | Default | Meaning |
 |---|---|---|---|
-| `label` | `[]const u8` | `""` | its name for a screen reader; one thumb is adjustable there (a swipe steps by `step`, or a tenth) |
+| `label` | `[]const u8` | `""` | its name for a screen reader (a swipe steps one thumb) |
 | `step` | `f32` | `0` | `0` = continuous; `> 0` snaps to the nearest multiple |
 | `disabled` | `bool` | `false` | dims and removes the drag hitbox |
 | `height` | `f32` | `22` | row height; the thumb band centers in it |
