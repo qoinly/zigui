@@ -8,6 +8,7 @@
 
 const std = @import("std");
 const node = @import("../node.zig");
+const semantics = @import("../semantics.zig");
 const frame_ctx = @import("../frame_ctx.zig");
 const callbacks = @import("../callbacks.zig");
 const Rgba = @import("../color.zig").Rgba;
@@ -54,6 +55,10 @@ pub const Options = struct {
     // rather than on every step of a hold.
     on_end: ?callbacks.ClickFn = null,
     ctx: ?*anyopaque = null, // default: the run state
+    // What a screen reader says: the setting it steps ("Request timeout") and its value
+    // ("30s"). Swipes up and down step it.
+    label: []const u8 = "",
+    value: []const u8 = "",
 };
 
 pub fn view(f: anytype, o: Options) *Node {
@@ -88,11 +93,39 @@ pub fn view(f: anytype, o: Options) *Node {
         .yield_vertical = true,
         .click_ctx = st,
         .name = "stepper",
+        .semantics = &.{
+            .role = .slider,
+            .label = o.label,
+            .value = o.value,
+            .key = @intFromPtr(st),
+            .key_derived = true,
+            .actions = .{ .increment = step_up, .decrement = step_down, .ctx = st },
+        },
     }, &.{
         half(st, .dec, faint),
         node.col(fc.arena, .{ .width = RULE_W, .height = RULE_H, .shrink = 0, .bg = faint }, &.{}),
         half(st, .inc, faint),
     });
+}
+
+// A screen reader's step: one press of a side, then its end, as a tap would make.
+fn step_up(ctx: ?*anyopaque) void {
+    step_once(ctx, .inc);
+}
+
+fn step_down(ctx: ?*anyopaque) void {
+    step_once(ctx, .dec);
+}
+
+fn step_once(ctx: ?*anyopaque, side: Side) void {
+    const st: *State = @ptrCast(@alignCast(ctx.?));
+    std.debug.assert(side != .none);
+    std.debug.assert(!st.down or st.held != side);
+    const live = if (side == .dec) st.can_dec else st.can_inc;
+    const run = (if (side == .dec) st.on_dec else st.on_inc) orelse return;
+    if (!live) return;
+    run(st.ctx);
+    if (st.on_end) |finish| finish(st.ctx);
 }
 
 // Steps the held side when its time comes, and asks for the frame that steps it next (or,

@@ -41,15 +41,17 @@ fn inbox(f: *zigui.Frame, app: *App) *zigui.Node {
   so content scrolls under the bar.
 - `Bar`: `title`; `subtitle` (a line under the title on both: iOS's navigation subtitle,
   material's small bar subtitle); `large` (iOS: a large title that collapses into the bar as
-  `scroll` moves; material has one size); `scroll`; `show_back`; `trailing` (a control at the
-  bar's end, centered in its row, 16pt from the edge on iOS); `actions` (up to 3 `BarAction`s:
-  `icon`, `on_click`, `ctx`, `rect_out`). With both, set `trailing_width` (the control's
-  width): the actions then end before it, 8pt apart on iOS, so the two stand side by side
-  (a search button beside an account avatar). iOS sets one as the glass
-  circle and groups more in one glass capsule, as UIKit groups a navigation item's right bar
-  buttons (iOS 27: glyph centers 23pt in from the ends and 54pt apart, so two make a 100pt
-  capsule); material sets them as 24pt icons in 48pt targets at the app bar's end. `rect_out` is the
-  button's frame, where a menu it opens grows from.
+  `scroll` moves; material has one size); `scroll`; `show_back`; `back_label` (the back
+  button's name for a screen reader, in the app's words); `trailing` (a control at the bar's
+  end, centered in its row, 16pt from the edge on iOS); `actions` (up to 3 `BarAction`s:
+  `icon`, `label` (its name for a screen reader), `on_click`, `ctx`, `rect_out`). A page is a
+  screen to a screen reader: showing another one starts it over there. With both, set
+  `trailing_width` (the control's width): the actions then end before it, 8pt apart on iOS, so
+  the two stand side by side (a search button beside an account avatar). iOS sets one as the
+  glass circle and groups more in one glass capsule, as UIKit groups a navigation item's right
+  bar buttons (iOS 27: glyph centers 23pt in from the ends and 54pt apart, so two make a 100pt
+  capsule); material sets them as 24pt icons in 48pt targets at the app bar's end. `rect_out`
+  is the button's frame, where a menu it opens grows from.
 - The iOS inline title stays centered while that clears the buttons; otherwise it starts
   12pt after the back button and truncates 12pt before the trailing ones, as UIKit's.
 - `show_back` raises the back request on either platform: `zigui.handle_back(&nav)` pops on
@@ -91,8 +93,9 @@ search)` and stacks the bar on top with `layers`.
 - `show_back` adds a 44pt glass back button raising the back request; `on_back` instead calls
   the app's own handler (an app without a `NavStack`). `on_action` + `action_icon` add a glass
   button at the right. `ctx` reaches `on_back` / `on_action` (default: the run state).
-  `actions` (up to 3 `NavBarAction`s: `icon`, `on_click`, `ctx`, `rect_out`) is a trailing
-  group instead: one is the glass circle, more share one glass capsule (see `adaptive.page`).
+  `back_label` and `action_label` name those two buttons for a screen reader. `actions` (up to
+  3 `NavBarAction`s: `icon`, `label`, `on_click`, `ctx`, `rect_out`) is a trailing group
+  instead: one is the glass circle, more share one glass capsule (see `adaptive.page`).
   `end_room` keeps that many points clear past the group, for a control placed there by hand.
 - `frost` (default on) is the scroll edge: once `scroll` content runs under the bar, a frost
   band covers it down to 10pt below the nav row, closed by a one-pixel hairline, edge to edge
@@ -126,7 +129,7 @@ background, a 1px bottom border, a 22pt regular title 16pt from the start,
   from the start, with the title moved to 72pt.
 - `on_title` makes the title a menu trigger (a chevron follows it); `title_ctx` reaches it
   (default: the run state).
-- `actions` (`AppBarAction`s: `icon`, `on_click`, `ctx`, `rect_out`) are 24pt icons in 48pt
+- `actions` (`AppBarAction`s: `icon`, `label`, `on_click`, `ctx`, `rect_out`) are 24pt icons in 48pt
   targets at the bar's end, 4pt in from it; a null `ctx` is the run state; the title
   truncates before them. `.ellipsis` draws as `.ellipsis_vertical`, Android's overflow.
   `end_room` keeps that many points clear past them, for a control placed there by hand.
@@ -486,6 +489,8 @@ return zigui.cupertino.stepper(f, .{
 });
 ```
 
+- To a screen reader the stepper is one adjustable value: `label` names the setting and
+  `value` is the text shown beside it; a swipe up or down steps once and runs `on_end`.
 - `Stepper`: `state`, `can_dec` / `can_inc` (default true; at least one), `on_dec` /
   `on_inc`, `on_end` (optional: once a press that stepped is over, between frames; save the
   value here rather than on each step of a hold) + `ctx`.

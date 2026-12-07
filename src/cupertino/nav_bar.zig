@@ -16,6 +16,7 @@ const custom_paint = @import("../window/paint.zig");
 const custom_shell = @import("../custom_shell.zig");
 const navigator = @import("../kit/navigator.zig");
 const node = @import("../node.zig");
+const semantics = @import("../semantics.zig");
 const primitives = @import("../primitives.zig");
 const Quad = primitives.Quad;
 
@@ -60,6 +61,9 @@ pub const Icon = icon_render.Icon;
 // opens grows from.
 pub const Action = struct {
     icon: Icon,
+    // What a screen reader says for it ("Add", "Share"); empty reads the icon's name and the
+    // semantics lint reports it.
+    label: []const u8 = "",
     on_click: callbacks.ClickFn,
     ctx: ?*anyopaque = null, // defaults to the bar's ctx
     rect_out: ?*[4]f32 = null,
@@ -81,6 +85,9 @@ pub const Options = struct {
     on_action: ?callbacks.ClickFn = null, // an optional circle glass action button, right
     action_icon: ?Icon = null, // the action button's glyph
     actions: []const Action = &.{}, // the trailing group (instead of on_action)
+    // What a screen reader says for the back and the single action button, in the app's words.
+    back_label: []const u8 = "",
+    action_label: []const u8 = "",
     // Points kept clear at the bar's end, past the trailing buttons: room for a control the
     // caller places there itself (adaptive.page's `trailing` beside its `actions`).
     end_room: f32 = 0,
@@ -128,29 +135,16 @@ pub fn render(b: *RenderBuilder, x: f32, y: f32, w: f32, opts: Options) RenderEr
     // A collapsing title never rests half way: its scroll snaps across the title row.
     if (opts.scroll) |s| s.snap_top = if (opts.style == .large) IOS_LARGE_ROW else 0;
     const collapse = std.math.clamp(offset / IOS_LARGE_ROW, 0, 1); // 0 expanded, 1 collapsed
-    // The collapsing large title rides up with the content until it has crossed its row, then
-    // hands over to the small title and the band, so the two never show together. Sticky
-    // keeps the large title and ramps the band in on any scroll; hide fades the bar away.
-    const swap = std.math.clamp((offset - (IOS_LARGE_ROW - IOS_SWAP_RAMP)) / IOS_SWAP_RAMP, 0, 1);
+    const swap = swap_of(offset);
     const frost_strength: f32 = switch (opts.style) {
         .none => 0,
         .inline_, .large_sticky => std.math.clamp(offset / IOS_BAND_RAMP, 0, 1),
         .large => swap,
         .large_hide => 0,
     };
-    const small_a: f32 = switch (opts.style) {
-        .inline_ => 1,
-        .none, .large_sticky, .large_hide => 0,
-        .large => swap,
-    };
-    const large_a: f32 = switch (opts.style) {
-        .none, .inline_ => 0,
-        .large_sticky => 1,
-        .large => 1 - swap,
-        .large_hide => 1 - collapse,
-    };
-    // Only the collapsing title moves with the content; the others hold their row.
-    const lift: f32 = if (opts.style == .large) @min(@max(offset, 0), IOS_LARGE_ROW) else 0;
+    const small_a = small_alpha(opts.style, swap);
+    const large_a = large_alpha(opts.style, swap, collapse);
+    const lift = lift_of(opts.style, offset);
     // The search field fades with the bar in the hide style; otherwise it stays put (pinned).
     const search_a: f32 = if (opts.style == .large_hide) large_a else 1;
     // The scroll edge band (configurable); a search field extends it over the field's row.
@@ -182,6 +176,126 @@ pub fn render(b: *RenderBuilder, x: f32, y: f32, w: f32, opts: Options) RenderEr
     }
     if (opts.actions.len > 0) try action_group(b, x + w - IOS_EDGE - opts.end_room, button_y, opts);
     return SizeF.init(w, 0);
+}
+
+// The collapsing large title rides up with the content until it has crossed its row, then
+// hands over to the small title and the band, so the two never show together. Sticky keeps the
+// large title and ramps the band in on any scroll; hide fades the bar away.
+fn swap_of(offset: f32) f32 {
+    std.debug.assert(!std.math.isNan(offset));
+    std.debug.assert(IOS_SWAP_RAMP > 0);
+    return std.math.clamp((offset - (IOS_LARGE_ROW - IOS_SWAP_RAMP)) / IOS_SWAP_RAMP, 0, 1);
+}
+
+fn small_alpha(style: Style, swap: f32) f32 {
+    std.debug.assert(swap >= 0 and swap <= 1);
+    return switch (style) {
+        .inline_ => 1,
+        .none, .large_sticky, .large_hide => 0,
+        .large => swap,
+    };
+}
+
+fn large_alpha(style: Style, swap: f32, collapse: f32) f32 {
+    std.debug.assert(swap >= 0 and swap <= 1);
+    std.debug.assert(collapse >= 0 and collapse <= 1);
+    return switch (style) {
+        .none, .inline_ => 0,
+        .large_sticky => 1,
+        .large => 1 - swap,
+        .large_hide => 1 - collapse,
+    };
+}
+
+// Only the collapsing title moves with the content; the others hold their row.
+fn lift_of(style: Style, offset: f32) f32 {
+    std.debug.assert(!std.math.isNan(offset));
+    return if (style == .large) @min(@max(offset, 0), IOS_LARGE_ROW) else 0;
+}
+
+// The bar to a screen reader, in reading order: the back button, the title (a heading), the
+// trailing buttons; at the places render draws them. `back_ctx` is the paint context the
+// navigator's back request takes.
+pub fn emit_semantics(
+    sink: *semantics.Sink,
+    x: f32,
+    w: f32,
+    opts: Options,
+    back_ctx: ?*anyopaque,
+) void {
+    std.debug.assert(w > 0);
+    std.debug.assert(opts.actions.len <= MAX_ACTIONS);
+    if (builtin.os.tag != .ios) return;
+    const top: f32 = @floatCast(custom_shell.safe_area_insets().top);
+    const y = top + (IOS_NAV_H - CIRCLE_D) / 2;
+    const back_at = [3]f32{ x + IOS_EDGE, y, CIRCLE_D };
+    if (opts.show_back) {
+        const go_back = BarButton{ .words = opts.back_label, .icon = .chevron_left };
+        add_button(sink, back_at, go_back, navigator.request_back, back_ctx);
+    } else if (opts.on_back) |cb| {
+        const go_back = BarButton{ .words = opts.back_label, .icon = .chevron_left };
+        add_button(sink, back_at, go_back, cb, opts.ctx);
+    }
+    emit_title(sink, x, w, top, opts);
+    if (opts.on_action) |cb| if (opts.action_icon) |ic| {
+        const at = [3]f32{ x + w - IOS_EDGE - opts.end_room - CIRCLE_D, y, CIRCLE_D };
+        add_button(sink, at, .{ .words = opts.action_label, .icon = ic }, cb, opts.ctx);
+    };
+    const n = opts.actions.len;
+    if (n == 0) return;
+    const right = x + w - IOS_EDGE - opts.end_room;
+    const gw = if (n == 1) CIRCLE_D else group_width(n);
+    const slot = gw / @as(f32, @floatFromInt(n));
+    for (opts.actions, 0..) |a, i| {
+        const at = [3]f32{ right - gw + slot * @as(f32, @floatFromInt(i)), y, slot };
+        const button = BarButton{ .words = a.label, .icon = a.icon };
+        add_button(sink, at, button, a.on_click, a.ctx orelse opts.ctx);
+    }
+}
+
+fn emit_title(sink: *semantics.Sink, x: f32, w: f32, top: f32, opts: Options) void {
+    std.debug.assert(w > 0);
+    std.debug.assert(top >= 0);
+    if (opts.style == .none or opts.title.len == 0) return;
+    const offset = if (opts.scroll) |sc| sc.y else 0;
+    const collapse = std.math.clamp(offset / IOS_LARGE_ROW, 0, 1);
+    const swap = swap_of(offset);
+    const large = large_alpha(opts.style, swap, collapse) >= small_alpha(opts.style, swap);
+    const room = title_room(x, w, opts);
+    const large_top = top + IOS_NAV_H - lift_of(opts.style, offset);
+    const rect: [4]f32 = if (large)
+        .{ x + IOS_EDGE, large_top, w - 2 * IOS_EDGE, IOS_LARGE_ROW }
+    else
+        .{ room[0], top, room[1] - room[0], IOS_NAV_H };
+    sink.add(&.{ .role = .heading, .label = opts.title, .value = opts.subtitle }, bounds(rect));
+}
+
+const BarButton = struct { words: []const u8, icon: Icon };
+
+// One bar button at (x, y) and `w` wide: its words, else its icon's name (the lint reports it).
+fn add_button(
+    sink: *semantics.Sink,
+    at: [3]f32,
+    button: BarButton,
+    cb: callbacks.ClickFn,
+    ctx: ?*anyopaque,
+) void {
+    std.debug.assert(at[2] > 0);
+    std.debug.assert(at[1] >= 0);
+    const name = if (button.words.len > 0) button.words else @tagName(button.icon);
+    sink.add(&.{
+        .role = .button,
+        .label = button.words,
+        .fallback = @tagName(button.icon),
+        .key = semantics.key_of(name),
+        .key_derived = true,
+        .actions = .{ .activate = cb, .ctx = ctx },
+    }, bounds(.{ at[0], at[1], at[2], CIRCLE_D }));
+}
+
+fn bounds(r: [4]f32) @import("../geometry.zig").BoundsF {
+    std.debug.assert(r[2] >= 0 and r[3] >= 0);
+    return .{ .origin = .{ .x = r[0], .y = r[1] }, .size = .{ .width = r[2], .height = r[3] } };
 }
 
 // The trailing group's width: one button is the circle, more share a capsule.

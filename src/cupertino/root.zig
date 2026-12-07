@@ -4,6 +4,7 @@
 const std = @import("std");
 const frame_ctx = @import("../frame_ctx.zig");
 const node = @import("../node.zig");
+const semantics = @import("../semantics.zig");
 const geometry = @import("../geometry.zig");
 const builder = @import("../render/builder.zig");
 const RenderBuilder = builder.RenderBuilder;
@@ -35,6 +36,10 @@ pub const NavBar = struct {
     actions: []const nav_bar_kit.Action = &.{}, // the trailing group, one glass capsule
     end_room: f32 = 0, // kept clear past the group, for a control the caller places there
     ctx: ?*anyopaque = null, // for on_back / on_action; defaults to the run state
+    // The back and the single action button's names for a screen reader, in the app's words
+    // (each of `actions` carries its own `label`).
+    back_label: []const u8 = "",
+    action_label: []const u8 = "",
 };
 
 const NavBarSpec = struct {
@@ -55,7 +60,20 @@ const NavBarSpec = struct {
         const self: *NavBarSpec = @ptrCast(@alignCast(ctx));
         std.debug.assert(r.size.height >= 0);
         if (r.size.width <= 0) return;
-        _ = try nav_bar_kit.render(b, r.origin.x, r.origin.y, r.size.width, .{
+        _ = try nav_bar_kit.render(b, r.origin.x, r.origin.y, r.size.width, self.options());
+    }
+
+    // The bar to a screen reader: back, title, actions, where draw puts them.
+    fn emit(ctx: *anyopaque, r: geometry.BoundsF, sink: *semantics.Sink) void {
+        const self: *NavBarSpec = @ptrCast(@alignCast(ctx));
+        std.debug.assert(r.size.height >= 0);
+        if (r.size.width <= 0) return;
+        nav_bar_kit.emit_semantics(sink, r.origin.x, r.size.width, self.options(), self.paint);
+    }
+
+    fn options(self: *const NavBarSpec) nav_bar_kit.Options {
+        std.debug.assert(self.title.len < 1 << 16);
+        return .{
             .title = self.title,
             .subtitle = self.o.subtitle,
             .style = self.o.style,
@@ -71,7 +89,9 @@ const NavBarSpec = struct {
             .ctx = self.o.ctx,
             .theme = self.theme,
             .paint = self.paint,
-        });
+            .back_label = self.o.back_label,
+            .action_label = self.o.action_label,
+        };
     }
 };
 
@@ -82,7 +102,8 @@ pub fn nav_bar(title: []const u8, o: NavBar) *node.Node {
     const spec = fc.arena.create(NavBarSpec) catch @panic("node arena oom");
     spec.* = .{ .theme = fc.theme, .paint = fc.paint, .title = title, .o = o };
     if (spec.o.ctx == null) spec.o.ctx = fc.state;
-    return node.leaf(fc.arena, NavBarSpec.measure, NavBarSpec.draw, spec);
+    const n = node.leaf(fc.arena, NavBarSpec.measure, NavBarSpec.draw, spec);
+    return node.with_semantics(fc.arena, n, &.{ .emit = NavBarSpec.emit });
 }
 
 const list_kit = @import("list.zig");
@@ -116,6 +137,16 @@ pub fn list_tile(o: ListTile) *node.Node {
             .ctx = oo.ctx,
         });
         oo.on_click = null;
+        // To a screen reader the row is the switch: its title, its state, and a flip.
+        const row = list_kit.tile(fc.arena, fc.theme, oo);
+        return node.with_semantics(fc.arena, row, &.{
+            .role = .switch_,
+            .key = if (o.key != 0) o.key else semantics.key_of(o.title),
+            .key_derived = o.key == 0,
+            .merge = true,
+            .flags = .{ .checked = if (o.switch_on) .on else .off },
+            .actions = .{ .activate = flip, .ctx = oo.ctx },
+        });
     }
     return list_kit.tile(fc.arena, fc.theme, oo);
 }
