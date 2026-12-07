@@ -961,8 +961,9 @@ fn body_view_of(root: Id) ?Id {
     const body_class = g_custom_body_class orelse return null;
     if (objc.msg_send(bool, root, "isKindOfClass:", .{body_class})) return root;
     const subviews = objc.msg_send(?Id, root, "subviews", .{}) orelse return null;
-    const count = objc.msg_send(NSUInteger, subviews, "count", .{});
-    std.debug.assert(count <= ROOT_SUBVIEWS_MAX);
+    // AppKit owns this hierarchy, so its size is not ours to assert: the body view is
+    // added first, and the search gives up past the bound instead.
+    const count = @min(objc.msg_send(NSUInteger, subviews, "count", .{}), ROOT_SUBVIEWS_MAX);
     var i: NSUInteger = 0;
     while (i < count) : (i += 1) {
         const view = objc.msg_send(Id, subviews, "objectAtIndex:", .{i});
@@ -989,13 +990,13 @@ fn window_will_close_imp(_: Id, _: Sel, notif: Id) callconv(.c) void {
         if (objc.msg_send(?Id, win, "contentView", .{})) |root| cv = body_view_of(root);
         if (cv) |v| release_editor_if_owned(v);
     }
+    // The close callback frees the window's render context, but AppKit keeps the
+    // window (and delegate) alive until the close finishes - clear the ivar first so
+    // a late occlusion notification, or anything the callback triggers, finds none.
+    if (cv) |v| objc.set_ivar(v, CTX_IVAR, @as(?*anyopaque, null));
     if (g_window_close) |cb| {
         if (g_window_close_ctx) |ctx| cb(ctx, win);
     }
-    // The close callback frees the window's render context, but AppKit keeps the
-    // window (and delegate) alive until the close finishes - a late occlusion
-    // notification must find no stale ivar to dereference.
-    if (cv) |v| objc.set_ivar(v, CTX_IVAR, @as(?*anyopaque, null));
 }
 
 // Drop the editor's owner when the owning window goes away, so a later window's
@@ -1898,4 +1899,18 @@ test "the context ivar lives on the body view, found under the window's root vie
     try std.testing.expectEqual(@intFromPtr(body), @intFromPtr(body_view_of(body).?));
     const ctx = objc.get_ivar(anyopaque, found, CTX_IVAR) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@intFromPtr(&marker), @intFromPtr(ctx));
+
+    // Past the bound: the body still found first, and a body buried deeper gives up.
+    var extra: [ROOT_SUBVIEWS_MAX + 4]Id = undefined;
+    for (&extra) |*view| {
+        view.* = objc.msg_send(Id, objc.alloc(NSView), "initWithFrame:", .{frame});
+        objc.msg_send(void, root, "addSubview:", .{view.*});
+    }
+    defer for (extra) |view| objc.msg_send(void, view, "release", .{});
+    try std.testing.expectEqual(@intFromPtr(body), @intFromPtr(body_view_of(root).?));
+    objc.msg_send(void, body, "removeFromSuperview", .{});
+    objc.msg_send(void, root, "addSubview:", .{body});
+    const count = objc.msg_send(NSUInteger, objc.msg_send(Id, root, "subviews", .{}), "count", .{});
+    try std.testing.expect(count > ROOT_SUBVIEWS_MAX);
+    try std.testing.expect(body_view_of(root) == null);
 }
