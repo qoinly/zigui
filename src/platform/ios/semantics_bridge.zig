@@ -46,6 +46,11 @@ extern "c" var UIAccessibilityTraitUpdatesFrequently: u64;
 extern "c" var UIAccessibilityTraitSearchField: u64;
 extern "c" fn dlsym(handle: ?*anyopaque, symbol: [*:0]const u8) ?*anyopaque;
 
+// UIKit has no public trait for a text field that is not a UITextField. This bit is UIKit's own
+// text-entry trait (WebKit sets it on its fields); VoiceOver then says "text field" (verified:
+// the simulator's accessibility tree reports AXTextField for it).
+const trait_text_entry: u64 = 1 << 18;
+
 // RTLD_DEFAULT on Darwin.
 const rtld_default: ?*anyopaque = @ptrFromInt(@as(usize, @bitCast(@as(isize, -2))));
 const utf8_encoding: objc.NSUInteger = 4; // NSUTF8StringEncoding
@@ -382,6 +387,7 @@ pub const TraitKind = enum {
     search_field,
     adjustable,
     toggle,
+    text_entry,
 };
 
 pub fn trait_kind(role: Role) TraitKind {
@@ -394,7 +400,8 @@ pub fn trait_kind(role: Role) TraitKind {
         .search_field => .search_field,
         .slider => .adjustable,
         .checkbox, .switch_ => .toggle,
-        .none, .text_field, .list, .row, .scroll_area, .dialog, .tab_bar, .group => .none,
+        .text_field => .text_entry,
+        .none, .list, .row, .scroll_area, .dialog, .tab_bar, .group => .none,
     };
 }
 
@@ -409,6 +416,7 @@ fn traits(e: *const Element) u64 {
         .search_field => UIAccessibilityTraitSearchField,
         .adjustable => UIAccessibilityTraitAdjustable,
         .toggle => if (g_toggle_trait != 0) g_toggle_trait else UIAccessibilityTraitButton,
+        .text_entry => trait_text_entry,
     };
     const on = e.flags.selected or e.flags.checked == .on;
     if (on) t |= UIAccessibilityTraitSelected;
@@ -425,6 +433,7 @@ test "every role maps to a UIKit trait kind; controls read as buttons or adjusta
     try std.testing.expectEqual(TraitKind.adjustable, trait_kind(.slider));
     try std.testing.expectEqual(TraitKind.toggle, trait_kind(.switch_));
     try std.testing.expectEqual(TraitKind.none, trait_kind(.dialog));
+    try std.testing.expectEqual(TraitKind.text_entry, trait_kind(.text_field));
     for (std.enums.values(Role)) |r| _ = trait_kind(r);
 }
 
