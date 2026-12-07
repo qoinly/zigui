@@ -103,7 +103,8 @@ pub fn nav_bar(title: []const u8, o: NavBar) *node.Node {
     spec.* = .{ .theme = fc.theme, .paint = fc.paint, .title = title, .o = o };
     if (spec.o.ctx == null) spec.o.ctx = fc.state;
     const n = node.leaf(fc.arena, NavBarSpec.measure, NavBarSpec.draw, spec);
-    return node.with_semantics(fc.arena, n, &.{ .emit = NavBarSpec.emit });
+    // Built over the body (a later layer), read before it, as UIKit's bar is.
+    return node.with_semantics(fc.arena, n, &.{ .emit = NavBarSpec.emit, .order_first = true });
 }
 
 const list_kit = @import("list.zig");
