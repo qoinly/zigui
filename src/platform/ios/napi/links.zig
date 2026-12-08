@@ -33,8 +33,28 @@ pub fn share_text(text: []const u8) void {
     const init_sel = "initWithActivityItems:applicationActivities:";
     const avc = objc.msg_send(Id, objc.alloc(AVC), init_sel, .{ items, nil_acts });
     const root = util.root_vc() orelse return;
+    anchor_popover(avc, root);
     const no_completion: ?*anyopaque = null;
     const present_sel = "presentViewController:animated:completion:";
     objc.msg_send(void, root, present_sel, .{ avc, objc.YES, no_completion });
     _ = objc.msg_send(Id, avc, "autorelease", .{}); // present retained it; balance our alloc
+}
+
+// On iPad the share sheet is a popover, and UIKit throws when one has no anchor. The call names
+// none, so it floats at the middle of the window without an arrow. iPhone has no popover here.
+fn anchor_popover(controller: Id, root: Id) void {
+    std.debug.assert(@intFromPtr(controller) != 0);
+    std.debug.assert(@intFromPtr(root) != 0);
+    const popover = objc.msg_send(?Id, controller, "popoverPresentationController", .{}) orelse
+        return;
+    const view = objc.msg_send(Id, root, "view", .{});
+    const b = objc.msg_send(objc.NSRect, view, "bounds", .{});
+    const mid: objc.NSRect = .{
+        .origin = .{ .x = b.origin.x + b.size.width / 2, .y = b.origin.y + b.size.height / 2 },
+        .size = .{ .width = 0, .height = 0 },
+    };
+    objc.msg_send(void, popover, "setSourceView:", .{view});
+    objc.msg_send(void, popover, "setSourceRect:", .{mid});
+    const no_arrow: objc.NSUInteger = 0;
+    objc.msg_send(void, popover, "setPermittedArrowDirections:", .{no_arrow});
 }

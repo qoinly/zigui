@@ -13,6 +13,7 @@ const std = @import("std");
 const objc = @import("../macos/objc.zig");
 const native = @import("native.zig");
 const key_input = @import("key_input.zig");
+const key_filter = @import("key_filter.zig");
 const clipboard = @import("napi/clipboard.zig");
 const shell_types = @import("../linux/shell_types.zig");
 const types = @import("../../window/types.zig");
@@ -166,8 +167,11 @@ fn ensure_keyboard_observer() void {
     g_kbd_observer = obs;
 }
 
-// The keyboard's frame at the end of its move, in screen points: what is left of the screen
-// below its top edge is the inset (none when it has gone below the screen).
+// The keyboard's frame at the end of its move, in screen points, taken into the view (an iPad
+// window need not sit at the screen's origin): what is left of the view below its top edge is
+// the inset, none when it has gone below the view. An iPad keyboard that floats or is undocked
+// covers no edge, and UIKit reports it as a zero frame or one short of the bottom: it takes no
+// room either, as with UIKit's own keyboard layout guide.
 fn keyboard_frame(_: objc.Id, _: objc.Sel, note: objc.Id) callconv(.c) void {
     const w = g_window orelse return;
     const view = w.view orelse return;
@@ -175,11 +179,14 @@ fn keyboard_frame(_: objc.Id, _: objc.Sel, note: objc.Id) callconv(.c) void {
     var buf: [64]u8 = undefined;
     const key = ns_string_stack(&buf, "UIKeyboardFrameEndUserInfoKey");
     const value = objc.msg_send(?objc.Id, info, "objectForKey:", .{key}) orelse return;
-    const end = objc.msg_send(native.CGRect, value, "CGRectValue", .{});
+    const reported = objc.msg_send(native.CGRect, value, "CGRectValue", .{});
+    const end = keyboard_frame_in_view(view, reported);
     const bounds = objc.msg_send(native.CGRect, view, "bounds", .{});
     std.debug.assert(bounds.size.height >= 0);
     std.debug.assert(!std.math.isNan(end.origin.y));
-    const inset: f32 = @floatCast(bounds.size.height - end.origin.y);
+    const docked = end.size.width > 0 and end.size.height > 0 and
+        end.origin.y + end.size.height >= bounds.size.height - 1;
+    const inset: f32 = if (docked) @floatCast(bounds.size.height - end.origin.y) else 0;
     // A move that interrupts another starts from where the last one was drawn.
     const from = keyboard_inset();
     g_kbd_pt = std.math.clamp(inset, 0, @as(f32, @floatCast(bounds.size.height)));
@@ -187,6 +194,17 @@ fn keyboard_frame(_: objc.Id, _: objc.Sel, note: objc.Id) callconv(.c) void {
     g_kbd_start_s = CACurrentMediaTime();
     g_kbd_dur_s = keyboard_duration(info);
     request_redraw(); // layout follows the keyboard as it opens and closes
+}
+
+fn keyboard_frame_in_view(view: objc.Id, end: native.CGRect) native.CGRect {
+    std.debug.assert(@intFromPtr(view) != 0);
+    std.debug.assert(end.size.width >= 0);
+    std.debug.assert(end.size.height >= 0);
+    if (end.size.width == 0 or end.size.height == 0) return end;
+    const window = objc.msg_send(?objc.Id, view, "window", .{}) orelse return end;
+    const screen = objc.msg_send(?objc.Id, window, "screen", .{}) orelse return end;
+    const space = objc.msg_send(objc.Id, screen, "coordinateSpace", .{});
+    return objc.msg_send(native.CGRect, view, "convertRect:fromCoordinateSpace:", .{ end, space });
 }
 
 // The move's length from the notification, 0 (jump) when absent or out of reason.
@@ -491,6 +509,15 @@ fn keyboard_key(holder: objc.Id, ev: KeyEvent) bool {
 // A multi-line editor holds the keyboard (key_input): its typing arrives as key events.
 var g_delta = false;
 
+// Who takes typed text now, for a hardware key to skip what that holder types itself.
+pub fn keyboard_holder() key_filter.Holder {
+    std.debug.assert(!(g_visible and g_delta)); // one holder of the keyboard at a time
+    if (g_visible) return .field;
+    if (g_delta) return .editor;
+    std.debug.assert(!g_visible and !g_delta);
+    return .none;
+}
+
 pub fn show_text_delta() bool {
     if (g_delta) return true;
     const w = g_window orelse return false;
@@ -640,6 +667,7 @@ pub fn native_field() ?objc.Id {
 
 pub fn hide_text_field(handle: CustomShellHandle) void {
     _ = handle;
+    const held = g_delta or g_visible;
     if (g_delta) {
         key_input.hide();
         g_delta = false;
@@ -647,6 +675,7 @@ pub fn hide_text_field(handle: CustomShellHandle) void {
     if (g_visible) hide_single();
     std.debug.assert(!g_delta);
     std.debug.assert(!g_visible);
+    if (held) ios_app.take_hardware_keys(); // a hardware keyboard's presses come to the app again
 }
 
 fn hide_single() void {

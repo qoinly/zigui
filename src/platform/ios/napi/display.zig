@@ -37,7 +37,7 @@ pub fn set_orientation(code: i32) void {
     const mask: objc.NSUInteger = switch (code) {
         0 => 24, // landscape (left | right)
         1 => 2, // portrait
-        else => 26, // all but upside-down
+        else => 30, // all the Info.plist lists for the device
     };
     app.set_orientation(mask);
 }

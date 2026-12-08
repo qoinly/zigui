@@ -85,7 +85,13 @@ importantly - opts into scenes:
 The backend is scene-managed: the window is owned by a runtime `UIWindowScene`
 delegate, so a rotation resizes the window and the safe-area insets follow. Without the
 scene manifest the window never appears. `zigui create --target ios` writes a correct
-`Info.plist`. Add a usage-description key (`NSCameraUsageDescription`,
+`Info.plist`.
+
+For iPad, list `2` in `UIDeviceFamily` next to `1` and give the iPad its orientations with
+`UISupportedInterfaceOrientations~ipad` (all four, upside down included). Leave
+`UIRequiresFullScreen` out: the app then runs in Split View, Slide Over and resizable windows,
+and the surface follows every size the system gives it. An empty `UILaunchScreen` dict serves
+both devices. Add a usage-description key (`NSCameraUsageDescription`,
 `NSFaceIDUsageDescription`, `NSLocationWhenInUseUsageDescription`, ...) for each
 permission you request.
 
@@ -141,13 +147,19 @@ edited by a native `UITextField` placed over the kit's box, so the system owns i
 selection and dictation. A `textarea` keeps its own text, so the keyboard talks to an empty
 view instead: each insertion and deletion reaches the editor as a key event, as Android's
 delta mode does. Typing aids (autocorrect, capitals, smart quotes and dashes) are off in
-both: they would rewrite names, URLs and code. A hardware keyboard types characters, Return
-and Delete into a `textarea` through the same view; its arrows and Cmd shortcuts (copy,
-paste, undo) do not reach it on iOS yet. If the user puts the keyboard away, a tap on the
-editor brings it back.
+both: they would rewrite names, URLs and code. If the user puts the keyboard away, a tap on
+the editor brings it back.
+
+A hardware keyboard (an iPad's keyboard case, a Bluetooth one) types into a focused field as
+the soft keyboard does. Its other keys reach the app as key events, with Command as `mods.cmd`,
+so shortcuts read from `zigui.key_presses()` (Cmd+K, Cmd+Return) work as on the desktop. A
+held key gives one event; it does not repeat. While a `text_input` is focused only Command and
+Control chords come through, less the field's own A/C/V/X/Z with either; while a `textarea` is
+focused, chords plus the arrows, Home, End, Page Up/Down, forward Delete and Escape.
 
 The layout follows the keyboard as it moves, with UIKit's duration: `zigui.keyboard_inset()`
-eases from where it stood to where the keyboard ends, and the loop draws until it arrives. A
+eases from where it stood to where the keyboard ends, and the loop draws until it arrives. An
+iPad keyboard that floats or is split away from the bottom edge leaves the inset at 0. A
 focused field below the keyboard's line scrolls up above it. Controls the app floats on the
 keyboard (lifted by `keyboard_inset()`) are declared with `zigui.keyboard_riders(h)` on
 every frame they show, from any view; from the next frame a focused field is revealed above
@@ -187,11 +199,22 @@ dark one, solid with Reduce Transparency on (see
 [design languages](design-languages.md#glass-and-reduce-transparency)).
 
 `display.orientation(.landscape \| .portrait \| .auto)` locks the interface; because the
-window is scene-managed it rotates and reflows the surface immediately. The caller owns
-the policy (per page or whole app) - zigui provides the mechanism.
+window is scene-managed it rotates and reflows the surface immediately. `.auto` allows every
+orientation the `Info.plist` lists for the device. The caller owns the policy (per page or
+whole app) - zigui provides the mechanism. An iPad app that supports multitasking can not be
+locked: the system refuses the request and the interface keeps turning with the device.
 
 The async results (a picked file, a biometric outcome) are read once per frame through a
 `take_*` poll, so a view stays a pure function of state.
+
+## iPad
+
+- Size classes follow the window, not the device: a third of the screen in Split View is a
+  compact width, so `f.size_class()` and a layout built on it switch as the user resizes.
+- A trackpad or mouse click is a touch. The pointer hovering moves the kit's pointer (hover
+  colors, `hovered_id`), and a two-finger scroll or a wheel scrolls the region under it.
+- `links.share_text` shows its sheet as a popover in the middle of the window, as UIKit wants
+  an anchor for one on iPad.
 
 ## App Swift and frameworks
 
@@ -281,6 +304,6 @@ from `semantics_bridge.zig` changes nothing else. A field being edited is the re
 - `sms.read` is impossible (the iOS inbox is private); `accessibility`,
   `notification_listener`, `broadcast`, and headless background events have no iOS
   equivalent and report unsupported.
-- One fullscreen surface: no extra windows, no custom chrome, no `grab` raw-input
+- One surface in one scene: no extra windows, no custom chrome, no `grab` raw-input
   capture.
 - Text is Latin / BMP without shaping (shared with the other backends).

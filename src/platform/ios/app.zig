@@ -15,6 +15,7 @@ const custom_shell = @import("custom_shell.zig");
 const display_link = @import("display_link.zig");
 const semantics = @import("../../semantics.zig");
 const semantics_bridge = @import("semantics_bridge.zig");
+const hardware_keys = @import("hardware_keys.zig");
 
 const Id = objc.Id;
 
@@ -195,6 +196,7 @@ fn make_window(scene: Id) bool {
 
     g_window.window = window;
     g_window.scale = @intFromFloat(scale);
+    take_hardware_keys();
     return true;
 }
 
@@ -217,7 +219,9 @@ fn make_root_controller(bounds: native.CGRect, scale: objc.CGFloat) ?Id {
 // napi (display.*) writes the state; the controller's overrides below read it.
 var g_status_dark: bool = false;
 var g_immersive: bool = false;
-var g_orientation: objc.NSUInteger = 26; // UIInterfaceOrientationMaskAllButUpsideDown
+// UIInterfaceOrientationMaskAll: UIKit keeps only those the Info.plist lists for the device, so
+// an iPhone plist still leaves out upside down while an iPad one can have all four.
+var g_orientation: objc.NSUInteger = 30;
 var g_root_vc: ?Id = null;
 var g_root_vc_class: ?objc.Class = null;
 
@@ -251,6 +255,42 @@ fn vc_did_layout(vc: Id, _: objc.Sel) callconv(.c) void {
     custom_shell.request_redraw();
 }
 
+fn vc_can_become_first(_: Id, _: objc.Sel) callconv(.c) objc.BOOL {
+    return objc.YES;
+}
+
+// A hardware key nothing below took (no field, or one that leaves it alone) arrives here. A
+// set the app keeps on began is kept on changed, ended and cancelled too, as UIKit asks of a
+// responder that does not pass its began on.
+fn vc_presses_began(vc: Id, sel: objc.Sel, presses: Id, event: ?Id) callconv(.c) void {
+    std.debug.assert(@intFromPtr(vc) != 0);
+    std.debug.assert(g_root_vc_class != null);
+    if (hardware_keys.presses_began(presses)) return;
+    presses_super(vc, sel, presses, event);
+}
+
+fn vc_presses_rest(vc: Id, sel: objc.Sel, presses: Id, event: ?Id) callconv(.c) void {
+    std.debug.assert(@intFromPtr(vc) != 0);
+    std.debug.assert(g_root_vc_class != null);
+    if (hardware_keys.presses_kept(presses)) return;
+    presses_super(vc, sel, presses, event);
+}
+
+fn presses_super(vc: Id, sel: objc.Sel, presses: Id, event: ?Id) void {
+    std.debug.assert(@intFromPtr(presses) != 0);
+    const UIViewController = objc.get_class("UIViewController") orelse return;
+    var super: objc.objc_super = .{ .receiver = vc, .super_class = UIViewController };
+    objc.msg_send_super_sel(void, &super, sel, .{ presses, event });
+}
+
+// The root controller holds first responder whenever no text holder does, or a hardware
+// keyboard's presses would reach no one.
+pub fn take_hardware_keys() void {
+    const vc = g_root_vc orelse return;
+    std.debug.assert(@intFromPtr(vc) != 0);
+    _ = objc.msg_send(bool, vc, "becomeFirstResponder", .{});
+}
+
 fn ensure_root_vc_class() ?objc.Class {
     if (g_root_vc_class) |c| return c;
     const UIViewController = objc.get_class("UIViewController") orelse return null;
@@ -261,6 +301,12 @@ fn ensure_root_vc_class() ?objc.Class {
     add_chrome_method(cls, "supportedInterfaceOrientations", @ptrCast(&vc_orientations), "Q@:");
     // UIViewController's own viewDidLayoutSubviews does nothing, so no super call is owed.
     add_chrome_method(cls, "viewDidLayoutSubviews", @ptrCast(&vc_did_layout), "v@:");
+    add_chrome_method(cls, "canBecomeFirstResponder", @ptrCast(&vc_can_become_first), "B@:");
+    add_chrome_method(cls, "pressesBegan:withEvent:", @ptrCast(&vc_presses_began), "v@:@@");
+    const rest: *const anyopaque = @ptrCast(&vc_presses_rest);
+    add_chrome_method(cls, "pressesChanged:withEvent:", rest, "v@:@@");
+    add_chrome_method(cls, "pressesEnded:withEvent:", rest, "v@:@@");
+    add_chrome_method(cls, "pressesCancelled:withEvent:", rest, "v@:@@");
     objc.objc_registerClassPair(cls);
     g_root_vc_class = cls;
     return cls;
@@ -293,8 +339,15 @@ var g_geom_desc: objc.BlockDescriptor = .{ .size = @sizeOf(objc.Block) };
 var g_geom_block: objc.Block = undefined;
 
 // requestGeometryUpdate requires an error handler; a rejected update (the orientation is
-// outside the supported set) leaves the app in its current orientation.
-fn geometry_error(_: *objc.Block, _: Id) callconv(.c) void {}
+// outside the supported set, or an iPad scene that shares the screen) leaves the app in its
+// current orientation, and says why in the log.
+fn geometry_error(block: *objc.Block, err: ?Id) callconv(.c) void {
+    std.debug.assert(block == &g_geom_block);
+    const e = err orelse return;
+    const text = objc.msg_send(?Id, e, "localizedDescription", .{}) orelse return;
+    const c = objc.msg_send(?[*:0]const u8, text, "UTF8String", .{}) orelse return;
+    std.log.info("geometry refused: {s}", .{c});
+}
 
 // Set the allowed orientation mask, then ask the window scene to adopt it now (the override
 // alone only constrains future rotations).
@@ -329,7 +382,73 @@ fn make_metal_view(bounds: native.CGRect, scale: objc.CGFloat) ?Id {
     objc.msg_send(void, view, "setContentScaleFactor:", .{scale});
     const mask = autoresize_flexible_width | autoresize_flexible_height;
     objc.msg_send(void, view, "setAutoresizingMask:", .{mask});
+    add_pointer_recognizers(view);
     return view;
+}
+
+// UIGestureRecognizerState.
+const gesture_began: objc.NSInteger = 1;
+const gesture_changed: objc.NSInteger = 2;
+// UIScrollTypeMaskAll: a trackpad's continuous scroll and a wheel's discrete steps.
+const scroll_type_mask_all: objc.NSInteger = 3;
+
+// An iPad trackpad or mouse: a hovering pointer moves the kit's pointer (hover, and the region a
+// scroll lands in), and a two-finger scroll or wheel scrolls. Neither is a touch, so without
+// these UIKit delivers nothing for them. Touches still arrive as touches, clicks included.
+fn add_pointer_recognizers(view: Id) void {
+    std.debug.assert(@intFromPtr(view) != 0);
+    const Hover = objc.get_class("UIHoverGestureRecognizer") orelse return;
+    const Pan = objc.get_class("UIPanGestureRecognizer") orelse return;
+    const init_sel = "initWithTarget:action:";
+    const on_hover = objc.sel("pointerHovered:");
+    const on_scroll = objc.sel("pointerScrolled:");
+    const hover = objc.msg_send(Id, objc.alloc(Hover), init_sel, .{ view, on_hover });
+    const pan = objc.msg_send(Id, objc.alloc(Pan), init_sel, .{ view, on_scroll });
+    std.debug.assert(@intFromPtr(hover) != 0);
+    std.debug.assert(@intFromPtr(pan) != 0);
+    objc.msg_send(void, pan, "setAllowedScrollTypesMask:", .{scroll_type_mask_all});
+    // No touch types: a finger drag stays the kit's own touch scroll, untouched by this pan.
+    const NSArray = objc.get_class("NSArray") orelse return;
+    objc.msg_send(void, pan, "setAllowedTouchTypes:", .{objc.msg_send(Id, NSArray, "array", .{})});
+    for ([_]Id{ hover, pan }) |r| {
+        objc.msg_send(void, r, "setCancelsTouchesInView:", .{objc.NO});
+        objc.msg_send(void, view, "addGestureRecognizer:", .{r});
+        _ = objc.msg_send(Id, r, "release", .{}); // the view keeps it
+    }
+}
+
+fn add_pointer_methods(cls: objc.Class) void {
+    _ = objc.class_addMethod(cls, objc.sel("pointerHovered:"), @ptrCast(&pointer_hovered), "v@:@");
+    const scrolled: *const anyopaque = @ptrCast(&pointer_scrolled);
+    _ = objc.class_addMethod(cls, objc.sel("pointerScrolled:"), scrolled, "v@:@");
+}
+
+// Hover end is not reported as an exit: a click ends the hover before its touch begins, and an
+// exit then would drop the tap the touch is about to make.
+fn pointer_hovered(view: Id, _: objc.Sel, recognizer: Id) callconv(.c) void {
+    std.debug.assert(@intFromPtr(view) != 0);
+    const state = objc.msg_send(objc.NSInteger, recognizer, "state", .{});
+    if (state != gesture_began and state != gesture_changed) return;
+    const d = custom_shell.mouse_dispatch() orelse return;
+    const p = objc.msg_send(native.CGPoint, recognizer, "locationInView:", .{view});
+    display_link.wake_any();
+    d.on_move(d.ctx, @floatCast(p.x), @floatCast(p.y));
+}
+
+// Each change reports the translation since the last one, as a wheel step: positive y moves the
+// content down, the desktop's sign.
+fn pointer_scrolled(view: Id, _: objc.Sel, recognizer: Id) callconv(.c) void {
+    std.debug.assert(@intFromPtr(view) != 0);
+    const state = objc.msg_send(objc.NSInteger, recognizer, "state", .{});
+    if (state != gesture_began and state != gesture_changed) return;
+    const d = custom_shell.mouse_dispatch() orelse return;
+    const p = objc.msg_send(native.CGPoint, recognizer, "locationInView:", .{view});
+    const t = objc.msg_send(native.CGPoint, recognizer, "translationInView:", .{view});
+    const zero: native.CGPoint = .{ .x = 0, .y = 0 };
+    objc.msg_send(void, recognizer, "setTranslation:inView:", .{ zero, view });
+    display_link.wake_any();
+    d.on_move(d.ctx, @floatCast(p.x), @floatCast(p.y));
+    d.on_scroll(d.ctx, @floatCast(t.x), @floatCast(t.y));
 }
 
 var g_metal_view_class: ?objc.Class = null;
@@ -343,6 +462,7 @@ fn ensure_metal_view_class() ?objc.Class {
     const meta = objc.object_getClass(@ptrCast(cls)) orelse return null;
     _ = objc.class_addMethod(meta, objc.sel("layerClass"), @ptrCast(&metal_layer_class), "#@:");
     add_touch_methods(cls);
+    add_pointer_methods(cls);
     if (comptime semantics.enabled) semantics_bridge.add_view_methods(cls);
     // Light/dark switched (Control Center, a schedule): repaint so the app can follow.
     _ = objc.class_addMethod(
