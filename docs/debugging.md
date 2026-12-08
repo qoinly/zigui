@@ -44,16 +44,18 @@ redraw. Touch the screen or scroll if the app is idle.
 ## Driving the app by label
 
 With the tools in the build, a press script activates controls by their screen-reader label,
-one every 1.5 s, the way VoiceOver's double tap does, and dumps the semantics tree 1 s after each:
+one every 1.5 s, the way VoiceOver's double tap does:
 
 ```sh
-SIMCTL_CHILD_ZIGUI_DEBUG=semantics SIMCTL_CHILD_ZIGUI_PRESS="History|Settings" \
-  xcrun simctl launch --console-pty <udid> <bundle id>
+SIMCTL_CHILD_ZIGUI_PRESS="History|Settings" xcrun simctl launch --console-pty <udid> <bundle id>
 adb shell setprop debug.zigui.press "History|Settings"   # Android, before launch
+ZIGUI_PRESS="History|Settings" ./app                     # desktop
 ```
 
-Each step logs `press "History": done` (or `not found` after 4 s, or `refused`). It needs
-the `semantics` toggle on, which builds the tree.
+Each step logs `press "History": done` (or `not found` after 4 s, or `refused`). The script
+builds the semantics tree only while it has a press to make: not while a `{type}` step hands over
+to the type script, and not after its last press, so frames around it cost what they would
+without it. With the `semantics` toggle on as well, the tree is also dumped 1 s after each step.
 
 ## Typing into the focused field
 

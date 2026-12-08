@@ -674,7 +674,7 @@ pub fn begin_frame(st: *State, pc: *paint.PaintContext) bool {
     }
     debug.poll(pc.now_s); // the debug toggle can turn collection on for this very frame
     const queried = st.now_s - st.last_query_s < idle_off_s;
-    const active = st.signal or queried or debug.semantics_on();
+    const active = st.signal or queried or debug.semantics_on() or press_wants_tree(st.now_s);
     if (active and st.tables == null) {
         st.tables = pc.allocator.create(Tables) catch blk: {
             if (!st.oom_logged) log.err("no memory for the semantics table", .{});
@@ -794,7 +794,7 @@ const press_settle_s: f64 = 1;
 var press_dump_s: f64 = -1;
 
 // Whether a press script is still running (the type script waits for it). False when there is
-// none, or the tree is not collected so it never starts.
+// none.
 pub fn press_pending() bool {
     if (comptime !debug.tools) return false;
     std.debug.assert(press_pos <= press_text.len);
@@ -813,13 +813,28 @@ fn is_type_step(text: []const u8, pos: usize) bool {
     return std.mem.eql(u8, rest[0..end], type_step);
 }
 
+fn press_load(now_s: f64) void {
+    if (press_loaded) return;
+    press_loaded = true;
+    press_text = debug.press_script(&press_buf);
+    press_next_s = now_s + press_interval_s;
+    std.debug.assert(press_pos == 0);
+    std.debug.assert(press_text.len <= press_buf.len);
+}
+
+// A press script collects the tree only while it has a press to make, so the frames around it
+// (the typing a {type} step hands over to, everything after the last press) cost what they cost
+// without it. The semantics toggle keeps collecting regardless.
+fn press_wants_tree(now_s: f64) bool {
+    if (comptime !debug.tools) return false;
+    press_load(now_s);
+    if (press_pos >= press_text.len) return false;
+    return !is_type_step(press_text, press_pos) or dev_type.done();
+}
+
 fn press_step(st: *State) void {
     std.debug.assert(st.collecting);
-    if (!press_loaded) {
-        press_loaded = true;
-        press_text = debug.press_script(&press_buf);
-        press_next_s = st.now_s + press_interval_s;
-    }
+    press_load(st.now_s);
     const pc = st.paint orelse return;
     if (press_dump_s >= 0) {
         const settled = !st.tables.?.snapshot.transient or st.now_s >= press_dump_s + press_wait_s;
