@@ -872,6 +872,8 @@ fn press_step(st: *State) void {
         return pc.request_redraw_after(0.25);
     }
     const done = if (found) |e| perform(st, e.id, .activate, e.identity) else false;
+    // perform's redraw lands inside this frame, which clears it once drawn: ask for the next.
+    if (done) pc.request_redraw_after(0);
     const outcome = if (found == null) "not found" else if (done) "done" else "refused";
     log.info("press \"{s}\": {s}", .{ want, outcome });
     press_pos = @min(end + 1, press_text.len);
