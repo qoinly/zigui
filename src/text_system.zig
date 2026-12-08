@@ -126,13 +126,21 @@ pub const GlyphBitmap = struct {
     }
 };
 
-pub const GlyphKey = struct {
+// Hashed as raw bytes, so the layout is fixed and the padding a named zero: an undefined pad
+// byte made the same glyph hash differently from one call site to the next, and it was
+// rasterized and uploaded again.
+pub const GlyphKey = extern struct {
     font_id: FontId,
     glyph_id: GlyphId,
     font_size_bits: u32,
     subpixel_x: u8,
     subpixel_y: u8,
     is_emoji: bool,
+    padding: u8 = 0,
+
+    comptime {
+        std.debug.assert(@sizeOf(GlyphKey) == 16);
+    }
 
     pub fn from_params(params: RenderGlyphParams) GlyphKey {
         return .{
@@ -838,4 +846,22 @@ test "a line shaped before ligatures were switched is not the line after" {
     _ = try ts.cache_line("a => b", 13, 3, one_glyph);
     try std.testing.expectEqual(@as(f32, 20), ts.lookup_line("a => b", 13, 3).?.width);
     try std.testing.expectEqual(@as(usize, 2), ts.shape_cache.count()); // the old one ages out
+}
+
+test "a glyph key hashes the same whatever the memory it was built in held" {
+    const params = RenderGlyphParams{
+        .font_id = 3,
+        .glyph_id = 41,
+        .font_size = 13,
+        .subpixel_variant = .{ .x = 0, .y = 0 },
+        .scale_factor = 2,
+        .is_emoji = false,
+    };
+    var dirty: GlyphKey = undefined;
+    @memset(std.mem.asBytes(&dirty), 0xAA);
+    dirty = GlyphKey.from_params(params);
+    var clean: GlyphKey = undefined;
+    @memset(std.mem.asBytes(&clean), 0);
+    clean = GlyphKey.from_params(params);
+    try std.testing.expectEqual(clean.hash(), dirty.hash());
 }

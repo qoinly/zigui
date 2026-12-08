@@ -153,11 +153,17 @@ pub const IconParams = struct {
     filled: bool = false, // bundled only: the enclosed shape solid (native sets have *_fill members)
 };
 
-const IconKey = struct {
+// Hashed as raw bytes: an extern layout with its padding named and zeroed (see GlyphKey).
+const IconKey = extern struct {
     name_hash: u64,
     point_size_bits: u32,
     weight: u8,
     scale: u8,
+    padding: [2]u8 = .{ 0, 0 },
+
+    comptime {
+        std.debug.assert(@sizeOf(IconKey) == 16);
+    }
 
     fn from_params(params: IconParams) IconKey {
         const px = params.point_size * params.scale_factor;
