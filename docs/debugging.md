@@ -87,6 +87,20 @@ and Wayland), Android, iOS and macOS type; on Windows it logs
 `type: this platform has no type hook yet`. The soft keyboard has no arrow or Escape keys, so
 on iOS those reach a focused field not at all and a multi-line editor as key events.
 
+## Scrolling
+
+With the tools in the build, a scroll script turns the wheel: `ZIGUI_SCROLL="x y dy count"`
+puts the pointer at `x,y` (points, window coordinates) and sends one wheel step of `dy` points
+each frame, `count` times, the way a trackpad delivers a steady scroll. A negative `dy` moves the
+content up, toward its end. It starts 1 s after the press and type scripts are done, logs
+`scroll: N steps of D pt at X,Y` with its first step and `scroll: done` at the end, and scrolls
+nothing when the value is not four numbers or `count` is 0 or over 100000. On Android the
+property is `debug.zigui.scroll`.
+
+```sh
+ZIGUI_PRESS="Send" ZIGUI_SCROLL="830 650 -20 450" ./app
+```
+
 ## Window size
 
 `ZIGUI_WINDOW_SIZE=1408x880` opens the first window at that size in points, so measured runs

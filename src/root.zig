@@ -1456,6 +1456,7 @@ test {
         _ = @import("platform/linux/x11_shell.zig");
     }
     _ = @import("dev_type.zig");
+    _ = @import("dev_scroll.zig");
     _ = @import("background.zig");
     _ = @import("cupertino/list.zig");
     _ = @import("material/list.zig");

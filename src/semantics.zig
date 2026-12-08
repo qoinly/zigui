@@ -802,6 +802,14 @@ pub fn press_pending() bool {
     return press_loaded and press_pos < press_text.len and !is_type_step(press_text, press_pos);
 }
 
+// Whether the press script has made its last step (or has none, or never starts).
+pub fn press_finished() bool {
+    // Without the semantics layer a press script never runs.
+    if (comptime !debug.tools or !enabled) return true;
+    std.debug.assert(press_pos <= press_text.len);
+    return press_loaded and press_pos >= press_text.len;
+}
+
 // The step that hands over to the type script: the presses after it run once the typing is done.
 const type_step = "{type}";
 

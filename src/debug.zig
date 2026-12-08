@@ -144,6 +144,15 @@ pub fn type_script(buf: []u8) []const u8 {
     return out;
 }
 
+// The scroll script (dev_scroll.zig): ZIGUI_SCROLL, or debug.zigui.scroll on Android.
+pub fn scroll_setting(buf: []u8) []const u8 {
+    if (comptime !tools) return "";
+    std.debug.assert(buf.len >= 92);
+    const out = setting(buf, "debug.zigui.scroll", "ZIGUI_SCROLL");
+    std.debug.assert(out.len <= buf.len);
+    return out;
+}
+
 // The first window's size in points, WxH: ZIGUI_WINDOW_SIZE, so a measured run has the same
 // window every time. Null when unset or not two numbers from 100 to 16384.
 pub fn window_size() ?[2]f32 {
