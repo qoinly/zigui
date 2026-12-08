@@ -402,6 +402,8 @@ pub const Renderer = struct {
     presents_dropped_seen: u32 = 0,
     presents_shown_seen: u32 = 0,
     present_retries: u32 = 0,
+    // The iOS Simulator's drawables have no addPresentedHandler: and throw on it.
+    presents_reported: ?bool = null,
     // The commit epoch this layer last presented a frame in its transaction; drawing waits
     // until that transaction commits.
     transaction_epoch: ?u64 = null,
@@ -767,6 +769,16 @@ pub const Renderer = struct {
         return retry;
     }
 
+    fn reports_presents(self: *Renderer, drawable: Id) bool {
+        std.debug.assert(@intFromPtr(drawable) != 0);
+        if (self.presents_reported) |known| return known;
+        const sel = objc.sel("addPresentedHandler:");
+        const known = objc.msg_send(bool, drawable, "respondsToSelector:", .{sel});
+        self.presents_reported = known;
+        std.debug.assert(self.presents_reported != null);
+        return known;
+    }
+
     // Tags the drawable with this window's slot and has Metal report whether it was shown.
     fn check_present(self: *Renderer, drawable: Id) void {
         if (self.present_slot == null) {
@@ -1048,8 +1060,10 @@ pub const Renderer = struct {
             objc.OBJC_ASSOCIATION_RETAIN_NONATOMIC,
         );
         objc.msg_send(void, command_buffer, "addCompletedHandler:", .{&frame_completed_block});
-        self.check_present(drawable);
-        if (comptime debug.tools) watch_present(drawable);
+        if (self.reports_presents(drawable)) {
+            self.check_present(drawable);
+            if (comptime debug.tools) watch_present(drawable);
+        }
         // A layer presenting with the transaction (a resize step) is presented once the
         // work is scheduled, so the frame lands with the window's new geometry.
         if (objc.msg_send(bool, self.layer, "presentsWithTransaction", .{})) {
