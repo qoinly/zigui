@@ -1116,6 +1116,9 @@ pub const PaintContext = struct {
             self.renderer.request_redraw();
         }
         if (self.animating) self.renderer.request_redraw();
+        if (@hasDecl(renderer.Renderer, "take_dropped_present")) {
+            if (self.renderer.take_dropped_present()) self.renderer.request_redraw();
+        }
         // A background job finished: render once so the view's poll() picks up the
         // result. The edge is consumed here, on the loop's own thread.
         if (background.took_completion()) self.renderer.request_redraw();

@@ -183,8 +183,15 @@ the parking off or sets that interval. On X11, Wayland, Windows and on every dis
 platform (macOS, iOS, Android) an idle window takes only those wakeups: the window's
 display link stops and restarts on input, keyboard or inset movement, a redraw
 request, a finished `background` job, a resize, a scheduled redraw or the idle
-interval. A focused text field adds two wakeups a second, at its caret's blink edges;
-each edit, paste or caret move asks for its own frame, so typing never waits on them.
+interval. A focused multi-line editor adds two wakeups a second, at its caret's blink
+edges, and so does a single-line field on Android, Linux and Windows. On macOS and iOS
+the system draws a field's caret, so a focused field adds one wakeup a second on macOS
+and two on iOS, as a backstop. Each edit, paste or caret move asks for its own frame,
+so typing never waits on them.
+
+On Metal, a frame the compositor reports as never shown (it can drop the first ones
+after a quiet spell) asks for another frame, up to 15 in a row until one shows, so the
+last change does not stay off screen until the next input.
 
 ## Batching (why overlays mask glyphs)
 
