@@ -325,6 +325,7 @@ pub fn WindowRunner(comptime State: type, comptime views: Views(State)) type {
                 const full = geometry.BoundsF{ .origin = .{ .x = 0, .y = 0 }, .size = f.size };
                 try node.render_at(&w.eng, &builder, &w.theme, hud_root, full, pc);
             };
+            if (fc.warm) |root| try render_warm(w, &builder, pc, root, fc.warm_size);
             // No focused input claimed the singleton editor this frame -> hide it.
             if (!pc.text_field_active) pc.hide_text_field();
             // Every hitbox is registered now; record the hovered id for next frame.
@@ -332,6 +333,35 @@ pub fn WindowRunner(comptime State: type, comptime views: Views(State)) type {
             semantics.end_frame(&pc.semantics);
         }
     };
+}
+
+// The warm pass (zigui.warm): laid out and recorded like any tree, then every quad, glyph and
+// hitbox it added is dropped, and the screen reader never sees it. What stays is what it cost
+// to make them the first time: fonts, shaped lines, glyphs in the atlas, grown pools.
+fn render_warm(
+    w: *Window,
+    builder: *paint.RenderBuilder,
+    pc: *paint.PaintContext,
+    root: *node.Node,
+    size: geometry.SizeF,
+) paint.PaintError!void {
+    std.debug.assert(size.width > 0 and size.height > 0);
+    const prims = builder.prims.items.len;
+    const sprites = builder.sprites.items.len;
+    const color_sprites = builder.color_sprites.items.len;
+    const hitboxes = pc.hitboxes.items.len;
+    const collecting = pc.semantics.collecting;
+    pc.semantics.collecting = false;
+    defer {
+        pc.semantics.collecting = collecting;
+        builder.prims.shrinkRetainingCapacity(prims);
+        builder.sprites.shrinkRetainingCapacity(sprites);
+        builder.color_sprites.shrinkRetainingCapacity(color_sprites);
+        pc.hitboxes.shrinkRetainingCapacity(hitboxes);
+    }
+    const bounds = geometry.BoundsF{ .origin = .{ .x = 0, .y = 0 }, .size = size };
+    try node.render_at(&w.eng, builder, &w.theme, root, bounds, pc);
+    std.debug.assert(builder.prims.items.len >= prims);
 }
 
 // The one public entry: opens a custom-rendered window and owns the render loop.

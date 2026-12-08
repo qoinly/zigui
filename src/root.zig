@@ -87,6 +87,17 @@ pub const virtual_list = virtual_list_mod.virtual_list;
 pub const virtual_ensure_visible = virtual_list_mod.ensure_visible;
 pub const virtual_index_at = virtual_list_mod.index_at;
 
+// Lay `root` out at `size` and record it in a pass that is then thrown away: nothing of it is
+// drawn, hit or read by a screen reader, but the fonts, shaped lines and glyphs it needs are
+// ready before the view first shows. Call it from a view while idle; one tree per frame.
+pub fn warm(root: *Node, size: SizeF) void {
+    std.debug.assert(size.width > 0 and size.height > 0);
+    const fc = frame_ctx.get();
+    std.debug.assert(fc.warm == null);
+    fc.warm = root;
+    fc.warm_size = size;
+}
+
 // Keep the render loop ticking next frame. Call it from a view that animates
 // (a loading spinner, a toast countdown) - otherwise the loop idles after a
 // frame with no input and the animation freezes.

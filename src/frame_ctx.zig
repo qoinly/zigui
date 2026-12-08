@@ -17,6 +17,9 @@ pub const FrameCtx = struct {
     window_title: []const u8 = "", // its title, so a shared view can label itself
     // The window collects semantics this frame: builders attach theirs (semantics.building).
     semantics: bool = false,
+    // A tree to lay out and record once this frame's own are done, then throw away (warm).
+    warm: ?*@import("node.zig").Node = null,
+    warm_size: @import("geometry.zig").SizeF = .{ .width = 0, .height = 0 },
 };
 
 var current: ?*FrameCtx = null;

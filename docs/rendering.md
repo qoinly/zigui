@@ -193,6 +193,23 @@ On Metal, a frame the compositor reports as never shown (it can drop the first o
 after a quiet spell) asks for another frame, up to 15 in a row until one shows, so the
 last change does not stay off screen until the next input.
 
+## Warming a view before it shows
+
+The first frame that shows a new view pays for everything it uses for the first time:
+fonts at new sizes and weights, shaped lines, glyphs uploaded to the atlas, and pools
+that grow to fit a bigger tree. For a view that opens on a keystroke, such as a command
+palette, that can be the slowest frame of the session. `zigui.warm(root, size)` lays out
+and records a tree in a pass that is then thrown away: nothing of it is drawn, hit or
+read by a screen reader, but what it cost to make stays paid. Call it from a view while
+the app is idle, one tree per frame:
+
+```zig
+if (!app.palette_warmed and f.time > 0.25) {
+    app.palette_warmed = true;
+    zigui.warm(palette_rows(f, app), .{ .width = 720, .height = 460 });
+}
+```
+
 ## Batching (why overlays mask glyphs)
 
 Draw output is batched: all quads draw together, all text draws together, as
