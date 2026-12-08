@@ -65,6 +65,9 @@ pub const Field = struct {
     // A secret the user types or pastes (a recovery phrase, an invite): shown, but the keyboard
     // treats it as a password, so it offers no suggestions and learns nothing from it.
     secret: bool = false,
+    // A password or passphrase: masked as typed (UIKit's secureTextEntry, Android's password
+    // input type), and like `secret` never suggested or learned. Wins over `secret`.
+    secure: bool = false,
 };
 
 pub const Options = struct {
@@ -299,6 +302,15 @@ fn centered(text: *Node) *Node {
     });
 }
 
+// The field's editor: a password one for a secret or a secure field (no suggestions, nothing
+// learned), its text masked only when secure. The Android alert shares it.
+pub fn field_editor(fd: Field) struct { kind: InputKind, reveal: bool } {
+    if (fd.secure) return .{ .kind = .password, .reveal = false };
+    if (fd.secret) return .{ .kind = .password, .reveal = true };
+    return .{ .kind = .text, .reveal = false };
+}
+const InputKind = @FieldType(kit_nodes.TextInputOpts, "kind");
+
 const Clear = struct { st: *pd.State, text: *kit_nodes.TextField };
 
 // The field: a capsule with the text at 17pt and, once it holds some, a clear button.
@@ -323,8 +335,8 @@ fn field_row(st: *pd.State, fd: Field, v: f32) *Node {
             .focused = live,
             .font_size = TITLE,
             .placeholder = fd.placeholder,
-            .kind = if (fd.secret) .password else .text,
-            .reveal = fd.secret,
+            .kind = field_editor(fd).kind,
+            .reveal = field_editor(fd).reveal,
             .paint = fc.paint,
         },
     )}));
@@ -648,4 +660,14 @@ test "alert: a field sits between text and actions, clear empties it, Return's a
     on_key(o, .enter);
     try std.testing.expect(test_pick_at.? == 1);
     try std.testing.expect(st.phase == .closing);
+}
+
+test "alert: a secure field masks its text, a secret one shows it, a plain one is text" {
+    var t = kit_nodes.TextField{};
+    const secure = field_editor(.{ .text = &t, .id = 1, .secure = true, .secret = true });
+    try std.testing.expect(secure.kind == .password and !secure.reveal);
+    const secret = field_editor(.{ .text = &t, .id = 1, .secret = true });
+    try std.testing.expect(secret.kind == .password and secret.reveal);
+    const plain = field_editor(.{ .text = &t, .id = 1 });
+    try std.testing.expect(plain.kind == .text and !plain.reveal);
 }

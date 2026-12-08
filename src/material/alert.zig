@@ -184,8 +184,8 @@ fn field_row(st: *pd.State, fd: ca.Field, v: f32) *Node {
         .focused = live,
         .font_size = FIELD_TEXT,
         .placeholder = fd.placeholder,
-        .kind = if (fd.secret) .password else .text,
-        .reveal = fd.secret,
+        .kind = ca.field_editor(fd).kind,
+        .reveal = ca.field_editor(fd).reveal,
         .paint = fc.paint,
     });
     const line = node.col(fc.arena, .{
