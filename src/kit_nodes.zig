@@ -1829,10 +1829,10 @@ fn edit_native(
 // The frames a shown native field needs. Android, Linux and Windows push every edit and
 // caret move and wake the loop, so only the caret's blink needs one, at its next half-second
 // edge: two a second instead of a full-rate redraw while the field holds focus. iOS and macOS
-// draw their own caret and push each edit (and iOS each caret move), so a slow poll is only
-// a backstop: a caret moved by keys on macOS, any change a platform does not report.
+// draw their own caret and push each edit and caret move, so a slow poll is only a backstop
+// for a change a platform does not report.
 const CARET_HALF_S: f64 = 0.5;
-const PUSHED_POLL_S: f64 = if (builtin.os.tag == .macos) 0.1 else 0.5;
+const PUSHED_POLL_S: f64 = if (builtin.os.tag == .macos) 1 else 0.5;
 
 fn field_frames(pc: *custom_paint.PaintContext) void {
     std.debug.assert(pc.now_s >= 0);

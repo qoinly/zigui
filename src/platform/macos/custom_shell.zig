@@ -1488,14 +1488,45 @@ fn ensure_field_delegate() ?Id {
         // focused field polls it at a low rate instead of redrawing at full rate.
         const changed = objc.sel("controlTextDidChange:");
         _ = objc.class_addMethod(c, changed, @ptrCast(&field_changed_imp), "v@:@");
+        const moved = objc.sel("zigui_fieldSelectionChanged:");
+        _ = objc.class_addMethod(c, moved, @ptrCast(&field_selection_changed_imp), "v@:@");
         objc.objc_registerClassPair(c);
         g_field_delegate_class = c;
         break :blk c;
     };
     const obj = objc.msg_send(Id, objc.alloc(cls), "init", .{});
     std.debug.assert(@intFromPtr(obj) != 0);
+    observe_field_selection(obj);
     g_field_delegate = obj;
     return obj;
+}
+
+// A caret moved by keys or a click changes no text, so controlTextDidChange: misses it; the
+// field editor's selection notification catches it, and the focused field needs no poll.
+fn observe_field_selection(delegate: Id) void {
+    std.debug.assert(@intFromPtr(delegate) != 0);
+    const NSNotificationCenter = objc.get_class("NSNotificationCenter") orelse return;
+    const center = objc.msg_send(Id, NSNotificationCenter, "defaultCenter", .{});
+    var buf: [48]u8 = undefined;
+    const name = nsstring_from_stack(&buf, "NSTextViewDidChangeSelectionNotification");
+    const selector = objc.sel("zigui_fieldSelectionChanged:");
+    objc.msg_send(void, center, "addObserver:selector:name:object:", .{
+        delegate,
+        selector,
+        name,
+        @as(?Id, null),
+    });
+}
+
+fn field_selection_changed_imp(_: Id, _: Sel, notif: Id) callconv(.c) void {
+    std.debug.assert(@intFromPtr(notif) != 0);
+    const text_view = objc.msg_send(?Id, notif, "object", .{}) orelse return;
+    const fields = [_]?Id{ g_field, g_secure_field };
+    for (fields) |maybe| {
+        const f = maybe orelse continue;
+        const editor = objc.msg_send(?Id, f, "currentEditor", .{}) orelse continue;
+        if (editor == text_view) return wake_field_window(f);
+    }
 }
 
 pub fn text_field_caret() usize {
