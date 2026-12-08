@@ -159,6 +159,11 @@ live:
 zigui.animate(); // keep the loading spinners advancing
 ```
 
+While the window is hidden or fully covered (macOS), an animation steps four times a
+second instead of every vsync: nothing it draws can be seen, and a view that polls a
+result through its spinner still lands it. Work that finishes on another thread should
+call `background.nudge` (a `background` job does it for you) so its result lands at once.
+
 A pointer move or click already triggers a redraw, so input-driven feedback
 (hover fills, chart tooltips) needs no `animate()`. Drive time-based motion off
 `f.time` and call `animate()` only while the motion is in flight:

@@ -30,6 +30,8 @@ pub const HitBox = types.HitBox;
 // long-press semantics (PaintContext.touch_down), so a drag that starts on a row scrolls
 // instead of opening it. Desktop pointers keep press-to-click.
 const touch_input = builtin.abi.isAndroid() or builtin.os.tag == .ios;
+// How far apart an animation steps while its window is hidden (animate_tick).
+const HIDDEN_ANIMATION_S: f64 = 0.25;
 const TOUCH_SLOP: f32 = 8; // points a press may wander and still be a tap (Android touch slop)
 const LONG_PRESS_S: f64 = 0.45;
 // How long a yielding control's touch may still go to the scroll under it: UIKit's scroll
@@ -463,6 +465,17 @@ pub const PaintContext = struct {
         return self.handle.is_occluded();
     }
 
+    // An animation draws every vsync while it can be seen. Hidden, nothing it draws shows, so it
+    // only steps HIDDEN_ANIMATION_S apart: a view that polls through its spinner still lands its
+    // result, a work's own nudge lands it at once, and no full-rate frames burn in the dark.
+    fn animate_tick(self: *PaintContext) void {
+        std.debug.assert(self.animating);
+        if (!self.occluded()) return self.renderer.request_redraw();
+        const at = self.now_s + HIDDEN_ANIMATION_S;
+        self.redraw_at = if (self.redraw_at) |cur| @min(cur, at) else at;
+        std.debug.assert(self.redraw_at.? <= at);
+    }
+
     // demand_ms for the loop: a hidden window with nothing scheduled needs no idle wakeups.
     pub fn loop_demand_ms(self: *const PaintContext) i32 {
         const demand = self.demand_ms();
@@ -475,12 +488,15 @@ pub const PaintContext = struct {
     // animation, or a redraw still pending), >0 = a scheduled redraw this many ms out,
     // -1 = nothing until input or a redraw request.
     pub fn demand_ms(self: *const PaintContext) i32 {
-        if (self.animating or self.renderer.dirty) return 0;
-        const at = self.redraw_at orelse return -1;
+        if (self.renderer.dirty) return 0;
+        // A hidden animation's next step is HIDDEN_ANIMATION_S out, whatever else is scheduled.
+        const step_ms: i32 = @intFromFloat(HIDDEN_ANIMATION_S * 1000);
+        if (self.animating and !self.occluded()) return 0;
+        const at = self.redraw_at orelse return if (self.animating) step_ms else -1;
         const ms = @max(0.0, (at - (monotonic_seconds() - self.base_s)) * 1000.0);
         const out: i32 = @intFromFloat(@min(ms, 3_600_000.0));
         std.debug.assert(out >= 0);
-        return out;
+        return if (self.animating) @min(out, step_ms) else out;
     }
 
     // Schedule one redraw ~seconds from now. Cheaper than animating every vsync
@@ -1130,7 +1146,7 @@ pub const PaintContext = struct {
             self.last_pane_h = pane_h;
             self.renderer.request_redraw();
         }
-        if (self.animating) self.renderer.request_redraw();
+        if (self.animating) self.animate_tick();
         if (@hasDecl(renderer.Renderer, "take_dropped_present")) {
             const pending = self.renderer.dropped_present_pending();
             if (pending and self.renderer.take_dropped_present(self.occluded())) {
