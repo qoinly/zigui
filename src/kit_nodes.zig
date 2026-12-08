@@ -882,10 +882,9 @@ const TextareaSpec = struct {
     fn draw(b: *RenderBuilder, ctx: *anyopaque, r: BoundsF) RenderError!void {
         const self: *TextareaSpec = @ptrCast(@alignCast(ctx));
         if (r.size.width <= 0) return;
-        const pc = self.o.paint orelse return; // the facade always sets it
-        // Keep the loop ticking so the caret blinks between keystrokes. On Android the editor
-        // schedules its blink edges itself and keyboard edits wake the loop, so it can idle.
-        if (self.state.focused and comptime !builtin.abi.isAndroid()) pc.animating = true;
+        if (self.o.paint == null) return; // the facade always sets it
+        // No animating here: the editor schedules a frame at each caret blink edge itself, and
+        // a key or a click wakes the loop, so a focused editor at rest draws twice a second.
         // The laid-out extent, not o.height: identical for a pinned height, but for a
         // grown editor it is the space flex just handed us — correct on the first frame.
         _ = try textarea_kit.render(
