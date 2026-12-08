@@ -228,6 +228,8 @@ pub fn mark_drawable() void {
 pub fn note_key() void {
     if (comptime !debug.tools) return;
     if (!on()) return;
+    // The last key's present may be back already: harvest it before deciding this one waits.
+    harvest_keys();
     if (key_open_ns != 0) {
         key_untimed +|= 1;
         return;
@@ -335,5 +337,12 @@ test "a key is timed to the first frame after it that reached the screen" {
     try testing.expectEqual(@as(u32, 1), key_count);
     try testing.expectEqual(@as(u32, 4000), key_us[0]);
     try testing.expectEqual(@as(?u64, null), open_key());
+    key_open_ns = 2_000_000;
+    try testing.expect(watch(0xd0, open_key().?));
+    presented(0xd0, 3_000_000);
+    note_key(); // the present is back before the next frame: this key is timed too
+    try testing.expectEqual(@as(u32, 2), key_count);
+    try testing.expect(open_key() != null);
+    key_open_ns = 0;
     for (&watches) |*w| try testing.expectEqual(WatchState.free, w.state.load(.acquire));
 }
