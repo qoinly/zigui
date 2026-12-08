@@ -815,6 +815,9 @@ pub fn press_finished() bool {
 const type_step = "{type}";
 // The step that hides the app (macOS), to see what a hidden window still draws.
 const hide_step = "{hide}";
+// The steps that turn the interface (iOS), to check a layout across a rotation mid-run.
+const portrait_step = "{portrait}";
+const landscape_step = "{landscape}";
 
 fn is_type_step(text: []const u8, pos: usize) bool {
     std.debug.assert(pos <= text.len);
@@ -863,6 +866,14 @@ fn press_step(st: *State) void {
     if (std.mem.eql(u8, want, hide_step)) {
         const hidden = custom_shell.dev_hide_app();
         log.info("press \"{s}\": {s}", .{ want, if (hidden) "done" else "no hook here" });
+        press_pos = @min(end + 1, press_text.len);
+        press_next_s = st.now_s + press_interval_s;
+        return pc.request_redraw_after(press_interval_s);
+    }
+    const portrait = std.mem.eql(u8, want, portrait_step);
+    if (portrait or std.mem.eql(u8, want, landscape_step)) {
+        const turned = custom_shell.dev_rotate(!portrait);
+        log.info("press \"{s}\": {s}", .{ want, if (turned) "done" else "no hook here" });
         press_pos = @min(end + 1, press_text.len);
         press_next_s = st.now_s + press_interval_s;
         return pc.request_redraw_after(press_interval_s);

@@ -57,7 +57,9 @@ builds the semantics tree only while it has a press to make: not while a `{type}
 to the type script, and not after its last press, so frames around it cost what they would
 without it. With the `semantics` toggle on as well, the tree is also dumped 1 s after each step.
 A `{hide}` step hides the app for 10 s as Cmd+H does, then shows it again (macOS; elsewhere it
-logs `no hook here`), so a run can check what a hidden window still draws.
+logs `no hook here`), so a run can check what a hidden window still draws. A `{portrait}` or
+`{landscape}` step turns the interface as the device would (iOS; elsewhere `no hook here`). An
+iPad scene that shares the screen refuses it and logs `geometry refused` with UIKit's reason.
 
 ## Typing into the focused field
 

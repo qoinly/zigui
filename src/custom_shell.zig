@@ -155,6 +155,14 @@ pub fn dev_hide_app() bool {
     return true;
 }
 
+// Dev tools (the press script's {portrait} and {landscape} steps): turn the interface as the
+// device would. False where the platform has no such hook (iOS only).
+pub fn dev_rotate(landscape: bool) bool {
+    if (comptime builtin.os.tag != .ios) return false;
+    impl.dev_rotate(landscape);
+    return true;
+}
+
 // Replace bytes [a, b) of the focused field with `text` (accept a completion). No-op elsewhere.
 pub fn text_field_replace(a: usize, b: usize, text: []const u8) void {
     if (builtin.os.tag == .linux or builtin.os.tag == .macos) impl.text_field_replace(a, b, text);

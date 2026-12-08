@@ -181,6 +181,14 @@ fn build_surface(scene: Id) void {
     if (g_delegate) |d| d.on_ready(d.ctx, &g_window);
 }
 
+// Dev tools (the press script's {portrait} and {landscape} steps): turn the interface as the
+// device would. The app's own orientation mask stays as it was.
+pub fn dev_rotate(landscape: bool) void {
+    std.debug.assert(g_root_vc != null);
+    std.debug.assert(g_window.window != null);
+    force_geometry(if (landscape) 24 else 2);
+}
+
 fn make_window(scene: Id) bool {
     const UIScreen = objc.get_class("UIScreen") orelse return false;
     const screen = objc.msg_send(Id, UIScreen, "mainScreen", .{});

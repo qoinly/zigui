@@ -506,6 +506,11 @@ fn keyboard_key(holder: objc.Id, ev: KeyEvent) bool {
     return true;
 }
 
+pub fn dev_rotate(landscape: bool) void {
+    std.debug.assert(g_window != null);
+    ios_app.dev_rotate(landscape);
+}
+
 // A multi-line editor holds the keyboard (key_input): its typing arrives as key events.
 var g_delta = false;
 
