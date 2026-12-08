@@ -284,23 +284,43 @@ fn frame_completed(block: *const objc.Block, command_buffer: Id) callconv(.c) vo
     _ = dispatch_semaphore_signal(semaphore.?);
 }
 
-// After a second or so with nothing presented, the compositor can drop the next frame or two
-// (presentedTime 0) for about the next 50 ms. With nothing drawn after them, what they showed (a
-// typed key) stayed off screen until the next input; a dropped present asks every window for one
-// more frame, at most present_retries_max in a row without one shown, so a hidden window that
-// shows none stops soon. Counted on a Metal thread, read on the main one; counts, not a renderer
-// pointer, so a present that lands after its window closed touches nothing freed.
-var presents_dropped = std.atomic.Value(u32).init(0);
-var presents_shown = std.atomic.Value(u32).init(0);
+// After a second or so with nothing presented, the compositor can drop the next frames
+// (presentedTime 0) for about 50 ms. With nothing drawn after them, what they showed (a typed key)
+// stayed off screen until the next input, so a window whose present was dropped draws again, at
+// most present_retries_max times in a row without one of its own shown: a hidden window that
+// shows none stops soon. Each window counts in a slot of its own, which its drawables carry as a
+// tag: a present landing after its window closed bumps a free slot, never freed memory.
+const PresentSlot = struct {
+    dropped: std.atomic.Value(u32) = .init(0),
+    shown: std.atomic.Value(u32) = .init(0),
+    taken: bool = false, // main thread only
+};
+const present_slots_max = 16;
 const present_retries_max = 15;
+var present_slots: [present_slots_max]PresentSlot = @splat(.{});
+var present_slot_key: u8 = 0;
 const present_checked_desc = objc.BlockDescriptor{ .size = @sizeOf(objc.Block) };
 const present_checked_block = objc.global_block(@ptrCast(&present_checked), &present_checked_desc);
 
+// Runs on a Metal thread.
 fn present_checked(block: *const objc.Block, drawable: Id) callconv(.c) void {
     std.debug.assert(block == &present_checked_block);
-    std.debug.assert(@intFromPtr(drawable) != 0);
+    const key: *const anyopaque = &present_slot_key;
+    const tag = @intFromPtr(objc.objc_getAssociatedObject(drawable, key) orelse return);
+    if (tag == 0 or tag > present_slots_max) return;
+    const slot = &present_slots[tag - 1];
     const shown = objc.msg_send(f64, drawable, "presentedTime", .{}) > 0;
-    _ = (if (shown) &presents_shown else &presents_dropped).fetchAdd(1, .release);
+    _ = (if (shown) &slot.shown else &slot.dropped).fetchAdd(1, .release);
+}
+
+fn present_slot_claim() ?u8 {
+    for (&present_slots, 0..) |*slot, i| {
+        if (slot.taken) continue;
+        slot.taken = true;
+        std.debug.assert(i < present_slots_max);
+        return @intCast(i);
+    }
+    return null;
 }
 
 // Dev tools: a frame drawn after a key reports when it reached the screen (frame_stats.zig).
@@ -369,10 +389,11 @@ pub const Renderer = struct {
     ring_offset: usize = 0,
     frame_offset: usize = 0,
     dirty: bool = true,
-    // presents_dropped as of the last check, presents_shown as of the last retry, and the retries
-    // since a present last showed.
+    // This window's present slot (null until its first frame, or when all are taken), its
+    // counts as of the last check, and the retries since one of its presents last showed.
+    present_slot: ?u8 = null,
     presents_dropped_seen: u32 = 0,
-    presents_shown_at_retry: u32 = std.math.maxInt(u32),
+    presents_shown_seen: u32 = 0,
     present_retries: u32 = 0,
     // The commit epoch this layer last presented a frame in its transaction; drawing waits
     // until that transaction commits.
@@ -683,6 +704,7 @@ pub const Renderer = struct {
     // came back +1 from a new*/Create call, so release exactly once; device last,
     // after the buffers/textures/pipelines built from it.
     pub fn deinit(self: *Renderer) void {
+        if (self.present_slot) |i| present_slots[i].taken = false;
         const owned = [_]Id{ self.command_queue, self.unit_vertex_buffer };
         for (owned) |obj| objc.msg_send(void, obj, "release", .{});
         for (&self.sets) |*set| set.deinit();
@@ -717,18 +739,35 @@ pub const Renderer = struct {
         display_link.wake_any(); // resume a mobile link paused while idle; no-op elsewhere
     }
 
-    // True once after a present the compositor dropped: the frame to draw again.
+    // True once after a present of this window the compositor dropped: the frame to draw again.
     pub fn take_dropped_present(self: *Renderer) bool {
-        const dropped = presents_dropped.load(.acquire);
+        const slot = &present_slots[self.present_slot orelse return false];
+        const shown = slot.shown.load(.acquire);
+        if (shown != self.presents_shown_seen) self.present_retries = 0;
+        self.presents_shown_seen = shown;
+        const dropped = slot.dropped.load(.acquire);
         if (dropped == self.presents_dropped_seen) return false;
         self.presents_dropped_seen = dropped;
-        const shown = presents_shown.load(.acquire);
-        if (shown != self.presents_shown_at_retry) self.present_retries = 0;
-        self.presents_shown_at_retry = shown;
         if (self.present_retries >= present_retries_max) return false;
         self.present_retries += 1;
         std.debug.assert(self.present_retries <= present_retries_max);
         return true;
+    }
+
+    // Tags the drawable with this window's slot and has Metal report whether it was shown.
+    fn check_present(self: *Renderer, drawable: Id) void {
+        if (self.present_slot == null) {
+            self.present_slot = present_slot_claim() orelse return;
+            const slot = &present_slots[self.present_slot.?];
+            self.presents_dropped_seen = slot.dropped.load(.acquire);
+            self.presents_shown_seen = slot.shown.load(.acquire);
+        }
+        const tag: usize = @as(usize, self.present_slot.?) + 1;
+        std.debug.assert(tag >= 1 and tag <= present_slots_max);
+        const key: *const anyopaque = &present_slot_key;
+        const value: Id = @ptrFromInt(tag);
+        objc.objc_setAssociatedObject(drawable, key, value, objc.OBJC_ASSOCIATION_ASSIGN);
+        objc.msg_send(void, drawable, "addPresentedHandler:", .{&present_checked_block});
     }
 
     pub fn draw_frame(
@@ -996,7 +1035,7 @@ pub const Renderer = struct {
             objc.OBJC_ASSOCIATION_RETAIN_NONATOMIC,
         );
         objc.msg_send(void, command_buffer, "addCompletedHandler:", .{&frame_completed_block});
-        objc.msg_send(void, drawable, "addPresentedHandler:", .{&present_checked_block});
+        self.check_present(drawable);
         if (comptime debug.tools) watch_present(drawable);
         // A layer presenting with the transaction (a resize step) is presented once the
         // work is scheduled, so the frame lands with the window's new geometry.

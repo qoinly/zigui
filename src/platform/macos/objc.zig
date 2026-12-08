@@ -72,6 +72,8 @@ pub extern "c" fn objc_msgSend() void;
 // Hangs `value` off `object` under the address `key`; a no-capture block reads it back from
 // the object it is handed (Metal's completion handler gets its command buffer).
 pub const OBJC_ASSOCIATION_RETAIN_NONATOMIC: usize = 1;
+// Stores the value as is, never retained or released: room for a small integer, not an object.
+pub const OBJC_ASSOCIATION_ASSIGN: usize = 0;
 pub extern "c" fn objc_setAssociatedObject(
     object: Id,
     key: *const anyopaque,
