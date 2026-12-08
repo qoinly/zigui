@@ -200,7 +200,10 @@ fonts at new sizes and weights, shaped lines, glyphs uploaded to the atlas, and 
 that grow to fit a bigger tree. For a view that opens on a keystroke, such as a command
 palette, that can be the slowest frame of the session. `zigui.warm(root, size)` lays out
 and records a tree in a pass that is then thrown away: nothing of it is drawn, hit or
-read by a screen reader, but what it cost to make stays paid. Call it from a view while
+read by a screen reader, keys and the wheel do not reach it, and the frame's flags are
+put back after it, but what it cost to make stays paid. Give it plain content (text,
+boxes, icons, lists): an input, a modal or a frosted bar does more than record, such as
+showing a native field, and the pass cannot take that back. Call it from a view while
 the app is idle, one tree per frame:
 
 ```zig

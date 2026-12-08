@@ -336,8 +336,9 @@ pub fn WindowRunner(comptime State: type, comptime views: Views(State)) type {
 }
 
 // The warm pass (zigui.warm): laid out and recorded like any tree, then every quad, glyph and
-// hitbox it added is dropped, and the screen reader never sees it. What stays is what it cost
-// to make them the first time: fonts, shaped lines, glyphs in the atlas, grown pools.
+// hitbox it added is dropped, the frame state it may have set is put back, and the screen reader
+// never sees it. What stays is what it cost to make them the first time: fonts, shaped lines,
+// glyphs in the atlas, grown pools. Keys, wheel and hover are kept from it while it runs.
 fn render_warm(
     w: *Window,
     builder: *paint.RenderBuilder,
@@ -346,23 +347,93 @@ fn render_warm(
     size: geometry.SizeF,
 ) paint.PaintError!void {
     std.debug.assert(size.width > 0 and size.height > 0);
-    const prims = builder.prims.items.len;
-    const sprites = builder.sprites.items.len;
-    const color_sprites = builder.color_sprites.items.len;
-    const hitboxes = pc.hitboxes.items.len;
-    const collecting = pc.semantics.collecting;
+    const kept = WarmKept.save(builder, pc);
+    defer kept.restore(builder, pc);
     pc.semantics.collecting = false;
-    defer {
-        pc.semantics.collecting = collecting;
-        builder.prims.shrinkRetainingCapacity(prims);
-        builder.sprites.shrinkRetainingCapacity(sprites);
-        builder.color_sprites.shrinkRetainingCapacity(color_sprites);
-        pc.hitboxes.shrinkRetainingCapacity(hitboxes);
-    }
+    pc.block_hover = true;
+    pc.block_keys = true;
+    pc.wheel_dx = 0;
+    pc.wheel_dy = 0;
     const bounds = geometry.BoundsF{ .origin = .{ .x = 0, .y = 0 }, .size = size };
     try node.render_at(&w.eng, builder, &w.theme, root, bounds, pc);
-    std.debug.assert(builder.prims.items.len >= prims);
+    std.debug.assert(builder.prims.items.len >= kept.prims);
 }
+
+// What a warm pass could change in the frame it runs in: list lengths (shrunk back, never
+// replaced, as the lists may have grown) and the per-frame flags and marks the kit sets.
+const WarmKept = struct {
+    prims: usize,
+    sprites: usize,
+    color_sprites: usize,
+    hitboxes: usize,
+    collecting: bool,
+    block_hover: bool,
+    block_keys: bool,
+    wheel_dx: f32,
+    wheel_dy: f32,
+    animating: bool,
+    redraw_at: ?f64,
+    cursor: custom_shell.CursorKind,
+    blur_modal: bool,
+    backdrop: [3]u32,
+    frost_count: u32,
+    layer_count: u32,
+    text_field_active: bool,
+    text_focus_ctx: ?*anyopaque,
+    text_focus_blur: ?*const fn (*anyopaque) void,
+    kbd_riders: f32,
+
+    fn save(builder: *const paint.RenderBuilder, pc: *const paint.PaintContext) WarmKept {
+        std.debug.assert(pc.frost_count <= pc.frost_marks.len);
+        std.debug.assert(pc.layer_count <= pc.layer_marks.len);
+        return .{
+            .prims = builder.prims.items.len,
+            .sprites = builder.sprites.items.len,
+            .color_sprites = builder.color_sprites.items.len,
+            .hitboxes = pc.hitboxes.items.len,
+            .collecting = pc.semantics.collecting,
+            .block_hover = pc.block_hover,
+            .block_keys = pc.block_keys,
+            .wheel_dx = pc.wheel_dx,
+            .wheel_dy = pc.wheel_dy,
+            .animating = pc.animating,
+            .redraw_at = pc.redraw_at,
+            .cursor = pc.cursor,
+            .blur_modal = pc.blur_modal,
+            .backdrop = .{ pc.backdrop_prims, pc.backdrop_sprites, pc.backdrop_color },
+            .frost_count = pc.frost_count,
+            .layer_count = pc.layer_count,
+            .text_field_active = pc.text_field_active,
+            .text_focus_ctx = pc.text_focus_ctx,
+            .text_focus_blur = pc.text_focus_blur,
+            .kbd_riders = pc.kbd_riders,
+        };
+    }
+
+    fn restore(self: WarmKept, builder: *paint.RenderBuilder, pc: *paint.PaintContext) void {
+        builder.prims.shrinkRetainingCapacity(self.prims);
+        builder.sprites.shrinkRetainingCapacity(self.sprites);
+        builder.color_sprites.shrinkRetainingCapacity(self.color_sprites);
+        pc.hitboxes.shrinkRetainingCapacity(self.hitboxes);
+        pc.semantics.collecting = self.collecting;
+        pc.block_hover = self.block_hover;
+        pc.block_keys = self.block_keys;
+        pc.wheel_dx = self.wheel_dx;
+        pc.wheel_dy = self.wheel_dy;
+        pc.animating = self.animating;
+        pc.redraw_at = self.redraw_at;
+        pc.cursor = self.cursor;
+        pc.blur_modal = self.blur_modal;
+        pc.backdrop_prims, pc.backdrop_sprites, pc.backdrop_color = self.backdrop;
+        pc.frost_count = self.frost_count;
+        pc.layer_count = self.layer_count;
+        pc.text_field_active = self.text_field_active;
+        pc.text_focus_ctx = self.text_focus_ctx;
+        pc.text_focus_blur = self.text_focus_blur;
+        pc.kbd_riders = self.kbd_riders;
+        std.debug.assert(builder.prims.items.len == self.prims);
+    }
+};
 
 // The one public entry: opens a custom-rendered window and owns the render loop.
 pub const App = struct {
