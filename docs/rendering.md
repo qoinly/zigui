@@ -203,8 +203,10 @@ and records a tree in a pass that is then thrown away: nothing of it is drawn, h
 read by a screen reader, keys and the wheel do not reach it, and the frame's flags are
 put back after it, but what it cost to make stays paid. Give it plain content (text,
 boxes, icons, lists): an input, a modal or a frosted bar does more than record, such as
-showing a native field, and the pass cannot take that back. Call it from a view while
-the app is idle, one tree per frame:
+showing a native field, and the pass cannot take that back. Give its nodes ids the
+visible UI does not use: per-node state the pass creates, such as hover and appear
+animations or drag callbacks, is not undone, and raw mouse and touch input is not held
+back from it. Call it from a view while the app is idle, one tree per frame:
 
 ```zig
 if (!app.palette_warmed and f.time > 0.25) {

@@ -90,8 +90,8 @@ pub const virtual_index_at = virtual_list_mod.index_at;
 // Lay `root` out at `size` and record it in a pass that is then thrown away: nothing of it is
 // drawn, hit or read by a screen reader, but the fonts, shaped lines and glyphs it needs are
 // ready before the view first shows. Plain content only (text, boxes, icons, lists): an input,
-// a modal or anything that shows a native field reaches past the pass. Call it from a view
-// while idle; one tree per frame.
+// a modal or anything that shows a native field reaches past the pass. Give its nodes ids the
+// visible UI does not use. Call it from a view while idle; one tree per frame.
 pub fn warm(root: *Node, size: SizeF) void {
     std.debug.assert(size.width > 0 and size.height > 0);
     const fc = frame_ctx.get();
