@@ -16,6 +16,7 @@ const label = @import("../render/label.zig");
 const input = @import("../input.zig");
 const background = @import("../background.zig");
 const debug = @import("../debug.zig");
+const frame_stats = @import("../frame_stats.zig");
 const semantics = @import("../semantics.zig");
 
 // The focused-field id a multi-line editor reports while it holds the soft keyboard.
@@ -601,6 +602,7 @@ pub const PaintContext = struct {
 
     pub fn on_key(self: *PaintContext, ev: custom_shell.KeyEvent) void {
         debug.note_input();
+        frame_stats.note_key();
         if (self.key_len < self.key_events.len) {
             self.key_events[self.key_len] = ev;
             self.key_len += 1;
@@ -1518,6 +1520,8 @@ fn paint_tick_thunk(p: ?*anyopaque) callconv(.c) void {
     // after the build: the view sets animating and its next redraw while it builds.
     defer if (comptime display_link.pauses_when_idle) display_link.publish_demand(@ptrCast(s), s.paint_ctx.demand_ms());
     custom_shell.release_grab_if_blurred();
+    const timed = if (comptime debug.tools) frame_stats.on() else false;
+    const begin_ns = if (timed) frame_stats.now_ns() else 0;
     const frame = s.paint_ctx.tick() orelse return;
     s.paint_ctx.cursor = .default; // consumer re-requests it while hovering an edge
     s.user_cb(s.user_ctx, s.paint_ctx, frame) catch return;
@@ -1533,7 +1537,9 @@ fn paint_tick_thunk(p: ?*anyopaque) callconv(.c) void {
     s.paint_ctx.wheel_dy = 0; // per-frame delta; consumer reads it in the callback above
     s.paint_ctx.wheel_dx = 0;
     custom_shell.apply_cursor(s.paint_ctx.cursor);
+    const built_ns = if (timed) frame_stats.now_ns() else 0;
     s.paint_ctx.draw_frame(frame);
+    if (timed) frame_stats.record(begin_ns, built_ns, frame_stats.now_ns());
     if (converge) {
         s.paint_ctx.request_redraw();
         wants_fast_poll = true;

@@ -106,6 +106,7 @@ pub fn step(pc: *paint.PaintContext, press_pending: bool) void {
         log.info("type: this platform has no type hook yet", .{});
         return;
     }
+    if (at == 0) log.info("type: first key", .{});
     at = s.end;
     std.debug.assert(interval_s > 0);
     next_s = pc.now_s + interval_s;

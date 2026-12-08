@@ -1,6 +1,8 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const display_link = @import("../../display_link.zig");
+const debug = @import("../../debug.zig");
+const frame_stats = @import("../../frame_stats.zig");
 const objc = @import("objc.zig");
 const primitives = @import("../../primitives.zig");
 const layers = @import("../../render/layers.zig");
@@ -280,6 +282,26 @@ fn frame_completed(block: *const objc.Block, command_buffer: Id) callconv(.c) vo
     // Returning quietly would strand a set: every later frame would wait out the timeout.
     if (semaphore == null) @panic("a completed command buffer lost its frame semaphore");
     _ = dispatch_semaphore_signal(semaphore.?);
+}
+
+// Dev tools: a frame drawn after a key reports when it reached the screen (frame_stats.zig).
+const frame_presented_desc = objc.BlockDescriptor{ .size = @sizeOf(objc.Block) };
+const frame_presented_block = objc.global_block(@ptrCast(&frame_presented), &frame_presented_desc);
+
+fn watch_present(drawable: Id) void {
+    comptime std.debug.assert(debug.tools);
+    std.debug.assert(@intFromPtr(drawable) != 0);
+    const arrival_ns = frame_stats.open_key() orelse return;
+    if (!frame_stats.watch(@intFromPtr(drawable), arrival_ns)) return;
+    objc.msg_send(void, drawable, "addPresentedHandler:", .{&frame_presented_block});
+}
+
+// Runs on a Metal thread. presentedTime is host time in seconds, 0 for a drawable never shown.
+fn frame_presented(block: *const objc.Block, drawable: Id) callconv(.c) void {
+    std.debug.assert(block == &frame_presented_block);
+    const presented_s = objc.msg_send(f64, drawable, "presentedTime", .{});
+    const presented_ns: u64 = if (presented_s > 0) @intFromFloat(presented_s * 1e9) else 0;
+    frame_stats.presented(@intFromPtr(drawable), presented_ns);
 }
 
 // CPU->GPU uniform for one external-frame draw; mirrors FrameUniform in
@@ -813,6 +835,7 @@ pub const Renderer = struct {
 
         // Drawable starvation: drop this frame, retry on next vsync.
         const drawable = objc.msg_send(?Id, self.layer, "nextDrawable", .{}) orelse return;
+        if (comptime debug.tools) frame_stats.mark_drawable();
         const texture = objc.msg_send(Id, drawable, "texture", .{});
 
         self.viewport_size = .{ @floatCast(bounds.size.width), @floatCast(bounds.size.height) };
@@ -935,6 +958,7 @@ pub const Renderer = struct {
             objc.OBJC_ASSOCIATION_RETAIN_NONATOMIC,
         );
         objc.msg_send(void, command_buffer, "addCompletedHandler:", .{&frame_completed_block});
+        if (comptime debug.tools) watch_present(drawable);
         // A layer presenting with the transaction (a resize step) is presented once the
         // work is scheduled, so the frame lands with the window's new geometry.
         if (objc.msg_send(bool, self.layer, "presentsWithTransaction", .{})) {

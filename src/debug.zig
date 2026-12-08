@@ -153,6 +153,15 @@ pub fn scroll_setting(buf: []u8) []const u8 {
     return out;
 }
 
+// Frame timing (frame_stats.zig): ZIGUI_FRAME_STATS, or debug.zigui.frame_stats on Android.
+pub fn frame_stats_setting(buf: []u8) []const u8 {
+    if (comptime !tools) return "";
+    std.debug.assert(buf.len >= 92);
+    const out = setting(buf, "debug.zigui.frame_stats", "ZIGUI_FRAME_STATS");
+    std.debug.assert(out.len <= buf.len);
+    return out;
+}
+
 // The first window's size in points, WxH: ZIGUI_WINDOW_SIZE, so a measured run has the same
 // window every time. Null when unset or not two numbers from 100 to 16384.
 pub fn window_size() ?[2]f32 {

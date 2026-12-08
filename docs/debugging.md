@@ -82,7 +82,8 @@ The text is typed as written, with `{enter}` `{tab}` `{backspace}` `{esc}` `{lef
 the properties `debug.zigui.type`, `debug.zigui.type_ms` and `debug.zigui.type_wait_ms`
 (a property holds at most 91 bytes); on iOS each one takes the `SIMCTL_CHILD_` prefix. The
 script is cut at 256 bytes (91 from an Android property) and typing stops at the cut. The log
-says `type: N bytes, a key every M ms` when it starts and `type: done` at the end. Linux (X11
+says `type: N bytes, a key every M ms` when it loads, `type: first key` when the first key goes
+in and `type: done` at the end. Linux (X11
 and Wayland), Android, iOS and macOS type; on Windows it logs
 `type: this platform has no type hook yet`. The soft keyboard has no arrow or Escape keys, so
 on iOS those reach a focused field not at all and a multi-line editor as key events.
@@ -106,6 +107,51 @@ ZIGUI_PRESS="Send" ZIGUI_SCROLL="830 650 -20 450" ./app
 `ZIGUI_WINDOW_SIZE=1408x880` opens the first window at that size in points, so measured runs
 all see the same window. Each side is 100 to 16384; any other value leaves the app's own size.
 On Android the property is `debug.zigui.window_size`.
+
+## Frame timing
+
+With the tools in the build, `ZIGUI_FRAME_STATS=1` (`debug.zigui.frame_stats` on Android) times
+every frame the window draws, and logs a summary of each figure:
+
+```text
+frames: 300 frames over 4.81 s
+frames: build n 300 min 0.412 p50 0.620 p95 0.951 p99 1.204 max 2.101
+frames: wait n 300 min 0.040 p50 0.061 p95 3.512 p99 4.002 max 8.725
+frames: draw n 300 min 0.130 p50 0.244 p95 0.410 p99 0.502 max 0.611
+frames: interval n 299 min 7.902 p50 8.333 p95 8.710 p99 16.664 max 16.701
+frames: key to present n 40 min 19.602 p50 20.110 p95 28.401 p99 28.903 max 29.011
+```
+
+| Figure | What it covers, in ms |
+|---|---|
+| `build` | the views building their trees, layout, and the kit recording quads and glyphs |
+| `wait` | the backend waiting for a free drawable before it can encode (Metal only; 0 elsewhere) |
+| `draw` | encoding the frame and submitting it to the GPU, on the CPU |
+| `interval` | from one frame's start to the next's, within a burst |
+| `key to present` | from a key reaching the UI to the first later frame on screen (Metal only) |
+
+`key to present` ends at the frame's `presentedTime` as Metal reports it. A summary comes every
+300 frames, at a normal exit on macOS and Linux, and for a burst of at least 10 frames once the
+next frame starts half a second or more after it (so the burst's summary waits for that frame).
+A gap of half a second or more is idle time, not an interval. The value is a list of words: a
+number from 10 to 4096 sets how many frames a summary covers, and `each` also logs a line per
+frame (`frame: at 4.0503 s build 0.620 wait 0.061 draw 0.244 ms`) and per timed key
+(`key: 20.110 ms to present`), for slicing a run by hand:
+
+```sh
+ZIGUI_FRAME_STATS="4096 each" ./app 2> frames.txt
+```
+
+Keys are timed only when the UI handles them, not when a native text field takes them (its
+text is drawn by the platform, not by the frame). Only the first key since the last one seen on
+screen is timed; a later key that arrives meanwhile shows in the same frame or after it, and the
+summary counts it as not timed. A frame the compositor reports as never shown does not close a
+key: the next frame that is shown does. A key from the type script arrives at the start of a
+frame; a real key arrives between frames and waits up to one refresh more for the next one.
+
+The figures are CPU time on the UI thread. They leave out the GPU's own time and the
+compositor's, which only `key to present` includes. With the tools out of the build none of this
+is compiled; with them in and the variable unset, a frame pays one flag test.
 
 ## Reading a dump
 
