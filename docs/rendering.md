@@ -188,7 +188,10 @@ edges, and so does a single-line field on Android, Linux and Windows. On macOS a
 the system draws a field's caret, so a focused field adds one wakeup a second on macOS
 and two on iOS, as a backstop. Each edit, paste or caret move asks for its own frame,
 so typing never waits on them. While the window is hidden or fully covered, none of
-these wakeups is scheduled; the window redraws when it shows again.
+these wakeups is scheduled and, on macOS, the idle interval is skipped too: a hidden
+window with nothing scheduled ticks only for a redraw request, input or a finished
+`background` job (`background.nudge` raises one by hand), and redraws when it shows
+again. State your own threads change while it is hidden is read then.
 
 On Metal, a frame the compositor reports as never shown (it can drop the first ones
 after a quiet spell) asks for another frame, up to 15 in a row until one shows, so the

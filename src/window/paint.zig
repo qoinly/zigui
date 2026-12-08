@@ -463,6 +463,14 @@ pub const PaintContext = struct {
         return self.handle.is_occluded();
     }
 
+    // demand_ms for the loop: a hidden window with nothing scheduled needs no idle wakeups.
+    pub fn loop_demand_ms(self: *const PaintContext) i32 {
+        const demand = self.demand_ms();
+        if (demand >= 0 or !self.occluded()) return demand;
+        std.debug.assert(demand == -1);
+        return display_link.demand_hidden;
+    }
+
     // What this window needs from its vsync link after a tick: 0 = the next frame (an
     // animation, or a redraw still pending), >0 = a scheduled redraw this many ms out,
     // -1 = nothing until input or a redraw request.
@@ -1531,7 +1539,9 @@ fn paint_tick_thunk(p: ?*anyopaque) callconv(.c) void {
     };
     // A link that pauses while idle learns this tick's demand on every exit, read
     // after the build: the view sets animating and its next redraw while it builds.
-    defer if (comptime display_link.pauses_when_idle) display_link.publish_demand(@ptrCast(s), s.paint_ctx.demand_ms());
+    defer if (comptime display_link.pauses_when_idle) {
+        display_link.publish_demand(@ptrCast(s), s.paint_ctx.loop_demand_ms());
+    };
     custom_shell.release_grab_if_blurred();
     const timed = if (comptime debug.tools) frame_stats.on() else false;
     const begin_ns = if (timed) frame_stats.now_ns() else 0;

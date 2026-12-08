@@ -259,10 +259,12 @@ fn new_timer() usize {
 }
 
 // Main thread, after each tick of the window whose RunState is `ctx`: 0 keeps vsync
-// pacing, >0 is its next scheduled redraw this many ms out, -1 is nothing scheduled.
+// pacing, >0 is its next scheduled redraw this many ms out, -1 is nothing scheduled, and
+// DEMAND_HIDDEN is nothing scheduled in a hidden window (no idle wakeups).
+const DEMAND_HIDDEN: i32 = @import("../../display_link.zig").demand_hidden;
 pub fn publish_demand(ctx: *anyopaque, demand_ms: i32) void {
     std.debug.assert(pthread_main_np() != 0);
-    std.debug.assert(demand_ms >= -1);
+    std.debug.assert(demand_ms >= DEMAND_HIDDEN);
     const slot = for (&g_slots) |*sl| {
         if (sl.ctx == ctx and sl.link != null) break sl;
     } else return;
@@ -278,11 +280,16 @@ pub fn publish_demand(ctx: *anyopaque, demand_ms: i32) void {
         slot.quiet += 1;
         return;
     }
+    _ = CVDisplayLinkStop(slot.link.?);
+    slot.idle = true;
+    // Hidden with nothing scheduled: no timer, the next redraw request restarts the link.
+    if (demand_ms == DEMAND_HIDDEN) {
+        slot.timer = 0;
+        return;
+    }
     const cap: i32 = @intCast(g_idle_cap_ms);
     const wait_ms: i32 = if (demand_ms < 0) cap else @min(demand_ms, cap);
     std.debug.assert(wait_ms >= FRAME_MS);
-    _ = CVDisplayLinkStop(slot.link.?);
-    slot.idle = true;
     slot.timer = new_timer();
     const when = dispatch_time(0, @as(i64, wait_ms) * std.time.ns_per_ms);
     dispatch_after_f(when, get_main_queue(), @ptrFromInt(slot.timer), &on_timer);

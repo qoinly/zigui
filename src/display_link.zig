@@ -24,6 +24,10 @@ pub const get_main_display_id = impl.get_main_display_id;
 // no-ops and the platform's own loop paces itself.
 pub const pauses_when_idle = @hasDecl(impl, "publish_demand");
 
+// A window that is hidden and has nothing scheduled: its link parks with no idle wakeups and
+// waits for a redraw request, input or a finished background job (the reveal is a redraw).
+pub const demand_hidden: i32 = -2;
+
 pub fn publish_demand(ctx: *anyopaque, demand_ms: i32) void {
     if (comptime pauses_when_idle) impl.publish_demand(ctx, demand_ms);
 }
