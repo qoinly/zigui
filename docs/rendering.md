@@ -191,7 +191,8 @@ so typing never waits on them.
 
 On Metal, a frame the compositor reports as never shown (it can drop the first ones
 after a quiet spell) asks for another frame, up to 15 in a row until one shows, so the
-last change does not stay off screen until the next input.
+last change does not stay off screen until the next input. A hidden window does not
+retry, and once a window has no retries left its dropped frames wake nothing.
 
 ## Warming a view before it shows
 

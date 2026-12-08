@@ -456,6 +456,13 @@ pub const PaintContext = struct {
         self.renderer.request_redraw();
     }
 
+    // Whether the window is fully covered or hidden: nothing it draws can be seen, so a caret
+    // blink or a poll waits for the occlusion flip, which redraws the window on reveal.
+    pub fn occluded(self: *const PaintContext) bool {
+        if (comptime !@hasDecl(CustomShellHandle, "is_occluded")) return false;
+        return self.handle.is_occluded();
+    }
+
     // What this window needs from its vsync link after a tick: 0 = the next frame (an
     // animation, or a redraw still pending), >0 = a scheduled redraw this many ms out,
     // -1 = nothing until input or a redraw request.
@@ -1117,7 +1124,10 @@ pub const PaintContext = struct {
         }
         if (self.animating) self.renderer.request_redraw();
         if (@hasDecl(renderer.Renderer, "take_dropped_present")) {
-            if (self.renderer.take_dropped_present()) self.renderer.request_redraw();
+            const pending = self.renderer.dropped_present_pending();
+            if (pending and self.renderer.take_dropped_present(self.occluded())) {
+                self.renderer.request_redraw();
+            }
         }
         // A background job finished: render once so the view's poll() picks up the
         // result. The edge is consumed here, on the loop's own thread.

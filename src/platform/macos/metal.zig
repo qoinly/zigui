@@ -293,6 +293,9 @@ fn frame_completed(block: *const objc.Block, command_buffer: Id) callconv(.c) vo
 const PresentSlot = struct {
     dropped: std.atomic.Value(u32) = .init(0),
     shown: std.atomic.Value(u32) = .init(0),
+    // The window will not draw again for a drop (retries used up, or it is hidden): a drop then
+    // wakes no display link, as each wake restarts every paused link for a few empty ticks.
+    retries_spent: std.atomic.Value(bool) = .init(false),
     taken: bool = false, // main thread only
 };
 const present_slots_max = 16;
@@ -311,14 +314,16 @@ fn present_checked(block: *const objc.Block, drawable: Id) callconv(.c) void {
     const slot = &present_slots[tag - 1];
     const shown = objc.msg_send(f64, drawable, "presentedTime", .{}) > 0;
     _ = (if (shown) &slot.shown else &slot.dropped).fetchAdd(1, .release);
+    if (shown) slot.retries_spent.store(false, .release); // seen again: retries are back
     // A link paused while idle would leave the retry to its idle timer, up to 250 ms away.
-    if (!shown) display_link.wake_any();
+    if (!shown and !slot.retries_spent.load(.acquire)) display_link.wake_any();
 }
 
 fn present_slot_claim() ?u8 {
     for (&present_slots, 0..) |*slot, i| {
         if (slot.taken) continue;
         slot.taken = true;
+        slot.retries_spent.store(false, .release);
         std.debug.assert(i < present_slots_max);
         return @intCast(i);
     }
@@ -741,19 +746,25 @@ pub const Renderer = struct {
         display_link.wake_any(); // resume a mobile link paused while idle; no-op elsewhere
     }
 
+    // Whether a present of this window was dropped since the last take: cheap, every tick.
+    pub fn dropped_present_pending(self: *const Renderer) bool {
+        const slot = &present_slots[self.present_slot orelse return false];
+        return slot.dropped.load(.acquire) != self.presents_dropped_seen;
+    }
+
     // True once after a present of this window the compositor dropped: the frame to draw again.
-    pub fn take_dropped_present(self: *Renderer) bool {
+    // A hidden window draws nothing anyone sees, so it does not retry.
+    pub fn take_dropped_present(self: *Renderer, occluded: bool) bool {
         const slot = &present_slots[self.present_slot orelse return false];
         const shown = slot.shown.load(.acquire);
         if (shown != self.presents_shown_seen) self.present_retries = 0;
         self.presents_shown_seen = shown;
-        const dropped = slot.dropped.load(.acquire);
-        if (dropped == self.presents_dropped_seen) return false;
-        self.presents_dropped_seen = dropped;
-        if (self.present_retries >= present_retries_max) return false;
-        self.present_retries += 1;
+        self.presents_dropped_seen = slot.dropped.load(.acquire);
+        const retry = !occluded and self.present_retries < present_retries_max;
+        if (retry) self.present_retries += 1;
+        slot.retries_spent.store(!retry or self.present_retries >= present_retries_max, .release);
         std.debug.assert(self.present_retries <= present_retries_max);
-        return true;
+        return retry;
     }
 
     // Tags the drawable with this window's slot and has Metal report whether it was shown.
