@@ -380,6 +380,7 @@ pub const App = struct {
     pub fn init(opts: Options) !*App {
         std.debug.assert(opts.size[0] > 0);
         std.debug.assert(opts.size[1] > 0);
+        const size = debug.window_size() orelse opts.size;
         const alloc = gpa;
         const self = try alloc.create(App);
         errdefer alloc.destroy(self);
@@ -394,8 +395,8 @@ pub const App = struct {
         const handle = try window.open_custom_shell(.{
             .title = opts.title,
             .app_id = opts.app_id,
-            .width = @floatCast(opts.size[0]),
-            .height = @floatCast(opts.size[1]),
+            .width = @floatCast(size[0]),
+            .height = @floatCast(size[1]),
             .min_width = if (opts.min_size) |m| @floatCast(m[0]) else MIN_W,
             .min_height = if (opts.min_size) |m| @floatCast(m[1]) else MIN_H,
             .chrome = .custom,
@@ -424,7 +425,7 @@ pub const App = struct {
         self.win.pc.icon_system.set_source(.bundled);
         self.win.id = 1;
         self.win.set_title(opts.title);
-        self.main_size = opts.size;
+        self.main_size = size;
         if (opts.min_size) |m| self.main_min = m;
         self.app_id_len = @min(opts.app_id.len, self.app_id_buf.len); // a longer one is cut
         @memcpy(self.app_id_buf[0..self.app_id_len], opts.app_id[0..self.app_id_len]);

@@ -144,6 +144,21 @@ pub fn type_script(buf: []u8) []const u8 {
     return out;
 }
 
+// The first window's size in points, WxH: ZIGUI_WINDOW_SIZE, so a measured run has the same
+// window every time. Null when unset or not two numbers from 100 to 16384.
+pub fn window_size() ?[2]f32 {
+    if (comptime !tools) return null;
+    var buf: [92]u8 = undefined;
+    const value = setting(&buf, "debug.zigui.window_size", "ZIGUI_WINDOW_SIZE");
+    const raw = std.mem.trim(u8, value, " ");
+    const x = std.mem.indexOfScalar(u8, raw, 'x') orelse return null;
+    const w = std.fmt.parseInt(u16, raw[0..x], 10) catch return null;
+    const h = std.fmt.parseInt(u16, raw[x + 1 ..], 10) catch return null;
+    if (w < 100 or h < 100 or w > 16384 or h > 16384) return null;
+    std.debug.assert(x < raw.len);
+    return .{ @floatFromInt(w), @floatFromInt(h) };
+}
+
 // The pause between typed keys: ZIGUI_TYPE_MS (debug.zigui.type_ms on Android), 80 ms by default.
 pub fn type_interval_s() f64 {
     return ms_setting("debug.zigui.type_ms", "ZIGUI_TYPE_MS", 80, 10, 5000);

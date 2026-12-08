@@ -87,6 +87,12 @@ and Wayland), Android, iOS and macOS type; on Windows it logs
 `type: this platform has no type hook yet`. The soft keyboard has no arrow or Escape keys, so
 on iOS those reach a focused field not at all and a multi-line editor as key events.
 
+## Window size
+
+`ZIGUI_WINDOW_SIZE=1408x880` opens the first window at that size in points, so measured runs
+all see the same window. Each side is 100 to 16384; any other value leaves the app's own size.
+On Android the property is `debug.zigui.window_size`.
+
 ## Reading a dump
 
 A dump covers every region of one frame: the titlebar if the app draws one, the
