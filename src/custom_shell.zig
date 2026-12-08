@@ -147,6 +147,14 @@ pub fn dev_inject_key(ev: KeyEvent) bool {
     return false;
 }
 
+// Dev tools (the press script's {hide} step): hide the app for 10 s, as Cmd+H does, so a run
+// can check what a hidden window still draws. False where there is no such hook (macOS only).
+pub fn dev_hide_app() bool {
+    if (comptime builtin.os.tag != .macos or builtin.abi.isAndroid()) return false;
+    impl.dev_hide_app();
+    return true;
+}
+
 // Replace bytes [a, b) of the focused field with `text` (accept a completion). No-op elsewhere.
 pub fn text_field_replace(a: usize, b: usize, text: []const u8) void {
     if (builtin.os.tag == .linux or builtin.os.tag == .macos) impl.text_field_replace(a, b, text);

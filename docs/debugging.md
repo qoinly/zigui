@@ -56,6 +56,8 @@ Each step logs `press "History": done` (or `not found` after 4 s, or `refused`).
 builds the semantics tree only while it has a press to make: not while a `{type}` step hands over
 to the type script, and not after its last press, so frames around it cost what they would
 without it. With the `semantics` toggle on as well, the tree is also dumped 1 s after each step.
+A `{hide}` step hides the app for 10 s as Cmd+H does, then shows it again (macOS; elsewhere it
+logs `no hook here`), so a run can check what a hidden window still draws.
 
 ## Typing into the focused field
 
@@ -135,8 +137,10 @@ frames: key to present n 40 min 19.602 p50 20.110 p95 28.401 p99 28.903 max 29.0
 next frame starts half a second or more after it (so the burst's summary waits for that frame).
 A gap of half a second or more is idle time, not an interval. The value is a list of words: a
 number from 10 to 4096 sets how many frames a summary covers, and `each` also logs a line per
-frame (`frame: at 4.0503 s build 0.620 wait 0.061 draw 0.244 ms`) and per timed key
-(`key: 20.110 ms to present`), for slicing a run by hand:
+frame (`frame: at 4.0503 s build 0.620 wait 0.061 draw 0.244 ms`), per timed key
+(`key: 20.110 ms to present`), and, at the first tick 2 s or more after the last such line, how
+many paint-loop ticks came in between, drawn or not (`ticks: 4 in 12.0 s`), for slicing a run by
+hand:
 
 ```sh
 ZIGUI_FRAME_STATS="4096 each" ./app 2> frames.txt

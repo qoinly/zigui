@@ -1544,6 +1544,7 @@ fn paint_tick_thunk(p: ?*anyopaque) callconv(.c) void {
     };
     custom_shell.release_grab_if_blurred();
     const timed = if (comptime debug.tools) frame_stats.on() else false;
+    if (timed) frame_stats.note_tick();
     const begin_ns = if (timed) frame_stats.now_ns() else 0;
     const frame = s.paint_ctx.tick() orelse return;
     s.paint_ctx.cursor = .default; // consumer re-requests it while hovering an edge

@@ -11,6 +11,7 @@ const node = @import("node.zig");
 const paint = @import("window/paint.zig");
 const frame_ctx = @import("frame_ctx.zig");
 const debug = @import("debug.zig");
+const custom_shell = @import("custom_shell.zig");
 const dev_type = @import("dev_type.zig");
 const primitives = @import("primitives.zig");
 const label_render = @import("render/label.zig");
@@ -812,6 +813,8 @@ pub fn press_finished() bool {
 
 // The step that hands over to the type script: the presses after it run once the typing is done.
 const type_step = "{type}";
+// The step that hides the app (macOS), to see what a hidden window still draws.
+const hide_step = "{hide}";
 
 fn is_type_step(text: []const u8, pos: usize) bool {
     std.debug.assert(pos <= text.len);
@@ -857,6 +860,13 @@ fn press_step(st: *State) void {
     const end = std.mem.indexOfScalarPos(u8, press_text, press_pos, '|') orelse press_text.len;
     const want = press_text[press_pos..end];
     std.debug.assert(end >= press_pos);
+    if (std.mem.eql(u8, want, hide_step)) {
+        const hidden = custom_shell.dev_hide_app();
+        log.info("press \"{s}\": {s}", .{ want, if (hidden) "done" else "no hook here" });
+        press_pos = @min(end + 1, press_text.len);
+        press_next_s = st.now_s + press_interval_s;
+        return pc.request_redraw_after(press_interval_s);
+    }
     if (std.mem.eql(u8, want, type_step)) {
         if (!dev_type.done()) return pc.request_redraw_after(0.25);
         press_pos = @min(end + 1, press_text.len);

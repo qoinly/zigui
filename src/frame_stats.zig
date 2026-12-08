@@ -117,6 +117,27 @@ pub fn now_ns() u64 {
     return @as(u64, @intCast(ts.tv_sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.tv_nsec));
 }
 
+// Display-link ticks, drawn or not, and when they were last reported: an idle or hidden window
+// should take next to none, and a frame count alone cannot show the empty ones.
+var tick_count: u32 = 0;
+var ticks_since_ns: u64 = 0;
+const ticks_report_ns: u64 = 2 * std.time.ns_per_s;
+
+// A tick of the paint loop. With `each`, every 2 s or more it logs how many came in between.
+pub fn note_tick() void {
+    comptime std.debug.assert(debug.tools);
+    const now = now_ns();
+    if (ticks_since_ns == 0) ticks_since_ns = now;
+    tick_count +|= 1;
+    const span_ns = now -| ticks_since_ns;
+    if (span_ns < ticks_report_ns or !settings.?.each) return;
+    const span_s = @as(f64, @floatFromInt(span_ns)) / std.time.ns_per_s;
+    log.info("ticks: {d} in {d:.1} s", .{ tick_count, span_s });
+    tick_count = 0;
+    ticks_since_ns = now;
+    std.debug.assert(tick_count == 0);
+}
+
 // A frame drawn: `begin` before its build, `built` once the views were laid out, `end` once the
 // backend submitted it.
 pub fn record(begin_ns: u64, built_ns: u64, end_ns: u64) void {

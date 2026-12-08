@@ -630,6 +630,37 @@ pub fn dev_inject_key(ev: KeyEvent) void {
     d.on_key(if (first) |v| view_ctx(v, d.ctx) else d.ctx, ev);
 }
 
+// Dev tools: the press script's {hide} step. The app shows itself again after dev_hide_s, so a
+// run reads, at the first tick back, how many ticks the hidden spell took.
+const dev_hide_s: i64 = 10;
+extern "c" var _dispatch_main_q: anyopaque;
+extern "c" fn dispatch_time(when: u64, delta: i64) u64;
+extern "c" fn dispatch_after_f(
+    when: u64,
+    queue: *anyopaque,
+    ctx: ?*anyopaque,
+    work: *const fn (?*anyopaque) callconv(.c) void,
+) void;
+
+pub fn dev_hide_app() void {
+    comptime std.debug.assert(debug.tools);
+    shared_app_send("hide:");
+    const when = dispatch_time(0, dev_hide_s * std.time.ns_per_s);
+    dispatch_after_f(when, &_dispatch_main_q, null, &dev_unhide_app);
+}
+
+fn dev_unhide_app(_: ?*anyopaque) callconv(.c) void {
+    comptime std.debug.assert(debug.tools);
+    shared_app_send("unhide:");
+}
+
+fn shared_app_send(comptime selector: [:0]const u8) void {
+    const NSApp = objc.get_class("NSApplication") orelse return;
+    const app = objc.msg_send(Id, NSApp, "sharedApplication", .{});
+    std.debug.assert(@intFromPtr(app) != 0);
+    objc.msg_send(void, app, selector, .{@as(?Id, null)});
+}
+
 const NSNotFound: NSUInteger = std.math.maxInt(NSInteger);
 
 fn editor_key(editor: Id, ev: KeyEvent) void {
