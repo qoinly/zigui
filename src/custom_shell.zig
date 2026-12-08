@@ -237,6 +237,13 @@ pub fn safe_area_insets() @import("geometry.zig").Insets {
     return .{};
 }
 
+// The corner an iPad window's system controls take beyond the safe area (iPadOS 26+ windowed
+// apps); zero everywhere else.
+pub fn window_controls_inset() @import("geometry.zig").Insets {
+    if (comptime builtin.os.tag == .ios) return impl.window_controls_inset();
+    return .{};
+}
+
 // The soft-keyboard inset in points (0 when hidden / not applicable), for keyboard-aware
 // scrolling and for a dialog with a text field to sit above it. Android and iOS report it.
 pub fn keyboard_inset() f32 {

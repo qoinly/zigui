@@ -124,6 +124,7 @@ next frame.
 | `arena` | `Allocator` | per-frame arena (the facade builders use it for you) |
 | `time` | `f64` | monotonic seconds, for time-based animation with `zigui.animate` |
 | `hovered_id` | `[]const u8` | the topmost `hover_id` box under the pointer, for reveal-on-hover (see [Layout](layout.md)) |
+| `window_controls` | `Insets` | room an iPad window's own controls take beyond `body`; see [iOS](ios.md#ipad) |
 
 `f.text_width(s, opts)` returns the single-line width of `s` in the given text
 style (the same `Txt` options `zigui.text` takes). Use it when a box has to size

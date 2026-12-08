@@ -215,6 +215,13 @@ The async results (a picked file, a biometric outcome) are read once per frame t
   colors, `hovered_id`), and a two-finger scroll or a wheel scrolls the region under it.
 - `links.share_text` shows its sheet as a popover in the middle of the window, as UIKit wants
   an anchor for one on iPad.
+- A window that does not fill the screen (Split View, a windowed app on iPadOS 26 and later)
+  has its close, minimize and resize controls in its top left corner, over the top bar's
+  row. `f.window_controls` says how much room they take beyond `f.body`: `.left` is how far
+  that row's leading content starts past `f.body.origin.x`, `.top` how far the row would move
+  down instead (UIKit's safe area adapted to the corner, horizontally or vertically). Both are
+  0 in a full-screen scene. `cupertino.nav_bar` (and `adaptive.page`) moves its back button
+  and inline title past `.left` on its own; a bar the app draws itself uses the field.
 
 ## App Swift and frameworks
 

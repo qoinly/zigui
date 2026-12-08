@@ -258,7 +258,10 @@ fn vc_did_layout(vc: Id, _: objc.Sel) callconv(.c) void {
     const e = objc.msg_send(EdgeInsets, view, "safeAreaInsets", .{});
     std.debug.assert(b.size.width >= 0 and b.size.height >= 0);
     const now = Layout{ .w = b.size.width, .h = b.size.height, .top = e.top, .left = e.left, .bottom = e.bottom, .right = e.right };
-    if (g_layout) |was| if (std.meta.eql(was, now)) return;
+    const controls = window_controls_of(view, e);
+    const controls_moved = !std.meta.eql(controls, g_window_controls);
+    g_window_controls = controls;
+    if (g_layout) |was| if (std.meta.eql(was, now) and !controls_moved) return;
     g_layout = now;
     custom_shell.request_redraw();
 }
@@ -297,6 +300,38 @@ pub fn take_hardware_keys() void {
     const vc = g_root_vc orelse return;
     std.debug.assert(@intFromPtr(vc) != 0);
     _ = objc.msg_send(bool, vc, "becomeFirstResponder", .{});
+}
+
+// The corner the system's window controls take (iPadOS 26+ windowed apps), beyond the safe
+// area: left is how far leading content in the top bar's row starts from the safe edge, top how
+// far the row would move down instead. UIKit gives both as the safe area adapted to the corner.
+var g_window_controls: EdgeInsets = .{ .top = 0, .left = 0, .bottom = 0, .right = 0 };
+
+pub fn window_controls() EdgeInsets {
+    std.debug.assert(g_window_controls.left >= 0);
+    std.debug.assert(g_window_controls.top >= 0);
+    return g_window_controls;
+}
+
+// UIViewLayoutRegionAdaptivityAxis.
+const adapt_horizontal: objc.NSUInteger = 1;
+const adapt_vertical: objc.NSUInteger = 2;
+
+fn window_controls_of(view: Id, safe: EdgeInsets) EdgeInsets {
+    std.debug.assert(@intFromPtr(view) != 0);
+    std.debug.assert(safe.top >= 0);
+    const none: EdgeInsets = .{ .top = 0, .left = 0, .bottom = 0, .right = 0 };
+    const Region = objc.get_class("UIViewLayoutRegion") orelse return none; // before iOS 26
+    const insets_sel = objc.sel("edgeInsetsForLayoutRegion:");
+    if (!objc.msg_send(bool, view, "respondsToSelector:", .{insets_sel})) return none;
+    const sel = "safeAreaLayoutRegionWithCornerAdaptation:";
+    const across = objc.msg_send(Id, Region, sel, .{adapt_horizontal});
+    const down = objc.msg_send(Id, Region, sel, .{adapt_vertical});
+    const h = objc.msg_send(EdgeInsets, view, "edgeInsetsForLayoutRegion:", .{across});
+    const v = objc.msg_send(EdgeInsets, view, "edgeInsetsForLayoutRegion:", .{down});
+    const top = @max(v.top - safe.top, 0);
+    const left = @max(h.left - safe.left, 0);
+    return .{ .top = top, .left = left, .bottom = 0, .right = 0 };
 }
 
 fn ensure_root_vc_class() ?objc.Class {

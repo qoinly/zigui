@@ -156,14 +156,15 @@ pub fn render(b: *RenderBuilder, x: f32, y: f32, w: f32, opts: Options) RenderEr
         if (opts.paint) |p| try scroll_edge(b, p, x, w, band_h, frost_strength, opts.theme);
     }
     const large_y = top + IOS_NAV_H - lift;
-    const room = title_room(x, w, opts);
+    const lead = controls_lead(x, w);
+    const room = title_room(x + lead, w - lead, opts);
     try render_titles(b, x, w, top, large_y, opts, small_a, large_a, room);
     if (opts.search) |hint| {
         if (search_a > 0.01) try render_search(b, x, w, search_y, hint, search_a, opts.theme);
     }
     // Circle glass buttons (additive, any style): back at the left, optional action right.
     // Placed by `geometry`, which the screen reader's elements read too.
-    const geo = geometry(x, w, top, opts);
+    const geo = geometry(x + lead, w - lead, top, opts);
     if (geo.back) |at| {
         if (opts.show_back) {
             const back = navigator.request_back;
@@ -285,7 +286,20 @@ pub fn emit_semantics(
     std.debug.assert(opts.actions.len <= MAX_ACTIONS);
     if (builtin.os.tag != .ios) return;
     const top: f32 = @floatCast(custom_shell.safe_area_insets().top);
-    emit_at(sink, geometry(x, w, top, opts), opts, back_ctx);
+    const lead = controls_lead(x, w);
+    emit_at(sink, geometry(x + lead, w - lead, top, opts), opts, back_ctx);
+}
+
+// How far the nav row's leading items move right to clear an iPad window's system controls,
+// which sit in that row at the window's top left corner. 0 for a bar away from that corner.
+fn controls_lead(x: f32, w: f32) f32 {
+    std.debug.assert(w > 0);
+    const controls = custom_shell.window_controls_inset();
+    std.debug.assert(controls.left >= 0);
+    if (controls.left == 0) return 0;
+    const clear = custom_shell.safe_area_insets().left + controls.left;
+    const lead = @max(clear - (x + IOS_EDGE), 0);
+    return @min(lead, w / 2);
 }
 
 // What emit_semantics writes for a placed bar, on any host: tests read it there.

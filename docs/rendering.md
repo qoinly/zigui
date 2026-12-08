@@ -44,6 +44,7 @@ Each view fn receives a `*Frame`. Read it for layout; do not store it.
 | `theme` | `*const Theme` | active theme |
 | `arena` | `std.mem.Allocator` | the per-frame arena |
 | `time` | `f64` | monotonic seconds, for time-based animation |
+| `window_controls` | `Insets` | the corner an iPad window's system controls take beyond `body` |
 
 ## The pass pipeline
 

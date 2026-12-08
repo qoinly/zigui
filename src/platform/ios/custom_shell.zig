@@ -102,6 +102,13 @@ pub fn safe_area_insets() geometry.Insets {
     };
 }
 
+pub fn window_controls_inset() geometry.Insets {
+    const e = ios_app.window_controls();
+    std.debug.assert(e.left >= 0);
+    std.debug.assert(e.top >= 0);
+    return .{ .left = @floatCast(e.left), .top = @floatCast(e.top) };
+}
+
 // How far the soft keyboard reaches up from the screen's bottom, in points (0 when it is
 // closed), so a focused field or a dialog with one can stay above it. UIKit reports it only
 // through a notification, so an observer keeps it, set up the first time it is asked for.

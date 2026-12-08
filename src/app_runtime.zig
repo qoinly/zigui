@@ -36,6 +36,10 @@ pub const Frame = struct {
     time: f64, // monotonic seconds, for time-based animation (with zigui.animate)
     hovered_id: []const u8 = "", // topmost hover-id box under the pointer (reveal-on-hover)
     fold: FoldPosture = .flat, // foldable posture from the hinge sensor; flat on non-foldables
+    // The corner an iPad window's system controls (iPadOS 26+ windowed apps) take beyond the
+    // body: in the top bar's row, leading content starts `.left` past `body.origin.x`, or the
+    // row moves `.top` down. Zero on every other platform and in a full-screen scene.
+    window_controls: geometry.Insets = .{},
     measurer: ?*anyopaque = null,
 
     // A label's single-line width, for views that size around their text at build time.
@@ -278,6 +282,7 @@ pub fn WindowRunner(comptime State: type, comptime views: Views(State)) type {
                     fold_mod.poll();
                     break :blk fold_mod.posture();
                 },
+                .window_controls = custom_shell.window_controls_inset(),
             };
             // non-null whenever State != void (the loop is started from a real pointer)
             const st: State = if (State == void) {} else @ptrCast(@alignCast(w.user_state.?));
