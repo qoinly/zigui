@@ -311,6 +311,8 @@ fn present_checked(block: *const objc.Block, drawable: Id) callconv(.c) void {
     const slot = &present_slots[tag - 1];
     const shown = objc.msg_send(f64, drawable, "presentedTime", .{}) > 0;
     _ = (if (shown) &slot.shown else &slot.dropped).fetchAdd(1, .release);
+    // A link paused while idle would leave the retry to its idle timer, up to 250 ms away.
+    if (!shown) display_link.wake_any();
 }
 
 fn present_slot_claim() ?u8 {
