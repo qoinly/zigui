@@ -187,7 +187,8 @@ interval. A focused multi-line editor adds two wakeups a second, at its caret's 
 edges, and so does a single-line field on Android, Linux and Windows. On macOS and iOS
 the system draws a field's caret, so a focused field adds one wakeup a second on macOS
 and two on iOS, as a backstop. Each edit, paste or caret move asks for its own frame,
-so typing never waits on them.
+so typing never waits on them. While the window is hidden or fully covered, none of
+these wakeups is scheduled; the window redraws when it shows again.
 
 On Metal, a frame the compositor reports as never shown (it can drop the first ones
 after a quiet spell) asks for another frame, up to 15 in a row until one shows, so the

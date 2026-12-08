@@ -1836,6 +1836,7 @@ const PUSHED_POLL_S: f64 = if (builtin.os.tag == .macos) 1 else 0.5;
 
 fn field_frames(pc: *custom_paint.PaintContext) void {
     std.debug.assert(pc.now_s >= 0);
+    if (pc.occluded()) return;
     if (comptime builtin.os.tag == .ios or builtin.os.tag == .macos) {
         std.debug.assert(PUSHED_POLL_S > 0);
         pc.request_redraw_after(PUSHED_POLL_S);

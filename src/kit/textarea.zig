@@ -2343,7 +2343,7 @@ pub fn render(
     // animating every frame (so a focused-but-idle editor renders ~2×/s, not 125×/s).
     if (st.dragging) {
         p.animating = true;
-    } else if (st.focused) {
+    } else if (st.focused and !p.occluded()) {
         p.request_redraw_after(next_blink_edge_s(st, p.now_s));
     }
 
