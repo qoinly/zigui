@@ -222,6 +222,7 @@ or read OS drag-and-drop with `zigui.dropped_files()` ([Input](input.md#file-dro
 |---|---|
 | `napi.qr.scan(prompt)` | open the camera scanner over the app (it asks for the camera itself) |
 | `napi.qr.result()` | `?Outcome` = `text` (the bytes, valid until the next scan), `cancelled`, `denied`, `unavailable`; read once |
+| `napi.qr.wipe()` | zero every copy of the last scan's bytes zigui keeps, for a code that held a secret; `.text` reads as zeros after (managed-memory copies such as the Java string or AVFoundation's results can't be zeroed) |
 
 Android needs `include_qr_scanner` and a manifest entry (see
 [docs/android.md](android.md#qr-scanner)). iOS reads codes with the system detector

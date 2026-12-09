@@ -341,6 +341,12 @@ fn finish(code: i32) void {
     cs.request_redraw(); // wake the idle loop so the app's next poll lands the outcome
 }
 
+pub fn wipe() void {
+    std.crypto.secureZero(u8, &g_text);
+    g_text_len = 0;
+    std.debug.assert(std.mem.allEqual(u8, &g_text, 0));
+}
+
 pub fn take_result() ?Taken {
     if (g_code == 0) return null;
     const code = g_code;

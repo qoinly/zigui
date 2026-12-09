@@ -108,6 +108,17 @@ pub fn on_native_result(code: i32) void {
 
 pub const Taken = struct { code: i32, text: []const u8 };
 
+pub fn wipe() void {
+    std.crypto.secureZero(u8, &g_text);
+    // A camera thread mid-decode owns g_work and g_found; what it finds now was never handed out.
+    if (g_busy.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return;
+    defer g_busy.store(false, .release);
+    std.crypto.secureZero(u8, &g_found);
+    std.crypto.secureZero(u8, &g_work);
+    g_found_len = 0;
+    std.debug.assert(std.mem.allEqual(u8, &g_text, 0));
+}
+
 // The outcome, read once; null while the scanner is still open (or was never opened).
 pub fn take_result() ?Taken {
     if (g_code == 0) return null;

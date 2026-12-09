@@ -22,6 +22,13 @@ pub fn scan(prompt: []const u8) void {
     if (@hasDecl(impl, "scan")) impl.scan(prompt) else p.unsupported("qr.scan");
 }
 
+// Zeroes every copy of the last scan's bytes zigui keeps, for a code that held a secret (a
+// recovery phrase); managed-memory copies (the Java string, AVFoundation's results) can't be.
+// The text result() handed out reads as zeros after.
+pub fn wipe() void {
+    if (@hasDecl(impl, "wipe")) impl.wipe();
+}
+
 // The scan's outcome, read once; null until the scanner closes.
 pub fn result() ?Outcome {
     if (@hasDecl(impl, "take_result")) {

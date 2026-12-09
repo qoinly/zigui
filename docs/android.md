@@ -431,6 +431,10 @@ if (zigui.napi.qr.result()) |outcome| switch (outcome) {
 };
 ```
 
+For a code that holds a secret (a recovery phrase), call `napi.qr.wipe()` once the bytes are
+used: it zeroes every copy zigui keeps (managed-memory copies such as the Java string can't be
+zeroed), and the slice `.text` handed out reads as zeros after.
+
 The scanner is its own activity (`ZiguiQrScanActivity`): it asks for `CAMERA` on first
 use (a refusal ends the scan as `.denied`), stops the camera in `onPause`, and closes
 itself on the first code it reads. It uses Camera2 from the framework, with no library and
