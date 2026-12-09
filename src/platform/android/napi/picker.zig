@@ -115,9 +115,9 @@ pub fn on_native_cancel() void {
 }
 
 // --- save (ACTION_CREATE_DOCUMENT) ---------------------------------------------------
-// The app writes the bytes to its own temp file and hands the path here; ZiguiActivity
-// copies that file to the user-chosen location (a content:// the native side can't open),
-// then reports the outcome through on_native_save.
+// save_file hands over a path the app wrote; save_bytes hands over the bytes themselves.
+// ZiguiActivity writes either to the user-chosen location (a content:// the native side
+// can't open), then reports the outcome through on_native_save.
 var g_save_pending: bool = false;
 var g_save_outcome: ?SaveOutcome = null;
 
@@ -146,6 +146,56 @@ pub fn save_file(name: []const u8, src_path: []const u8) void {
     // Last: the activity reports a save that cannot start right away, inside this call.
     t.CallVoidMethodA(env, c.activity, mid, &args);
     std.debug.assert(g_save_pending or g_save_outcome == .failed); // started, or could not
+}
+
+// The most a save from memory carries: the bytes cross JNI as one byte[].
+pub const save_bytes_max: u32 = 64 * 1024 * 1024;
+
+// Launch the create-document picker to save `bytes` under `name`. The bytes go over as a
+// Java byte[] the activity holds until the user picks, then writes to the chosen content
+// URI and zeroes; they are never written to the app's own storage. The caller may wipe its
+// buffer once this returns. A call while a save is in flight is ignored.
+pub fn save_bytes(name: []const u8, mime: []const u8, bytes: []const u8) void {
+    std.debug.assert(name.len > 0);
+    std.debug.assert(bytes.len > 0);
+    if (g_save_pending) return;
+    if (bytes.len > save_bytes_max) return save_failed();
+    const c = util.ctx() orelse return save_failed();
+    const env = c.env;
+    const t = env.*;
+    const jname = util.jstr(env, name) orelse return save_failed();
+    defer t.DeleteLocalRef(env, jname);
+    const jmime = util.jstr(env, mime) orelse return save_failed();
+    defer t.DeleteLocalRef(env, jmime);
+    const len: jni.jint = @intCast(bytes.len);
+    const jbytes = t.NewByteArray(env, len) orelse {
+        t.ExceptionClear(env); // an OutOfMemoryError
+        return save_failed();
+    };
+    defer t.DeleteLocalRef(env, jbytes);
+    t.SetByteArrayRegion(env, jbytes, 0, len, bytes.ptr);
+    const act_cls = t.GetObjectClass(env, c.activity) orelse return save_failed();
+    defer t.DeleteLocalRef(env, act_cls);
+    const sig = "(Ljava/lang/String;Ljava/lang/String;[B)V";
+    const mid = t.GetMethodID(env, act_cls, "startSaveBytes", sig) orelse {
+        t.ExceptionClear(env); // a shell without the method
+        return save_failed();
+    };
+    var args = [_]jni.jvalue{ .{ .l = jname }, .{ .l = jmime }, .{ .l = jbytes } };
+    g_save_outcome = null;
+    g_save_pending = true;
+    // Last: the activity reports a save that cannot start right away, inside this call.
+    t.CallVoidMethodA(env, c.activity, mid, &args);
+    std.debug.assert(g_save_pending or g_save_outcome == .failed); // started, or could not
+}
+
+// A save that never reached the picker: report it, so a caller polling never waits forever.
+fn save_failed() void {
+    g_save_pending = false;
+    g_save_outcome = .failed;
+    std.debug.assert(!g_save_pending);
+    display_link.wake_any(); // safe off the UI thread, where ctx() refuses the call
+    background.nudge();
 }
 
 pub fn save_pending() bool {

@@ -142,10 +142,50 @@ Names are `"camera"`, `"microphone"`, `"photos"`, `"notifications"`,
 | `napi.picker.pending()` | whether a pick is in flight |
 | `napi.picker.take_file()` | `?PickedFile { name, path }` once the user picks; the picker imports a readable local copy |
 | `napi.picker.save_file(name, src_path)` | save `src_path`'s contents where the user picks, named `name` (Android's create-document; iOS's document picker in export mode) |
-| `napi.picker.save_outcome()` | `?SaveOutcome` once the save ends: `.saved`, `.cancelled` (iOS and Android tell it apart; show nothing), `.failed` |
+| `napi.picker.save_bytes(name, mime, bytes)` | save `bytes` from memory where the user picks, named `name`; nothing lands on the app's own disk (A, i and desktop, see below) |
+| `napi.picker.save_outcome()` | `?SaveOutcome` once the save ends: `.saved`, `.cancelled` (iOS, Android and the desktops' `save_bytes` tell it apart; show nothing), `.failed` |
 | `napi.picker.save_result()` | the same as a bool (`true` saved); read one of the two, each yields once |
 
-Desktop file dialogs are separate - see `zigui.Window.open_file` / `save_file`,
+`save_bytes` is for content that must not outlive the save on the device, such as a
+secret or a recovery kit. It copies `bytes` before it returns, so wipe your buffer right
+after the call (`std.crypto.secureZero`); the copy zigui holds is zeroed once the save is
+over, saved, cancelled or failed. One save runs at a time: a call while one is in flight is
+ignored. Then poll `save_outcome` as for `save_file`.
+
+```zig
+zigui.napi.picker.save_bytes("Recovery Kit.pdf", "application/pdf", pdf);
+std.crypto.secureZero(u8, pdf);
+// each frame:
+if (zigui.napi.picker.save_outcome()) |out| switch (out) {
+    .saved => app.toast("Saved.", .success),
+    .cancelled => {},
+    .failed => app.toast("Couldn't save.", .destructive),
+};
+```
+
+How each platform saves:
+
+- **Android**: `ACTION_CREATE_DOCUMENT` seeded with `name` and `mime`; the bytes cross JNI
+  as one `byte[]` (at most 64 MiB; a larger save fails) the activity writes to the chosen
+  content URI and then zeroes. The Java heap may have moved the array before then, so
+  an old copy can linger in memory until it is reused; none reaches storage. A failed
+  write deletes the document the picker created. If the process dies while the picker is
+  up, the bytes are gone, the empty document is deleted and the save reads as failed.
+- **iOS**: the export picker only takes file URLs, which would mean staging the bytes in
+  the app's tmp. So the document picker opens on folders instead: the user picks one (the
+  button reads Open, and the name is not editable there), and the bytes are written from
+  memory into it as `name`, or `Kit 2.pdf`, `Kit 3.pdf`, ... for `Kit.pdf` when that is
+  taken. The write runs on the main thread through a file coordinator, so a folder of
+  iCloud Drive or another file provider gets it through its provider. `mime` is unused;
+  the extension in `name` gives the type.
+- **Desktop**: the save dialog (`Window.save_file`, filtered to `name`'s extension on
+  Windows and Linux), then a direct write to the chosen path with no temp file beside
+  it. The dialog is modal, so the outcome is ready when the call returns. A new file is
+  created owner-only (`0600`) on macOS and Linux; a file the user chose to replace keeps
+  its mode. A failed write removes the file. On Linux a missing `zenity` reads as
+  cancelled.
+
+Other desktop file dialogs are separate - see `zigui.Window.open_file` / `save_file`,
 or read OS drag-and-drop with `zigui.dropped_files()` ([Input](input.md#file-drop)).
 
 ### Display & device (A, i)

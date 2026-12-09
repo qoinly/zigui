@@ -17,6 +17,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.CancellationSignal;
+import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.telephony.SmsManager;
 import android.text.Editable;
@@ -41,6 +42,7 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
 
 // zigui's shipped activity shell. A thin shim over NativeActivity: the superclass
 // still loads the native library and runs the exported ANativeActivity_onCreate, so
@@ -433,21 +435,37 @@ public class ZiguiActivity extends NativeActivity {
     private static final int SAVE_CANCELLED = 1;
     private static final int SAVE_FAILED = 2;
     private String pendingSavePath;
+    // A save from memory: held only until the picker returns, then zeroed. Lost (and the
+    // save failed) if the process dies meanwhile, rather than kept anywhere on disk.
+    private byte[] pendingSaveBytes;
 
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
         if (req == SAVE_REQUEST_CODE) {
             String src = pendingSavePath;
+            byte[] bytes = pendingSaveBytes;
             pendingSavePath = null;
+            pendingSaveBytes = null;
             Uri target = (res == RESULT_OK && data != null) ? data.getData() : null;
+            int outcome;
             // A dismissed picker is the user's choice, not a failure: the app shows nothing.
             if (target == null) {
-                nativeOnSave(SAVE_CANCELLED);
-                return;
+                outcome = SAVE_CANCELLED;
+            } else if (bytes == null && src == null) {
+                // Restarted while the picker was up: what was to be saved is gone, so drop the
+                // empty document the picker made.
+                deleteQuietly(target);
+                outcome = SAVE_FAILED;
+            } else if (bytes != null) {
+                outcome = writeBytesToUri(bytes, target) ? SAVE_SAVED : SAVE_FAILED;
+            } else {
+                outcome = (src != null && copyFileToUri(src, target)) ? SAVE_SAVED : SAVE_FAILED;
             }
-            boolean ok = src != null && copyFileToUri(src, target);
-            nativeOnSave(ok ? SAVE_SAVED : SAVE_FAILED);
+            if (bytes != null) {
+                Arrays.fill(bytes, (byte) 0);
+            }
+            nativeOnSave(outcome);
             return;
         }
         if (req != FILE_REQUEST_CODE) {
@@ -491,6 +509,10 @@ public class ZiguiActivity extends NativeActivity {
     // create-document picker seeded with the suggested name. onActivityResult copies the
     // file to the chosen location. Runs on the UI thread (the JNI call already is).
     public void startSaveDocument(String name, String srcPath) {
+        if (pendingSaveBytes != null) {
+            Arrays.fill(pendingSaveBytes, (byte) 0);
+            pendingSaveBytes = null;
+        }
         pendingSavePath = srcPath;
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
@@ -501,6 +523,51 @@ public class ZiguiActivity extends NativeActivity {
         } catch (Exception e) {
             pendingSavePath = null;
             nativeOnSave(SAVE_FAILED);
+        }
+    }
+
+    // native save_bytes calls here: hold the bytes and launch the create-document picker
+    // seeded with the suggested name and type. onActivityResult writes them to the chosen
+    // location and zeroes them. Runs on the UI thread (the JNI call already is).
+    public void startSaveBytes(String name, String mime, byte[] bytes) {
+        if (pendingSaveBytes != null) {
+            Arrays.fill(pendingSaveBytes, (byte) 0);
+        }
+        pendingSaveBytes = bytes;
+        pendingSavePath = null;
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType(mime.isEmpty() ? "application/octet-stream" : mime);
+        i.putExtra(Intent.EXTRA_TITLE, name);
+        try {
+            startActivityForResult(i, SAVE_REQUEST_CODE);
+        } catch (Exception e) {
+            pendingSaveBytes = null;
+            Arrays.fill(bytes, (byte) 0);
+            nativeOnSave(SAVE_FAILED);
+        }
+    }
+
+    // Write the held bytes straight to the chosen content URI; true on success. A failed
+    // write deletes the document the picker created, so no empty or partial file is left.
+    private boolean writeBytesToUri(byte[] bytes, Uri uri) {
+        try (OutputStream os = getContentResolver().openOutputStream(uri, "w")) {
+            if (os != null) {
+                os.write(bytes);
+                return true;
+            }
+        } catch (Exception e) {
+            // fall through to the cleanup
+        }
+        deleteQuietly(uri);
+        return false;
+    }
+
+    private void deleteQuietly(Uri uri) {
+        try {
+            DocumentsContract.deleteDocument(getContentResolver(), uri);
+        } catch (Exception e) {
+            // the provider keeps it; nothing more to do
         }
     }
 

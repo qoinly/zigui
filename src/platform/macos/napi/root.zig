@@ -2,3 +2,4 @@
 // errors on any napi call a target's aggregate does not expose.
 pub const display = @import("display.zig");
 pub const clipboard = @import("clipboard.zig");
+pub const picker = @import("../../../napi/picker_desktop.zig");

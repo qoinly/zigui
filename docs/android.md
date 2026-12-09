@@ -277,7 +277,7 @@ lookup fails, so a call is never a crash:
 | `napi.display` | keep-awake, status-bar icons, immersive mode, orientation, brightness |
 | `napi.links` | open a URL, share text |
 | `napi.permissions` | query and request runtime permissions |
-| `napi.picker` | the system document picker |
+| `napi.picker` | the system document picker: open a file, save one, save bytes from memory ([system.md](system.md#file-picker-a-i)) |
 | `napi.biometric` | the biometric prompt |
 | `napi.accessibility` | gesture injection, screen read, a11y-event subscription |
 | `napi.notification_listener` | observe posted notifications |

@@ -1,5 +1,6 @@
 // The system document picker. open_file launches it (import mode: the OS copies the
 // chosen file into the app's tmp, so the URL is a plain local path the caller can read).
+// save_file exports a file through it; save_bytes has it pick a folder for bytes in memory.
 // The pick is async; the delegate stashes the name + path and the app reads them once
 // via take_file. UIKit delivers the delegate callback on the main thread - the same
 // thread the render loop polls on - so the stash needs no lock.
@@ -82,24 +83,172 @@ fn unstage() void {
     std.debug.assert(g_staged_len == 0);
 }
 
-// Presents the picker over whatever is on top (UIKit refuses to present from a controller
-// that already presents another); false when it can not.
 fn present_export(dest: Id) bool {
     std.debug.assert(@intFromPtr(dest) != 0);
     std.debug.assert(!g_saving);
-    const delegate = ensure_delegate() orelse return false;
     const cls = objc.get_class("UIDocumentPickerViewController") orelse return false;
     const NSArray = objc.get_class("NSArray") orelse return false;
-    const top = top_vc() orelse return false;
     const urls = objc.msg_send(Id, NSArray, "arrayWithObject:", .{dest});
     const init_sel = "initForExportingURLs:asCopy:";
-    const picker = objc.msg_send(Id, objc.alloc(cls), init_sel, .{ urls, objc.YES });
+    return present(objc.msg_send(Id, objc.alloc(cls), init_sel, .{ urls, objc.YES }));
+}
+
+// Presents a fresh (+1) picker over whatever is on top (UIKit refuses to present from a
+// controller that already presents another); false when it can not.
+fn present(picker: Id) bool {
+    std.debug.assert(@intFromPtr(picker) != 0);
+    std.debug.assert(!g_saving);
+    _ = objc.msg_send(Id, picker, "autorelease", .{});
+    const delegate = ensure_delegate() orelse return false;
+    const top = top_vc() orelse return false;
     objc.msg_send(void, picker, "setDelegate:", .{delegate});
     const no_completion: ?*anyopaque = null;
     const present_sel = "presentViewController:animated:completion:";
     objc.msg_send(void, top, present_sel, .{ picker, objc.YES, no_completion });
-    _ = objc.msg_send(Id, picker, "autorelease", .{});
     return true;
+}
+
+// --- save from memory ------------------------------------------------------------------
+// The export picker only takes file URLs, so it would need the bytes staged on our own
+// disk. Instead the user picks a folder (the document picker in open mode for
+// public.folder) and the bytes are written straight from memory into it, under the
+// security scope the pick grants, through a file coordinator (the folder may belong to a
+// file provider such as iCloud Drive). The bytes are held in an NSMutableData copy that
+// is zeroed and released once the save is over.
+var g_save_data: ?Id = null;
+var g_save_name: [256]u8 = undefined;
+var g_save_name_len: usize = 0;
+var g_write_ok: bool = false;
+var g_write_desc: objc.BlockDescriptor = .{ .size = @sizeOf(objc.Block) };
+var g_write_block: objc.Block = undefined;
+
+// Another name tried when one is taken ("Kit 2.pdf" ... "Kit 99.pdf"), as Files does.
+const save_name_tries_max: u32 = 99;
+
+// Save `bytes` where the user picks, under `name`, without writing them to the app's own
+// storage. The outcome arrives through the delegate; read it with save_outcome. The bytes
+// are copied before this returns, so the caller may wipe its buffer then. One save at a time:
+// a call while one is in flight is ignored, and the one in flight still reports.
+pub fn save_bytes(name: []const u8, mime: []const u8, bytes: []const u8) void {
+    std.debug.assert(name.len > 0);
+    std.debug.assert(bytes.len > 0);
+    _ = mime; // the saved file's type follows its name's extension
+    if (g_saving) return;
+    if (name.len > g_save_name.len - 16 or std.mem.indexOfScalar(u8, name, '/') != null) {
+        return give_up();
+    }
+    @memcpy(g_save_name[0..name.len], name);
+    g_save_name_len = name.len;
+    if (!hold(bytes)) return give_up();
+    if (!present_folder_picker()) {
+        drop_data();
+        return give_up();
+    }
+    g_save_result = null;
+    g_saving = true;
+}
+
+fn hold(bytes: []const u8) bool {
+    std.debug.assert(g_save_data == null);
+    std.debug.assert(bytes.len > 0);
+    const NSMutableData = objc.get_class("NSMutableData") orelse return false;
+    const len: objc.NSUInteger = bytes.len;
+    const sel_copy = "dataWithBytes:length:";
+    const data = objc.msg_send(?Id, NSMutableData, sel_copy, .{ bytes.ptr, len }) orelse
+        return false;
+    g_save_data = objc.msg_send(Id, data, "retain", .{});
+    return true;
+}
+
+// The held copy is zeroed in place before it is released, so it leaves no trace in the heap.
+fn drop_data() void {
+    const data = g_save_data orelse return;
+    const len = objc.msg_send(objc.NSUInteger, data, "length", .{});
+    const bytes = objc.msg_send([*]u8, data, "mutableBytes", .{});
+    std.crypto.secureZero(u8, bytes[0..len]);
+    objc.msg_send(void, data, "release", .{});
+    g_save_data = null;
+    std.debug.assert(g_save_data == null);
+}
+
+fn present_folder_picker() bool {
+    std.debug.assert(g_save_data != null);
+    const cls = objc.get_class("UIDocumentPickerViewController") orelse return false;
+    const NSArray = objc.get_class("NSArray") orelse return false;
+    const UTType = objc.get_class("UTType") orelse return false;
+    var tbuf: [32]u8 = undefined;
+    const identifier = util.nsstring(&tbuf, "public.folder") orelse return false;
+    const folder = objc.msg_send(?Id, UTType, "typeWithIdentifier:", .{identifier}) orelse
+        return false;
+    const types = objc.msg_send(Id, NSArray, "arrayWithObject:", .{folder});
+    const init_sel = "initForOpeningContentTypes:";
+    const picker = objc.msg_send(?Id, objc.alloc(cls), init_sel, .{types}) orelse return false;
+    return present(picker);
+}
+
+// The picked folder: write the held bytes into it under a name not yet taken.
+fn write_into_folder(urls: Id) bool {
+    std.debug.assert(g_save_data != null);
+    std.debug.assert(g_save_name_len > 0);
+    const count = objc.msg_send(objc.NSUInteger, urls, "count", .{});
+    if (count == 0) return false;
+    const folder = objc.msg_send(Id, urls, "objectAtIndex:", .{@as(objc.NSUInteger, 0)});
+    const scoped = objc.msg_send(bool, folder, "startAccessingSecurityScopedResource", .{});
+    defer if (scoped) objc.msg_send(void, folder, "stopAccessingSecurityScopedResource", .{});
+    const dest = free_name(folder) orelse return false;
+    return coordinated_write(dest);
+}
+
+// `folder`/name, or "<stem> <n>.<ext>" for the first n not taken; null when all are.
+fn free_name(folder: Id) ?Id {
+    const FM = objc.get_class("NSFileManager") orelse return null;
+    const fm = objc.msg_send(Id, FM, "defaultManager", .{});
+    const name = g_save_name[0..g_save_name_len];
+    const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse name.len;
+    var nbuf: [g_save_name.len + 1]u8 = undefined;
+    var attempt: u32 = 1;
+    while (attempt <= save_name_tries_max) : (attempt += 1) {
+        const candidate = if (attempt == 1) name else std.fmt.bufPrint(
+            nbuf[0 .. nbuf.len - 1],
+            "{s} {d}{s}",
+            .{ name[0..dot], attempt, name[dot..] },
+        ) catch return null;
+        var cbuf: [nbuf.len + 1]u8 = undefined;
+        const leaf = util.nsstring(&cbuf, candidate) orelse return null;
+        const url = objc.msg_send(Id, folder, "URLByAppendingPathComponent:", .{leaf});
+        const path = objc.msg_send(Id, url, "path", .{});
+        if (!objc.msg_send(bool, fm, "fileExistsAtPath:", .{path})) return url;
+    }
+    std.debug.assert(attempt == save_name_tries_max + 1);
+    return null;
+}
+
+fn coordinated_write(dest: Id) bool {
+    std.debug.assert(@intFromPtr(dest) != 0);
+    std.debug.assert(g_save_data != null);
+    const NSFileCoordinator = objc.get_class("NSFileCoordinator") orelse return false;
+    const no_presenter: ?Id = null;
+    const fresh = objc.alloc(NSFileCoordinator);
+    const coordinator = objc.msg_send(Id, fresh, "initWithFilePresenter:", .{no_presenter});
+    defer objc.msg_send(void, coordinator, "release", .{});
+    g_write_ok = false;
+    g_write_block = objc.global_block(@ptrCast(&write_accessor), &g_write_desc);
+    const no_options: objc.NSUInteger = 0;
+    const no_error: ?*anyopaque = null;
+    const sel = "coordinateWritingItemAtURL:options:error:byAccessor:";
+    // The accessor runs before this returns, on this thread.
+    objc.msg_send(void, coordinator, sel, .{ dest, no_options, no_error, &g_write_block });
+    return g_write_ok;
+}
+
+fn write_accessor(_: *objc.Block, url: Id) callconv(.c) void {
+    const data = g_save_data orelse return;
+    // Straight to the file: atomic would stage a copy beside it, and a file that appeared
+    // since the name was chosen is not overwritten.
+    const without_overwriting: objc.NSUInteger = 1 << 1; // NSDataWritingWithoutOverwriting
+    const no_error: ?*anyopaque = null;
+    const sel = "writeToURL:options:error:";
+    g_write_ok = objc.msg_send(bool, data, sel, .{ url, without_overwriting, no_error });
 }
 
 // The controller on top: the root, or the last one it (and each after it) presents.
@@ -118,6 +267,7 @@ fn top_vc() ?Id {
 fn give_up() void {
     std.debug.assert(!g_saving);
     std.debug.assert(g_staged_len == 0); // nothing staged is left behind
+    std.debug.assert(g_save_data == null); // nor any held bytes
     g_save_result = .failed;
     cs.request_redraw(); // wake the idle loop so the app's next poll lands the outcome
 }
@@ -202,6 +352,9 @@ fn ensure_delegate() ?Id {
 // documentPicker:didPickDocumentsAtURLs: - stash the first file's name + local path
 // (import mode already copied it into the app's tmp, so the path is freely readable).
 fn did_pick(_: Id, _: objc.Sel, _: Id, urls: Id) callconv(.c) void {
+    if (g_saving and g_save_data != null) {
+        return save_done(if (write_into_folder(urls)) .saved else .failed);
+    }
     if (g_saving) return save_done(.saved);
     const count = objc.msg_send(objc.NSUInteger, urls, "count", .{});
     if (count == 0) return;
@@ -227,5 +380,6 @@ fn save_done(out: SaveOutcome) void {
     g_saving = false;
     g_save_result = out;
     unstage();
+    drop_data();
     cs.request_redraw(); // wake the idle loop so the app's next poll lands the outcome
 }

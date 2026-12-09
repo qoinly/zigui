@@ -69,6 +69,9 @@ const GetArrayLengthFn = *const fn (JNIEnv, jobject) callconv(.c) jint;
 const GetObjectArrayElementFn = *const fn (JNIEnv, jobject, jint) callconv(.c) jobject;
 // Copies a span of a byte[] into a native buffer (start, len, dst).
 const GetByteArrayRegionFn = *const fn (JNIEnv, jobject, jint, jint, [*]u8) callconv(.c) void;
+// A new byte[] of the given length, and a native buffer copied into a span of one.
+const NewByteArrayFn = *const fn (JNIEnv, jint) callconv(.c) jobject;
+const SetByteArrayRegionFn = *const fn (JNIEnv, jobject, jint, jint, [*]const u8) callconv(.c) void;
 // A direct java.nio.ByteBuffer's memory and size (a camera plane), without a copy.
 const DirectAddressFn = *const fn (JNIEnv, jobject) callconv(.c) ?[*]u8;
 const DirectCapacityFn = *const fn (JNIEnv, jobject) callconv(.c) i64;
@@ -133,14 +136,26 @@ pub const JNINativeInterface = extern struct {
     NewObjectArray: NewObjectArrayFn, // 172
     GetObjectArrayElement: GetObjectArrayElementFn, // 173
     SetObjectArrayElement: SetObjectArrayElementFn, // 174
-    _r17: [25]?*const anyopaque, // 175..199
+    _r17: [1]?*const anyopaque, // 175
+    NewByteArray: NewByteArrayFn, // 176
+    _r17b: [23]?*const anyopaque, // 177..199
     GetByteArrayRegion: GetByteArrayRegionFn, // 200
-    _r18: [27]?*const anyopaque, // 201..227
+    _r18a: [7]?*const anyopaque, // 201..207
+    SetByteArrayRegion: SetByteArrayRegionFn, // 208
+    _r18: [19]?*const anyopaque, // 209..227
     ExceptionCheck: ExceptionCheckFn, // 228
     _r18b: [1]?*const anyopaque, // 229
     GetDirectBufferAddress: DirectAddressFn, // 230
     GetDirectBufferCapacity: DirectCapacityFn, // 231
 };
+
+comptime {
+    const slot = @sizeOf(?*const anyopaque);
+    std.debug.assert(@offsetOf(JNINativeInterface, "NewByteArray") == 176 * slot);
+    std.debug.assert(@offsetOf(JNINativeInterface, "GetByteArrayRegion") == 200 * slot);
+    std.debug.assert(@offsetOf(JNINativeInterface, "SetByteArrayRegion") == 208 * slot);
+    std.debug.assert(@offsetOf(JNINativeInterface, "ExceptionCheck") == 228 * slot);
+}
 
 // The activity's JNIEnv + object, stored by app.zig on the main thread (where the
 // lifecycle callbacks and the paint loop run). The text system reads the env to

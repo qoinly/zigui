@@ -180,7 +180,7 @@ call is never a crash:
 | `napi.display` | keep-awake, status-bar style, immersive mode, orientation lock, brightness |
 | `napi.links` | open a URL, share text |
 | `napi.permissions` | query and request camera / mic / photos / notifications / location |
-| `napi.picker` | the system document picker |
+| `napi.picker` | the system document picker: open a file, save one, save bytes from memory ([system.md](system.md#file-picker-a-i)) |
 | `napi.biometric` | the Face ID / Touch ID prompt |
 | `napi.sms` | open the system composer (the inbox is private, so no read) |
 | `napi.qr` | scan a QR code with the camera (needs `NSCameraUsageDescription`) |

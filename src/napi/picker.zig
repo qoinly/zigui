@@ -34,8 +34,25 @@ pub fn save_result() ?bool {
 
 pub const SaveOutcome = @import("picker_types.zig").SaveOutcome;
 
-// save_result, telling a cancel from a failure where the platform can (iOS, Android);
-// elsewhere a false reads as failed. Read it instead of save_result, not both: each yields once.
+// Save `bytes` to a file the user picks, named `name`, of type `mime`, with no copy of them
+// on the app's own disk: for content that must not outlive the save there (a secret, a
+// recovery kit). Android's create-document written from memory; iOS's document picker
+// choosing a folder the bytes are written into; the desktop save dialog, then a direct
+// write. The bytes are copied before this returns, so the caller may (and for a secret,
+// should) wipe its buffer right after; the copy zigui holds is zeroed once the save is over.
+// One save at a time: a call while one is in flight is ignored. Android takes at most
+// 64 MiB and fails a larger save. The outcome comes through save_outcome or save_result.
+pub fn save_bytes(name: []const u8, mime: []const u8, bytes: []const u8) void {
+    std.debug.assert(name.len > 0);
+    std.debug.assert(bytes.len > 0);
+    if (@hasDecl(impl, "save_bytes")) {
+        impl.save_bytes(name, mime, bytes);
+    } else p.unsupported("picker.save_bytes");
+}
+
+// save_result, telling a cancel from a failure where the platform can (iOS, Android, and
+// save_bytes on the desktops); elsewhere a false reads as failed. Read it instead of
+// save_result, not both: each yields once.
 pub fn save_outcome() ?SaveOutcome {
     if (@hasDecl(impl, "save_outcome")) return impl.save_outcome();
     const ok = save_result() orelse return null;
