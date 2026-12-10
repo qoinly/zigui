@@ -125,7 +125,7 @@ public class ZiguiA11y extends View {
 
     private void report() {
         boolean touch = am.isEnabled() && am.isTouchExplorationEnabled();
-        nativeSignal(touch || switchAccess(), touch, Build.VERSION.SDK_INT);
+        nativeSignal(touch || switchAccess(), touch, am.isEnabled(), Build.VERSION.SDK_INT);
     }
 
     private boolean switchAccess() {
@@ -505,7 +505,7 @@ public class ZiguiA11y extends View {
         }
     }
 
-    private native void nativeSignal(boolean on, boolean touch, int sdk);
+    private native void nativeSignal(boolean on, boolean touch, boolean any, int sdk);
     private native int nativeFill(int id, ByteBuffer buf);
     private native boolean nativePerform(int id, int code);
     private native void nativeFocus(int id);

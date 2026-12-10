@@ -317,6 +317,9 @@ pub const State = struct {
     // Set by the bridge: VoiceOver / TalkBack / Switch Control is running.
     signal: bool = false,
     last_query_s: f64 = -1e9, // the bridge's last read of the tree (lazy activation)
+    // A read since the last frame. `now_s` is that frame's clock, long past on an idle window,
+    // so the read is timed by the frame it wakes, not when it came.
+    query_pending: bool = false,
     now_s: f64 = 0,
     frame_seq: u64 = 0,
     attached: bool = false,
@@ -390,7 +393,7 @@ pub fn note_query(st: *State) void {
     if (comptime !enabled) return;
     std.debug.assert(st.attached);
     const was_on = st.collecting;
-    st.last_query_s = st.now_s;
+    st.query_pending = true;
     if (!was_on) if (st.paint) |p| p.request_redraw();
 }
 
@@ -663,6 +666,28 @@ var g_announce: [announce_bytes]u8 = undefined;
 var g_announce_len: u16 = 0;
 var g_announce_live: Live = .polite;
 
+// Whether a bridge read the tree within idle_off_s of this frame, taking a read that came since
+// the last frame as now.
+fn queried_lately(st: *State) bool {
+    if (st.query_pending) st.last_query_s = st.now_s;
+    st.query_pending = false;
+    std.debug.assert(st.last_query_s <= st.now_s);
+    return st.now_s - st.last_query_s < idle_off_s;
+}
+
+test "a read after a long idle turns collection on in the frame it wakes" {
+    var st: State = .{};
+    st.now_s = 3; // the last frame drawn before the window went idle
+    st.query_pending = true; // note_query, 40 seconds later by the wall clock
+    st.now_s = 43; // the frame that read wakes
+    try std.testing.expect(queried_lately(&st));
+    try std.testing.expect(!st.query_pending);
+    st.now_s = 43 + idle_off_s - 1;
+    try std.testing.expect(queried_lately(&st));
+    st.now_s = 43 + idle_off_s + 1;
+    try std.testing.expect(!queried_lately(&st));
+}
+
 // Start of a window's frame. Returns whether this frame collects (builders attach semantics).
 pub fn begin_frame(st: *State, pc: *paint.PaintContext) bool {
     if (comptime !enabled) return false;
@@ -674,7 +699,7 @@ pub fn begin_frame(st: *State, pc: *paint.PaintContext) bool {
         bridge.attach(st);
     }
     debug.poll(pc.now_s); // the debug toggle can turn collection on for this very frame
-    const queried = st.now_s - st.last_query_s < idle_off_s;
+    const queried = queried_lately(st);
     const active = st.signal or queried or debug.semantics_on() or press_wants_tree(st.now_s);
     if (active and st.tables == null) {
         st.tables = pc.allocator.create(Tables) catch blk: {

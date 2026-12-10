@@ -222,13 +222,32 @@ fn call_host(
 
 // ---- What the view calls ----
 
-// The services changed: `on` when touch exploration or Switch Access runs.
-fn on_signal(_: *anyopaque, _: *anyopaque, on: u8, touch: u8, sdk: i32) callconv(.c) void {
+var g_any = false; // some accessibility service runs
+
+fn started(was: bool, now: bool) bool {
+    return now and !was;
+}
+
+test "a service starting builds the tree once, not its stopping or staying on" {
+    try std.testing.expect(started(false, true));
+    try std.testing.expect(!started(true, true));
+    try std.testing.expect(!started(true, false));
+    try std.testing.expect(!started(false, false));
+}
+
+// The services changed: `on` when touch exploration or Switch Access runs, `any` when any
+// service does. One that only reads (a test tool, voice control) asks once and takes what it
+// is given, so the tree is built as it starts instead of after its first, empty, answer.
+fn on_signal(_: *anyopaque, _: *anyopaque, on: u8, touch: u8, any: u8, sdk: i32) callconv(.c) void {
     g_sdk = @max(sdk, 0);
     g_touch = touch != 0;
     std.debug.assert(g_sdk >= 0);
     const st = g_state orelse return;
+    const wake = started(g_any, any != 0) or (on != 0) != st.signal;
+    if (started(g_any, any != 0)) semantics.note_query(st);
+    g_any = any != 0;
     semantics.set_signal(st, on != 0);
+    if (wake) custom_shell.request_redraw(); // an idle loop draws no frame for the tree otherwise
     if (on == 0) semantics.set_ring(st, 0); // the reader stopped: its cursor goes with it
     std.debug.assert(st.signal == (on != 0));
 }
