@@ -46,6 +46,7 @@ fn view(f: *zigui.Frame, app: *App) *zigui.Node {
 | Option | Type | Default | Meaning |
 |---|---|---|---|
 | `placeholder` | `[]const u8` | `""` | muted text shown while empty |
+| `a11y_label` | `[]const u8` | `""` | what a screen reader names the field when its name is drawn outside it (a label above, no placeholder); never drawn |
 | `size` | `kit.Size` | `.default` | `sm`, `default`, `lg`, `icon`, `icon_sm` |
 | `focused` | `bool` | `false` | drives the box ring + activates the native editor |
 | `id` | `u32` | `1` | distinct per field so the singleton editor re-seeds when focus moves |
@@ -391,6 +392,7 @@ Signatures:
 | Field | Type | Default | Meaning |
 |---|---|---|---|
 | `on_change` | `?ClickFn` | `null` | fires on toggle; flip your bool here |
+| `a11y_label` | `[]const u8` | `""` | what a screen reader announces when the control has no drawn label (a row's checkbox beside the row's own text); never drawn |
 
 Radio is a group by convention - one `bool` per option, derived from one selected
 index. There's no group widget; you write `selected = app.pick == i`.

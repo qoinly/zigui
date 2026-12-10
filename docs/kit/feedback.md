@@ -72,6 +72,10 @@ ellipsized. Each toast in the stack takes its own height.
 
 `ToastVariant` = `{ default, success, destructive }`.
 
+A screen reader gets each toast where it is drawn as live text, read out as it appears
+(a `destructive` one interrupts, the others wait their turn), and its action as a button
+that fires `on_action`.
+
 A plain toast stays up for `clamp(1 + 0.06 * text.len, 2.6, 6)` seconds, so a longer
 message has time to be read; a toast with an action stays up for 6 seconds, so there is time
 to reach it. The iOS banner holds by the same rule (`toast_visible_s`). The title is clamped

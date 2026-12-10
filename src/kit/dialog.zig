@@ -43,6 +43,14 @@ pub const DialogOptions = struct {
     height: f32,
     theme: *const Theme,
     paint: ?*custom_paint.PaintContext = null,
+    // Where render put the title, the description and each action, for the screen reader.
+    placed: ?*Placed = null,
+};
+
+pub const Placed = struct {
+    title: Rect = .{ 0, 0, 0, 0 },
+    description: Rect = .{ 0, 0, 0, 0 },
+    actions: [ACTIONS_MAX]Rect = undefined,
 };
 
 fn title_style(theme: *const Theme) label.Style {
@@ -53,14 +61,31 @@ fn desc_style(theme: *const Theme) label.Style {
 }
 
 // The card height that fits the wrapped title and description above the actions, never
-// below `min_h` (the caller's height), so a short dialog keeps its usual size.
+// below `min_h` (the caller's floor; 0 for none).
 pub fn fit_height(b: *RenderBuilder, theme: *const Theme, title: []const u8, description: ?[]const u8, width: f32, has_actions: bool, min_h: f32) f32 {
     const text_w = @max(1, width - PAD * 2);
-    var h = PAD + label.measure_wrapped(b, title, title_style(theme), text_w).height;
-    if (description) |d| h += DESC_GAP + label.measure_wrapped(b, d, desc_style(theme), text_w).height;
-    if (has_actions) h += BODY_GAP + tr.button_geom_for(.default, theme).height;
-    h += PAD;
-    return @max(min_h, h);
+    const title_h = label.measure_wrapped(b, title, title_style(theme), text_w).height;
+    const desc_h: ?f32 = if (description) |d| label.measure_wrapped(b, d, desc_style(theme), text_w).height else null;
+    const actions_h: ?f32 = if (has_actions) tr.button_geom_for(.default, theme).height else null;
+    return stack_height(title_h, desc_h, actions_h, min_h);
+}
+
+fn stack_height(title_h: f32, desc_h: ?f32, actions_h: ?f32, min_h: f32) f32 {
+    std.debug.assert(title_h >= 0 and min_h >= 0);
+    std.debug.assert((desc_h orelse 0) >= 0 and (actions_h orelse 0) >= 0);
+    var h = PAD + title_h;
+    if (desc_h) |d| h += DESC_GAP + d;
+    if (actions_h) |a| h += BODY_GAP + a;
+    return @max(min_h, h + PAD);
+}
+
+test "a dialog is as tall as its text and buttons, or its floor" {
+    // A one-line title, one line of description, a row of buttons: no band above the buttons.
+    try std.testing.expectEqual(@as(f32, 22 + 20 + 6 + 18 + 20 + 36 + 22), stack_height(20, 18, 36, 0));
+    try std.testing.expectEqual(@as(f32, 22 + 20 + 22), stack_height(20, null, null, 0));
+    try std.testing.expectEqual(@as(f32, 300), stack_height(20, 18, 36, 300));
+    const plain: @import("../kit_nodes.zig").Dialog = .{ .title = "Delete?" };
+    try std.testing.expect(plain.height == null); // fits by default
 }
 
 // Caller must draw the scrim AND mask the body glyphs behind the rect: the
@@ -79,8 +104,11 @@ pub fn render(b: *RenderBuilder, x: f32, y: f32, opts: DialogOptions) RenderErro
     // Both wrap to the card: a long name in the title or a sentence of description stays inside.
     const text_w = @max(1, opts.width - PAD * 2);
     const title_h = try label.render_wrapped(b, x + PAD, y + PAD, opts.title, title_style(theme), text_w);
+    if (opts.placed) |p| p.title = .{ x + PAD, y + PAD, text_w, title_h };
     if (opts.description) |desc| {
-        _ = try label.render_wrapped(b, x + PAD, y + PAD + title_h + DESC_GAP, desc, desc_style(theme), text_w);
+        const dy = y + PAD + title_h + DESC_GAP;
+        const desc_h = try label.render_wrapped(b, x + PAD, dy, desc, desc_style(theme), text_w);
+        if (opts.placed) |p| p.description = .{ x + PAD, dy, text_w, desc_h };
     }
 
     if (opts.actions.len > 0) {
@@ -95,6 +123,7 @@ pub fn render(b: *RenderBuilder, x: f32, y: f32, opts: DialogOptions) RenderErro
             const act = opts.actions[i];
             const aw = label.measure(b, act.label, sty).width + ACTION_PAD_X * 2;
             ax -= aw;
+            if (opts.placed) |p| p.actions[i] = .{ ax, ay, aw, ah };
             _ = try button.render(b, ax, ay, aw, act.label, .{
                 .variant = act.variant,
                 .theme = theme,

@@ -196,6 +196,9 @@ pub const Wire = struct {
     paint: ?*custom_paint.PaintContext = null,
     on_change: ?callbacks.ClickFn = null,
     ctx: ?*anyopaque = null,
+    // What a screen reader says for a control drawn with no label of its own (its label sits
+    // beside it in the row); never drawn. Empty uses the drawn label.
+    a11y_label: []const u8 = "",
 };
 
 const CheckboxSpec = struct {
@@ -303,10 +306,11 @@ fn mark_semantics(role: semantics.Role, on: bool, label: []const u8, w: Wire) se
     std.debug.assert(role == .checkbox or role == .radio or role == .switch_);
     std.debug.assert(label.len <= semantics.label_bytes_max * 64);
     const live = w.paint != null;
+    const said = if (w.a11y_label.len > 0) w.a11y_label else label;
     return .{
         .role = role,
-        .label = label,
-        .key = semantics.key_of(label),
+        .label = said,
+        .key = semantics.key_of(said),
         .key_derived = true,
         .flags = .{ .checked = if (on) .on else .off, .disabled = !live },
         .actions = .{ .activate = if (live) w.on_change else null, .ctx = w.ctx },
@@ -1559,7 +1563,9 @@ pub const Dialog = struct {
     description: ?[]const u8 = null,
     actions: []const DialogAction = &.{},
     width: f32 = 420,
-    height: f32 = 188,
+    // A floor for the card; null fits it to the title, the description and the actions, so a
+    // short question has no empty band above its buttons.
+    height: ?f32 = null,
     on_dismiss: ?callbacks.ClickFn = null,
     paint: ?*custom_paint.PaintContext = null,
     ctx: ?*anyopaque = null,
@@ -1572,6 +1578,32 @@ fn dialog_absorb(_: ?*anyopaque) void {}
 const DialogSpec = struct {
     theme: *const Theme,
     o: Dialog,
+    // What draw put where, for the screen reader (semantics are collected after the draw).
+    card: [4]f32 = .{ 0, 0, 0, 0 },
+    placed: dialog_kit.Placed = .{},
+
+    // A modal named by its title: the title, the description, then each action as a button;
+    // escape or back is the dismiss. What sits behind it is hidden while it is up.
+    fn emit(ctx: *anyopaque, _: BoundsF, sink: *semantics.Sink) void {
+        const self: *DialogSpec = @ptrCast(@alignCast(ctx));
+        std.debug.assert(self.o.actions.len <= self.placed.actions.len);
+        if (self.card[2] <= 0) return; // not drawn yet
+        sink.add(&.{
+            .role = .dialog,
+            .label = self.o.title,
+            .flags = .{ .modal = true },
+            .actions = .{ .dismiss = self.o.on_dismiss, .ctx = self.o.ctx },
+        }, bounds_of(self.card));
+        sink.add(&.{ .role = .heading, .label = self.o.title }, bounds_of(self.placed.title));
+        if (self.o.description) |d| sink.add(&.{ .role = .text, .label = d }, bounds_of(self.placed.description));
+        for (self.o.actions, 0..) |act, i| sink.add(&.{
+            .role = .button,
+            .label = act.label,
+            .key = semantics.key_of(act.label),
+            .key_derived = true,
+            .actions = .{ .activate = act.on_click, .ctx = self.o.ctx },
+        }, bounds_of(self.placed.actions[i]));
+    }
     fn measure(b: *RenderBuilder, ctx: *anyopaque) SizeF {
         _ = b;
         _ = ctx;
@@ -1581,7 +1613,7 @@ const DialogSpec = struct {
         const self: *DialogSpec = @ptrCast(@alignCast(ctx));
         const pc = self.o.paint orelse return;
         std.debug.assert(self.o.width > 0);
-        std.debug.assert(self.o.height > 0);
+        std.debug.assert(self.o.height == null or self.o.height.? > 0);
         // Frost everything drawn so far (body + titlebar); the renderer keeps the
         // band crisp and draws this layer crisp on top.
         pc.blur_modal = true;
@@ -1599,9 +1631,10 @@ const DialogSpec = struct {
             .on_click = cb,
             .ctx = self.o.ctx,
         });
-        const h = dialog_kit.fit_height(b, self.theme, self.o.title, self.o.description, self.o.width, self.o.actions.len > 0, self.o.height);
+        const h = dialog_kit.fit_height(b, self.theme, self.o.title, self.o.description, self.o.width, self.o.actions.len > 0, self.o.height orelse 0);
         const cx = r.origin.x + (r.size.width - self.o.width) / 2;
         const cy = r.origin.y + (r.size.height - h) / 2;
+        self.card = .{ cx, cy, self.o.width, h };
         // Absorb clicks on the card so they don't reach the dismiss behind it.
         try pc.add_hitbox(.{
             .x = cx,
@@ -1628,6 +1661,7 @@ const DialogSpec = struct {
             .height = h,
             .theme = self.theme,
             .paint = pc,
+            .placed = &self.placed,
         });
     }
 };
@@ -1717,7 +1751,8 @@ pub fn dialog(a: A, theme: *const Theme, o: Dialog) *Node {
     oo.actions = a.dupe(DialogAction, o.actions) catch @panic("node arena oom");
     const spec = a.create(DialogSpec) catch @panic("node arena oom");
     spec.* = .{ .theme = theme, .o = oo };
-    return node.leaf(a, DialogSpec.measure, DialogSpec.draw, spec);
+    const n = node.leaf(a, DialogSpec.measure, DialogSpec.draw, spec);
+    return node.with_semantics(a, n, &.{ .role = .none, .emit = DialogSpec.emit });
 }
 
 // The nav sidebar (disclosure tree, scroll, resize handle, mini-collapse). The
@@ -2082,6 +2117,9 @@ fn mask_offset(value: []const u8, at: usize, shown: []const u8) usize {
 
 pub const TextInputOpts = struct {
     placeholder: []const u8 = "",
+    // What a screen reader names the field when its name is drawn beside it, not inside it
+    // (a form label above a field with no placeholder); never drawn. Empty uses the placeholder.
+    a11y_label: []const u8 = "",
     size: Size = .default,
     focused: bool = false,
     invalid: bool = false, // draw the destructive error border
@@ -2200,6 +2238,10 @@ const TextInputSpec = struct {
     }
 };
 
+fn input_label(o: TextInputOpts) []const u8 {
+    return if (o.a11y_label.len > 0) o.a11y_label else o.placeholder;
+}
+
 pub fn text_input(a: A, theme: *const Theme, field: *TextField, o: TextInputOpts) *Node {
     if (o.font_size) |fs| {
         std.debug.assert(fs > 0);
@@ -2211,7 +2253,7 @@ pub fn text_input(a: A, theme: *const Theme, field: *TextField, o: TextInputOpts
     const secret = o.kind == .password and !o.reveal;
     return node.with_semantics(a, n, &.{
         .role = .text_field,
-        .label = o.placeholder,
+        .label = input_label(o),
         .value = if (secret) "" else field.slice(),
         .key = @intFromPtr(field),
         .flags = .{ .focused = o.focused, .sensitive = o.kind == .password },
@@ -2591,6 +2633,33 @@ pub const Toasts = struct {
 const ToastsSpec = struct {
     theme: *const Theme,
     o: Toasts,
+    // What draw put where, for the screen reader (semantics are collected after the draw).
+    shown: [16]Shown = undefined,
+    shown_len: u8 = 0,
+
+    const Shown = struct { t: *ToastSlot, rect: [4]f32, action: ?[4]f32 };
+
+    // Each toast as a live text, read out when it appears, and its action as a button.
+    fn emit(ctx: *anyopaque, _: BoundsF, sink: *semantics.Sink) void {
+        const self: *ToastsSpec = @ptrCast(@alignCast(ctx));
+        std.debug.assert(self.shown_len <= self.shown.len);
+        for (self.shown[0..self.shown_len]) |*sh| {
+            const live: semantics.Live = if (sh.t.variant == .destructive) .assertive else .polite;
+            sink.add(&.{
+                .role = .text,
+                .label = sh.t.text,
+                .key = @intFromPtr(sh.t),
+                .flags = .{ .live = live },
+            }, bounds_of(sh.rect));
+            const ar = sh.action orelse continue;
+            sink.add(&.{
+                .role = .button,
+                .label = sh.t.action,
+                .key = @intFromPtr(sh.t) +% 1,
+                .actions = .{ .activate = fire_toast_action, .ctx = sh.t },
+            }, bounds_of(ar));
+        }
+    }
     fn measure(b: *RenderBuilder, ctx: *anyopaque) SizeF {
         _ = b;
         _ = ctx;
@@ -2607,6 +2676,7 @@ const ToastsSpec = struct {
         const body_end = b.sprites.items.len;
         var stack: f32 = 0;
         var any = false;
+        self.shown_len = 0;
         for (self.o.slots) |*t| {
             if (!t.active) continue;
             if (!t.started) {
@@ -2647,10 +2717,14 @@ const ToastsSpec = struct {
             const th = toast_kit.height(b, w, opts);
             const ty = r.size.height - self.o.bottom_inset - TOAST_MARGIN - th - stack + off;
             const sz = try toast_kit.render(b, tx, ty, w, opts);
+            var action: ?[4]f32 = null;
             if (t.on_action != null) {
                 const ar = toast_kit.action_rect;
                 try pc.add_hitbox(.{ .x = ar[0], .y = ar[1], .w = ar[2], .h = ar[3], .on_click = fire_toast_action, .ctx = t });
+                action = ar;
             }
+            self.shown[self.shown_len] = .{ .t = t, .rect = .{ tx, ty, sz.width, sz.height }, .action = action };
+            self.shown_len += 1;
             mask_behind(b.sprites.items[0..body_end], .{ tx, ty, sz.width, sz.height });
             stack += sz.height + TOAST_GAP;
         }
@@ -2681,6 +2755,112 @@ pub fn toast_end_s(t: *const ToastSlot) ?f64 {
     const end = t.start_s + TOAST_ENTER + vis + TOAST_EXIT;
     std.debug.assert(end >= t.start_s);
     return end;
+}
+
+test "a control's a11y_label is what it is announced as, its drawn label otherwise" {
+    const plain = mark_semantics(.checkbox, true, "Accept", .{});
+    try std.testing.expectEqualStrings("Accept", plain.label);
+    const named = mark_semantics(.checkbox, false, "", .{ .a11y_label = "get-post.toml" });
+    try std.testing.expectEqualStrings("get-post.toml", named.label);
+    try std.testing.expectEqual(semantics.key_of("get-post.toml"), named.key);
+    try std.testing.expect(named.flags.checked == .off);
+}
+
+test "a field is announced by its a11y_label, else its placeholder" {
+    try std.testing.expectEqualStrings("Search", input_label(.{ .placeholder = "Search" }));
+    try std.testing.expectEqualStrings("Passphrase", input_label(.{ .a11y_label = "Passphrase" }));
+    try std.testing.expectEqualStrings("Passphrase", input_label(.{ .placeholder = "x", .a11y_label = "Passphrase" }));
+}
+
+test "toasts read out as live text where they are drawn, and an action as a button" {
+    if (comptime !semantics.enabled) return error.SkipZigTest;
+    const testing_layout = @import("testing.zig");
+    var t = testing_layout.Layout.init(std.testing.allocator, 400, 800);
+    defer t.deinit();
+    t.begin(null);
+    const Undo = struct {
+        var hits: u32 = 0;
+        fn hit(_: ?*anyopaque) void {
+            hits += 1;
+        }
+    };
+    var slots = [_]ToastSlot{
+        .{ .active = true, .started = true, .text = "Saved" },
+        .{ .active = true, .started = true, .text = "Deleted Production", .variant = .destructive, .action = "Undo", .on_action = Undo.hit },
+    };
+    const a = t.fc.arena;
+    const n = toasts(a, &t.theme, .{ .slots = &slots });
+    const spec: *ToastsSpec = @ptrCast(@alignCast(n.leaf_ctx)); // as its draw leaves it
+    spec.shown[0] = .{ .t = &slots[0], .rect = .{ 100, 700, 280, 48 }, .action = null };
+    spec.shown[1] = .{ .t = &slots[1], .rect = .{ 100, 640, 280, 48 }, .action = .{ 320, 650, 50, 28 } };
+    spec.shown_len = 2;
+    try t.layout(n);
+    _ = try t.collect_semantics();
+    const s = t.semantics_state.snapshot().?;
+    try std.testing.expectEqual(@as(u16, 3), s.count);
+    try std.testing.expectEqualStrings("Saved", s.string(s.elements[0].label));
+    try std.testing.expect(s.elements[0].flags.live == .polite);
+    try std.testing.expectEqualSlices(f32, &.{ 100, 700, 280, 48 }, &s.elements[0].rect);
+    try std.testing.expectEqualStrings("Deleted Production", s.string(s.elements[1].label));
+    try std.testing.expect(s.elements[1].flags.live == .assertive);
+    try std.testing.expect(s.elements[2].role == .button);
+    try std.testing.expectEqualStrings("Undo", s.string(s.elements[2].label));
+    const undo = s.elements[2];
+    try std.testing.expect(semantics.perform(&t.semantics_state, undo.id, .activate, undo.identity));
+    try std.testing.expectEqual(@as(u32, 1), Undo.hits);
+    try std.testing.expect(!slots[1].active);
+}
+
+test "a dialog reads as a modal named by its title, its text, then its buttons" {
+    if (comptime !semantics.enabled) return error.SkipZigTest;
+    const testing_layout = @import("testing.zig");
+    var t = testing_layout.Layout.init(std.testing.allocator, 800, 600);
+    defer t.deinit();
+    t.begin(null);
+    const Hit = struct {
+        var deletes: u32 = 0;
+        var dismisses: u32 = 0;
+        fn delete(_: ?*anyopaque) void {
+            deletes += 1;
+        }
+        fn dismiss(_: ?*anyopaque) void {
+            dismisses += 1;
+        }
+    };
+    const a = t.fc.arena;
+    const behind = node.text(a, "Behind", .{});
+    const dlg = dialog(a, &t.theme, .{
+        .title = "Delete \"Get Post\"?",
+        .description = "This can't be undone.",
+        .actions = &.{
+            .{ .label = "Cancel", .on_click = Hit.dismiss },
+            .{ .label = "Delete", .variant = .destructive, .on_click = Hit.delete },
+        },
+        .on_dismiss = Hit.dismiss,
+    });
+    const spec: *DialogSpec = @ptrCast(@alignCast(dlg.leaf_ctx)); // as its draw leaves it
+    spec.card = .{ 176, 225, 448, 150 };
+    spec.placed.title = .{ 198, 247, 404, 20 };
+    spec.placed.description = .{ 198, 273, 404, 18 };
+    spec.placed.actions[0] = .{ 444, 317, 75, 36 };
+    spec.placed.actions[1] = .{ 527, 317, 75, 36 };
+    try t.layout(node.col(a, .{}, &.{ behind, dlg }));
+    _ = try t.collect_semantics();
+    const s = t.semantics_state.snapshot().?;
+    const from = s.exposed_start();
+    try std.testing.expectEqual(@as(u16, 5), s.count - from); // the text behind it is hidden
+    try std.testing.expect(s.elements[from].role == .dialog);
+    try std.testing.expectEqualStrings("Delete \"Get Post\"?", s.string(s.elements[from].label));
+    try std.testing.expect(s.elements[from + 1].role == .heading);
+    try std.testing.expectEqualStrings("This can't be undone.", s.string(s.elements[from + 2].label));
+    const del = s.elements[from + 4];
+    try std.testing.expectEqualStrings("Delete", s.string(del.label));
+    try std.testing.expectEqualSlices(f32, &.{ 527, 317, 75, 36 }, &del.rect);
+    try std.testing.expect(semantics.perform(&t.semantics_state, del.id, .activate, del.identity));
+    try std.testing.expectEqual(@as(u32, 1), Hit.deletes);
+    const box = s.elements[from];
+    try std.testing.expect(semantics.perform(&t.semantics_state, box.id, .dismiss, box.identity));
+    try std.testing.expectEqual(@as(u32, 1), Hit.dismisses);
 }
 
 test "a toast ends after its fade in, its time up and its fade out" {
@@ -2722,7 +2902,12 @@ fn fire_toast_action(ctx: ?*anyopaque) void {
 pub fn toasts(a: A, theme: *const Theme, o: Toasts) *Node {
     const spec = a.create(ToastsSpec) catch @panic("node arena oom");
     spec.* = .{ .theme = theme, .o = o };
-    return node.leaf(a, ToastsSpec.measure, ToastsSpec.draw, spec);
+    const n = node.leaf(a, ToastsSpec.measure, ToastsSpec.draw, spec);
+    return node.with_semantics(a, n, &.{ .role = .none, .emit = ToastsSpec.emit });
+}
+
+fn bounds_of(r: [4]f32) BoundsF {
+    return .{ .origin = .{ .x = r[0], .y = r[1] }, .size = .{ .width = @max(r[2], 0), .height = @max(r[3], 0) } };
 }
 
 const TOOLTIP_DY: f32 = 34; // bubble baseline above the trigger
