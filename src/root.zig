@@ -1458,6 +1458,7 @@ pub const PolychromeSprite = primitives.PolychromeSprite;
 test {
     std.testing.refAllDecls(@This());
     _ = @import("napi/inbox.zig");
+    _ = @import("napi/time.zig");
     if (builtin.os.tag != .ios and !builtin.abi.isAndroid()) _ = @import("napi/picker_desktop.zig");
     _ = @import("kit/textarea.zig"); // refAllDecls is non-recursive; pull kit/* tests in explicitly
     _ = @import("kit/qr_code.zig");

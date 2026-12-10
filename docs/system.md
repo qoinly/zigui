@@ -206,6 +206,18 @@ or read OS drag-and-drop with `zigui.dropped_files()` ([Input](input.md#file-dro
 | `napi.device.network()` | `Network` = `none`, `wifi`, `cellular`, `other` |
 | `napi.device.app_version(buf)` | the app's version string into `buf` |
 
+### Local time (all platforms)
+
+| Call | What it does |
+|---|---|
+| `napi.time.local(unix_secs)` | `Local` = `year`, `month` (1-12), `mday`, `wday` (0 is Sunday), `hour`, `min`, `sec`, `offset_s` (east of UTC) and `day` (local days since 1970-01-01), in the device's time zone |
+| `napi.time.at_offset(unix_secs, offset_s)` | the same fields at a given offset |
+
+Show dates to people through `local`: `std.time.epoch` reads a stored moment as UTC, so a
+key added at 01:50 in UTC+7 would show the day before. Linux, Android, macOS and iOS ask
+libc's `localtime_r`; Windows converts with `SystemTimeToTzSpecificLocalTime`, the zone's
+current rules. Elsewhere, or when the zone can't be read, it is UTC (`offset_s` 0).
+
 ### Biometric & SMS (A, i)
 
 | Call | What it does |
