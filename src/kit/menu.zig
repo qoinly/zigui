@@ -92,6 +92,17 @@ const ELEV_HOVER: f32 = 0.16;
 // overlap parent so the cursor crossing the gap doesn't dismiss the flyout
 const FLYOUT_OVERLAP: f32 = 4;
 
+pub const Placed = struct {
+    entry: MenuEntry,
+    rect: Rect,
+    shim: ?*const ClickShim, // what a tap on the row runs; null when it takes none
+};
+
+// Runs the row's select, as its tap does; a screen reader's activate goes through here.
+pub fn activate(ctx: ?*anyopaque) void {
+    shim_click(ctx);
+}
+
 const ClickShim = struct {
     on_select: ?callbacks.SelectIdFn,
     ctx: ?*anyopaque,
@@ -107,6 +118,10 @@ pub const MenuState = struct {
     shims: [MAX_ITEMS]ClickShim = undefined,
     shim_len: usize = 0,
     open_path: [MAX_DEPTH][]const u8 = .{ "", "", "", "" },
+    // The rows the last render drew, root then flyouts, for the screen reader: the entry
+    // borrows the frame's items, so read it in the same frame.
+    rows: [MAX_ITEMS]Placed = undefined,
+    rows_len: usize = 0,
 
     pub fn reset(self: *MenuState) void {
         for (&self.open_path) |*p| p.* = "";
@@ -206,6 +221,7 @@ pub fn render(
         }
     }
     state.shim_len = 0;
+    state.rows_len = 0;
     var bounds: [4]f32 = .{ x, y, x + w, y + h };
     try render_panel(b, &opts, state, &bounds, x, y, w, opts.items, 0, scroll, clip);
     return .{ bounds[0], bounds[1], bounds[2] - bounds[0], bounds[3] - bounds[1] };
@@ -366,11 +382,11 @@ fn add_row_hitbox(
     ry: f32,
     vis_top: f32,
     vis_bot: f32,
-) RenderError!void {
-    const p = opts.paint orelse return;
+) RenderError!?*const ClickShim {
+    const p = opts.paint orelse return null;
     const row_vis = ry + ROW_H > vis_top and ry < vis_bot;
     const has_slot = state.shim_len < state.shims.len;
-    if (it.disabled or it.kind == .submenu or !row_vis or !has_slot) return;
+    if (it.disabled or it.kind == .submenu or !row_vis or !has_slot) return null;
     state.shims[state.shim_len] = .{ .on_select = opts.on_select, .ctx = opts.ctx, .id = it.id };
     const hy = @max(ry, vis_top);
     const hh = @min(ry + ROW_H, vis_bot) - hy;
@@ -383,6 +399,15 @@ fn add_row_hitbox(
         .ctx = @ptrCast(&state.shims[state.shim_len]),
     });
     state.shim_len += 1;
+    return &state.shims[state.shim_len - 1];
+}
+
+fn note_row(state: *MenuState, it: MenuEntry, rect: Rect, shim: ?*const ClickShim) void {
+    std.debug.assert(state.rows_len <= state.rows.len);
+    std.debug.assert(rect[2] >= 0);
+    if (state.rows_len == state.rows.len) return;
+    state.rows[state.rows_len] = .{ .entry = it, .rect = rect, .shim = shim };
+    state.rows_len += 1;
 }
 
 // Position of an open submenu's flyout (flip-left + clamp to the view), or null.
@@ -431,6 +456,7 @@ fn draw_item(
         return .{ .advance = SEP_H };
     }
     if (it.kind == .label) {
+        note_row(state, it, .{ pv.x + SIDE, ry, pv.w - SIDE * 2, ROW_H }, null);
         const sty = label.Style{
             .font_size = theme.font_size - FONT_DELTA - 1,
             .weight = .semi_bold,
@@ -487,7 +513,8 @@ fn draw_item(
     const label_off: f32 = if (full_bleed(it, opts.hug)) 0 else pv.lead + pv.dot;
     _ = try label.render(b, pv.x + SIDE + label_off, tm_y, it.label, tsty);
     try draw_row_trailing(b, theme, it, pv.x, pv.w, ry, fg, hovered, tsty);
-    try add_row_hitbox(opts, state, it, row_x, row_w, ry, pv.vis_top, pv.vis_bot);
+    const shim = try add_row_hitbox(opts, state, it, row_x, row_w, ry, pv.vis_top, pv.vis_bot);
+    if (row_vis) note_row(state, it, .{ row_x, ry, row_w, ROW_H }, shim);
     const fly = flyout_for(b, opts, state, it, pv.x, pv.w, ry, pv.depth);
     return .{ .advance = ROW_H, .flyout = fly };
 }

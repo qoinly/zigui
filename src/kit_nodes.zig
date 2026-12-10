@@ -2420,6 +2420,48 @@ pub const MenuOverlay = struct {
 const MenuOverlaySpec = struct {
     theme: *const Theme,
     o: MenuOverlay,
+    panel: [4]f32 = .{ 0, 0, 0, 0 }, // as draw placed it; the rows are in o.state
+
+    // A modal list (what is behind it can't be reached while it is open, as with a finger),
+    // escape or back its dismiss, and each row drawn: an item a button, a checkbox or radio
+    // with its state, a submenu with whether it is open, a section label as a heading.
+    fn emit(ctx: *anyopaque, _: BoundsF, sink: *semantics.Sink) void {
+        const self: *MenuOverlaySpec = @ptrCast(@alignCast(ctx));
+        const st = self.o.state;
+        std.debug.assert(st.rows_len <= st.rows.len);
+        if (self.panel[2] <= 0) return; // not drawn yet
+        sink.add(&.{
+            .role = .list,
+            .flags = .{ .modal = true },
+            .actions = .{ .dismiss = self.o.on_dismiss, .ctx = self.o.ctx },
+        }, bounds_of(self.panel));
+        for (st.rows[0..st.rows_len]) |*row| {
+            const it = row.entry;
+            var sem: semantics.Semantics = .{
+                .role = switch (it.kind) {
+                    .checkbox => .checkbox,
+                    .radio => .radio,
+                    .label => .heading,
+                    else => .button,
+                },
+                .label = it.label,
+                .value = it.shortcut,
+                .key = semantics.key_of(it.id),
+                .key_derived = true,
+                .flags = .{ .disabled = it.disabled },
+            };
+            if (it.kind == .checkbox) sem.flags.checked = if (it.checked) .on else .off;
+            if (it.kind == .radio) sem.flags.selected = it.checked;
+            if (it.kind == .submenu) sem.flags.expanded = if (is_open(st, it.id)) .on else .off;
+            if (row.shim) |sh| sem.actions = .{ .activate = menu_kit.activate, .ctx = @constCast(sh) };
+            sink.add(&sem, bounds_of(row.rect));
+        }
+    }
+
+    fn is_open(st: *const menu_kit.MenuState, id: []const u8) bool {
+        for (st.open_path) |p| if (p.len > 0 and std.mem.eql(u8, p, id)) return true;
+        return false;
+    }
     fn measure(b: *RenderBuilder, ctx: *anyopaque) SizeF {
         _ = b;
         _ = ctx;
@@ -2455,6 +2497,7 @@ const MenuOverlaySpec = struct {
             .view_w = r.size.width,
             .view_h = o.view_h,
         });
+        self.panel = mr;
         mask_behind(b.sprites.items[0..body_end], mr);
     }
 };
@@ -2466,7 +2509,8 @@ pub fn menu_overlay(a: A, theme: *const Theme, o: MenuOverlay) *Node {
     oo.items = a.dupe(menu_kit.MenuEntry, o.items) catch @panic("node arena oom");
     const spec = a.create(MenuOverlaySpec) catch @panic("node arena oom");
     spec.* = .{ .theme = theme, .o = oo };
-    return node.leaf(a, MenuOverlaySpec.measure, MenuOverlaySpec.draw, spec);
+    const n = node.leaf(a, MenuOverlaySpec.measure, MenuOverlaySpec.draw, spec);
+    return node.with_semantics(a, n, &.{ .role = .none, .emit = MenuOverlaySpec.emit });
 }
 
 // The whole Resizable demo as one leaf: a bordered card split left/right by a
@@ -2861,6 +2905,66 @@ test "a dialog reads as a modal named by its title, its text, then its buttons" 
     const box = s.elements[from];
     try std.testing.expect(semantics.perform(&t.semantics_state, box.id, .dismiss, box.identity));
     try std.testing.expectEqual(@as(u32, 1), Hit.dismisses);
+}
+
+test "an open menu reads as a modal list of its rows, each acting as its tap does" {
+    if (comptime !semantics.enabled) return error.SkipZigTest;
+    const testing_layout = @import("testing.zig");
+    var t = testing_layout.Layout.init(std.testing.allocator, 800, 600);
+    defer t.deinit();
+    t.begin(null);
+    const Pick = struct {
+        var got: []const u8 = "";
+        var closed: u32 = 0;
+        fn select(_: ?*anyopaque, id: []const u8) void {
+            got = id;
+        }
+        fn dismiss(_: ?*anyopaque) void {
+            closed += 1;
+        }
+    };
+    const items = [_]menu_kit.MenuEntry{
+        .{ .id = "open", .label = "Open" },
+        .{ .kind = .separator },
+        .{ .kind = .checkbox, .id = "wrap", .label = "Wrap lines", .checked = true },
+        .{ .id = "delete", .label = "Delete", .destructive = true },
+        .{ .id = "move", .label = "Move", .disabled = true },
+    };
+    var st: menu_kit.MenuState = .{};
+    const trigger = [4]f32{ 200, 100, 24, 24 };
+    const a = t.fc.arena;
+    const n = menu_overlay(a, &t.theme, .{ .items = &items, .state = &st, .trigger = &trigger, .on_select = Pick.select, .on_dismiss = Pick.dismiss });
+    const spec: *MenuOverlaySpec = @ptrCast(@alignCast(n.leaf_ctx)); // as its draw leaves it
+    spec.panel = .{ 200, 128, 200, 130 };
+    const ids = [_]usize{ 0, 2, 3, 4 };
+    for (ids, 0..) |i, k| {
+        const y: f32 = 132 + @as(f32, @floatFromInt(k)) * 30;
+        const live = !items[i].disabled;
+        if (live) st.shims[st.shim_len] = .{ .on_select = Pick.select, .ctx = null, .id = items[i].id };
+        st.rows[k] = .{ .entry = items[i], .rect = .{ 204, y, 192, 28 }, .shim = if (live) &st.shims[st.shim_len] else null };
+        if (live) st.shim_len += 1;
+    }
+    st.rows_len = ids.len;
+    try t.layout(node.col(a, .{}, &.{ node.text(a, "Behind", .{}), n }));
+    _ = try t.collect_semantics();
+    const s = t.semantics_state.snapshot().?;
+    const from = s.exposed_start();
+    try std.testing.expectEqual(@as(u16, 5), s.count - from); // the page behind is hidden
+    try std.testing.expect(s.elements[from].role == .list);
+    try std.testing.expectEqualStrings("Open", s.string(s.elements[from + 1].label));
+    const wrap = s.elements[from + 2];
+    try std.testing.expect(wrap.role == .checkbox and wrap.flags.checked == .on);
+    const del = s.elements[from + 3];
+    try std.testing.expectEqualStrings("Delete", s.string(del.label));
+    try std.testing.expectEqualSlices(f32, &.{ 204, 192, 192, 28 }, &del.rect);
+    try std.testing.expect(s.elements[from + 4].flags.disabled);
+    try std.testing.expect(semantics.perform(&t.semantics_state, del.id, .activate, del.identity));
+    try std.testing.expectEqualStrings("delete", Pick.got);
+    const moved = s.elements[from + 4];
+    try std.testing.expect(!semantics.perform(&t.semantics_state, moved.id, .activate, moved.identity));
+    const list = s.elements[from];
+    try std.testing.expect(semantics.perform(&t.semantics_state, list.id, .dismiss, list.identity));
+    try std.testing.expectEqual(@as(u32, 1), Pick.closed);
 }
 
 test "a toast ends after its fade in, its time up and its fade out" {

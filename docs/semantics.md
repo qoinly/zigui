@@ -42,7 +42,10 @@ Most of an app reads correctly from its tree alone:
   one thumb steps by `step`, else a tenth, on a swipe), `progress` (its value; the indeterminate
   one busy), `toasts` (each a live text where it is drawn, a destructive one assertive, its action a
   button), `dialog` (a modal named by its title, hiding what is behind it: the title as a
-  heading, the description, each action a button, escape or back its `on_dismiss`), `cupertino.nav_bar` (back named by `back_label`, else "Back", title, actions by
+  heading, the description, each action a button, escape or back its `on_dismiss`), `menu_overlay` (a modal list hiding
+  what is behind it: each drawn row a button, a checkbox or radio with its state, a submenu
+  with whether it is open, a section label a heading, its shortcut the value, a disabled row
+  marked and inert, escape or back its `on_dismiss`), `cupertino.nav_bar` (back named by `back_label`, else "Back", title, actions by
   `label`), a cupertino switch row (one switch named by its title) and `cupertino.stepper` (an
   adjustable value named by its `label`, showing its `value`).
 - **Reading order** is tree order: `row` left to right, `col` top to bottom, `layers` in draw
