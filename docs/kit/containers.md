@@ -524,6 +524,9 @@ fn overlay(f: *zigui.Frame, app: *App) ?*zigui.Node {
 }
 ```
 
+A panel that would cross the window's right edge, or the content's bottom, moves back to
+8pt short of it rather than sitting flush.
+
 `menu_overlay(o)`:
 
 | Option | Type | Default | Meaning |

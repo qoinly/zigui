@@ -91,6 +91,7 @@ const ELEV_PANEL: f32 = 0.05;
 const ELEV_HOVER: f32 = 0.16;
 // overlap parent so the cursor crossing the gap doesn't dismiss the flyout
 const FLYOUT_OVERLAP: f32 = 4;
+const EDGE_GAP: f32 = 8; // a panel pushed back from the region's edge keeps this much clear
 
 pub const Placed = struct {
     entry: MenuEntry,
@@ -201,10 +202,7 @@ pub fn render(
     const h = panel_height(opts.items);
     var x = ax;
     var y = ay;
-    if (opts.view_w > 0) {
-        if (x + w > opts.view_x + opts.view_w) x = opts.view_x + opts.view_w - w;
-        if (x < opts.view_x) x = opts.view_x;
-    }
+    if (opts.view_w > 0) x = fit(x, w, opts.view_x, opts.view_w);
     // Too tall for the region: pin to the top and scroll; otherwise flip.
     var scroll: f32 = 0;
     var clip: [4]f32 = .{ 0, 0, 0, 0 }; // w == 0 disables clipping
@@ -216,8 +214,7 @@ pub fn render(
             y = opts.view_y;
             scroll = std.math.clamp(opts.scroll_y, 0, h - opts.view_h);
         } else {
-            if (y + h > opts.view_y + opts.view_h) y = opts.view_y + opts.view_h - h;
-            if (y < opts.view_y) y = opts.view_y;
+            y = fit(y, h, opts.view_y, opts.view_h);
         }
     }
     state.shim_len = 0;
@@ -225,6 +222,23 @@ pub fn render(
     var bounds: [4]f32 = .{ x, y, x + w, y + h };
     try render_panel(b, &opts, state, &bounds, x, y, w, opts.items, 0, scroll, clip);
     return .{ bounds[0], bounds[1], bounds[2] - bounds[0], bounds[3] - bounds[1] };
+}
+
+// Where a panel of `size` at `at` starts so it stays inside the region: one that would
+// cross the far edge moves back to EDGE_GAP short of it, never past the near edge.
+fn fit(at: f32, size: f32, start: f32, len: f32) f32 {
+    std.debug.assert(size >= 0 and len > 0);
+    std.debug.assert(!std.math.isNan(at));
+    var v = at;
+    if (v + size > start + len) v = start + len - size - EDGE_GAP;
+    return @max(v, start);
+}
+
+test "a menu that would cross the window's edge keeps a gap from it" {
+    try std.testing.expectEqual(@as(f32, 1200 - 200 - EDGE_GAP), fit(1150, 200, 0, 1200)); // the sync menu
+    try std.testing.expectEqual(@as(f32, 300), fit(300, 200, 0, 1200)); // room: where it was put
+    try std.testing.expectEqual(@as(f32, 0), fit(50, 1300, 0, 1200)); // wider than the window
+    try std.testing.expectEqual(@as(f32, 44), fit(10, 100, 44, 800)); // never above the body
 }
 
 // max(0, content height - region height); the caller clamps its wheel pan here.
