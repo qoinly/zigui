@@ -146,6 +146,11 @@ Names are `"camera"`, `"microphone"`, `"photos"`, `"notifications"`,
 | `napi.picker.save_outcome()` | `?SaveOutcome` once the save ends: `.saved`, `.cancelled` (iOS, Android and the desktops' `save_bytes` tell it apart; show nothing), `.failed` |
 | `napi.picker.save_result()` | the same as a bool (`true` saved); read one of the two, each yields once |
 
+On the desktops the window's own open and save dialogs take `Window.FilePickerOptions`:
+`allowed_extensions` limits the files shown, and `filter_name` is what the dialog calls them
+("Dover variables"); empty shows the patterns themselves (`*.dvex`). Linux (zenity) and
+Windows show the name; macOS lists the types alone.
+
 `save_bytes` is for content that must not outlive the save on the device, such as a
 secret or a recovery kit. It copies `bytes` before it returns, so wipe your buffer right
 after the call (`std.crypto.secureZero`); the copy zigui holds is zeroed once the save is

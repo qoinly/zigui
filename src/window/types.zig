@@ -286,6 +286,9 @@ pub const FilePickerOptions = struct {
     button_label: []const u8 = "", // "Choose" / "Save" / etc. Empty = system default.
     default_filename: []const u8 = "", // save panel suggests this filename
     allowed_extensions: []const []const u8 = &.{}, // e.g. &.{"png","jpg"}. Empty = any.
+    // What the dialog calls those files ("Images"); empty shows the patterns ("*.png *.jpg").
+    // Linux (zenity) and Windows show it; macOS lists the types alone.
+    filter_name: []const u8 = "",
     allow_directories: bool = false,
     allow_files: bool = true,
     allow_multiple: bool = false,

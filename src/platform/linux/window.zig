@@ -280,7 +280,7 @@ fn run_zenity(opts: types.FilePickerOptions, out_buf: []u8, save: bool) []const 
         push(&argv, &argc, s.ptr);
     }
     if (opts.allowed_extensions.len > 0)
-        push(&argv, &argc, build_filter(&filter_buf, opts.allowed_extensions));
+        push(&argv, &argc, build_filter(&filter_buf, opts.filter_name, opts.allowed_extensions));
     argv[argc] = null; // execvp sentinel
 
     var fds: [2]std.c.fd_t = undefined;
@@ -313,20 +313,46 @@ fn run_zenity(opts: types.FilePickerOptions, out_buf: []u8, save: bool) []const 
     return std.mem.trim(u8, out_buf[0..total], "\r\n");
 }
 
-// zenity glob filter arg, null-terminated: "--file-filter=Collections | *.json *.yaml ...".
-fn build_filter(buf: []u8, exts: []const []const u8) [*:0]const u8 {
-    const prefix = "--file-filter=Collections |";
+// zenity glob filter arg, null-terminated: "--file-filter=Images | *.png *.jpg". With no
+// name the patterns name themselves.
+fn build_filter(buf: []u8, name: []const u8, exts: []const []const u8) [*:0]const u8 {
+    std.debug.assert(buf.len >= 64);
+    std.debug.assert(exts.len > 0);
+    const prefix = "--file-filter=";
     @memcpy(buf[0..prefix.len], prefix);
     var n: usize = prefix.len;
-    for (exts) |e| {
+    if (name.len > 0) {
+        const room = @min(name.len, buf.len / 2 - n);
+        @memcpy(buf[n..][0..room], name[0..room]);
+        n += room;
+    } else n = put_patterns(buf, n, exts);
+    @memcpy(buf[n..][0..2], " |");
+    n = put_patterns(buf, n + 2, exts);
+    buf[n] = 0;
+    return @ptrCast(buf.ptr);
+}
+
+// " *.png *.jpg" at buf[n..]; the new end. Stops before the room for the NUL runs out.
+fn put_patterns(buf: []u8, start: usize, exts: []const []const u8) usize {
+    var n = start;
+    for (exts, 0..) |e, i| {
         if (n + 4 + e.len > buf.len) break; // room for " *." + ext + trailing NUL
-        buf[n] = ' ';
-        buf[n + 1] = '*';
-        buf[n + 2] = '.';
-        n += 3;
+        if (i > 0 or start != "--file-filter=".len) {
+            buf[n] = ' ';
+            n += 1;
+        }
+        buf[n] = '*';
+        buf[n + 1] = '.';
+        n += 2;
         @memcpy(buf[n..][0..e.len], e);
         n += e.len;
     }
-    buf[n] = 0;
-    return @ptrCast(buf.ptr);
+    return n;
+}
+
+test "the zenity filter is named by the app, else by its patterns" {
+    var buf: [512]u8 = undefined;
+    const exts = [_][]const u8{ "png", "jpg" };
+    try std.testing.expectEqualStrings("--file-filter=Images | *.png *.jpg", std.mem.span(build_filter(&buf, "Images", &exts)));
+    try std.testing.expectEqualStrings("--file-filter=*.png *.jpg | *.png *.jpg", std.mem.span(build_filter(&buf, "", &exts)));
 }

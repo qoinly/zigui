@@ -275,7 +275,7 @@ fn run_file_dialog(opts: types.FilePickerOptions, out_buf: []u8, save: bool) []c
     var ofn = std.mem.zeroes(win32.OPENFILENAMEW);
     ofn.lStructSize = @sizeOf(win32.OPENFILENAMEW);
     ofn.hwndOwner = custom_shell.dialog_owner_hwnd();
-    ofn.lpstrFilter = build_filter(&filter_w, opts.allowed_extensions);
+    ofn.lpstrFilter = build_filter(&filter_w, opts.filter_name, opts.allowed_extensions);
     ofn.nFilterIndex = 1;
     ofn.lpstrFile = &file_w;
     ofn.nMaxFile = file_w.len;
@@ -298,10 +298,11 @@ fn run_file_dialog(opts: types.FilePickerOptions, out_buf: []u8, save: bool) []c
 // comdlg32 filter: "label\0pattern\0" pairs, double-NUL-terminated. Extensions
 // collapse into one entry ("Collections" + "*.json;*.yaml;..."), matching the
 // zenity filter; no extensions shows everything.
-fn build_filter(buf: []u16, exts: []const []const u8) [*:0]const u16 {
+// "Images\0*.png;*.jpg\0\0": the name the app gave the files, else the patterns.
+fn build_filter(buf: []u16, name: []const u8, exts: []const []const u8) [*:0]const u16 {
     var n: usize = 0;
     const put = struct {
-        // ASCII only (labels + extensions); keeps room for the double NUL.
+        // ASCII only (extensions and patterns); keeps room for the double NUL.
         fn f(b: []u16, i: *usize, s: []const u8) void {
             for (s) |ch| {
                 if (i.* >= b.len - 2) return;
@@ -316,7 +317,15 @@ fn build_filter(buf: []u16, exts: []const []const u8) [*:0]const u16 {
         n += 1;
         put(buf, &n, "*.*");
     } else {
-        put(buf, &n, "Collections");
+        // UTF-16 never takes more units than the UTF-8 has bytes; half the buffer leaves the
+        // patterns their room.
+        if (name.len > 0 and name.len <= buf.len / 2) {
+            n += std.unicode.utf8ToUtf16Le(buf[n .. buf.len - 2], name) catch 0;
+        } else for (exts, 0..) |e, i| {
+            if (i > 0) put(buf, &n, " ");
+            put(buf, &n, "*.");
+            put(buf, &n, e);
+        }
         buf[n] = 0;
         n += 1;
         for (exts, 0..) |e, i| {
