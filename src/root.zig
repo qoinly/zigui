@@ -39,7 +39,7 @@ pub const Shadow = node.Shadow;
 // per-item record) still wins.
 fn with_state_ctx(fc: *frame_ctx.FrameCtx, cfg: node.Cfg) node.Cfg {
     var c = cfg;
-    const handler = c.on_click != null or c.on_long_press != null;
+    const handler = c.on_click != null or c.on_long_press != null or c.on_context != null;
     if (handler and c.click_ctx == null) c.click_ctx = fc.state;
     return c;
 }

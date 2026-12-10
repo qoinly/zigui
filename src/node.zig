@@ -143,6 +143,9 @@ pub const NodeExtra = struct {
     yield_vertical: bool = false,
     // Touch long-press (held still ~0.45s), with click_ctx; the release then skips on_click.
     on_long_press: ?callbacks.ClickFn = null,
+    // A secondary (right) click, with click_ctx and where it landed, to open a context menu
+    // there. It reaches the nearest box under the pointer that has one, past clickable kids.
+    on_context: ?callbacks.PointFn = null,
     // A stable id recorded as "hovered" while the pointer is over this box; the
     // frame exposes the topmost one so a view can reveal-on-hover without a callback.
     hover_id: []const u8 = "",
@@ -238,6 +241,7 @@ pub const Cfg = struct {
     on_drag_cancel: ?*const fn (ctx: ?*anyopaque) void = null,
     yield_vertical: bool = false,
     on_long_press: ?callbacks.ClickFn = null,
+    on_context: ?callbacks.PointFn = null,
     hover_id: []const u8 = "",
     rect_out: ?*[4]f32 = null,
     // Crisp custom overlay: mask body text-sprites behind this box (see Node).
@@ -376,12 +380,12 @@ fn own_kids(a: A, kids: []const *Node) []const *Node {
 fn box_has_extra(cfg: *const Cfg) bool {
     // A field added to either struct must be weighed here: Cfg fields that land in
     // NodeExtra need a term below, or the box drops them.
-    comptime std.debug.assert(@typeInfo(NodeExtra).@"struct".field_names.len == 21);
-    comptime std.debug.assert(@typeInfo(Cfg).@"struct".field_names.len == 38);
+    comptime std.debug.assert(@typeInfo(NodeExtra).@"struct".field_names.len == 22);
+    comptime std.debug.assert(@typeInfo(Cfg).@"struct".field_names.len == 39);
     const dash = cfg.border_dash[0] != 0 or cfg.border_dash[1] != 0;
     const drag = cfg.on_drag != null or cfg.on_drag_end != null or cfg.on_drag_cancel != null;
     const draw = cfg.radii != null or dash or cfg.shadow != null or cfg.frost or cfg.layer;
-    const touch = drag or cfg.yield_vertical or cfg.on_long_press != null;
+    const touch = drag or cfg.yield_vertical or cfg.on_long_press != null or cfg.on_context != null;
     const tags = cfg.hover_id.len > 0 or cfg.name.len > 0 or cfg.rect_out != null;
     const read = cfg.semantics != null and semantics.building();
     return draw or touch or tags or read or cfg.backdrop_mask;
@@ -413,6 +417,7 @@ fn box(a: A, dir: FlexDirection, cfg: Cfg, kids: []const *Node) *Node {
         .on_drag_cancel = cfg.on_drag_cancel,
         .yield_vertical = cfg.yield_vertical,
         .on_long_press = cfg.on_long_press,
+        .on_context = cfg.on_context,
         .hover_id = cfg.hover_id,
         .rect_out = cfg.rect_out,
         .backdrop_mask = cfg.backdrop_mask,
@@ -813,7 +818,7 @@ fn draw_tree(
     if (e.layer) if (pc) |p| p.mark_layer(b);
     // Register the click target before recursing so a clickable child (added
     // later) wins over a clickable parent in the newest-first hit walk.
-    const target = n.on_click != null or e.on_drag != null or e.on_long_press != null;
+    const target = n.on_click != null or e.on_drag != null or e.on_long_press != null or e.on_context != null;
     if (pc) |p| if (target or e.hover_id.len > 0) {
         try p.add_hitbox(.{
             .x = x,
@@ -828,6 +833,7 @@ fn draw_tree(
             .on_drag_cancel = e.on_drag_cancel,
             .yield_vertical = e.yield_vertical,
             .on_long_press = e.on_long_press,
+            .on_context = e.on_context,
             .hover_id = e.hover_id,
             .ctx = n.click_ctx,
         });
@@ -1652,6 +1658,7 @@ test "every box option that lives in NodeExtra makes the box carry one" {
         fn drag(_: ?*anyopaque, _: f32, _: f32) void {}
         fn end(_: ?*anyopaque) void {}
         fn press(_: ?*anyopaque) void {}
+        fn point(_: ?*anyopaque, _: f32, _: f32) void {}
     };
     var rect: [4]f32 = .{ 0, 0, 0, 0 };
     const black: Rgba = .{ .r = 0, .g = 0, .b = 0, .a = 1 };
@@ -1663,8 +1670,9 @@ test "every box option that lives in NodeExtra makes the box carry one" {
         .{ .on_long_press = S.press }, .{ .hover_id = "h" },
         .{ .rect_out = &rect },        .{ .backdrop_mask = true },
         .{ .frost = true },            .{ .layer = true },
-        .{ .name = "n" },
+        .{ .name = "n" },              .{ .on_context = S.point },
     };
     for (one_each) |cfg| try std.testing.expect(col(a, cfg, &.{}).extra != null);
+    try std.testing.expect(col(a, .{ .on_context = S.point }, &.{}).ext().on_context == S.point);
     try std.testing.expect(col(a, .{ .name = "", .hover_id = "" }, &.{}).extra == null);
 }

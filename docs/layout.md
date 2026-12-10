@@ -52,6 +52,7 @@ takes a `Config` and a slice of children.
 | `rect_out` | `?*[4]f32` | `null` | laid-out abs rect, written at draw; anchor an overlay to this box |
 | `backdrop_mask` | `bool` | `false` | mask body sprites behind this box so a custom overlay fill draws crisp |
 | `on_long_press` | `?ClickFn` | `null` | touch hold of about 0.45s; the release then skips `on_click` |
+| `on_context` | `?PointFn` | `null` | secondary (right) click, with `click_ctx` and the window point it landed on, to open a context menu there; reaches the nearest box under the pointer that has one, past clickable children |
 | `frost` | `bool` | `false` | blur what is behind the box; pair it with a translucent `bg` for frosted glass. On Metal (macOS, iOS) the blur is tinted near-white on a light theme, near-black on a dark one |
 | `shadow` | `?Shadow` | `null` | a soft drop shadow in the box's shape: `.{ .color, .blur, .y }`, its edge fading `blur` each way (no shadow when `blur` is 0), `y` down. Like a CSS box-shadow it never draws under the box, so a see-through box shows none of it. It is drawn after the box's own `frost` samples the backdrop, so a frosted box does not blur its shadow |
 | `layer` | `bool` | `false` | start a z-order layer: this box and what draws after it cover all drawn before, text included (an overlay scrim); see [Rendering](rendering.md) |

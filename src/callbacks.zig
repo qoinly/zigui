@@ -13,6 +13,8 @@ pub const ChangeFn = *const fn (ctx: ?*anyopaque, value: f32) void; // continuou
 // drag with the live point: resizable
 pub const DragFn = *const fn (ctx: ?*anyopaque, x: f32, y: f32) void;
 pub const DragEndFn = *const fn (ctx: ?*anyopaque) void; // drag released
+// a press at a point: a secondary (right) click that opens a context menu there
+pub const PointFn = *const fn (ctx: ?*anyopaque, x: f32, y: f32) void;
 pub const FocusFn = *const fn (ctx: ?*anyopaque) void; // gained focus
 pub const CloseFn = *const fn (ctx: ?*anyopaque) void; // dismissed
 pub const ScrollFn = *const fn (ctx: ?*anyopaque, dx: f32, dy: f32) void; // wheel delta

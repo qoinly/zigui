@@ -199,7 +199,7 @@ fn pick(ctx: ?*anyopaque) void {
 zigui.row(.{ .on_click = pick, .click_ctx = &app.picks[i] }, &.{ ... })
 ```
 
-For `on_click` and `on_long_press`, a context allocated from `f.arena` is fine.
+For `on_click`, `on_long_press` and `on_context`, a context allocated from `f.arena` is fine.
 The handler runs against the frame that was last drawn, before the arena resets.
 
 A drag is different. `on_drag` and `on_drag_end` keep the context from the press
