@@ -181,6 +181,40 @@ pub const ListTile = struct {
     ctx: ?*anyopaque = null,
 };
 
+const NOTE_SIDE: f32 = if (is_cupertino) 36 else 32; // the rows' label start
+const NOTE_TOP: f32 = 8;
+const NOTE_SIZE: f32 = 13;
+
+// A line or two under a section (what it does, why a row is off), at the rows' label start
+// and in the platform's font as the rows are: not the app's own font, as `zigui.text` gives.
+pub fn section_note(text: []const u8) *node.Node {
+    const fc = frame_ctx.get();
+    std.debug.assert(text.len > 0);
+    std.debug.assert(fc.theme.muted_foreground.a > 0);
+    const words = node.text(fc.arena, text, .{ .size = NOTE_SIZE, .color = fc.theme.muted_foreground });
+    return node.col(fc.arena, .{ .pad = .{ .px = 0 } }, &.{
+        node.col(fc.arena, .{ .height = NOTE_TOP, .shrink = 0 }, &.{}),
+        node.row(fc.arena, .{}, &.{
+            node.col(fc.arena, .{ .width = NOTE_SIDE, .shrink = 0 }, &.{}),
+            node.col(fc.arena, .{ .grow = 1, .min_width = 0 }, &.{words}),
+            node.col(fc.arena, .{ .width = NOTE_SIDE, .shrink = 0 }, &.{}),
+        }),
+    });
+}
+
+test "a section note keeps the platform's font, not the app's" {
+    const t = @import("testing.zig");
+    var l = t.Layout.init(std.testing.allocator, 400, 200);
+    defer l.deinit();
+    var theme = @import("window/types.zig").Theme.default_dark();
+    theme.font_family = "AppFont";
+    l.begin(null);
+    frame_ctx.get().theme = &theme;
+    const n = section_note("Use your account.");
+    const words = n.children[1].children[1].children[0];
+    try std.testing.expectEqualStrings("", words.ext().font_family);
+}
+
 // A settings-style section: cupertino's inset-grouped card, material's labeled card.
 pub fn list_section(o: ListSection, tiles: []const *node.Node) *node.Node {
     std.debug.assert(tiles.len > 0);
