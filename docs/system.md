@@ -148,7 +148,7 @@ Names are `"camera"`, `"microphone"`, `"photos"`, `"notifications"`,
 
 On the desktops the window's own open and save dialogs take `Window.FilePickerOptions`:
 `allowed_extensions` limits the files shown, and `filter_name` is what the dialog calls them
-("Dover variables"); empty shows the patterns themselves (`*.dvex`). Linux (zenity) and
+("Images"); empty shows the patterns themselves (`*.png *.jpg`). Linux (zenity) and
 Windows show the name; macOS lists the types alone.
 
 `save_bytes` is for content that must not outlive the save on the device, such as a
