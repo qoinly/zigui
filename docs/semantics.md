@@ -28,7 +28,7 @@ Most of an app reads correctly from its tree alone:
   exposed, so a screen reader can move onto it and scroll it in; further content is not.
 - **Section headers** of `adaptive.list_section` (and the cupertino and material ones) are
   headings.
-- **Kit widgets** say what they are: `button` (its label, disabled, busy while loading),
+- **Kit widgets** say what they are: `button` (its label, or `a11y_label` for an icon-only one, disabled, busy while loading),
   `text_input` (a text field labeled by its placeholder, its text as the value; a password's
   value is never exposed), an editable `textarea` (a text field named by its `label`; activating
   it focuses it, as a tap does), the tab bar (tabs, the active one selected), `tabbar` (each drawn tab a tab named by its title and prefix, "List Posts, GET",

@@ -25,6 +25,7 @@ fn button(label: []const u8, o: ButtonOpts) *Node
 | `size` | `Size` | `.default` | Height + padding. See sizes below. |
 | `disabled` | `bool` | `false` | Dims the button and drops its click hitbox. |
 | `icon` | `?Icon` | `null` | Leading glyph. Sole content under `.size = .icon`. |
+| `a11y_label` | `[]const u8` | `""` | What a screen reader says for a button with no text (an icon-only one). Without it the glyph's name is read. |
 | `loading` | `bool` | `false` | Swaps a spinner in for the glyph and goes inert (no click). |
 | `spin_phase` | `f32` | `0` | Caller-owned spinner rotation in cycles. The widget reads it, never advances it - see Loading. |
 | `on_click` | `?ClickFn` | `null` | Fires on press with a mouse, on release for a touch tap. Wrap with `zigui.on`. |
@@ -63,7 +64,7 @@ zigui.button("Link", .{ .variant = .link }),
 zigui.button("Small", .{ .size = .sm }),
 zigui.button("Default", .{ .size = .default }),
 zigui.button("Large", .{ .size = .lg }),
-zigui.button("", .{ .size = .icon, .icon = .plus }),
+zigui.button("", .{ .size = .icon, .icon = .plus, .a11y_label = "Add" }),
 ```
 
 `.icon` and `.icon_sm` measure square and draw only the glyph - text is ignored.
@@ -76,7 +77,7 @@ whole button.
 ```zig
 zigui.button("Download", .{ .icon = .arrow_down_to_line }),
 zigui.button("Add item", .{ .variant = .outline, .icon = .plus }),
-zigui.button("", .{ .size = .icon, .icon = .plus }),
+zigui.button("", .{ .size = .icon, .icon = .plus, .a11y_label = "Add" }),
 ```
 
 ### Loading

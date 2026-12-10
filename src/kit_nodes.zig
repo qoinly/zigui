@@ -88,6 +88,9 @@ pub const Btn = struct {
     // Take the width the parent gives instead of the label's width, so the button
     // stretches across a column or fills a grow cell. The label stays centered.
     fill: bool = false,
+    // What a screen reader says for an icon-only button (drawn with no text); never drawn.
+    // Empty uses the text, then the icon's name.
+    a11y_label: []const u8 = "",
 };
 
 const ButtonSpec = struct {
@@ -131,8 +134,8 @@ pub fn button(a: A, theme: *const Theme, text: []const u8, o: Btn) *Node {
     const n = node.leaf(a, ButtonSpec.measure, ButtonSpec.draw, spec);
     return node.with_semantics(a, n, &.{
         .role = .button,
-        .label = text,
-        .key = semantics.key_of(text),
+        .label = if (text.len > 0) text else o.a11y_label,
+        .key = semantics.key_of(if (text.len > 0) text else o.a11y_label),
         .key_derived = true,
         .fallback = if (o.icon) |ic| @tagName(ic) else "",
         // Without paint the button takes no taps; loading, it ignores them.
