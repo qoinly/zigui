@@ -43,6 +43,22 @@ pub fn name(buf: []u8) []const u8 {
     return out;
 }
 
+extern "c" var NSURLIsExcludedFromBackupKey: Id;
+
+pub fn exclude_from_backup(path: []const u8) bool {
+    std.debug.assert(path.len > 0);
+    var pbuf: [std.fs.max_path_bytes + 1]u8 = undefined;
+    const ns = util.nsstring(&pbuf, path) orelse return false;
+    const NSURL = objc.get_class("NSURL") orelse return false;
+    const NSNumber = objc.get_class("NSNumber") orelse return false;
+    const url = objc.msg_send(?Id, NSURL, "fileURLWithPath:", .{ns}) orelse return false;
+    const yes = objc.msg_send(Id, NSNumber, "numberWithBool:", .{objc.YES});
+    const no_err: ?*?Id = null;
+    const ok = objc.msg_send(objc.BOOL, url, "setResourceValue:forKey:error:", .{ yes, NSURLIsExcludedFromBackupKey, no_err });
+    std.debug.assert(ok == objc.YES or ok == objc.NO);
+    return ok == objc.YES;
+}
+
 pub fn app_version(buf: []u8) []const u8 {
     const NSBundle = objc.get_class("NSBundle") orelse return "";
     const bundle = objc.msg_send(?Id, NSBundle, "mainBundle", .{}) orelse return "";

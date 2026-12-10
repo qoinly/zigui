@@ -41,6 +41,16 @@ pub fn files_dir(buf: []u8) []const u8 {
     p.unsupported("device.files_dir");
 }
 
+// Keep a file or folder out of the device's backups (iOS iCloud and computer backups mark it
+// NSURLIsExcludedFromBackupKey). True when marked; false where the platform has no such mark,
+// or it failed. Android takes this from the app's backup rules, desktops from where the file
+// lives (a cache folder).
+pub fn exclude_from_backup(path: []const u8) bool {
+    std.debug.assert(path.len > 0);
+    if (@hasDecl(impl, "exclude_from_backup")) return impl.exclude_from_backup(path);
+    return false;
+}
+
 // The name its owner gave the device ("Budi's iPhone", the Android device name), copied into
 // buf, for telling one device from another in a list. Where the platform has none to give, the
 // host name; empty when neither is known. Call it from the UI thread (iOS reads UIDevice).
