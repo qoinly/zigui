@@ -2343,6 +2343,36 @@ pub const Tabbar = struct {
 const TabbarSpec = struct {
     theme: *const Theme,
     o: Tabbar,
+    a: A,
+    // Each drawn tab as a tab named by its title and prefix ("List Posts, GET"), the active one
+    // selected, and its close button as "Close List Posts". Read after draw, from its slots.
+    fn emit(ctx: *anyopaque, r: BoundsF, sink: *semantics.Sink) void {
+        const self: *TabbarSpec = @ptrCast(@alignCast(ctx));
+        std.debug.assert(self.o.tabs.len <= tabbar_kit.MAX_TABS);
+        var k: usize = 0;
+        while (tabbar_kit.shown_at(self.o.state, k)) |sh| : (k += 1) {
+            if (sh.index >= self.o.tabs.len) continue;
+            const tab = self.o.tabs[sh.index];
+            const name = if (tab.prefix.len == 0) tab.title else std.fmt.allocPrint(self.a, "{s}, {s}", .{ tab.title, tab.prefix }) catch tab.title;
+            const key = semantics.key_of(tab.id);
+            sink.add(&.{
+                .role = .tab,
+                .label = name,
+                .key = key,
+                .flags = .{ .selected = sh.index == self.o.active },
+                .actions = .{ .activate = tabbar_kit.select_click, .ctx = sh.select },
+            }, BoundsF.init(sh.x, r.origin.y, sh.w, self.o.height));
+            if (self.o.on_close == null or tab.pinned) continue;
+            const size = tabbar_kit.CLOSE_SIZE;
+            sink.add(&.{
+                .role = .button,
+                .label = std.fmt.allocPrint(self.a, "Close {s}", .{tab.title}) catch "Close",
+                .key = key +% 1,
+                .actions = .{ .activate = tabbar_kit.close_click, .ctx = sh.close },
+            }, BoundsF.init(sh.close_x, r.origin.y + (self.o.height - size) / 2, size, size));
+        }
+        std.debug.assert(k <= tabbar_kit.MAX_TABS);
+    }
     fn opts(self: *const TabbarSpec) tabbar_kit.TabBarOptions {
         return .{
             .tabs = self.o.tabs,
@@ -2393,8 +2423,9 @@ pub fn tabbar(a: A, theme: *const Theme, o: Tabbar) *Node {
     var oo = o;
     oo.tabs = a.dupe(tabbar_kit.TabItem, o.tabs) catch @panic("node arena oom");
     const spec = a.create(TabbarSpec) catch @panic("node arena oom");
-    spec.* = .{ .theme = theme, .o = oo };
-    return node.leaf(a, TabbarSpec.measure, TabbarSpec.draw, spec);
+    spec.* = .{ .theme = theme, .o = oo, .a = a };
+    const n = node.leaf(a, TabbarSpec.measure, TabbarSpec.draw, spec);
+    return node.with_semantics(a, n, &.{ .role = .none, .emit = TabbarSpec.emit });
 }
 
 const MENU_GAP: f32 = 6; // panel sits this far below the trigger

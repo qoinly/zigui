@@ -116,12 +116,12 @@ pub const TabBarState = struct {
     has_drop: bool = false,
 };
 
-fn select_click(ctx: ?*anyopaque) void {
+pub fn select_click(ctx: ?*anyopaque) void {
     const s: *const Shim = @ptrCast(@alignCast(ctx orelse return));
     if (s.state.on_select) |cb| cb(s.state.ctx, s.index);
 }
 
-fn close_click(ctx: ?*anyopaque) void {
+pub fn close_click(ctx: ?*anyopaque) void {
     const s: *const Shim = @ptrCast(@alignCast(ctx orelse return));
     if (s.state.on_close) |cb| cb(s.state.ctx, s.index);
 }
@@ -621,6 +621,37 @@ fn render_drag_visuals(
 }
 
 // Caller clamps its own scroll_x pan to this.
+// A tab drawn by the last render, for what reads the strip without seeing it: its index, its
+// span, and where its close button sits. `select` and `close` are the contexts select_click
+// and close_click take.
+pub const Shown = struct {
+    index: usize,
+    x: f32,
+    w: f32,
+    close_x: f32,
+    select: *anyopaque,
+    close: *anyopaque,
+};
+pub const CLOSE_SIZE = CLOSE_SZ;
+
+pub fn shown_at(state: *TabBarState, k: usize) ?Shown {
+    std.debug.assert(state.shim_len <= state.slot_len);
+    if (k >= state.shim_len) return null;
+    const i = state.tab_shims[k].index;
+    const slot = state.slots[k];
+    std.debug.assert(slot.w > 0);
+    // A dirty tab's close shim is written only under the pointer: it is made whole here.
+    state.close_shims[k] = .{ .state = state, .index = i, .title = state.tab_shims[k].title };
+    return .{
+        .index = i,
+        .x = slot.x,
+        .w = slot.w,
+        .close_x = slot.x + slot.w - PAD_X - CLOSE_SZ,
+        .select = @ptrCast(&state.tab_shims[k]),
+        .close = @ptrCast(&state.close_shims[k]),
+    };
+}
+
 pub fn max_scroll_x(opts: TabBarOptions, w: f32) f32 {
     const new_w: f32 = if (opts.on_new != null) NEW_BTN_W else 0;
     const band = @max(0, w - new_w);
@@ -629,4 +660,18 @@ pub fn max_scroll_x(opts: TabBarOptions, w: f32) f32 {
     const nf: f32 = @floatFromInt(n);
     const tab_w = std.math.clamp(band / nf, opts.min_tab_w, opts.max_tab_w);
     return @max(0, tab_w * nf - band);
+}
+
+test "a drawn tab is read back with its index, its span and where its close button sits" {
+    var st: TabBarState = .{};
+    st.tab_shims[0] = .{ .state = &st, .index = 3, .title = "List Posts" };
+    st.slots[0] = .{ .x = 100, .w = 180 };
+    st.shim_len = 1;
+    st.slot_len = 1;
+    const sh = shown_at(&st, 0).?;
+    try std.testing.expectEqual(@as(usize, 3), sh.index);
+    try std.testing.expectEqual(@as(f32, 100), sh.x);
+    try std.testing.expectEqual(@as(f32, 100 + 180 - PAD_X - CLOSE_SZ), sh.close_x);
+    try std.testing.expectEqual(@as(usize, 3), st.close_shims[0].index); // made whole for a dirty tab
+    try std.testing.expect(shown_at(&st, 1) == null);
 }
