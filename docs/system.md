@@ -210,7 +210,7 @@ or read OS drag-and-drop with `zigui.dropped_files()` ([Input](input.md#file-dro
 | `napi.device.name(buf)` | the name its owner gave the device (iOS `UIDevice.name`, the generic model since iOS 16; Android's device name); elsewhere the host name; empty when unknown. Any platform; call it on the UI thread |
 | `napi.device.network()` | `Network` = `none`, `wifi`, `cellular`, `other` |
 | `napi.device.app_version(buf)` | the app's version string into `buf` |
-| `napi.device.exclude_from_backup(path)` | keeps a file or folder out of iCloud and computer backups on iOS; `false` elsewhere (Android uses the app's backup rules, desktops a cache folder) |
+| `napi.device.exclude_from_backup(path)` | keeps a file or folder out of iCloud and computer backups on iOS and Time Machine on macOS; `false` elsewhere (Android uses the app's backup rules, Windows and Linux a cache folder) |
 
 ### Local time (all platforms)
 
