@@ -84,6 +84,18 @@ const Ctm = extern struct {
     zone: ?[*:0]const u8,
 };
 extern "c" fn localtime_r(timep: *const c_long, result: *Ctm) ?*Ctm;
+extern "c" fn tzset() void;
+
+// Read the device's zone again. glibc's localtime_r keeps the zone it read first, so a person
+// who changed the zone (or travelled) would see the old one until a restart; zigui calls this
+// when a window comes back to the front, and an app may call it after it learns of a change.
+pub fn reread_zone() void {
+    switch (comptime builtin.os.tag) {
+        .linux, .macos, .ios, .freebsd, .openbsd, .netbsd => if (comptime builtin.link_libc) tzset(),
+        .windows => win_zone_read = false,
+        else => {},
+    }
+}
 
 fn posix_offset(unix_secs: i64) ?i32 {
     const t: c_long = std.math.cast(c_long, unix_secs) orelse return null;
@@ -103,12 +115,46 @@ const SystemTime = extern struct {
     sec: u16,
     ms: u16,
 };
-extern "kernel32" fn SystemTimeToTzSpecificLocalTime(zone: ?*const anyopaque, utc: *const SystemTime, out: *SystemTime) callconv(.winapi) i32;
+// DYNAMIC_TIME_ZONE_INFORMATION: the zone by its registry key, which holds its rules year by
+// year, so a date from a year whose daylight time ran differently converts by that year's.
+const DynamicZone = extern struct {
+    bias: i32,
+    standard_name: [32]u16,
+    standard_date: SystemTime,
+    standard_bias: i32,
+    daylight_name: [32]u16,
+    daylight_date: SystemTime,
+    daylight_bias: i32,
+    key_name: [128]u16,
+    dynamic_daylight_disabled: u8,
+};
+comptime {
+    std.debug.assert(@sizeOf(DynamicZone) == 432);
+    std.debug.assert(@offsetOf(DynamicZone, "key_name") == 172);
+}
+extern "kernel32" fn GetDynamicTimeZoneInformation(out: *DynamicZone) callconv(.winapi) u32;
+extern "kernel32" fn SystemTimeToTzSpecificLocalTimeEx(zone: *const DynamicZone, utc: *const SystemTime, out: *SystemTime) callconv(.winapi) i32;
+const TIME_ZONE_ID_INVALID: u32 = 0xFFFF_FFFF;
 
-// Windows has no offset to ask for: convert the moment and see how far it moved. The current
-// zone's rules apply, its daylight time included.
+// Read once and again after reread_zone; on the UI thread, as every date shown is.
+var win_zone: DynamicZone = undefined;
+var win_zone_read = false;
+var win_zone_ok = false;
+
+fn zone_info() ?*const DynamicZone {
+    if (!win_zone_read) {
+        win_zone_ok = GetDynamicTimeZoneInformation(&win_zone) != TIME_ZONE_ID_INVALID;
+        win_zone_read = true;
+    }
+    std.debug.assert(win_zone_read);
+    return if (win_zone_ok) &win_zone else null;
+}
+
+// Windows has no offset to ask for: convert the moment and see how far it moved, by the
+// zone's rules for that moment's year.
 fn windows_offset(unix_secs: i64) ?i32 {
     if (unix_secs < 0) return null;
+    const zone = zone_info() orelse return null;
     const u = at_offset(unix_secs, 0);
     const utc: SystemTime = .{
         .year = @intCast(u.year),
@@ -121,7 +167,7 @@ fn windows_offset(unix_secs: i64) ?i32 {
         .ms = 0,
     };
     var lt: SystemTime = undefined;
-    if (SystemTimeToTzSpecificLocalTime(null, &utc, &lt) == 0) return null;
+    if (SystemTimeToTzSpecificLocalTimeEx(zone, &utc, &lt) == 0) return null;
     const lday = days_from_civil(lt.year, lt.month, lt.mday);
     const lsecs = lday * 86400 + @as(i64, lt.hour) * 3600 + @as(i64, lt.min) * 60 + lt.sec;
     const off = lsecs - unix_secs;
@@ -182,16 +228,17 @@ test "the calendar holds across leap days, years and the epoch, both ways" {
 }
 
 extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
-extern "c" fn tzset() void;
 
 test "local reads the device's zone" {
     if (builtin.os.tag != .linux or !builtin.link_libc) return error.SkipZigTest;
     _ = setenv("TZ", "WIB-7", 1); // a POSIX zone: needs no tzdata
-    tzset();
+    reread_zone();
     const l = local(1796842200);
     try testing.expectEqual(@as(i32, 7 * 3600), l.offset_s);
     try testing.expectEqual(@as(u8, 10), l.mday);
     _ = setenv("TZ", "UTC0", 1);
-    tzset();
+    // glibc keeps the zone it read until it is told to read it again.
+    if (comptime builtin.abi.isGnu()) try testing.expectEqual(@as(u8, 10), local(1796842200).mday);
+    reread_zone();
     try testing.expectEqual(@as(u8, 9), local(1796842200).mday);
 }

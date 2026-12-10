@@ -14,6 +14,7 @@ const xcb_xfixes = @import("xcb_xfixes.zig");
 const xcb_input = @import("xcb_input.zig");
 const xkb = @import("xkbcommon.zig");
 const desktop_theme = @import("desktop_theme.zig");
+const napi_time = @import("../../napi/time.zig");
 const types = @import("../../window/types.zig");
 const input = @import("../../input.zig");
 const geometry = @import("../../geometry.zig");
@@ -1241,6 +1242,7 @@ fn refresh_desktop_prefs() void {
     if (now - g_prefs_refresh_ms < PREFS_REFRESH_MIN_MS) return;
     g_prefs_refresh_ms = now;
     desktop_theme.refresh();
+    napi_time.reread_zone();
 }
 
 fn on_property(ev: *const xcb.PropertyNotifyEvent) void {

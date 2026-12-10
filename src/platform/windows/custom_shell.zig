@@ -10,6 +10,7 @@
 
 const std = @import("std");
 const win32 = @import("win32.zig");
+const napi_time = @import("../../napi/time.zig");
 const loop = @import("loop.zig");
 const dcomp = @import("dcomp.zig");
 const types = @import("../../window/types.zig");
@@ -735,6 +736,7 @@ fn wnd_proc(
         win32.WM_DPICHANGED,
         win32.WM_SETTINGCHANGE,
         => display_cache_reset(),
+        win32.WM_TIMECHANGE => napi_time.reread_zone(),
         win32.WM_CTLCOLOREDIT => if (handle_edit_color(w)) |r| return r,
         win32.WM_SETCURSOR => if (handle_set_cursor(l)) |r| return r,
         win32.WM_CLOSE => return handle_close(hwnd),
@@ -791,7 +793,8 @@ fn handle_minmax(hwnd: win32.HWND, l: win32.LPARAM) win32.LRESULT {
 
 fn handle_activate(w: win32.WPARAM) void {
     const state = w & 0xFFFF;
-    if (state == win32.WA_INACTIVE) set_grab(false);
+    if (state == win32.WA_INACTIVE) return set_grab(false);
+    napi_time.reread_zone(); // the zone may have changed while away
 }
 
 fn handle_caption_message(

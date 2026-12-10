@@ -13,6 +13,7 @@ const android_shell = @import("custom_shell.zig");
 const input = @import("input.zig");
 const jni = @import("jni.zig");
 const display_link = @import("display_link.zig");
+const napi_time = @import("../../napi/time.zig");
 
 // The JNI symbols the shipped ZiguiActivity's native methods resolve against. They
 // live in the library; this reference (reached whenever an app pulls in App) keeps
@@ -202,6 +203,7 @@ fn forget_display_extent() void {
 fn on_window_focus_changed(activity: *Activity, has_focus: c_int) callconv(.c) void {
     _ = activity;
     if (has_focus == 0) return;
+    napi_time.reread_zone(); // the zone may have changed while away
     display_link.wake(); // re-arm the vsync chain if it stalled while hidden
     notify_resized(); // mark the renderer dirty so the next tick actually redraws (not just ticks)
 }

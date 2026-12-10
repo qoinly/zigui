@@ -212,11 +212,17 @@ or read OS drag-and-drop with `zigui.dropped_files()` ([Input](input.md#file-dro
 |---|---|
 | `napi.time.local(unix_secs)` | `Local` = `year`, `month` (1-12), `mday`, `wday` (0 is Sunday), `hour`, `min`, `sec`, `offset_s` (east of UTC) and `day` (local days since 1970-01-01), in the device's time zone |
 | `napi.time.at_offset(unix_secs, offset_s)` | the same fields at a given offset |
+| `napi.time.reread_zone()` | read the device's zone again (zigui calls it when a window comes back to the front) |
 
 Show dates to people through `local`: `std.time.epoch` reads a stored moment as UTC, so a
 key added at 01:50 in UTC+7 would show the day before. Linux, Android, macOS and iOS ask
-libc's `localtime_r`; Windows converts with `SystemTimeToTzSpecificLocalTime`, the zone's
-current rules. Elsewhere, or when the zone can't be read, it is UTC (`offset_s` 0).
+libc's `localtime_r`; Windows converts with `SystemTimeToTzSpecificLocalTimeEx` and the
+zone's dynamic information, so a past date follows the daylight rules of its own year.
+Elsewhere, or when the zone can't be read, it is UTC (`offset_s` 0).
+
+glibc reads the zone once and keeps it, so zigui reads it again when a window regains focus
+(X11, Wayland), the Android activity regains focus, or a Windows window activates or the
+system announces a time change. A long-open app sees a new zone from its next focus.
 
 ### Biometric & SMS (A, i)
 

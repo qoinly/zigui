@@ -17,6 +17,7 @@ const wl = @import("wayland.zig");
 const xkb = @import("xkbcommon.zig");
 const wl_cursor = @import("wayland_cursor.zig");
 const desktop_theme = @import("desktop_theme.zig");
+const napi_time = @import("../../napi/time.zig");
 const types = @import("../../window/types.zig");
 const input = @import("../../input.zig");
 const geometry = @import("../../geometry.zig");
@@ -1227,6 +1228,7 @@ fn refresh_desktop_prefs() void {
     if (now - g_prefs_refresh_ms < PREFS_REFRESH_MIN_MS) return;
     g_prefs_refresh_ms = now;
     desktop_theme.refresh();
+    napi_time.reread_zone();
     if (g_redraw) |cb| {
         if (g_ctx) |ctx| cb(ctx);
     }
