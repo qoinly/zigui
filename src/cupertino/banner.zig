@@ -12,6 +12,7 @@ const mix = @import("../kit/theme_resolve.zig").mix;
 const Rgba = @import("../color.zig").Rgba;
 const Icon = @import("../icon.zig").Icon;
 const Kids = @import("../kit/kids.zig").Kids;
+const semantics = @import("../semantics.zig");
 const ToastVariant = @import("../kit/toast.zig").ToastVariant;
 
 const Node = node.Node;
@@ -164,7 +165,16 @@ fn card(st: *State, s: *Slot) *Node {
     kids.add(node.col(fc.arena, .{ .height = H - 2 * PAD, .shrink = 0 }, &.{}));
     kids.add(tile(s.variant));
     kids.add(node.col(fc.arena, .{ .width = 12, .shrink = 0 }, &.{}));
-    kids.add(node.col(fc.arena, .{ .grow = 1, .min_width = 0 }, &.{node.text(fc.arena, s.text, .{
+    // Read out when it drops in, as VoiceOver reads a notification banner: a destructive one
+    // interrupts, the others wait their turn. Keyed by its post, so a new message is new.
+    const said: semantics.Semantics = .{
+        .role = .text,
+        .label = s.text,
+        .key = post_key(s),
+        .flags = .{ .live = if (s.variant == .destructive) .assertive else .polite },
+        .merge = true,
+    };
+    kids.add(node.col(fc.arena, .{ .grow = 1, .min_width = 0, .semantics = &said }, &.{node.text(fc.arena, s.text, .{
         .size = TEXT,
         .weight = .semi_bold,
         .color = t.foreground,
@@ -216,6 +226,16 @@ fn tile(v: ToastVariant) *Node {
         .justify = .center,
         .cross = .center,
     }, &.{kit_nodes.icon(fc.arena, glyph, .{ .size = 17, .color = white })});
+}
+
+// One message's post: its slot and when it started, so the same words posted again are new.
+fn post_key(s: *const Slot) u64 {
+    std.debug.assert(s.started);
+    std.debug.assert(s.text.len > 0);
+    var h = std.hash.Wyhash.init(0xba);
+    h.update(std.mem.asBytes(&@intFromPtr(s)));
+    h.update(std.mem.asBytes(&s.start_s));
+    return h.final() | 1;
 }
 
 fn action(s: *Slot) *Node {
@@ -351,4 +371,39 @@ test "banner: the newest message shows, holds, a swipe up sends it away, the act
     try std.testing.expect(slots[0].active);
     cancel(&st);
     try std.testing.expect(!st.away);
+}
+
+test "banner: VoiceOver hears each message as it drops in, and its action is a button" {
+    if (comptime !semantics.enabled) return error.SkipZigTest;
+    const testing_layout = @import("../testing.zig");
+    var t = testing_layout.Layout.init(std.testing.allocator, 402, 874);
+    defer t.deinit();
+    var pc: @import("../window/paint.zig").PaintContext = undefined; // the redraw fields only
+    pc.now_s = 0;
+    pc.redraw_at = null;
+    pc.animating = false;
+    var slots = [_]Slot{.{ .active = true, .text = "Deleted", .variant = .destructive, .action = "Undo", .on_action = test_undo }};
+    var st = State{};
+    const o = Options{ .state = &st, .slots = &slots, .top = 62 };
+    t.begin(null); // the screen before any message
+    try t.layout(node.text(t.fc.arena, "Requests", .{}));
+    _ = try t.collect_semantics();
+    const times = [_]f64{ 0, 1, 10 };
+    var heard: [times.len]u8 = undefined;
+    for (times, 0..) |now, i| {
+        if (i == 2) slots[0] = .{ .active = true, .text = "Deleted", .variant = .destructive }; // the same words again
+        t.begin(null);
+        t.fc.paint = &pc;
+        try t.layout(view(TestFrame{ .time = now }, o).?);
+        heard[i] = (try t.collect_semantics()).live_count;
+        const s = t.semantics_state.snapshot().?;
+        try std.testing.expectEqualStrings("Deleted", s.string(s.elements[0].label));
+        try std.testing.expect(s.elements[0].flags.live == .assertive);
+        if (i < 2) {
+            try std.testing.expect(s.elements[1].role == .button);
+            try std.testing.expectEqualStrings("Undo", s.string(s.elements[1].label));
+        }
+    }
+    // Heard as it drops in, not again while it holds, and again when posted anew.
+    try std.testing.expectEqualSlices(u8, &.{ 1, 0, 1 }, &heard);
 }

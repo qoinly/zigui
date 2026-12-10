@@ -609,6 +609,8 @@ if (zigui.cupertino.banners(f, .{
   tinted circle (a check for success, a cross for destructive, a bell otherwise).
 - Measured on iOS 27's notification banner: 6pt in from the screen's sides, at least 66pt
   tall, 24pt corners, 15pt text.
+- VoiceOver reads each message as it drops in (a destructive one interrupts, the others wait
+  their turn), the same words posted again included, and its action is a button.
 
 ## Adaptive alerts
 
