@@ -29,8 +29,9 @@ Most of an app reads correctly from its tree alone:
 - **Section headers** of `adaptive.list_section` (and the cupertino and material ones) are
   headings.
 - **Kit widgets** say what they are: `button` (its label, or `a11y_label` for an icon-only one, disabled, busy while loading),
-  `text_input` (a text field labeled by its placeholder, its text as the value; a password's
-  value is never exposed), an editable `textarea` (a text field named by its `label`; activating
+  `text_input` (a text field labeled by its placeholder, its text as the value; a masked
+  password has no value in the tree, a revealed one has it, marked `sensitive`), an editable
+  `textarea` (a text field named by its `label`; activating
   it focuses it, as a tap does), a read-only `textarea` (a scroll area named by its `label`,
   each row it draws a text element, with up to a view's worth of rows before and after so a
   screen reader moves on through the text and scrolls it; at most 256 rows and 8 KiB of
@@ -291,9 +292,18 @@ on and reads the screen now and then (an automation app, say): each read keeps t
 that draw 23 to 33 µs each (median; 54 µs at the 95th percentile), building and diffing 8 to 16
 elements in a ReleaseSmall Dover; an idle window draws nothing and pays nothing.
 `adb shell uiautomator dump --compressed /sdcard/u.xml` lists what TalkBack gets; the first call
-turns the tree on, so run it twice. A secret's value goes to accessibility tools only: the node
-is data-sensitive on API 34 and later, and below that the value is left out unless touch
-exploration runs. The edits typed into a secret field (with their text) follow the same rule.
+turns the tree on, so run it twice.
+
+A secret is a field of kind `.password`, and what a service gets of it depends on whether it
+is masked. Masked (bullets on screen), it has no value in the tree at all, and while it is
+edited the real `EditText` in its place has a password input type: the keyboard neither learns
+nor suggests it and TalkBack echoes each character as a bullet. Revealed (the text shown on
+screen, as a recovery phrase or a pasted link is, so that it can be checked), its value goes
+to accessibility tools only, so a screen-reader user can review what a sighted user reads:
+the node, and the real `EditText` while it is edited (a visible-password type), are
+data-sensitive on API 34 and later, which keeps the value from services that are not
+accessibility tools; below 34 the value is left out unless touch exploration runs. The edits
+typed into a revealed secret (with their text) follow the same rule.
 
 ## Writing a bridge
 
