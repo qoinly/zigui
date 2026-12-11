@@ -1,6 +1,8 @@
 // D3D11 glyph/icon atlas, the MetalAtlas analogue. One texture so every glyph
 // draws from a single SRV bind (no per-glyph resource churn); a shelf allocator
-// packs tiles since glyphs are added once and never freed.
+// packs tiles since glyphs are added once and never freed. Where tiles go, and
+// growing or clearing when they no longer fit, is atlas_pack.zig's; this file
+// makes the texture match.
 
 const std = @import("std");
 const win32 = @import("win32.zig");
@@ -9,6 +11,7 @@ const dxgi = @import("dxgi.zig");
 const com = @import("com.zig");
 const text_system = @import("../../text_system.zig");
 const geometry = @import("../../geometry.zig");
+const atlas_pack = @import("../../atlas_pack.zig");
 
 const Allocator = std.mem.Allocator;
 const GlyphBitmap = text_system.GlyphBitmap;
@@ -24,14 +27,13 @@ pub fn WinAtlas(comptime format: u32, comptime bpp: u32) type {
         // re-cast): texture is ID3D11Texture2D, srv is ID3D11ShaderResourceView.
         texture: ?*anyopaque = null,
         srv: ?*anyopaque = null,
-        size: u32 = INITIAL_SIZE,
-        cur_x: u32 = 0,
-        cur_y: u32 = 0,
-        row_height: u32 = 0,
-
-        tiles: std.AutoHashMapUnmanaged(u64, AtlasTile) = .empty,
+        pack: atlas_pack.Pack = atlas_pack.Pack.init(LIMITS, bpp != 1),
 
         pub const INITIAL_SIZE: u32 = 1024;
+        // One byte a pixel grows to 4096 (16 MiB), four bytes to 2048 (16 MiB). Direct3D
+        // takes a 4096 texture from feature level 9_3 up.
+        pub const MAX_SIZE: u32 = if (bpp == 1) 4096 else 2048;
+        pub const LIMITS: atlas_pack.Limits = .{ .initial = INITIAL_SIZE, .max = MAX_SIZE };
         pub const BYTES_PER_PIXEL: u32 = bpp;
 
         const Self = @This();
@@ -44,13 +46,39 @@ pub fn WinAtlas(comptime format: u32, comptime bpp: u32) type {
         }
 
         pub fn deinit(self: *Self) void {
-            self.tiles.deinit(self.allocator);
+            self.pack.deinit(self.allocator);
             com.release(&self.srv);
             com.release(&self.texture);
         }
 
         pub fn get(self: *Self, key: u64) ?AtlasTile {
-            return self.tiles.get(key);
+            return self.pack.get(key);
+        }
+
+        // Once a frame, after it is recorded and before it is drawn. True when the atlas
+        // was rebuilt: every tile is gone, so the frame must not be drawn.
+        pub fn boundary(self: *Self) bool {
+            switch (self.pack.boundary()) {
+                .none => return false,
+                .clear => return true,
+                .grow => |size| {
+                    std.debug.assert(size <= MAX_SIZE and size == self.pack.size);
+                    // The next tile makes the texture at the new size.
+                    com.release(&self.srv);
+                    com.release(&self.texture);
+                    return true;
+                },
+            }
+        }
+
+        pub fn generation(self: *const Self) u32 {
+            return self.pack.generation;
+        }
+
+        // The frame at the last boundary went out with tiles missing: it needs more than
+        // the largest atlas holds.
+        pub fn short(self: *const Self) bool {
+            return self.pack.short;
         }
 
         pub fn get_or_insert(
@@ -59,39 +87,18 @@ pub fn WinAtlas(comptime format: u32, comptime bpp: u32) type {
             bitmap: ?GlyphBitmap,
             raster_origin: geometry.Point(i32),
         ) ?AtlasTile {
-            if (self.tiles.get(key)) |tile| return tile;
+            if (self.pack.get(key)) |tile| return tile;
 
             const bmp = bitmap orelse return null;
             if (bmp.width == 0 or bmp.height == 0) return null;
             if (bpp == 1 and bmp.is_colored) return null;
             if (bpp != 1 and !bmp.is_colored) return null;
 
-            const padding: u32 = 1;
-            const padded_width = bmp.width + padding;
-            const padded_height = bmp.height + padding;
-
-            if (self.cur_x + padded_width > self.size) {
-                self.cur_x = 0;
-                self.cur_y += self.row_height;
-                self.row_height = 0;
-            }
-            if (self.cur_y + padded_height > self.size) return null;
-
             self.ensure_texture();
+            if (self.texture == null) return null;
 
-            const tile = AtlasTile{
-                .texture_id = 0,
-                .bounds = geometry.Bounds(u32).init(self.cur_x, self.cur_y, bmp.width, bmp.height),
-                .raster_origin = raster_origin,
-                .is_colored = bpp != 1,
-            };
-
+            const tile = self.pack.place(self.allocator, key, bmp.width, bmp.height, raster_origin) orelse return null;
             self.upload_region(tile.bounds, bmp);
-
-            self.cur_x += padded_width;
-            self.row_height = @max(self.row_height, padded_height);
-
-            self.tiles.put(self.allocator, key, tile) catch return null;
             return tile;
         }
 
@@ -99,8 +106,8 @@ pub fn WinAtlas(comptime format: u32, comptime bpp: u32) type {
             if (self.texture != null) return;
 
             const desc = d3d11.D3D11_TEXTURE2D_DESC{
-                .Width = self.size,
-                .Height = self.size,
+                .Width = self.pack.size,
+                .Height = self.pack.size,
                 .MipLevels = 1,
                 .ArraySize = 1,
                 .Format = format,
@@ -146,7 +153,7 @@ pub fn WinAtlas(comptime format: u32, comptime bpp: u32) type {
         }
 
         pub fn get_texture_size(self: *Self) u32 {
-            return self.size;
+            return self.pack.size;
         }
     };
 }

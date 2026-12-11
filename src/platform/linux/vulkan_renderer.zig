@@ -2223,7 +2223,8 @@ pub const Renderer = struct {
     // Everything the blurred backdrop depends on, hashed; null when it cannot be trusted
     // across frames: a frame primitive (video, or an image node) can change its pixels
     // without changing its bytes, so such a backdrop is blurred again each frame.
-    // Atlas tiles are never rewritten once placed, so a sprite's bytes pin its pixels.
+    // An atlas tile is not rewritten until the atlas is rebuilt, and a rebuild drops
+    // backdrop_key (paint.zig), so until then a sprite's bytes pin its pixels.
     fn backdrop_fingerprint(
         self: *const Renderer,
         clear: ClearColor,

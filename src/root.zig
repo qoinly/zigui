@@ -1473,6 +1473,7 @@ test {
     }
     _ = @import("dev_type.zig");
     _ = @import("frame_stats.zig");
+    _ = @import("atlas_pack.zig");
     _ = @import("dev_scroll.zig");
     _ = @import("background.zig");
     _ = @import("cupertino/list.zig");

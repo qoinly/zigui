@@ -222,6 +222,7 @@ pub const PaintContext = struct {
     text_system: text_system.TextSystem,
     icon_system: icon_system.IconSystem,
     color_atlas: app_icon.ColorAtlas,
+    atlas_short: bool = false, // the last frame went out with glyphs missing (logged once)
     app_icon_resolver: app_icon.AppIconResolver,
     prims: std.ArrayListUnmanaged(primitives.Primitive) = .empty,
     sprites: std.ArrayListUnmanaged(primitives.MonochromeSprite) = .empty,
@@ -1223,8 +1224,31 @@ pub const PaintContext = struct {
         };
     }
 
+    // Asks both atlases once the frame is recorded. True when one was rebuilt because a
+    // glyph or icon found no room: what the frame recorded points at tiles that are gone.
+    fn atlases_rebuilt(self: *PaintContext) bool {
+        if (comptime !@hasDecl(text_system.MonoAtlas, "boundary")) return false;
+        const mono = self.text_system.mono_atlas().boundary();
+        const colored = self.color_atlas.boundary();
+        if (comptime debug.tools) {
+            if (mono or colored) std.log.scoped(.zigui_atlas).info("atlas full: rebuilt (glyphs {d} px, color {d} px), frame drawn again", .{
+                self.text_system.mono_atlas().get_texture_size(), self.color_atlas.get_texture_size(),
+            });
+            const short = self.text_system.mono_atlas().short() or self.color_atlas.short();
+            if (short and !self.atlas_short) std.log.scoped(.zigui_atlas).warn("a frame needs more glyphs than the largest atlas holds: some are not drawn", .{});
+            self.atlas_short = short;
+        }
+        // A blur kept from an earlier frame was keyed on sprite bytes, which no longer say
+        // which pixels they show.
+        if ((mono or colored) and @hasField(renderer.Renderer, "backdrop_key")) self.renderer.backdrop_key = null;
+        return mono or colored;
+    }
+
     pub fn draw_frame(self: *PaintContext, frame: Frame) void {
         _ = frame;
+        // Nothing of this frame reaches the renderer: no image is acquired, the last
+        // one stays up, and the renderer stays dirty so the next tick records it whole.
+        if (self.atlases_rebuilt()) return self.renderer.request_redraw();
         // macOS clears transparent so the glass chrome shows through; the other
         // backends have no glass, so they clear to the opaque theme background.
         const clear = if (builtin.os.tag == .macos)
