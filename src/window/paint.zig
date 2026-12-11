@@ -1240,7 +1240,9 @@ pub const PaintContext = struct {
         }
         // A blur kept from an earlier frame was keyed on sprite bytes, which no longer say
         // which pixels they show.
-        if ((mono or colored) and @hasField(renderer.Renderer, "backdrop_key")) self.renderer.backdrop_key = null;
+        if (comptime @hasField(renderer.Renderer, "backdrop_key") and @FieldType(renderer.Renderer, "backdrop_key") == ?u64) {
+            if (mono or colored) self.renderer.backdrop_key = null;
+        }
         return mono or colored;
     }
 
