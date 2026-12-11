@@ -265,7 +265,10 @@ class TalkBack names it by (`android.widget.Button`, `Switch`, `EditText`, ...).
 as a tab, so a tab's role description says "Tab" (in English for now), and its value, a count,
 follows its label instead of leading it as a state would. TalkBack orders siblings by where
 they sit on screen, so each node names the sibling it follows (`setTraversalAfter`) and the
-tree's order holds: a bar laid over a list's foot is read after the list. Exploring by
+tree's order holds: a bar laid over a list's foot is read after the list. A scroll area a
+service scrolled reports it (`TYPE_VIEW_SCROLLED`) once the next frame has drawn: TalkBack
+scrolls a list when the reader steps past its last row in view and waits for that report
+before it moves onto the rows that came into view. Exploring by
 touch reads the element under the finger: NativeActivity takes the input, so touch exploration's
 hovers reach native, which tells the view what is under them. TalkBack's double tap activates,
 its scroll actions page a scroll area or step a slider, and moving onto an element scrolled out

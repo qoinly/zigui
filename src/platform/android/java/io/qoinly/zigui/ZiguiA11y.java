@@ -50,6 +50,9 @@ public class ZiguiA11y extends View {
     private static final int E_ANNOUNCE = 4, ANNOUNCER = 0;
     // An announcement stays a node this long: long enough to be read, not to be landed on later.
     private static final long ANNOUNCE_MS = 6000;
+    // A node a service scrolled says so this long after: by then a frame has drawn and the tree
+    // the service reads next is the scrolled one.
+    private static final long SCROLLED_MS = 100;
 
     // A record: the header, up to 1024 children and 32 KiB of text fit with room to spare.
     private final ByteBuffer buf =
@@ -206,8 +209,19 @@ public class ZiguiA11y extends View {
                 AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED);
         } else if (code == C_CLICK) {
             send(id, AccessibilityEvent.TYPE_VIEW_CLICKED, 0);
+        } else if (code == C_FORWARD || code == C_BACKWARD) {
+            scrolled(id);
         }
         return done;
+    }
+
+    // TalkBack scrolls a list when the reader steps past its last row in view, then waits for
+    // the list to report the scroll before it moves onto what came into view; hearing nothing,
+    // it gives up and leaves the list for whatever follows it.
+    private void scrolled(final int id) {
+        postDelayed(new Runnable() {
+            public void run() { send(id, AccessibilityEvent.TYPE_VIEW_SCROLLED, 0); }
+        }, SCROLLED_MS);
     }
 
     private final Runnable announced = new Runnable() {
