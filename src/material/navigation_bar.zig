@@ -304,6 +304,7 @@ test "navigation bar: a tab bar of tabs, the active one selected" {
     var pc: @import("../window/paint.zig").PaintContext = undefined;
     pc.scale_factor = 2.5;
     pc.body_to_bottom = false;
+    var ids: [2][3]u32 = undefined;
     for ([_]usize{ 0, 1 }) |active| {
         t.begin(null);
         t.fc.paint = &pc;
@@ -317,6 +318,7 @@ test "navigation bar: a tab bar of tabs, the active one selected" {
         const s = t.semantics_state.snapshot().?;
         try std.testing.expectEqual(@as(u16, 3), s.count);
         try std.testing.expect(s.elements[0].role == .tab_bar);
+        for (s.elements[0..3], 0..) |e, i| ids[active][i] = e.id;
         for (items, 1..) |it, i| {
             const e = s.elements[i];
             try std.testing.expect(e.role == .tab);
@@ -325,4 +327,7 @@ test "navigation bar: a tab bar of tabs, the active one selected" {
             try std.testing.expectEqual(i - 1 == active, e.flags.selected);
         }
     }
+    // A tab is the same element whichever one is active: a reader on it stays on it.
+    try std.testing.expectEqualSlices(u32, &ids[0], &ids[1]);
+    try std.testing.expect(ids[0][1] != ids[0][2]);
 }

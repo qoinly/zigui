@@ -593,13 +593,17 @@ fn previous_sibling(s: *const Snapshot, e: *const Element) ?*const Element {
     const start = s.exposed_start();
     const index = index_of(s, e);
     std.debug.assert(index >= start);
+    std.debug.assert(index < s.count);
     const top = e.parent >= s.count or e.parent < start;
     var i = index;
     while (i > start) {
         i -= 1;
         const other = &s.elements[i];
         const other_top = other.parent >= s.count or other.parent < start;
-        if (other.parent == e.parent or (top and other_top)) return other;
+        if (other.parent == e.parent or (top and other_top)) {
+            std.debug.assert(other.id != e.id);
+            return other;
+        }
     }
     return null;
 }
@@ -878,9 +882,11 @@ test "a tab says it is one and its count follows its name; a button keeps its va
         zigui.row(.{ .on_click = tap, .click_ctx = &nop, .semantics = &.{ .role = .tab } }, &.{
             zigui.text("Body", .{}),
         }),
-        zigui.row(.{ .on_click = tap, .click_ctx = &nop, .semantics = &.{ .value = "Personal" } }, &.{
-            zigui.text("Workspace", .{}),
-        }),
+        zigui.row(.{
+            .on_click = tap,
+            .click_ctx = &nop,
+            .semantics = &.{ .value = "Personal" },
+        }, &.{zigui.text("Workspace", .{})}),
     }));
     _ = try t.collect_semantics();
     const st = &t.semantics_state;
@@ -933,6 +939,39 @@ test "each node names the sibling it is read after, so a bar over a list keeps i
         try std.testing.expectEqual(want, r.get(slot.after));
     }
     try std.testing.expectEqualStrings("Bar", r.string(1));
+}
+
+test "a dialog with no name is no stop and no pane, and what it holds is still read" {
+    if (comptime !semantics.enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 400, 400);
+    defer t.deinit();
+    t.begin(null);
+    const modal: semantics.Semantics = .{
+        .role = .dialog,
+        .merge = false,
+        .flags = .{ .modal = true },
+    };
+    try t.layout(zigui.layers(&.{
+        zigui.text("Behind", .{}),
+        zigui.col(.{ .semantics = &modal }, &.{zigui.text("Rename", .{ .heading = true })}),
+    }));
+    _ = try t.collect_semantics();
+    const st = &t.semantics_state;
+    const s = st.snapshot().?;
+    const shown = s.exposed();
+    try std.testing.expectEqual(@as(usize, 2), shown.len);
+    var buf: [4096]u8 align(4) = undefined;
+    var r = Record{ .buf = &buf };
+    var held: Held = .{};
+    try std.testing.expect(fill(st, &held, test_env(1), @intCast(shown[0].id), &r));
+    try std.testing.expectEqualStrings("", r.string(1));
+    try std.testing.expect(r.get(slot.bits) & bit.focusable == 0);
+    try std.testing.expect(r.get(slot.bits) & bit.pane != 0); // a pane only once it has a title
+    try std.testing.expectEqual(@as(i32, 1), r.get(slot.child_count));
+    try std.testing.expect(fill(st, &held, test_env(1), @intCast(shown[1].id), &r));
+    try std.testing.expect(r.get(slot.bits) & bit.focusable != 0);
+    try std.testing.expect(r.get(slot.bits) & bit.heading != 0);
+    try std.testing.expect(!fill(st, &held, test_env(1), @intCast(s.elements[0].id), &r));
 }
 
 test "a new page starts the reader on its first stop, past containers with nothing to say" {
