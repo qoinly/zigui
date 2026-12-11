@@ -33,11 +33,16 @@ Most of an app reads correctly from its tree alone:
   value is never exposed), an editable `textarea` (a text field named by its `label`; activating
   it focuses it, as a tap does), a read-only `textarea` (a scroll area named by its `label`,
   each row it draws a text element, with up to a view's worth of rows before and after so a
-  screen reader moves on through the text and scrolls it; at most 256 rows at once, whatever
-  the text's size), the tab bar (tabs, the active one selected), `tabbar` (each drawn tab a tab named by its title and prefix, "List Posts, GET",
+  screen reader moves on through the text and scrolls it; at most 256 rows and 8 KiB of
+  them at once, whatever the text's size, and a row that does not wrap is read in pieces of
+  a label's length), the tab bar on either platform (`cupertino`'s floating bar and
+  `material`'s navigation bar: a tab bar of tabs, the active one selected),
+  `tabbar` (each drawn tab a tab named by its title and prefix, "List Posts, GET",
   the active one selected, and its close button "Close List Posts"), segmented controls
   (tabs, the chosen one selected), `adaptive.choice` and `material.radio` (radio marks),
-  `adaptive.toggle` (a switch mark), bottom sheets and alerts (modal dialogs; a sheet's tap
+  `adaptive.toggle` (a switch mark), bottom sheets and alerts (modal dialogs, `cupertino`'s
+  and `material`'s alike; the Material alert's title is a heading and an action it shows
+  disabled is marked so; a sheet's tap
   outside is its dismiss, so VoiceOver's two-finger scrub closes it), `material.app_bar` (its
   back arrow named by `back_label`, else "Back", its title as a heading, a menu title as a
   button, the subtitle, and its actions named by their `label`, else the icon's name), `badge`
@@ -124,7 +129,8 @@ zigui.col(.{ .semantics = &.{ .hidden = true } }, &.{ ... }),
 - `emit` (`null`): for a custom leaf with several targets inside it, writes them through a
   `Sink`: `add` for a target, `add_row` for a row of a list the leaf scrolls itself (the row's
   `key` keeps its id steady while the list moves, and only what is inside the given view
-  counts as visible).
+  counts as visible). A read-only `textarea` is built this way: `kit.textarea.emit_rows` is
+  its `emit` and `kit.textarea.scroll_max` the maximum of its `scroll`.
 
 `Txt.heading` marks a heading. `IconOpts.label` names an icon.
 

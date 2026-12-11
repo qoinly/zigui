@@ -10,6 +10,7 @@ const icon = @import("../render/icon.zig");
 const primitives = @import("../primitives.zig");
 const custom_paint = @import("../window/paint.zig");
 const custom_shell = @import("../custom_shell.zig");
+const semantics = @import("../semantics.zig");
 const tr = @import("theme_resolve.zig");
 
 pub const RenderBuilder = builder.RenderBuilder;
@@ -24,6 +25,7 @@ const is_mac = builtin.os.tag == .macos;
 const touch_input = builtin.abi.isAndroid() or builtin.os.tag == .ios;
 pub const Quad = primitives.Quad;
 pub const SizeF = @import("../geometry.zig").SizeF;
+const BoundsF = @import("../geometry.zig").BoundsF;
 pub const FontWeight = text_system.FontWeight;
 
 // The line, row and fold tables grow to fit the text and give memory back when it shrinks:
@@ -876,30 +878,64 @@ fn vis_line_end(st: *const TextAreaState, r: usize) usize {
     return normal;
 }
 
-// Rows a screen reader holds at once, however long the text: the view's and up to a view's
-// worth before and after, which it can move onto and so scroll in.
-pub const EXPOSED_ROWS_MAX: usize = 256;
+// What a screen reader holds of a read-only text at once, however long the text is: the
+// view's rows and up to a view's worth before and after, which it can move onto and so scroll
+// in. A snapshot's strings share one budget with every other element on the screen, so the
+// rows are held to a part of it as well as to a count.
+const EXPOSED_ROWS_MAX: usize = 256;
+const EXPOSED_BYTES_MAX: usize = 8 * 1024;
+const CHUNK_MAX: usize = semantics.label_bytes_max;
 
-pub const Rows = struct { first: usize, end: usize };
+comptime {
+    std.debug.assert(EXPOSED_BYTES_MAX * 2 <= semantics.string_bytes);
+    std.debug.assert(CHUNK_MAX <= EXPOSED_BYTES_MAX);
+}
 
-// The visual rows to expose, from the geometry the last render left. None before a render,
-// or while the row index is behind the text (the next render brings it up).
-pub fn exposed_rows(st: *const TextAreaState) Rows {
+const Rows = struct { first: usize, end: usize };
+
+// The visual rows to expose, from the geometry the last render left: the view's first, then
+// outward a row at a time on each side while the count and the bytes allow. None before a
+// render, or while the row index is behind the text (the next render brings it up).
+fn exposed_rows(st: *const TextAreaState) Rows {
     std.debug.assert(st.vis_count >= 1);
     const none: Rows = .{ .first = 0, .end = 0 };
     if (st.last_line_h <= 0 or st.last_view_h <= 0) return none;
     if (st.vis_seq != st.buf.edit_seq) return none;
     const per_view: usize = @intFromFloat(@ceil(st.last_view_h / st.last_line_h));
     const top: usize = @intFromFloat(@max(0, st.scroll_y) / st.last_line_h);
-    const first = @min(top -| per_view, st.vis_count);
-    const end = @min(st.vis_count, top +| 2 * per_view, first + EXPOSED_ROWS_MAX);
-    std.debug.assert(first <= end);
-    std.debug.assert(end - first <= EXPOSED_ROWS_MAX);
-    return .{ .first = first, .end = end };
+    if (top >= st.vis_count) return none;
+    const low = top -| per_view;
+    const high = @min(st.vis_count, top +| 2 * per_view);
+    var rows: Rows = .{ .first = top, .end = top + 1 }; // the top row, whatever its length
+    var bytes: usize = @min(row_text(st, top).len, EXPOSED_BYTES_MAX);
+    while (rows.end < @min(high, top + per_view) and takes(st, rows, rows.end, &bytes)) {
+        rows.end += 1;
+    }
+    for (0..EXPOSED_ROWS_MAX) |_| {
+        const before = rows;
+        if (rows.end < high and takes(st, rows, rows.end, &bytes)) rows.end += 1;
+        if (rows.first > low and takes(st, rows, rows.first - 1, &bytes)) rows.first -= 1;
+        if (rows.first == before.first and rows.end == before.end) break;
+    }
+    std.debug.assert(rows.first <= top and top < rows.end);
+    std.debug.assert(rows.end - rows.first <= EXPOSED_ROWS_MAX);
+    std.debug.assert(bytes <= EXPOSED_BYTES_MAX);
+    return rows;
+}
+
+// Whether row `r` still fits beside `rows`; counts its bytes when it does.
+fn takes(st: *const TextAreaState, rows: Rows, r: usize, bytes: *usize) bool {
+    std.debug.assert(r < st.vis_count);
+    std.debug.assert(bytes.* <= EXPOSED_BYTES_MAX);
+    if (rows.end - rows.first >= EXPOSED_ROWS_MAX) return false;
+    const len = row_text(st, r).len;
+    if (bytes.* + len > EXPOSED_BYTES_MAX) return false;
+    bytes.* += len;
+    return true;
 }
 
 // What visual row `r` shows, without the newline that ends it.
-pub fn row_text(st: *const TextAreaState, r: usize) []const u8 {
+fn row_text(st: *const TextAreaState, r: usize) []const u8 {
     std.debug.assert(r < st.vis_count);
     const start = vis_start(st, r);
     const end = vis_line_end(st, r);
@@ -908,18 +944,58 @@ pub fn row_text(st: *const TextAreaState, r: usize) []const u8 {
 }
 
 // Where visual row `r` was drawn by the last render: its top, in window points.
-pub fn row_y(st: *const TextAreaState, r: usize) f32 {
+fn row_y(st: *const TextAreaState, r: usize) f32 {
     std.debug.assert(r < st.vis_count);
     std.debug.assert(st.last_line_h > 0);
     return st.last_text_y + @as(f32, @floatFromInt(r)) * st.last_line_h - st.scroll_y;
 }
 
-// How far the text scrolls in the view the last render gave it.
+// How far the text scrolls in the view the last render gave it: the maximum a read-only
+// text's node hands to Semantics.scroll.
 pub fn scroll_max(st: *const TextAreaState) f32 {
     std.debug.assert(st.vis_count >= 1);
     std.debug.assert(st.last_line_h >= 0);
     const content = @as(f32, @floatFromInt(st.vis_count)) * st.last_line_h;
     return @max(0, content - st.last_view_h);
+}
+
+// The semantics emit of a read-only text in the frame `r`: each exposed row a text element,
+// keyed by where it starts in the text so it keeps its id while the text scrolls. A row longer
+// than a label holds (a line that does not wrap) is several elements, cut between characters.
+pub fn emit_rows(st: *const TextAreaState, r: BoundsF, sink: *semantics.Sink) void {
+    std.debug.assert(r.size.width >= 0);
+    const rows = exposed_rows(st);
+    std.debug.assert(rows.end - rows.first <= EXPOSED_ROWS_MAX);
+    const view = BoundsF.init(r.origin.x, st.last_text_y, r.size.width, st.last_view_h);
+    const width = @max(0, r.origin.x + r.size.width - st.last_text_x);
+    var bytes: usize = 0;
+    var row = rows.first;
+    while (row < rows.end) : (row += 1) {
+        const text = row_text(st, row);
+        if (std.mem.trim(u8, text, " \t\r\n").len == 0) continue;
+        const place = BoundsF.init(st.last_text_x, row_y(st, row), width, st.last_line_h);
+        var at: usize = 0;
+        while (at < text.len and bytes < EXPOSED_BYTES_MAX) {
+            const room = @min(CHUNK_MAX, EXPOSED_BYTES_MAX - bytes);
+            const chunk = chunk_of(text[at..], room);
+            if (chunk.len == 0) break;
+            const key = @as(u64, vis_start(st, row)) + at + 1;
+            sink.add_row(&.{ .role = .text, .label = chunk, .key = key }, place, view);
+            at += chunk.len;
+            bytes += chunk.len;
+        }
+    }
+    std.debug.assert(bytes <= EXPOSED_BYTES_MAX);
+}
+
+// The longest start of `text` within `max` bytes that ends between characters.
+fn chunk_of(text: []const u8, max: usize) []const u8 {
+    std.debug.assert(max <= CHUNK_MAX);
+    if (text.len <= max) return text;
+    var end = max;
+    while (end > 0 and (text[end] & 0xC0) == 0x80) end -= 1;
+    std.debug.assert(end <= max);
+    return text[0..end];
 }
 
 fn vis_col_of(st: *const TextAreaState, row: usize, off: usize) usize {
@@ -2616,6 +2692,103 @@ test "the exposed rows are the view's and a view's worth each side, never more t
     try std.testing.expectEqual(EXPOSED_ROWS_MAX, capped.end - capped.first);
     st.buf.edit_seq += 1; // the text changed and no render has indexed it yet
     try std.testing.expectEqual(Rows{ .first = 0, .end = 0 }, exposed_rows(&st));
+}
+
+// A leaf standing where a read-only text would be, for what its rows give a screen reader.
+const RowsLeaf = struct {
+    st: *TextAreaState,
+    fn measure(b: *RenderBuilder, ctx: *anyopaque) SizeF {
+        _ = b;
+        _ = ctx;
+        return SizeF.init(300, 100);
+    }
+    fn draw(b: *RenderBuilder, ctx: *anyopaque, r: BoundsF) RenderError!void {
+        _ = b;
+        _ = ctx;
+        _ = r;
+    }
+    fn emit(ctx: *anyopaque, r: BoundsF, sink: *semantics.Sink) void {
+        const self: *RowsLeaf = @ptrCast(@alignCast(ctx));
+        emit_rows(self.st, r, sink);
+    }
+    fn nop(ctx: ?*anyopaque) void {
+        _ = ctx;
+    }
+    // The text, then a button built after it.
+    fn page(self: *RowsLeaf, arena: std.mem.Allocator) *node_mod.Node {
+        const leaf = node_mod.leaf(arena, measure, draw, self);
+        const body = node_mod.with_semantics(arena, leaf, &.{ .role = .scroll_area, .emit = emit });
+        const send = node_mod.row(arena, .{ .on_click = nop, .click_ctx = self }, &.{
+            node_mod.text(arena, "Send", .{}),
+        });
+        return node_mod.col(arena, .{}, &.{ body, send });
+    }
+};
+const node_mod = @import("../node.zig");
+
+fn indexed(st: *TextAreaState, view_h: f32) void {
+    rebuild_line_index(st);
+    rebuild_vis_index(st, 0, false);
+    st.last_line_h = 20;
+    st.last_view_h = view_h;
+}
+
+test "long rows stop at their share of the string budget, and what follows keeps its name" {
+    if (comptime !semantics.enabled) return error.SkipZigTest;
+    var text: [200 * 391 - 1]u8 = @splat('b');
+    for (1..200) |i| text[i * 391 - 1] = '\n';
+    var st: TextAreaState = .{
+        .buf = .{ .bytes = &text, .len = text.len },
+        .alloc = std.testing.allocator,
+    };
+    defer st.deinit();
+    indexed(&st, 600); // thirty rows in view, sixty wanted with the row after each side
+    const rows = exposed_rows(&st);
+    try std.testing.expectEqual(@as(usize, EXPOSED_BYTES_MAX / 390), rows.end - rows.first);
+    var t = @import("../testing.zig").Layout.init(std.testing.allocator, 300, 400);
+    defer t.deinit();
+    t.begin(null);
+    var leaf: RowsLeaf = .{ .st = &st };
+    try t.layout(leaf.page(t.fc.arena));
+    _ = try t.collect_semantics();
+    const s = t.semantics_state.snapshot().?;
+    try std.testing.expectEqual(@as(u16, 1 + EXPOSED_BYTES_MAX / 390 + 1), s.count);
+    const last = s.elements[s.count - 1];
+    try std.testing.expect(last.role == .button);
+    try std.testing.expectEqualStrings("Send", s.string(last.label));
+    try std.testing.expectEqual(@as(usize, 390), s.string(s.elements[1].label).len);
+}
+
+test "a row longer than a label is read in pieces cut between characters, a blank row is none" {
+    if (comptime !semantics.enabled) return error.SkipZigTest;
+    var text: [1000 + 1 + 1 + 2 + 1 + 1]u8 = undefined;
+    for (0..500) |i| text[2 * i ..][0..2].* = "\xc3\xa9".*; // U+00E9, two bytes
+    text[1000..].* = "\n\n  \nb".*;
+    var st: TextAreaState = .{
+        .buf = .{ .bytes = &text, .len = text.len },
+        .alloc = std.testing.allocator,
+    };
+    defer st.deinit();
+    indexed(&st, 200);
+    try std.testing.expectEqual(@as(usize, 4), st.vis_count);
+    var t = @import("../testing.zig").Layout.init(std.testing.allocator, 300, 400);
+    defer t.deinit();
+    t.begin(null);
+    var leaf: RowsLeaf = .{ .st = &st };
+    try t.layout(leaf.page(t.fc.arena));
+    _ = try t.collect_semantics();
+    const s = t.semantics_state.snapshot().?;
+    try std.testing.expectEqual(@as(u16, 1 + 3 + 1 + 1), s.count); // area, pieces, "b", Send
+    var joined: usize = 0;
+    for (s.elements[1..4]) |e| {
+        const piece = s.string(e.label);
+        try std.testing.expect(piece.len <= CHUNK_MAX and piece.len % 2 == 0);
+        try std.testing.expectEqualStrings(text[joined..][0..piece.len], piece);
+        joined += piece.len;
+    }
+    try std.testing.expectEqual(@as(usize, 1000), joined);
+    try std.testing.expectEqualStrings("b", s.string(s.elements[4].label));
+    try std.testing.expect(s.elements[1].id != s.elements[2].id);
 }
 
 // reset() reuses the tables for the next text and starts everything else over: no leak (the
