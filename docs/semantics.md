@@ -239,7 +239,9 @@ on, so run it twice.
 On Android each element is a virtual view of the host, nested as the tree is, with the widget
 class TalkBack names it by (`android.widget.Button`, `Switch`, `EditText`, ...). No class reads
 as a tab, so a tab's role description says "Tab" (in English for now), and its value, a count,
-follows its label instead of leading it as a state would. Exploring by
+follows its label instead of leading it as a state would. TalkBack orders siblings by where
+they sit on screen, so each node names the sibling it follows (`setTraversalAfter`) and the
+tree's order holds: a bar laid over a list's foot is read after the list. Exploring by
 touch reads the element under the finger: NativeActivity takes the input, so touch exploration's
 hovers reach native, which tells the view what is under them. TalkBack's double tap activates,
 its scroll actions page a scroll area or step a slider, and moving onto an element scrolled out

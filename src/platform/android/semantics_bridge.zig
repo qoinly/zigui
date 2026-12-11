@@ -388,7 +388,8 @@ pub const slot = struct {
     pub const value_len = 13;
     pub const hint_len = 14;
     pub const child_count = 15;
-    pub const count = 16; // then child_count ids, then the strings
+    pub const after = 16; // the sibling read before this node (0: it is the first)
+    pub const count = 17; // then child_count ids, then the strings
 };
 
 pub const bit = struct {
@@ -554,6 +555,7 @@ fn fill_element(s: *const Snapshot, e: *const Element, env: Env, r: *Record) voi
     const p = e.parent;
     const top_level = p >= s.count or p < start;
     r.set(slot.parent, if (top_level) host_id else @intCast(s.elements[p].id));
+    r.set(slot.after, if (previous_sibling(s, e)) |before| @intCast(before.id) else 0);
     r.set(slot.bits, bits(e, env));
     r.set(slot.actions, actions(s, e));
     r.set(slot.live, @backingInt(e.flags.live));
@@ -583,6 +585,23 @@ fn fill_element(s: *const Snapshot, e: *const Element, env: Env, r: *Record) voi
     r.set(slot.label_len, @intCast(label_len));
     r.set(slot.value_len, @intCast(if (joined) 0 else r.put_str(value)));
     r.set(slot.hint_len, @intCast(r.put_str(s.string(e.hint))));
+}
+
+// TalkBack sorts siblings by where they sit on screen, so a bar drawn over a list's foot was
+// read before the list: each node names the sibling it follows, which keeps the tree's order.
+fn previous_sibling(s: *const Snapshot, e: *const Element) ?*const Element {
+    const start = s.exposed_start();
+    const index = index_of(s, e);
+    std.debug.assert(index >= start);
+    const top = e.parent >= s.count or e.parent < start;
+    var i = index;
+    while (i > start) {
+        i -= 1;
+        const other = &s.elements[i];
+        const other_top = other.parent >= s.count or other.parent < start;
+        if (other.parent == e.parent or (top and other_top)) return other;
+    }
+    return null;
 }
 
 fn px(points: f32, scale: f32) i32 {
@@ -881,6 +900,39 @@ test "a tab says it is one and its count follows its name; a button keeps its va
     try std.testing.expectEqualStrings("Workspace", r.string(1));
     try std.testing.expectEqualStrings("Personal", r.string(2));
     try std.testing.expect(r.get(slot.bits) & bit.tab == 0);
+}
+
+test "each node names the sibling it is read after, so a bar over a list keeps its place" {
+    if (comptime !semantics.enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 400, 400);
+    defer t.deinit();
+    t.begin(null);
+    var scroll: zigui.ScrollState = .{};
+    try t.layout(zigui.layers(&.{
+        zigui.col(.{}, &.{
+            zigui.text("Settings", .{ .heading = true }),
+            zigui.scroll(&scroll, .{ .grow = 1 }, zigui.col(.{}, &.{
+                zigui.text("Theme", .{}),
+                zigui.text("Network", .{}),
+            })),
+        }),
+        zigui.col(.{ .grow = 1, .justify = .flex_end }, &.{zigui.text("Bar", .{})}),
+    }));
+    _ = try t.collect_semantics();
+    const st = &t.semantics_state;
+    const s = st.snapshot().?;
+    try std.testing.expectEqual(@as(u16, 5), s.count);
+    var buf: [4096]u8 align(4) = undefined;
+    var r = Record{ .buf = &buf };
+    var held: Held = .{};
+    const env = test_env(1);
+    const after = [_]?u16{ null, 0, null, 2, 1 }; // by element index
+    for (after, 0..) |before, i| {
+        try std.testing.expect(fill(st, &held, env, @intCast(s.elements[i].id), &r));
+        const want: i32 = if (before) |b| @intCast(s.elements[b].id) else 0;
+        try std.testing.expectEqual(want, r.get(slot.after));
+    }
+    try std.testing.expectEqualStrings("Bar", r.string(1));
 }
 
 test "a new page starts the reader on its first stop, past containers with nothing to say" {

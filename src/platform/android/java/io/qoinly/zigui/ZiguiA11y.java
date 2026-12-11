@@ -28,7 +28,7 @@ public class ZiguiA11y extends View {
     private static final int LEFT = 4, TOP = 5, RIGHT = 6, BOTTOM = 7;
     private static final int RANGE_MIN = 8, RANGE_MAX = 9, RANGE_NOW = 10;
     private static final int CLASS_LEN = 11, LABEL_LEN = 12, VALUE_LEN = 13, HINT_LEN = 14;
-    private static final int CHILD_COUNT = 15, SLOTS = 16;
+    private static final int CHILD_COUNT = 15, AFTER = 16, SLOTS = 17;
     // semantics_bridge.zig: bit
     private static final int ENABLED = 1, SELECTED = 2, CHECKABLE = 4, CHECKED = 8;
     private static final int FOCUSED = 16, HEADING = 32, EDITABLE = 64, PASSWORD = 128;
@@ -314,6 +314,7 @@ public class ZiguiA11y extends View {
             int parent = buf.getInt(PARENT * 4);
             if (parent == View.NO_ID) info.setParent(ZiguiA11y.this);
             else info.setParent(ZiguiA11y.this, parent);
+            after(info);
             bounds(info);
             int n = buf.getInt(CHILD_COUNT * 4);
             int at = (SLOTS + n) * 4 + buf.getInt(CLASS_LEN * 4);
@@ -402,6 +403,7 @@ public class ZiguiA11y extends View {
         int parent = buf.getInt(PARENT * 4);
         if (parent == View.NO_ID) info.setParent(this); else info.setParent(this, parent);
         children(info);
+        after(info);
         int n = buf.getInt(CHILD_COUNT * 4);
         int at = (SLOTS + n) * 4;
         String cls = string(at, buf.getInt(CLASS_LEN * 4));
@@ -431,6 +433,14 @@ public class ZiguiA11y extends View {
                 : View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE);
         }
         return info;
+    }
+
+    // The sibling this node is read after, the editor when it stands in for that sibling.
+    private void after(AccessibilityNodeInfo info) {
+        int before = buf.getInt(AFTER * 4);
+        if (before == 0) return;
+        if (field != 0 && before == field) info.setTraversalAfter(edit);
+        else info.setTraversalAfter(this, before);
     }
 
     private String string(int at, int len) {
