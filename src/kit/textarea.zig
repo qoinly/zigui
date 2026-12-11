@@ -876,6 +876,52 @@ fn vis_line_end(st: *const TextAreaState, r: usize) usize {
     return normal;
 }
 
+// Rows a screen reader holds at once, however long the text: the view's and up to a view's
+// worth before and after, which it can move onto and so scroll in.
+pub const EXPOSED_ROWS_MAX: usize = 256;
+
+pub const Rows = struct { first: usize, end: usize };
+
+// The visual rows to expose, from the geometry the last render left. None before a render,
+// or while the row index is behind the text (the next render brings it up).
+pub fn exposed_rows(st: *const TextAreaState) Rows {
+    std.debug.assert(st.vis_count >= 1);
+    const none: Rows = .{ .first = 0, .end = 0 };
+    if (st.last_line_h <= 0 or st.last_view_h <= 0) return none;
+    if (st.vis_seq != st.buf.edit_seq) return none;
+    const per_view: usize = @intFromFloat(@ceil(st.last_view_h / st.last_line_h));
+    const top: usize = @intFromFloat(@max(0, st.scroll_y) / st.last_line_h);
+    const first = @min(top -| per_view, st.vis_count);
+    const end = @min(st.vis_count, top +| 2 * per_view, first + EXPOSED_ROWS_MAX);
+    std.debug.assert(first <= end);
+    std.debug.assert(end - first <= EXPOSED_ROWS_MAX);
+    return .{ .first = first, .end = end };
+}
+
+// What visual row `r` shows, without the newline that ends it.
+pub fn row_text(st: *const TextAreaState, r: usize) []const u8 {
+    std.debug.assert(r < st.vis_count);
+    const start = vis_start(st, r);
+    const end = vis_line_end(st, r);
+    std.debug.assert(start <= end and end <= st.buf.len);
+    return st.buf.bytes[start..end];
+}
+
+// Where visual row `r` was drawn by the last render: its top, in window points.
+pub fn row_y(st: *const TextAreaState, r: usize) f32 {
+    std.debug.assert(r < st.vis_count);
+    std.debug.assert(st.last_line_h > 0);
+    return st.last_text_y + @as(f32, @floatFromInt(r)) * st.last_line_h - st.scroll_y;
+}
+
+// How far the text scrolls in the view the last render gave it.
+pub fn scroll_max(st: *const TextAreaState) f32 {
+    std.debug.assert(st.vis_count >= 1);
+    std.debug.assert(st.last_line_h >= 0);
+    const content = @as(f32, @floatFromInt(st.vis_count)) * st.last_line_h;
+    return @max(0, content - st.last_view_h);
+}
+
 fn vis_col_of(st: *const TextAreaState, row: usize, off: usize) usize {
     return advance_col(0, st.buf.bytes[vis_start(st, row)..off]);
 }
@@ -2539,6 +2585,37 @@ test "span_fn gets the byte window of the rows in view" {
     const got = with_window_spans(&st, o, 1, 3); // rows 1 and 2: "line1\nline2"
     try std.testing.expectEqual([2]usize{ 6, 17 }, window_seen);
     try std.testing.expectEqual(@as(u32, 6), got.spans[0].start);
+}
+
+test "the exposed rows are the view's and a view's worth each side, never more than the cap" {
+    var text: [5999]u8 = undefined;
+    for (&text, 0..) |*c, i| c.* = if (i % 2 == 1) '\n' else 'a';
+    var st: TextAreaState = .{
+        .buf = .{ .bytes = &text, .len = text.len },
+        .alloc = std.testing.allocator,
+    };
+    defer st.deinit();
+    try std.testing.expectEqual(Rows{ .first = 0, .end = 0 }, exposed_rows(&st)); // not drawn
+    rebuild_line_index(&st);
+    rebuild_vis_index(&st, 0, false);
+    try std.testing.expectEqual(@as(usize, 3000), st.vis_count);
+    st.last_line_h = 20;
+    st.last_view_h = 200; // ten rows
+    st.last_text_y = 50;
+    try std.testing.expectEqual(Rows{ .first = 0, .end = 20 }, exposed_rows(&st));
+    st.scroll_y = 1000; // row 50 on top
+    try std.testing.expectEqual(Rows{ .first = 40, .end = 70 }, exposed_rows(&st));
+    try std.testing.expectEqualStrings("a", row_text(&st, 40));
+    try std.testing.expectEqual(@as(f32, 50), row_y(&st, 50));
+    try std.testing.expectEqual(@as(f32, 3000 * 20 - 200), scroll_max(&st));
+    st.scroll_y = scroll_max(&st);
+    try std.testing.expectEqual(Rows{ .first = 2980, .end = 3000 }, exposed_rows(&st));
+    st.last_view_h = 20 * 2000; // a view taller than the cap allows rows for
+    st.scroll_y = 0;
+    const capped = exposed_rows(&st);
+    try std.testing.expectEqual(EXPOSED_ROWS_MAX, capped.end - capped.first);
+    st.buf.edit_seq += 1; // the text changed and no render has indexed it yet
+    try std.testing.expectEqual(Rows{ .first = 0, .end = 0 }, exposed_rows(&st));
 }
 
 // reset() reuses the tables for the next text and starts everything else over: no leak (the

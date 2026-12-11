@@ -655,10 +655,10 @@ fn actions(s: *const Snapshot, e: *const Element) i32 {
     if (!inert and clickable(e.role)) a |= action.click;
     if (entry) |en| {
         if (!inert and en.long_press != null) a |= action.long_click;
-        if (en.scroll != null or (e.role == .slider and en.increment != null)) {
+        if (en.scroll_y != null or (e.role == .slider and en.increment != null)) {
             a |= action.scroll_forward;
         }
-        if (en.scroll != null or (e.role == .slider and en.decrement != null)) {
+        if (en.scroll_y != null or (e.role == .slider and en.decrement != null)) {
             a |= action.scroll_backward;
         }
         if (en.dismiss != null) a |= action.dismiss;

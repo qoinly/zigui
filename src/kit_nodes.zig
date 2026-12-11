@@ -903,6 +903,28 @@ const TextareaSpec = struct {
             self.opts(),
         );
     }
+    // A read-only text is read row by row: each visual row drawn, and the ones a view's worth
+    // outside it, is a text element, keyed by its row so it keeps its id while the text scrolls.
+    fn emit_rows(ctx: *anyopaque, r: BoundsF, sink: *semantics.Sink) void {
+        const self: *TextareaSpec = @ptrCast(@alignCast(ctx));
+        std.debug.assert(self.o.read_only);
+        const st = self.state;
+        const rows = textarea_kit.exposed_rows(st);
+        std.debug.assert(rows.end - rows.first <= textarea_kit.EXPOSED_ROWS_MAX);
+        const view = BoundsF.init(r.origin.x, st.last_text_y, r.size.width, st.last_view_h);
+        const width = @max(0, r.origin.x + r.size.width - st.last_text_x);
+        var row = rows.first;
+        while (row < rows.end) : (row += 1) {
+            const text = textarea_kit.row_text(st, row);
+            if (std.mem.trim(u8, text, " \t\r\n").len == 0) continue;
+            const top = textarea_kit.row_y(st, row);
+            sink.add_row(
+                &.{ .role = .text, .label = text, .key = row + 1 },
+                BoundsF.init(st.last_text_x, top, width, st.last_line_h),
+                view,
+            );
+        }
+    }
 };
 
 pub const CodeInputState = code_input_kit.CodeInputState;
@@ -967,7 +989,12 @@ pub fn textarea(a: A, theme: *const Theme, state: *textarea_kit.TextAreaState, o
     spec.* = .{ .theme = theme, .state = state, .o = o };
     const n = node.leaf(a, TextareaSpec.measure, TextareaSpec.draw, spec);
     if (o.grow > 0) n.style.flex_grow = o.grow; // fill the flex parent's remaining main axis
-    if (o.read_only) return n;
+    if (o.read_only) return node.with_semantics(a, n, &.{
+        .role = .scroll_area,
+        .label = o.label,
+        .scroll = .{ .y = &state.scroll_y, .max = textarea_kit.scroll_max(state) },
+        .emit = TextareaSpec.emit_rows,
+    });
     std.debug.assert(!o.read_only);
     return node.with_semantics(a, n, &.{
         .role = .text_field,

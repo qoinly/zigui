@@ -110,6 +110,11 @@ pub const Actions = struct {
 
 pub const Range = struct { min: f32, max: f32, now: f32 };
 
+// A leaf that scrolls what it draws itself (a text area): where its own offset lives and how
+// far it goes. Scroll actions, and a screen reader moving onto a row outside the view, move
+// that offset as they move a scroll box's. The offset is state the leaf keeps across frames.
+pub const Scroll = struct { y: *f32, max: f32 };
+
 // Writes the elements a leaf draws inside itself (several targets in one immediate-mode leaf),
 // from the same geometry its draw uses. ctx is the leaf's own ctx.
 pub const EmitFn = *const fn (ctx: *anyopaque, rect: BoundsF, sink: *Sink) void;
@@ -136,6 +141,7 @@ pub const Semantics = struct {
     // reports every element that needed it.
     fallback: []const u8 = "",
     actions: Actions = .{},
+    scroll: ?Scroll = null,
     emit: ?EmitFn = null,
 };
 
@@ -186,7 +192,8 @@ const ActionEntry = struct {
     dismiss: ?ClickFn = null,
     long_press: ?ClickFn = null,
     ctx: ?*anyopaque = null,
-    scroll: ?*node.ScrollState = null,
+    scroll_y: ?*f32 = null, // a scroll box's offset, or the one a leaf scrolls itself by
+    scroll_vel: ?*f32 = null, // a scroll box's coast, stopped when an action moves it
     scroll_max: f32 = 0,
 };
 
@@ -528,7 +535,7 @@ fn scroll_owner(s: *const Snapshot, index: u16) ?u16 {
     for (0..max_depth + 1) |_| {
         if (i == none) return null;
         const e = &s.elements[i];
-        if (e.action != none and s.actions[e.action].scroll != null) return i;
+        if (e.action != none and s.actions[e.action].scroll_y != null) return i;
         i = e.parent;
     }
     return null;
@@ -540,13 +547,13 @@ fn scroll_by(s: *const Snapshot, index: u16, direction: f32) bool {
     const owner = scroll_owner(s, index) orelse return false;
     const e = &s.elements[owner];
     const a = &s.actions[e.action];
-    const st = a.scroll.?;
+    const y = a.scroll_y.?;
     const page = @max(1, e.rect[3] * 0.8);
-    const target = std.math.clamp(st.y + direction * page, 0, a.scroll_max);
-    if (target == st.y) return false;
-    st.y = target;
-    st.vel = 0;
-    std.debug.assert(st.y >= 0 and st.y <= a.scroll_max);
+    const target = std.math.clamp(y.* + direction * page, 0, a.scroll_max);
+    if (target == y.*) return false;
+    y.* = target;
+    if (a.scroll_vel) |vel| vel.* = 0;
+    std.debug.assert(y.* >= 0 and y.* <= a.scroll_max);
     return true;
 }
 
@@ -556,7 +563,7 @@ fn show(s: *const Snapshot, index: u16) bool {
     const owner = scroll_owner(s, e.parent) orelse return false;
     const view = s.elements[owner].rect;
     const a = &s.actions[s.elements[owner].action];
-    const st = a.scroll.?;
+    const y = a.scroll_y.?;
     var delta: f32 = 0;
     if (e.rect[1] < view[1]) delta = e.rect[1] - view[1];
     if (e.rect[1] + e.rect[3] > view[1] + view[3]) {
@@ -564,8 +571,8 @@ fn show(s: *const Snapshot, index: u16) bool {
     }
     if (delta == 0) return false;
     std.debug.assert(!std.math.isNan(delta));
-    st.y = std.math.clamp(st.y + delta, 0, a.scroll_max);
-    st.vel = 0;
+    y.* = std.math.clamp(y.* + delta, 0, a.scroll_max);
+    if (a.scroll_vel) |vel| vel.* = 0;
     return true;
 }
 
@@ -1391,15 +1398,21 @@ fn add_action(w: *Walk, n: *Node, sem: ?*const Semantics, rect: [4]f32) u16 {
         .dismiss = a.dismiss,
         .long_press = a.long_press orelse e.on_long_press,
         .ctx = a.ctx orelse n.click_ctx,
-        .scroll = e.scroll,
     };
-    if (e.scroll != null) {
+    if (e.scroll) |box| {
         std.debug.assert(n.children.len == 1);
         const content = w.eng.get_bounds(n.children[0].id).size.height;
+        entry.scroll_y = &box.y;
+        entry.scroll_vel = &box.vel;
         entry.scroll_max = @max(0, content - rect[3]);
-    }
+    } else if (sem) |x| if (x.scroll) |own| {
+        std.debug.assert(std.math.isFinite(own.max));
+        std.debug.assert(own.max >= 0);
+        entry.scroll_y = own.y;
+        entry.scroll_max = own.max;
+    };
     const any = entry.activate != null or entry.increment != null or entry.decrement != null or
-        entry.dismiss != null or entry.long_press != null or entry.scroll != null;
+        entry.dismiss != null or entry.long_press != null or entry.scroll_y != null;
     if (!any) return none;
     std.debug.assert(s.action_count < max_elements);
     s.actions[s.action_count] = entry;
@@ -1601,6 +1614,23 @@ pub const Sink = struct {
         const actionable = own.actions.activate != null;
         const ctx = sink.ctx;
         _ = add_element(sink.w, &stub, &own, role, actionable, r, vis, ctx, ctx.scope);
+    }
+
+    // A row of a list the leaf scrolls itself. Its key (the row's own, never zero) scopes its
+    // id, so the row keeps it while the list moves under it, and only what lies inside `view`,
+    // the part of the leaf that shows rows, counts as visible.
+    pub fn add_row(sink: *Sink, sem: *const Semantics, rect: BoundsF, view: BoundsF) void {
+        std.debug.assert(sem.key != 0);
+        std.debug.assert(sem.emit == null and sem.actions.activate == null);
+        const r = [4]f32{ rect.origin.x, rect.origin.y, rect.size.width, rect.size.height };
+        const shown = [4]f32{ view.origin.x, view.origin.y, view.size.width, view.size.height };
+        const inside = isect(shown, r);
+        const vis = if (sink.w.clip()) |c| isect(c.rect, inside) else inside;
+        var counts: [role_count]u16 = @splat(0);
+        const ctx = sink.ctx;
+        const scope = Scope{ .hash = mix(ctx.scope.hash, sem.key), .counts = &counts };
+        var stub = Node{ .kind = .leaf };
+        _ = add_element(sink.w, &stub, sem, sem.role orelse .text, false, r, vis, ctx, scope);
     }
 };
 
@@ -2553,6 +2583,76 @@ const BarProbe = struct {
         nav_bar_kit.emit_at(sink, nav_bar_kit.geometry(0, 402, 62, self.opts), self.opts, null);
     }
 };
+
+// A leaf that draws and scrolls four rows of 50 itself, all with the same words, leaving out
+// the first once it is a view away.
+const RowsProbe = struct {
+    y: f32 = 0,
+    fn measure(b: *builder.RenderBuilder, ctx: *anyopaque) geometry.SizeF {
+        _ = b;
+        _ = ctx;
+        return geometry.SizeF.init(200, 100);
+    }
+    fn draw(b: *builder.RenderBuilder, ctx: *anyopaque, r: BoundsF) builder.RenderError!void {
+        _ = b;
+        _ = ctx;
+        _ = r;
+    }
+    fn emit(ctx: *anyopaque, r: BoundsF, sink: *Sink) void {
+        const self: *RowsProbe = @ptrCast(@alignCast(ctx));
+        const first: usize = if (self.y >= 100) 1 else 0;
+        for (first..4) |i| {
+            const top = r.origin.y + @as(f32, @floatFromInt(i)) * 50 - self.y;
+            const row = BoundsF.init(r.origin.x, top, r.size.width, 50);
+            sink.add_row(&.{ .role = .text, .label = "}", .key = i + 1 }, row, r);
+        }
+    }
+    fn page(self: *RowsProbe) *Node {
+        const fc = frame_ctx.active().?;
+        const leaf = node.leaf(fc.arena, measure, draw, self);
+        return node.with_semantics(fc.arena, leaf, &.{
+            .role = .scroll_area,
+            .scroll = .{ .y = &self.y, .max = 100 },
+            .emit = emit,
+        });
+    }
+};
+
+test "a leaf scrolls its own rows: each keeps its id, one outside the view is scrolled in" {
+    if (comptime !enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 200, 100);
+    defer t.deinit();
+    var probe: RowsProbe = .{};
+    t.begin(null);
+    try t.layout(probe.page());
+    _ = try t.collect_semantics();
+    const st = &t.semantics_state;
+    var s = st.snapshot().?;
+    try std.testing.expectEqual(@as(u16, 5), s.count);
+    try std.testing.expect(s.elements[0].role == .scroll_area);
+    var ids: [4]u32 = undefined;
+    for (s.elements[1..5], 0..) |e, i| {
+        ids[i] = e.id;
+        try std.testing.expectEqual(@as(u16, 0), e.parent);
+        try std.testing.expectEqual(i < 2, e.visible());
+        for (s.elements[1 .. 1 + i]) |before| {
+            try std.testing.expect(before.id != e.id);
+            try std.testing.expect(before.identity != e.identity);
+        }
+    }
+    try std.testing.expect(perform(st, ids[3], .show, s.elements[4].identity));
+    try std.testing.expectEqual(@as(f32, 100), probe.y);
+    t.begin(null);
+    try t.layout(probe.page());
+    _ = try t.collect_semantics();
+    s = st.snapshot().?;
+    try std.testing.expectEqual(@as(u16, 4), s.count);
+    try std.testing.expectEqual(ids[3], s.elements[3].id);
+    try std.testing.expect(s.elements[3].visible());
+    try std.testing.expect(!s.elements[1].visible());
+    try std.testing.expect(perform(st, s.elements[0].id, .scroll_backward, s.elements[0].identity));
+    try std.testing.expectEqual(@as(f32, 20), probe.y);
+}
 
 fn bar_page(probe: *BarProbe) *Node {
     const fc = frame_ctx.active().?;

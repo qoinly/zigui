@@ -31,7 +31,10 @@ Most of an app reads correctly from its tree alone:
 - **Kit widgets** say what they are: `button` (its label, or `a11y_label` for an icon-only one, disabled, busy while loading),
   `text_input` (a text field labeled by its placeholder, its text as the value; a password's
   value is never exposed), an editable `textarea` (a text field named by its `label`; activating
-  it focuses it, as a tap does), the tab bar (tabs, the active one selected), `tabbar` (each drawn tab a tab named by its title and prefix, "List Posts, GET",
+  it focuses it, as a tap does), a read-only `textarea` (a scroll area named by its `label`,
+  each row it draws a text element, with up to a view's worth of rows before and after so a
+  screen reader moves on through the text and scrolls it; at most 256 rows at once, whatever
+  the text's size), the tab bar (tabs, the active one selected), `tabbar` (each drawn tab a tab named by its title and prefix, "List Posts, GET",
   the active one selected, and its close button "Close List Posts"), segmented controls
   (tabs, the chosen one selected), `adaptive.choice` and `material.radio` (radio marks),
   `adaptive.toggle` (a switch mark), bottom sheets and alerts (modal dialogs; a sheet's tap
@@ -114,8 +117,14 @@ zigui.col(.{ .semantics = &.{ .hidden = true } }, &.{ ... }),
   `nav_page` by its route, and both set `screen` for you).
 - `actions` (from the box): `activate`, `increment`, `decrement`, `dismiss`, `long_press`,
   `ctx`; unset ones fall back to the box's `on_click`, `on_long_press`, `click_ctx`.
+- `scroll` (`null`): for a leaf that scrolls what it draws itself, `.{ .y = &offset, .max = m }`:
+  its own offset, kept in state that outlives the frame, and how far it goes. Scroll actions
+  and a screen reader moving onto a row outside the view then move that offset, as they move a
+  `scroll` box's.
 - `emit` (`null`): for a custom leaf with several targets inside it, writes them through a
-  `Sink`.
+  `Sink`: `add` for a target, `add_row` for a row of a list the leaf scrolls itself (the row's
+  `key` keeps its id steady while the list moves, and only what is inside the given view
+  counts as visible).
 
 `Txt.heading` marks a heading. `IconOpts.label` names an icon.
 
