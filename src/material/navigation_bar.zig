@@ -108,6 +108,7 @@ pub fn overlay(f: anytype, o: tab_kit.Options) *Node {
         .backdrop_mask = true, // text is drawn after every fill, so the page's would show through
         .on_click = swallow,
         .click_ctx = o.state,
+        .semantics = &.{ .role = .tab_bar, .merge = false },
     }, &.{
         rule(fc, o.in_pane),
         node.row(fc.arena, .{ .height = HEIGHT, .shrink = 0 }, cells.slice()),
@@ -167,6 +168,12 @@ fn cell(fc: *frame_ctx.FrameCtx, o: tab_kit.Options, it: tab_kit.Item, i: usize,
         .cross = .center,
         .on_click = tap,
         .click_ctx = p,
+        .semantics = &.{
+            .role = .tab,
+            .key = @as(u64, i) + 1,
+            .key_derived = true,
+            .flags = .{ .selected = on },
+        },
     }, &.{
         node.col(fc.arena, .{ .height = PILL_TOP, .shrink = 0 }, &.{}),
         // Held to the pill's box: a layers box grows, and the cell's spare height would
@@ -283,4 +290,39 @@ test "navigation bar: the active icon sits in the middle of its pill" {
     try std.testing.expectEqual(PILL_H, pill.h);
     try std.testing.expectEqual(pill.y, glyph.y);
     try std.testing.expectEqual(pill.h, glyph.h);
+}
+
+test "navigation bar: a tab bar of tabs, the active one selected" {
+    const testing = @import("../testing.zig");
+    var t = testing.Layout.init(std.testing.allocator, 412, 915);
+    defer t.deinit();
+    const items = [_]tab_kit.Item{
+        .{ .icon = .folder, .label = "Collections" },
+        .{ .icon = .clock, .label = "History" },
+    };
+    var st = tab_kit.State{ .started = true };
+    var pc: @import("../window/paint.zig").PaintContext = undefined;
+    pc.scale_factor = 2.5;
+    pc.body_to_bottom = false;
+    for ([_]usize{ 0, 1 }) |active| {
+        t.begin(null);
+        t.fc.paint = &pc;
+        try t.layout(overlay(TestFrame{}, .{
+            .items = &items,
+            .active = active,
+            .state = &st,
+            .on_select = test_select,
+        }));
+        _ = try t.collect_semantics();
+        const s = t.semantics_state.snapshot().?;
+        try std.testing.expectEqual(@as(u16, 3), s.count);
+        try std.testing.expect(s.elements[0].role == .tab_bar);
+        for (items, 1..) |it, i| {
+            const e = s.elements[i];
+            try std.testing.expect(e.role == .tab);
+            try std.testing.expectEqual(@as(u16, 0), e.parent);
+            try std.testing.expectEqualStrings(it.label, s.string(e.label));
+            try std.testing.expectEqual(i - 1 == active, e.flags.selected);
+        }
+    }
 }
