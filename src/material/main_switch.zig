@@ -67,6 +67,10 @@ pub fn bar(a: A, t: *const Theme, o: Options) *Node {
         .cross = .center,
         .on_click = o.on_click,
         .click_ctx = o.ctx,
+        .semantics = &.{
+            .role = .switch_,
+            .flags = .{ .checked = if (o.on) .on else .off },
+        },
     }, &.{
         node.col(a, .{ .width = INSIDE, .shrink = 0 }, &.{}),
         node.col(a, .{ .grow = 1, .min_width = 0 }, &.{
@@ -113,4 +117,31 @@ test "the bar's fill and ink come from the tint on both themes" {
     const cd = colors(&dark);
     try testing.expect(cl.fill.r + cl.fill.g + cl.fill.b > cl.ink.r + cl.ink.g + cl.ink.b);
     try testing.expect(cd.fill.r + cd.fill.g + cd.fill.b < cd.ink.r + cd.ink.g + cd.ink.b);
+}
+
+fn test_flip(ctx: ?*anyopaque) void {
+    _ = ctx;
+}
+
+test "the bar is a switch named by its title, on or off" {
+    const layout = @import("../testing.zig");
+    var t = layout.Layout.init(testing.allocator, 412, 200);
+    defer t.deinit();
+    var flips: u32 = 0;
+    for ([_]bool{ true, false }) |on| {
+        t.begin(null);
+        try t.layout(bar(t.fc.arena, t.fc.theme, .{
+            .title = "Auto-sync",
+            .on = on,
+            .on_click = test_flip,
+            .ctx = &flips,
+        }));
+        _ = try t.collect_semantics();
+        const s = t.semantics_state.snapshot().?;
+        try testing.expectEqual(@as(u16, 1), s.count);
+        try testing.expect(s.elements[0].role == .switch_);
+        try testing.expectEqualStrings("Auto-sync", s.string(s.elements[0].label));
+        try testing.expectEqual(on, s.elements[0].flags.checked == .on);
+        try testing.expectEqual(!on, s.elements[0].flags.checked == .off);
+    }
 }
