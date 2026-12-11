@@ -407,6 +407,7 @@ pub const bit = struct {
     pub const range: i32 = 1 << 12;
     pub const text: i32 = 1 << 13; // the label is the node's text, not its description
     pub const withheld: i32 = 1 << 14; // a secret's value this service may not have, nor its edits
+    pub const tab: i32 = 1 << 15; // no widget class reads as a tab: the node says so itself
 };
 
 pub const action = struct {
@@ -574,9 +575,13 @@ fn fill_element(s: *const Snapshot, e: *const Element, env: Env, r: *Record) voi
     }
     r.set(slot.child_count, n);
     r.set(slot.class_len, @intCast(r.put_str(class_name(e.role))));
-    r.set(slot.label_len, @intCast(r.put_str(s.string(e.label))));
     const value = if (withhold_value(e.flags.sensitive, env)) "" else s.string(e.value);
-    r.set(slot.value_len, @intCast(r.put_str(value)));
+    // TalkBack reads a node's state before its name: a tab's count follows the name instead.
+    const joined = e.role == .tab and e.label.len > 0 and value.len > 0;
+    var label_len = r.put_str(s.string(e.label));
+    if (joined) label_len += r.put_str(", ") + r.put_str(value);
+    r.set(slot.label_len, @intCast(label_len));
+    r.set(slot.value_len, @intCast(if (joined) 0 else r.put_str(value)));
     r.set(slot.hint_len, @intCast(r.put_str(s.string(e.hint))));
 }
 
@@ -617,6 +622,7 @@ fn bits(e: *const Element, env: Env) i32 {
     if (readable(e)) b |= bit.focusable;
     if (e.finite_range()) b |= bit.range;
     if (e.role == .text or e.role == .heading or e.role == .link) b |= bit.text;
+    if (e.role == .tab) b |= bit.tab;
     return b;
 }
 
@@ -832,6 +838,49 @@ test "a node carries its class, label, bounds in pixels and its parent; the host
     try std.testing.expect(r.get(slot.bits) & bit.heading != 0);
     try std.testing.expect(r.get(slot.actions) & action.click == 0);
     try std.testing.expect(!fill(st, &held, test_env(2), 0x7fff_fff0, &r)); // no such element
+}
+
+test "a tab says it is one and its count follows its name; a button keeps its value apart" {
+    if (comptime !semantics.enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 400, 400);
+    defer t.deinit();
+    t.begin(null);
+    const Nop = struct {
+        fn hit(_: *@This()) void {}
+    };
+    var nop: Nop = .{};
+    const tap = zigui.on(Nop, Nop.hit);
+    try t.layout(zigui.col(.{}, &.{
+        zigui.row(.{
+            .on_click = tap,
+            .click_ctx = &nop,
+            .semantics = &.{ .role = .tab, .value = "3", .flags = .{ .selected = true } },
+        }, &.{zigui.text("Params", .{})}),
+        zigui.row(.{ .on_click = tap, .click_ctx = &nop, .semantics = &.{ .role = .tab } }, &.{
+            zigui.text("Body", .{}),
+        }),
+        zigui.row(.{ .on_click = tap, .click_ctx = &nop, .semantics = &.{ .value = "Personal" } }, &.{
+            zigui.text("Workspace", .{}),
+        }),
+    }));
+    _ = try t.collect_semantics();
+    const st = &t.semantics_state;
+    const s = st.snapshot().?;
+    var buf: [4096]u8 align(4) = undefined;
+    var r = Record{ .buf = &buf };
+    var held: Held = .{};
+    try std.testing.expect(fill(st, &held, test_env(2), @intCast(s.elements[0].id), &r));
+    try std.testing.expectEqualStrings("Params, 3", r.string(1));
+    try std.testing.expectEqualStrings("", r.string(2));
+    try std.testing.expect(r.get(slot.bits) & bit.tab != 0);
+    try std.testing.expect(r.get(slot.bits) & bit.selected != 0);
+    try std.testing.expect(fill(st, &held, test_env(2), @intCast(s.elements[1].id), &r));
+    try std.testing.expectEqualStrings("Body", r.string(1));
+    try std.testing.expect(r.get(slot.bits) & bit.tab != 0);
+    try std.testing.expect(fill(st, &held, test_env(2), @intCast(s.elements[2].id), &r));
+    try std.testing.expectEqualStrings("Workspace", r.string(1));
+    try std.testing.expectEqualStrings("Personal", r.string(2));
+    try std.testing.expect(r.get(slot.bits) & bit.tab == 0);
 }
 
 test "a new page starts the reader on its first stop, past containers with nothing to say" {

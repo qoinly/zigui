@@ -33,7 +33,10 @@ public class ZiguiA11y extends View {
     private static final int ENABLED = 1, SELECTED = 2, CHECKABLE = 4, CHECKED = 8;
     private static final int FOCUSED = 16, HEADING = 32, EDITABLE = 64, PASSWORD = 128;
     private static final int SENSITIVE = 256, VISIBLE = 512, PANE = 1024, FOCUSABLE = 2048;
-    private static final int RANGE = 4096, TEXT = 8192, WITHHELD = 16384;
+    private static final int RANGE = 4096, TEXT = 8192, WITHHELD = 16384, TAB = 32768;
+    // TalkBack names a node by its widget class and has no class for a tab: toolkits say the
+    // word themselves, as the node's role description.
+    private static final String TAB_ROLE = "Tab";
     // semantics_bridge.zig: action
     private static final int A_CLICK = 1, A_LONG_CLICK = 2, A_FORWARD = 4, A_BACKWARD = 8;
     private static final int A_DISMISS = 16, A_SHOW = 32;
@@ -458,6 +461,9 @@ public class ZiguiA11y extends View {
         }
         info.setEnabled((bits & ENABLED) != 0);
         info.setSelected((bits & SELECTED) != 0);
+        if ((bits & TAB) != 0) {
+            info.getExtras().putCharSequence("AccessibilityNodeInfo.roleDescription", TAB_ROLE);
+        }
         info.setCheckable((bits & CHECKABLE) != 0);
         info.setChecked((bits & CHECKED) != 0);
         info.setFocused((bits & FOCUSED) != 0);
