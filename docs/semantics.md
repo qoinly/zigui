@@ -144,6 +144,10 @@ after it (a toast in the hud) stays readable.
 
 `zigui.semantics.announce("Copied", .polite)` speaks a message that has no element.
 
+`zigui.semantics.building()` is true while the frame being built collects the tree. A box's
+`semantics` is dropped when it does not, but its fields are still evaluated: wrap a label that
+costs something to make (a formatted sentence) in `if (zigui.semantics.building())`.
+
 ## Activation
 
 When a screen reader activates an element, zigui runs, in order: its `actions.activate`, the

@@ -141,6 +141,9 @@ pub const semantics = struct {
     pub const Sink = impl.Sink;
     pub const EmitFn = impl.EmitFn;
     pub const announce = impl.announce;
+    // Whether the frame being built collects the tree: a label that costs something to make
+    // is made only then.
+    pub const building = impl.building;
     // A non-zero u64 key from a string id (a record's uuid): for `Semantics.key` and a list
     // tile's `key`.
     pub const key_of = impl.key_of;
