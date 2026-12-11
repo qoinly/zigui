@@ -95,8 +95,11 @@ pub fn view(a: A, t: *const Theme, lang: Language, o: Options) *Node {
         .justify = .center,
         .cross = .center,
         .shrink = 0,
-        .on_click = if (o.disabled) null else o.on_click,
+        // Disabled, it is still a button to a screen reader, and the same one once enabled: it
+        // keeps a tap that does nothing, so its label stays its name.
+        .on_click = if (o.disabled) inert else o.on_click,
         .click_ctx = o.ctx,
+        .semantics = &.{ .flags = .{ .disabled = o.disabled } },
     }, &.{
         // Sides only: zigui's pad is one value for all four, and a 40dp capsule has no room
         // for 24dp above and below its label.
@@ -111,6 +114,10 @@ pub fn view(a: A, t: *const Theme, lang: Language, o: Options) *Node {
     return node.row(a, .{}, &.{capsule});
 }
 
+fn inert(ctx: ?*anyopaque) void {
+    _ = ctx;
+}
+
 fn lifted(a: A, label: *Node) *Node {
     std.debug.assert(label.kind == .text);
     const floor = node.col(a, .{ .height = 2, .shrink = 0 }, &.{});
@@ -119,10 +126,46 @@ fn lifted(a: A, label: *Node) *Node {
 }
 
 const testing = std.testing;
+const semantics = @import("../semantics.zig");
 
 test "both languages size their capsules, and a disabled one takes no tap" {
     try testing.expectEqual(@as(f32, 50), metrics(.cupertino, .large).height);
     try testing.expectEqual(@as(f32, 40), metrics(.material, .regular).height);
     try testing.expect(metrics(.cupertino, .regular).height < metrics(.cupertino, .large).height);
     try testing.expect(metrics(.material, .regular).height < metrics(.material, .large).height);
+}
+
+fn test_tap(ctx: ?*anyopaque) void {
+    const taps: *u32 = @ptrCast(@alignCast(ctx.?));
+    taps.* += 1;
+}
+
+test "a disabled capsule is still a button, said to be disabled, and the same one once enabled" {
+    const layout = @import("../testing.zig");
+    var t = layout.Layout.init(testing.allocator, 412, 200);
+    defer t.deinit();
+    var taps: u32 = 0;
+    var ids: [2]u32 = undefined;
+    for ([_]bool{ true, false }, 0..) |disabled, i| {
+        t.begin(null);
+        try t.layout(view(t.fc.arena, t.fc.theme, .material, .{
+            .label = "Approve",
+            .disabled = disabled,
+            .on_click = test_tap,
+            .ctx = &taps,
+        }));
+        _ = try t.collect_semantics();
+        const s = t.semantics_state.snapshot().?;
+        try testing.expectEqual(@as(u16, 1), s.count);
+        try testing.expect(s.elements[0].role == .button);
+        try testing.expectEqualStrings("Approve", s.string(s.elements[0].label));
+        try testing.expectEqual(disabled, s.elements[0].flags.disabled);
+        ids[i] = s.elements[0].id;
+        // Activating it reaches the app only while it is enabled.
+        const e = &s.elements[0];
+        const ran = semantics.perform(&t.semantics_state, e.id, .activate, e.identity);
+        try testing.expectEqual(!disabled, ran);
+        try testing.expectEqual(@as(u32, if (disabled) 0 else 1), taps);
+    }
+    try testing.expectEqual(ids[0], ids[1]);
 }
