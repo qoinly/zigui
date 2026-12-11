@@ -231,6 +231,11 @@ semantics dump end
 The lint reports actionable elements with no label of their own, hit boxes no element covers,
 id collisions, item keys used twice in one scope, and drops past the caps.
 
+A `sensitive` element's value is never written to the dump, shown on screen or not: its line
+carries `"value":"(secret)"` when the field holds something and `"value":""` when it is empty.
+Text an app draws as plain text elements is written as it is, so mark a field that holds a
+secret with the kit's password kind rather than drawing it as text.
+
 In tests, `zigui.testing.Layout.collect_semantics()` builds the tree of the last layout without
 a window; read it through `t.semantics_state.snapshot()`.
 

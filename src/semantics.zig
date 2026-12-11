@@ -1703,24 +1703,39 @@ fn dump(st: *const State) void {
         s.count, if (s.modal == none) -1 else @as(i32, s.modal), s.transient,
     });
     for (s.elements[0..s.count], 0..) |*e, i| {
-        var lb: [96]u8 = undefined;
-        var vb: [48]u8 = undefined;
-        log.info("{{\"i\":{d},\"id\":{d},\"p\":{d},\"role\":\"{s}\",\"label\":\"{s}\"," ++
-            "\"value\":\"{s}\",\"sel\":{},\"chk\":\"{s}\",\"dis\":{}," ++
-            "\"x\":{d:.1},\"y\":{d:.1},\"w\":{d:.1},\"h\":{d:.1}," ++
-            "\"vis\":{},\"act\":{},\"inert\":{}}}", .{
-            i,                                                e.id,
-            if (e.parent == none) -1 else @as(i32, e.parent), role_name(e.role),
-            json(&lb, s.string(e.label)),                     json(&vb, s.string(e.value)),
-            e.flags.selected,                                 @tagName(e.flags.checked),
-            e.flags.disabled,                                 e.rect[0],
-            e.rect[1],                                        e.rect[2],
-            e.rect[3],                                        e.visible(),
-            e.action != none,                                 e.inert,
-        });
+        var line: [DUMP_LINE_MAX]u8 = undefined;
+        log.info("{s}", .{dump_line(&line, s, e, i)});
     }
     lint(st, s);
     log.info("semantics dump end", .{});
+}
+
+const DUMP_LINE_MAX = 512;
+const DUMP_SECRET = "(secret)";
+
+// One element as the dump writes it. A secret's value is never written, shown on screen or
+// not: the log outlives the screen.
+fn dump_line(buf: *[DUMP_LINE_MAX]u8, s: *const Snapshot, e: *const Element, i: usize) []const u8 {
+    std.debug.assert(i < s.count);
+    var lb: [96]u8 = undefined;
+    var vb: [48]u8 = undefined;
+    const held = s.string(e.value);
+    const value = if (e.flags.sensitive and held.len > 0) DUMP_SECRET else held;
+    const line = std.fmt.bufPrint(buf, "{{\"i\":{d},\"id\":{d},\"p\":{d},\"role\":\"{s}\"," ++
+        "\"label\":\"{s}\",\"value\":\"{s}\",\"sel\":{},\"chk\":\"{s}\",\"dis\":{}," ++
+        "\"x\":{d:.1},\"y\":{d:.1},\"w\":{d:.1},\"h\":{d:.1}," ++
+        "\"vis\":{},\"act\":{},\"inert\":{}}}", .{
+        i,                                                e.id,
+        if (e.parent == none) -1 else @as(i32, e.parent), role_name(e.role),
+        json(&lb, s.string(e.label)),                     json(&vb, value),
+        e.flags.selected,                                 @tagName(e.flags.checked),
+        e.flags.disabled,                                 e.rect[0],
+        e.rect[1],                                        e.rect[2],
+        e.rect[3],                                        e.visible(),
+        e.action != none,                                 e.inert,
+    }) catch "{}";
+    std.debug.assert(line.len >= 2);
+    return line;
 }
 
 // What a screen reader user would trip on: controls with no name, taps no element covers, ids
@@ -2819,6 +2834,40 @@ test "kit leaves: a slider's range and label, marks' state, progress, badge and 
     try std.testing.expect(s.elements[5].flags.busy);
     try expect_element(s, 6, .text, "Beta");
     try expect_element(s, 7, .image, "RZ");
+}
+
+test "the dump never writes a secret's value, shown on screen or not, and still writes others" {
+    if (comptime !enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 400, 600);
+    defer t.deinit();
+    var tap: Tap = .{};
+    t.begin(&tap);
+    var shown: zigui.TextField = .{};
+    var plain: zigui.TextField = .{};
+    const typed = "QEDJ S5W9 SSER";
+    @memcpy(shown.buf[0..typed.len], typed);
+    shown.len = typed.len;
+    @memcpy(plain.buf[0..typed.len], typed);
+    plain.len = typed.len;
+    var empty: zigui.TextField = .{};
+    try t.layout(zigui.col(.{}, &.{
+        zigui.text_input(&shown, .{ .placeholder = "Phrase", .kind = .password, .reveal = true }),
+        zigui.text_input(&empty, .{ .placeholder = "Phrase", .kind = .password, .reveal = true }),
+        zigui.text_input(&plain, .{ .placeholder = "Name" }),
+    }));
+    _ = try t.collect_semantics();
+    const s = t.semantics_state.snapshot().?;
+    try std.testing.expectEqual(@as(u16, 3), s.count);
+    try std.testing.expectEqualStrings(typed, s.string(s.elements[0].value));
+    var buf: [DUMP_LINE_MAX]u8 = undefined;
+    const secret = dump_line(&buf, s, &s.elements[0], 0);
+    try std.testing.expect(std.mem.indexOf(u8, secret, "QEDJ") == null);
+    try std.testing.expect(std.mem.indexOf(u8, secret, "\"value\":\"(secret)\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, secret, "\"label\":\"Phrase\"") != null);
+    const none_typed = dump_line(&buf, s, &s.elements[1], 1);
+    try std.testing.expect(std.mem.indexOf(u8, none_typed, "\"value\":\"\"") != null);
+    const open = dump_line(&buf, s, &s.elements[2], 2);
+    try std.testing.expect(std.mem.indexOf(u8, open, "\"value\":\"QEDJ S5W9 SSER\"") != null);
 }
 
 test "a press script's {type} step is found at its position only" {
