@@ -56,6 +56,10 @@ public class ZiguiActivity extends NativeActivity {
     private EditText edit;
     private int plainInputType;
     private int imeAction = EditorInfo.IME_ACTION_DONE;
+    // The app draws the field; the editor is a 1x1 stand-in. In landscape the keyboard would
+    // otherwise cover the screen with its own copy of the editor.
+    private static final int IN_PLACE =
+        EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_FULLSCREEN;
     // The focused field holds a secret, masked or revealed (see applySecure).
     private boolean secretField;
     // Delta mode (a multi-line editor has focus): the editor holds only FILLER, each edit is
@@ -104,7 +108,7 @@ public class ZiguiActivity extends NativeActivity {
         // A field holds one line, so the keyboard's Return is an action, not a line break.
         // It is reported to the kit, which leaves what it does to the app, as on iOS.
         edit.setInputType(InputType.TYPE_CLASS_TEXT);
-        edit.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        edit.setImeOptions(EditorInfo.IME_ACTION_DONE | IN_PLACE);
         plainInputType = edit.getInputType();
         // One hidden editor serves every field, so a filled-in password would be offered to
         // whichever field comes next; autofill stays off.
@@ -313,7 +317,7 @@ public class ZiguiActivity extends NativeActivity {
             : masked
                 ? InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
                 : InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
-        int options = imeAction
+        int options = imeAction | IN_PLACE
             | (secretField ? EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING : 0);
         if (edit.getInputType() == want && edit.getImeOptions() == options) return;
         int end = edit.getSelectionEnd();
@@ -358,7 +362,7 @@ public class ZiguiActivity extends NativeActivity {
         delta = on;
         editDeleted = 0;
         editInserted = "";
-        edit.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        edit.setImeOptions(EditorInfo.IME_ACTION_DONE | IN_PLACE);
         // setInputType re-sets the text it holds; that is no edit to report as a delta.
         refilling = true;
         edit.setInputType(on

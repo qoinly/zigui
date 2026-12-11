@@ -253,6 +253,10 @@ in two modes:
 Backspace, Enter, Tab, the arrows, Home/End and Page Up/Down from a hardware
 keyboard reach a focused `textarea` directly.
 
+The hidden field asks the keyboard never to take the whole screen for a copy of it
+(`IME_FLAG_NO_EXTRACT_UI`, `IME_FLAG_NO_FULLSCREEN`): in landscape the field stays where the
+app draws it, with the keyboard below.
+
 Neither mode renders continuously while focused: an edit wakes the loop, and
 otherwise the only frames are the caret's blink.
 
