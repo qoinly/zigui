@@ -15,6 +15,7 @@ const Rgba = @import("../color.zig").Rgba;
 const Kids = @import("../kit/kids.zig").Kids;
 const ca = @import("../cupertino/alert.zig");
 const pd = @import("../cupertino/pull_down.zig");
+const semantics = @import("../semantics.zig");
 
 const Node = node.Node;
 pub const Options = ca.Options;
@@ -63,6 +64,7 @@ pub fn overlay(f: anytype, o: Options) *Node {
         // The page under it is inert, and a tap on it leaves the dialog open.
         .on_click = pd.swallow,
         .click_ctx = st,
+        .semantics = &.{ .role = .dialog, .merge = false, .flags = .{ .modal = true } },
     }, &.{
         node.col(fc.arena, .{ .height = @max(f.body.origin.y, 0), .shrink = 0 }, &.{}),
         node.col(fc.arena, .{ .grow = 1, .justify = .center, .cross = .center }, &.{
@@ -72,7 +74,12 @@ pub fn overlay(f: anytype, o: Options) *Node {
     });
     if (st.phase != .closing and st.phase != .closed) return page;
     // Leaving: a second tap on a button must not act.
-    const block = node.col(fc.arena, .{ .grow = 1, .on_click = pd.swallow, .click_ctx = st }, &.{});
+    const block = node.col(fc.arena, .{
+        .grow = 1,
+        .on_click = pd.swallow,
+        .click_ctx = st,
+        .semantics = &.{ .hidden = true },
+    }, &.{});
     return node.layers(fc.arena, &.{ page, block });
 }
 
@@ -100,7 +107,11 @@ fn card(o: Options, w: f32, v: f32, stack: bool) *Node {
     const shrink = if (o.state.phase == .opening) SCALE * (1 - v) else 0;
     var kids: Kids(9) = .{};
     kids.add(node.col(fc.arena, .{ .height = TOP, .shrink = 0 }, &.{}));
-    const title = node.text(fc.arena, o.title, .{ .size = TITLE, .color = ink(t.foreground, v) });
+    const title = node.text(fc.arena, o.title, .{
+        .size = TITLE,
+        .color = ink(t.foreground, v),
+        .heading = true,
+    });
     kids.add(padded(title));
     const msg = ca.message_body(o.message);
     if (msg) |m| {
@@ -125,6 +136,7 @@ fn card(o: Options, w: f32, v: f32, stack: bool) *Node {
         .on_click = pd.swallow,
         .click_ctx = o.state,
         .name = "material_alert",
+        .semantics = &.{ .role = .none },
     }, kids.slice());
 }
 
@@ -282,6 +294,11 @@ fn button(o: Options, i: usize, a: ca.Action, v: f32) *Node {
         .hover_bg = if (a.disabled) null else press,
         .on_click = if (a.disabled) pd.swallow else pick,
         .click_ctx = if (a.disabled) @as(*anyopaque, o.state) else @as(*anyopaque, p),
+        .semantics = &.{
+            .key = semantics.key_of(a.label),
+            .key_derived = true,
+            .flags = .{ .disabled = a.disabled },
+        },
     }, &.{node.text(fc.arena, a.label, .{ .size = BTN_TEXT, .weight = .medium, .color = c })});
 }
 
@@ -394,4 +411,46 @@ test "material alert: buttons sit side by side while they fit, and stack when th
     const room = f.size.width - 2 * EDGE - ACTIONS_X;
     try std.testing.expect(fit_row(f, &short, room));
     try std.testing.expect(!fit_row(f, &long, room));
+}
+
+test "material alert: a modal dialog over the page, its title a heading, a disabled action marked" {
+    const testing = @import("../testing.zig");
+    var t = testing.Layout.init(std.testing.allocator, 411, 914);
+    defer t.deinit();
+    var pc: @import("../window/paint.zig").PaintContext = undefined;
+    pc.kbd_top_y = 1e9;
+    var st = pd.State{};
+    const acts = [_]ca.Action{
+        .{ .label = "Cancel", .style = .cancel },
+        .{ .label = "Create", .preferred = true, .disabled = true },
+    };
+    const o = Options{
+        .state = &st,
+        .title = "New Environment",
+        .message = "Name it.",
+        .actions = &acts,
+        .on_close = test_close,
+    };
+    for ([_]f64{ 0, 1 }) |now| {
+        t.begin(null);
+        t.fc.paint = &pc;
+        try t.layout(node.layers(t.fc.arena, &.{
+            node.text(t.fc.arena, "Behind", .{}),
+            overlay(TestFrame{ .time = now }, o),
+        }));
+        _ = try t.collect_semantics();
+    }
+    try std.testing.expect(st.phase == .open);
+    const s = t.semantics_state.snapshot().?;
+    const shown = s.exposed();
+    try std.testing.expectEqual(@as(usize, 5), shown.len);
+    try std.testing.expect(s.exposed_start() == 1);
+    try std.testing.expect(shown[0].role == .dialog);
+    try std.testing.expect(shown[1].role == .heading);
+    try std.testing.expectEqualStrings("New Environment", s.string(shown[1].label));
+    try std.testing.expectEqualStrings("Name it.", s.string(shown[2].label));
+    try std.testing.expect(shown[3].role == .button);
+    try std.testing.expect(!shown[3].flags.disabled);
+    try std.testing.expectEqualStrings("Create", s.string(shown[4].label));
+    try std.testing.expect(shown[4].flags.disabled);
 }
