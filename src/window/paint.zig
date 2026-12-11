@@ -1242,6 +1242,8 @@ pub const PaintContext = struct {
         // which pixels they show.
         if (comptime @hasField(renderer.Renderer, "backdrop_key") and @FieldType(renderer.Renderer, "backdrop_key") == ?u64) {
             if (mono or colored) self.renderer.backdrop_key = null;
+        } else if (comptime @hasField(renderer.Renderer, "backdrop_cached")) {
+            if (mono or colored) self.renderer.backdrop_cached = false;
         }
         return mono or colored;
     }
