@@ -142,6 +142,11 @@ pub fn secure_screen(on: bool) void {
     apply_cover();
 }
 
+// Asked after something was put into the window: a cover that is up goes back on top.
+pub fn cover_on_top() void {
+    apply_cover();
+}
+
 // The QR scanner asks for the same cover while it shows a secret code, whatever the app asks.
 pub fn secure_scanner(on: bool) void {
     ensure_secure_observer();
@@ -204,6 +209,11 @@ pub fn covers(secure: bool, inactive: bool, recorded: bool) bool {
 
 fn apply_cover() void {
     const want = covers(g_secure or g_scanner, g_inactive, captured());
+    // A cover already up is kept on top: a view presented after it (the scanner, opened while
+    // a recording runs) is added to the window above it.
+    if (want) if (g_cover) |cover| if (objc.msg_send(?Id, cover, "superview", .{})) |window| {
+        objc.msg_send(void, window, "bringSubviewToFront:", .{cover});
+    };
     if (want == (g_cover != null)) return;
     if (!want) {
         const cover = g_cover.?;

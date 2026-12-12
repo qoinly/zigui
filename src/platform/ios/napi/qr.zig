@@ -66,7 +66,8 @@ pub fn scan(prompt: []const u8) void {
 pub fn scan_with(prompt: []const u8, secret: bool) void {
     std.debug.assert(prompt.len <= PROMPT_MAX);
     std.debug.assert(std.unicode.utf8ValidateSlice(prompt));
-    if (g_open and !stuck()) return;
+    // A scanner already up takes the secret too: the person may show it the kit.
+    if (g_open and !stuck()) return if (secret) screen.secure_scanner(true);
     if (g_open) close(CANCELLED);
     g_code = 0;
     @memcpy(g_prompt[0..prompt.len], prompt);
@@ -219,6 +220,7 @@ fn build_screen(session: Id, handler: Id) bool {
     const no_completion: ?*anyopaque = null;
     const present_sel = "presentViewController:animated:completion:";
     objc.msg_send(void, top, present_sel, .{ vc, objc.YES, no_completion });
+    screen.cover_on_top(); // the presentation went into the window above a cover already up
     std.debug.assert(g_preview != null);
     return true;
 }
@@ -233,6 +235,7 @@ fn did_layout(self: Id, cmd: objc.Sel) callconv(.c) void {
     const base = objc.get_class("UIViewController").?;
     var sup = objc.objc_super{ .receiver = self, .super_class = base };
     objc.msg_send_super(void, &sup, "viewDidLayoutSubviews", .{});
+    screen.cover_on_top(); // laid out means in the window: above a cover that was up before
     const view = objc.msg_send(Id, self, "view", .{});
     const b = objc.msg_send(objc.NSRect, view, "bounds", .{});
     const safe = objc.msg_send(Insets, view, "safeAreaInsets", .{});
