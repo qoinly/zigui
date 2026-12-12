@@ -3,6 +3,7 @@ const objc = @import("objc.zig");
 const metal = @import("metal.zig");
 const text_system = @import("../../text_system.zig");
 const geometry = @import("../../geometry.zig");
+const atlas_pack = @import("../../atlas_pack.zig");
 
 const Allocator = std.mem.Allocator;
 const GlyphBitmap = text_system.GlyphBitmap;
@@ -43,19 +44,13 @@ pub fn MetalAtlas(comptime fmt: NSUInteger, comptime bpp: u32) type {
         device: Id,
 
         texture: ?Id = null,
-        size: u32 = INITIAL_SIZE,
-        cur_x: u32 = 0,
-        cur_y: u32 = 0,
-        row_height: u32 = 0,
+        pack: atlas_pack.Pack = atlas_pack.Pack.init(LIMITS, bpp != 1),
 
-        tiles: std.AutoHashMapUnmanaged(u64, AtlasTile) = .empty,
-
-        // A persistent shelf-packed cache with no eviction, so it must hold every
-        // distinct (glyph, size, weight) and icon the app ever shows; once full,
-        // get_or_insert drops tiles and they render blank. 2048 gives a busy multi-page
-        // UI real headroom (a growing/evicting atlas is the proper long-term fix; metal.zig's
-        // backdrop cache keys on sprite bytes and would then need the atlas's generation).
         pub const INITIAL_SIZE: u32 = 2048;
+        // One byte a pixel grows to 4096 (16 MiB); four bytes stay at 2048 (16 MiB). Every
+        // Metal device takes a 4096 texture.
+        pub const MAX_SIZE: u32 = if (bpp == 1) 4096 else 2048;
+        pub const LIMITS: atlas_pack.Limits = .{ .initial = INITIAL_SIZE, .max = MAX_SIZE };
         pub const PIXEL_FORMAT: NSUInteger = fmt;
         pub const BYTES_PER_PIXEL: u32 = bpp;
 
@@ -69,11 +64,44 @@ pub fn MetalAtlas(comptime fmt: NSUInteger, comptime bpp: u32) type {
         }
 
         pub fn deinit(self: *Self) void {
-            self.tiles.deinit(self.allocator);
+            self.pack.deinit(self.allocator);
         }
 
         pub fn get(self: *Self, key: u64) ?AtlasTile {
-            return self.tiles.get(key);
+            return self.pack.get(key);
+        }
+
+        // Once a frame, after it is recorded and before it is drawn. True when the atlas
+        // was rebuilt: every tile is gone, so the frame must not be drawn.
+        pub fn boundary(self: *Self) bool {
+            switch (self.pack.boundary()) {
+                .none => return false,
+                .grow => |size| std.debug.assert(size <= MAX_SIZE and size == self.pack.size),
+                .clear => std.debug.assert(self.pack.size == MAX_SIZE),
+            }
+            // A clear gets a new texture too: tiles leave their padding unwritten, and the
+            // old pixels there would bleed into a neighbour's edge.
+            self.drop_texture();
+            return true;
+        }
+
+        pub fn generation(self: *const Self) u32 {
+            return self.pack.generation;
+        }
+
+        // The frame at the last boundary went out with tiles missing: it needs more than
+        // the largest atlas holds.
+        pub fn short(self: *const Self) bool {
+            return self.pack.short;
+        }
+
+        // A command buffer still in flight retains the texture it samples, so the release
+        // here frees it only once that frame is done.
+        fn drop_texture(self: *Self) void {
+            const old = self.texture orelse return;
+            self.texture = null;
+            objc.msg_send(void, old, "release", .{});
+            std.debug.assert(self.texture == null);
         }
 
         pub fn get_or_insert(
@@ -82,7 +110,7 @@ pub fn MetalAtlas(comptime fmt: NSUInteger, comptime bpp: u32) type {
             bitmap: ?GlyphBitmap,
             raster_origin: geometry.Point(i32),
         ) ?AtlasTile {
-            if (self.tiles.get(key)) |tile| return tile;
+            if (self.pack.get(key)) |tile| return tile;
 
             const bmp = bitmap orelse return null;
             if (bmp.width == 0 or bmp.height == 0) return null;
@@ -90,32 +118,11 @@ pub fn MetalAtlas(comptime fmt: NSUInteger, comptime bpp: u32) type {
             if (bpp == 1 and bmp.is_colored) return null;
             if (bpp != 1 and !bmp.is_colored) return null;
 
-            const padding: u32 = 1;
-            const padded_width = bmp.width + padding;
-            const padded_height = bmp.height + padding;
-
-            if (self.cur_x + padded_width > self.size) {
-                self.cur_x = 0;
-                self.cur_y += self.row_height;
-                self.row_height = 0;
-            }
-            if (self.cur_y + padded_height > self.size) return null;
-
             self.ensure_texture();
+            if (self.texture == null) return null;
 
-            const tile = AtlasTile{
-                .texture_id = 0,
-                .bounds = geometry.Bounds(u32).init(self.cur_x, self.cur_y, bmp.width, bmp.height),
-                .raster_origin = raster_origin,
-                .is_colored = bpp != 1,
-            };
-
+            const tile = self.pack.place(self.allocator, key, bmp.width, bmp.height, raster_origin) orelse return null;
             self.upload_region(tile.bounds, bmp);
-
-            self.cur_x += padded_width;
-            self.row_height = @max(self.row_height, padded_height);
-
-            self.tiles.put(self.allocator, key, tile) catch return null;
             return tile;
         }
 
@@ -127,8 +134,8 @@ pub fn MetalAtlas(comptime fmt: NSUInteger, comptime bpp: u32) type {
             const desc_selector = "texture2DDescriptorWithPixelFormat:width:height:mipmapped:";
             const desc = objc.msg_send(Id, MTLTextureDescriptor, desc_selector, .{
                 fmt,
-                @as(NSUInteger, self.size),
-                @as(NSUInteger, self.size),
+                @as(NSUInteger, self.pack.size),
+                @as(NSUInteger, self.pack.size),
                 objc.NO,
             });
 
@@ -160,7 +167,8 @@ pub fn MetalAtlas(comptime fmt: NSUInteger, comptime bpp: u32) type {
         }
 
         pub fn get_texture_size(self: *Self) u32 {
-            return self.size;
+            std.debug.assert(self.pack.size >= INITIAL_SIZE);
+            return self.pack.size;
         }
     };
 }
