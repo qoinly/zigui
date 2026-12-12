@@ -74,7 +74,10 @@ pub fn register_app_font(path: []const u8) bool {
     if (path.len >= pathz.len) return false;
     @memcpy(pathz[0..path.len], path);
     pathz[path.len] = 0;
-    const jpath = t.NewStringUTF(e, @ptrCast(&pathz)) orelse return false;
+    const jpath = t.NewStringUTF(e, @ptrCast(&pathz)) orelse {
+        t.ExceptionClear(e); // an OutOfMemoryError is pending when there is no string
+        return false;
+    };
     defer t.DeleteLocalRef(e, jpath);
 
     const tf_cls = t.FindClass(e, "android/graphics/Typeface") orelse return false;
@@ -287,7 +290,11 @@ pub const AndroidTextSystem = struct {
         var buf: [16]u8 = undefined;
         std.debug.assert(buf.len >= utf8.modified_cap(n));
         const z = utf8.to_modified(plain[0..n], &buf) orelse return null;
-        return self.env.*.NewStringUTF(self.env, z.ptr);
+        const str = self.env.*.NewStringUTF(self.env, z.ptr);
+        // No string means an OutOfMemoryError is pending: cleared, so the caller's next JNI call
+        // is not made with it.
+        if (str == null) self.env.*.ExceptionClear(self.env);
+        return str;
     }
 
     // getTextBounds(str) -> the glyph ink box {left, top (negative above baseline),
@@ -495,13 +502,13 @@ pub const AndroidTextSystem = struct {
         };
         if (t.ExceptionCheck(e) != 0) {
             t.ExceptionClear(e);
-            t.DeleteLocalRef(e, bmp);
+            self.drop_bitmap(bmp);
             return null;
         }
         var cc = [_]jni.jvalue{.{ .l = bmp }};
         const canvas = t.NewObjectA(e, self.refs.canvas_cls, self.refs.canvas_ctor, &cc) orelse {
             t.ExceptionClear(e);
-            t.DeleteLocalRef(e, bmp);
+            self.drop_bitmap(bmp);
             return null;
         };
         defer t.DeleteLocalRef(e, canvas);
@@ -516,10 +523,19 @@ pub const AndroidTextSystem = struct {
         t.CallVoidMethodA(e, canvas, self.refs.draw_text, &dt);
         if (t.ExceptionCheck(e) != 0) {
             t.ExceptionClear(e);
-            t.DeleteLocalRef(e, bmp);
+            self.drop_bitmap(bmp);
             return null;
         }
         return bmp;
+    }
+
+    // A Bitmap that will not be read: its pixels are given back now and its local ref freed.
+    fn drop_bitmap(self: *Self, bmp: jni.jobject) void {
+        const e = self.env;
+        const t = e.*;
+        t.CallVoidMethodA(e, bmp, self.refs.recycle, null);
+        if (t.ExceptionCheck(e) != 0) t.ExceptionClear(e);
+        t.DeleteLocalRef(e, bmp);
     }
 
     fn keep_coverage(self: *Self, src: []const u8, w: u32, h: u32, stride: u32) ?ts.GlyphBitmap {
