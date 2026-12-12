@@ -553,8 +553,8 @@ pub extern "user32" fn CallWindowProcW(
     w: WPARAM,
     l: LPARAM,
 ) callconv(.winapi) LRESULT;
-pub extern "user32" fn LoadCursorW(instance: ?HINSTANCE, name: LPCWSTR) callconv(.winapi) ?HCURSOR;
-pub extern "user32" fn LoadIconW(instance: ?HINSTANCE, name: LPCWSTR) callconv(.winapi) ?HICON;
+pub extern "user32" fn LoadCursorW(instance: ?HINSTANCE, name: ResourceName) callconv(.winapi) ?HCURSOR;
+pub extern "user32" fn LoadIconW(instance: ?HINSTANCE, name: ResourceName) callconv(.winapi) ?HICON;
 pub extern "user32" fn SetCursor(cursor: ?HCURSOR) callconv(.winapi) ?HCURSOR;
 pub extern "user32" fn ShowCursor(show: BOOL) callconv(.winapi) i32;
 pub extern "user32" fn SetForegroundWindow(hwnd: HWND) callconv(.winapi) BOOL;
@@ -658,8 +658,13 @@ pub fn rgb_to_colorref(r: f32, g: f32, b: f32) COLORREF {
     return ri | (gi << 8) | (bi << 16);
 }
 
-// MAKEINTRESOURCE for the predefined cursors (an integer atom in pointer slot).
-pub fn make_int_resource(id: u16) LPCWSTR {
+// A resource's name: a string, or a number in the pointer's place (MAKEINTRESOURCE). A number
+// may be odd, so the pointer claims no alignment: as an aligned one, id 1 or IDC_SIZENS (32645)
+// is a safety panic.
+pub const ResourceName = [*:0]align(1) const u16;
+
+pub fn make_int_resource(id: u16) ResourceName {
+    std.debug.assert(id != 0);
     return @ptrFromInt(@as(usize, id));
 }
 
