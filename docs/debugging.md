@@ -24,6 +24,9 @@ adb shell setprop debug.zigui "boxes labels"
 
 # Desktop
 ZIGUI_DEBUG="boxes labels" ./zig-out/bin/app
+
+# Windows (PowerShell)
+$env:ZIGUI_DEBUG = "boxes labels"; .\zig-out\bin\app.exe
 ```
 
 The value is a list of words:
