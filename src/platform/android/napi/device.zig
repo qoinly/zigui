@@ -190,7 +190,10 @@ pub fn secure_screen(on: bool) void {
     const c = util.ctx() orelse return;
     const env = c.env;
     const t = env.*;
-    const act_cls = t.GetObjectClass(env, c.activity) orelse return;
+    const act_cls = t.GetObjectClass(env, c.activity) orelse {
+        t.ExceptionClear(env); // nothing may stay pending for the next JNI call
+        return;
+    };
     defer t.DeleteLocalRef(env, act_cls);
     const set = t.GetMethodID(env, act_cls, "setSecureScreen", "(Z)V") orelse {
         t.ExceptionClear(env); // an activity that is not zigui's: nothing to set

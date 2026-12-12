@@ -64,6 +64,7 @@ pub fn scan_with(prompt: []const u8, secure: bool) void {
         return;
     };
     const p = util.jstr(c.env, prompt) orelse {
+        t.ExceptionClear(c.env); // NewStringUTF leaves an OutOfMemoryError pending when it fails
         g_code = UNAVAILABLE; // no Java string, no scanner: say so rather than never end
         return;
     };
