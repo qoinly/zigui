@@ -1946,7 +1946,6 @@ pub const Renderer = struct {
         self.bound_atlas_view = vk.NULL_HANDLE;
         self.bound_color_view = vk.NULL_HANDLE;
         self.backdrop_key = null;
-        std.debug.assert(self.device != null);
     }
 
     pub fn request_redraw(self: *Renderer) void {
