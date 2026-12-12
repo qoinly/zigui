@@ -130,6 +130,12 @@ pub fn MetalAtlas(comptime fmt: NSUInteger, comptime bpp: u32) type {
             return self.pack.starved;
         }
 
+        // `key` was refused for want of room and would be again: ask before paying for its
+        // pixels.
+        pub fn refused(self: *Self, key: u64) bool {
+            return self.pack.refused(key);
+        }
+
         // The frame at the last boundary went out without a texture to hold its glyphs: the
         // caller draws another, which tries to make one again.
         pub fn retrying(self: *const Self) bool {
