@@ -435,9 +435,13 @@ if (zigui.napi.qr.result()) |outcome| switch (outcome) {
 };
 ```
 
-For a code that holds a secret (a recovery phrase), call `napi.qr.wipe()` once the bytes are
-used: it zeroes every copy zigui keeps (managed-memory copies such as the Java string can't be
-zeroed), and the slice `.text` handed out reads as zeros after.
+For a code that holds a secret (a recovery phrase), open it with
+`napi.qr.scan_with(prompt, .{ .secret = true })`: the scanner's window then carries
+`FLAG_SECURE`, so the camera picture of the code is black in screenshots, screen recordings,
+casts and the recent apps card, as the app's own window is under `napi.device.secure_screen`
+(the scanner is a second window, which that call does not reach). Call `napi.qr.wipe()` once
+the bytes are used: it zeroes every copy zigui keeps (managed-memory copies such as the Java
+string can't be zeroed), and the slice `.text` handed out reads as zeros after.
 
 The scanner is its own activity (`ZiguiQrScanActivity`): it asks for `CAMERA` on first
 use (a refusal ends the scan as `.denied`), stops the camera in `onPause`, and closes

@@ -40,6 +40,12 @@ var g_text: [TEXT_MAX]u8 = undefined;
 const CLASS = "io.qoinly.zigui.ZiguiQrScanActivity";
 
 pub fn scan(prompt: []const u8) void {
+    scan_with(prompt, false);
+}
+
+// `secure`: the scanner's window carries FLAG_SECURE, so the camera picture (a code that is a
+// secret, on a screen) is kept out of screenshots, recordings, casts and the recent apps card.
+pub fn scan_with(prompt: []const u8, secure: bool) void {
     std.debug.assert(prompt.len <= util.STR_MAX);
     g_code = 0;
     g_found_ok = false;
@@ -51,7 +57,7 @@ pub fn scan(prompt: []const u8) void {
         return;
     };
     defer t.DeleteLocalRef(c.env, cls);
-    const sig = "(Landroid/app/Activity;Ljava/lang/String;)Z";
+    const sig = "(Landroid/app/Activity;Ljava/lang/String;Z)Z";
     const m = t.GetStaticMethodID(c.env, cls, "start", sig) orelse {
         t.ExceptionClear(c.env);
         g_code = UNAVAILABLE;
@@ -62,7 +68,7 @@ pub fn scan(prompt: []const u8) void {
         return;
     };
     defer t.DeleteLocalRef(c.env, p);
-    var a = [_]jni.jvalue{ .{ .l = c.activity }, .{ .l = p } };
+    var a = [_]jni.jvalue{ .{ .l = c.activity }, .{ .l = p }, .{ .z = @intFromBool(secure) } };
     // start() catches a failed startActivity (an undeclared activity) and says so; clearing
     // after it covers anything it could not catch, so no exception stays pending.
     const started = t.CallStaticBooleanMethodA(c.env, cls, m, &a) != 0;

@@ -15,10 +15,23 @@ pub const Outcome = union(enum) {
     unavailable,
 };
 
+pub const Options = struct {
+    // The code is a secret (a recovery phrase on a printed kit): keep the scanner's window, with
+    // the camera picture of it, out of screenshots, screen recordings, casts and the recent apps
+    // card. Android sets FLAG_SECURE on the scanner's window. A platform with no such protection
+    // still opens the scanner.
+    secret: bool = false,
+};
+
 // Opens the scanner with `prompt` shown under the viewfinder.
 pub fn scan(prompt: []const u8) void {
+    scan_with(prompt, .{});
+}
+
+pub fn scan_with(prompt: []const u8, opts: Options) void {
     std.debug.assert(prompt.len <= 1024); // a line of guidance, not a document
     std.debug.assert(std.unicode.utf8ValidateSlice(prompt));
+    if (@hasDecl(impl, "scan_with")) return impl.scan_with(prompt, opts.secret);
     if (@hasDecl(impl, "scan")) impl.scan(prompt) else p.unsupported("qr.scan");
 }
 
@@ -44,4 +57,9 @@ pub fn result() ?Outcome {
         };
     }
     p.unsupported("qr.result");
+}
+
+test "a scan is not a secret one unless asked" {
+    try std.testing.expect(!(Options{}).secret);
+    try std.testing.expect((Options{ .secret = true }).secret);
 }

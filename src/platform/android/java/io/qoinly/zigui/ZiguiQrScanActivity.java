@@ -78,9 +78,12 @@ public class ZiguiQrScanActivity extends Activity {
 
     // False when the activity cannot start, most likely because the app's manifest does not
     // declare it; native then reports the scan as unavailable.
-    public static boolean start(Activity from, String prompt) {
+    // `secure`: the window is kept out of screenshots, recordings, casts and the recent apps
+    // card, for a code that is a secret.
+    public static boolean start(Activity from, String prompt, boolean secure) {
         Intent i = new Intent(from, ZiguiQrScanActivity.class);
         i.putExtra("prompt", prompt);
+        i.putExtra("secure", secure);
         try {
             from.startActivity(i);
             return true;
@@ -99,6 +102,10 @@ public class ZiguiQrScanActivity extends Activity {
         super.onCreate(state);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        // Before the first frame: a picture taken while it is up never shows the camera.
+        if (getIntent().getBooleanExtra("secure", false)) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        }
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
         preview = new TextureView(this);

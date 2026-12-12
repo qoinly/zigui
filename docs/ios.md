@@ -183,7 +183,7 @@ call is never a crash:
 | `napi.picker` | the system document picker: open a file, save one, save bytes from memory ([system.md](system.md#file-picker-a-i)) |
 | `napi.biometric` | the Face ID / Touch ID prompt |
 | `napi.sms` | open the system composer (the inbox is private, so no read) |
-| `napi.qr` | scan a QR code with the camera (needs `NSCameraUsageDescription`); `wipe()` zeroes zigui's copy of a scanned secret (AVFoundation's own results can't be zeroed) |
+| `napi.qr` | scan a QR code with the camera (needs `NSCameraUsageDescription`); `wipe()` zeroes zigui's copy of a scanned secret (AVFoundation's own results can't be zeroed); `scan_with(.{ .secret = true })` opens the same scanner, with no capture protection on iOS yet |
 | `napi.secure` | a stable per-alias key in the keychain, this device only |
 | `napi.swift` | the app's own Swift, called by name (see [Calling the app's Swift](#calling-the-apps-swift)) |
 
