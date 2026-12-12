@@ -41,6 +41,7 @@ const Refs = struct {
     canvas_ctor: jni.jmethodID,
     draw_text: jni.jmethodID,
     create_bitmap: jni.jmethodID,
+    recycle: jni.jmethodID,
     r_left: jni.jfieldID,
     r_top: jni.jfieldID,
     r_right: jni.jfieldID,
@@ -214,6 +215,7 @@ pub const AndroidTextSystem = struct {
                 "createBitmap",
                 "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;",
             ) orelse return error.Jni,
+            .recycle = t.GetMethodID(e, bitmap_cls, "recycle", "()V") orelse return error.Jni,
             .r_left = t.GetFieldID(e, rect_cls, "left", "I") orelse return error.Jni,
             .r_top = t.GetFieldID(e, rect_cls, "top", "I") orelse return error.Jni,
             .r_right = t.GetFieldID(e, rect_cls, "right", "I") orelse return error.Jni,
@@ -440,6 +442,9 @@ pub const AndroidTextSystem = struct {
         const rgba = glyph_color.candidate(cp);
         const bmp = self.draw_glyph(str, b, rgba) orelse return null;
         defer t.DeleteLocalRef(e, bmp);
+        // Its pixels are copied out below: they are given back now, not when the collector
+        // gets to the Bitmap. Runs after the unlock, before the local ref goes.
+        defer t.CallVoidMethodA(e, bmp, self.refs.recycle, null);
 
         var info: jni.AndroidBitmapInfo = .{};
         if (jni.AndroidBitmap_getInfo(e, bmp, &info) != 0) return null;
@@ -476,14 +481,26 @@ pub const AndroidTextSystem = struct {
             .{ .i = b[3] - b[1] },
             .{ .l = if (rgba) self.refs.argb8888 else self.refs.alpha8 },
         };
+        // createBitmap throws when there is no memory for it (a colour bitmap is four times a
+        // coverage one): the exception is cleared so the next JNI call is not made with one
+        // pending, and the glyph is asked for again.
         const bmp = t.CallStaticObjectMethodA(
             e,
             self.refs.bitmap_cls,
             self.refs.create_bitmap,
             &cb,
-        ) orelse return null;
+        ) orelse {
+            t.ExceptionClear(e);
+            return null;
+        };
+        if (t.ExceptionCheck(e) != 0) {
+            t.ExceptionClear(e);
+            t.DeleteLocalRef(e, bmp);
+            return null;
+        }
         var cc = [_]jni.jvalue{.{ .l = bmp }};
         const canvas = t.NewObjectA(e, self.refs.canvas_cls, self.refs.canvas_ctor, &cc) orelse {
+            t.ExceptionClear(e);
             t.DeleteLocalRef(e, bmp);
             return null;
         };
@@ -497,6 +514,11 @@ pub const AndroidTextSystem = struct {
             .{ .l = self.refs.paint },
         };
         t.CallVoidMethodA(e, canvas, self.refs.draw_text, &dt);
+        if (t.ExceptionCheck(e) != 0) {
+            t.ExceptionClear(e);
+            t.DeleteLocalRef(e, bmp);
+            return null;
+        }
         return bmp;
     }
 
