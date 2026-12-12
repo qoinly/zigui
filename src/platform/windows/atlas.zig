@@ -27,6 +27,11 @@ pub fn WinAtlas(comptime format: u32, comptime bpp: u32) type {
         // re-cast): texture is ID3D11Texture2D, srv is ID3D11ShaderResourceView.
         texture: ?*anyopaque = null,
         srv: ?*anyopaque = null,
+        // The pack grew at the last rebuild and no texture of the new size has been made yet.
+        grow_pending: bool = false,
+        // No texture could be made since the last frame boundary: not tried again before the
+        // next, so a device that keeps refusing costs one attempt a frame, not one a glyph.
+        make_failed: bool = false,
         pack: atlas_pack.Pack = atlas_pack.Pack.init(LIMITS, bpp != 1),
 
         pub const INITIAL_SIZE: u32 = 1024;
@@ -59,10 +64,15 @@ pub fn WinAtlas(comptime format: u32, comptime bpp: u32) type {
         // was rebuilt: every tile is gone, so the frame must not be drawn. Grown or only
         // cleared, the texture goes and the next tile makes one, zeroed, at the pack's size.
         pub fn boundary(self: *Self) bool {
+            self.make_failed = false;
             switch (self.pack.boundary()) {
                 .none => return false,
                 .clear => {},
-                .grow => |size| std.debug.assert(size <= MAX_SIZE and size == self.pack.size),
+                .grow => |size| {
+                    std.debug.assert(size <= MAX_SIZE);
+                    std.debug.assert(size == self.pack.size);
+                    self.grow_pending = true;
+                },
             }
             com.release(&self.srv);
             com.release(&self.texture);
@@ -87,6 +97,11 @@ pub fn WinAtlas(comptime format: u32, comptime bpp: u32) type {
 
         pub fn tile_count(self: *const Self) u32 {
             return self.pack.count();
+        }
+
+        // A tile was refused for want of room since the last boundary (not for its size).
+        pub fn starved(self: *const Self) bool {
+            return self.pack.starved;
         }
 
         pub fn get_or_insert(
@@ -117,12 +132,20 @@ pub fn WinAtlas(comptime format: u32, comptime bpp: u32) type {
         }
 
         fn ensure_texture(self: *Self) void {
-            if (self.texture != null) return;
-            if (self.make_texture()) return;
-            // The size a grow asked for cannot be made: back to the one before it, for good.
-            if (self.pack.size == INITIAL_SIZE or self.pack.count() != 0) return;
-            self.pack.refuse_grow(self.pack.size / 2);
-            _ = self.make_texture();
+            if (self.texture != null or self.make_failed) return;
+            std.debug.assert(self.pack.count() == 0);
+            if (self.make_texture()) {
+                self.grow_pending = false;
+                return;
+            }
+            // Only the size a grow asked for is given up, for the one before it, for good. A
+            // texture that cannot be made again at a size it had is tried again next frame.
+            if (self.grow_pending) {
+                self.grow_pending = false;
+                self.pack.refuse_grow(self.pack.size / 2);
+                if (self.make_texture()) return;
+            }
+            self.make_failed = true;
         }
 
         // A texture of the pack's size, every texel zero: an upload never writes a tile's
