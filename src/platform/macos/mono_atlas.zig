@@ -97,7 +97,8 @@ pub fn MetalAtlas(comptime fmt: NSUInteger, comptime bpp: u32) type {
                 .none => return false,
                 .clear => self.replace_texture(self.pack.size),
                 .grow => |size| {
-                    std.debug.assert(size <= MAX_SIZE and size == self.pack.size);
+                    std.debug.assert(size <= MAX_SIZE);
+                    std.debug.assert(size == self.pack.size);
                     self.grow_texture(size);
                 },
             }
@@ -153,7 +154,8 @@ pub fn MetalAtlas(comptime fmt: NSUInteger, comptime bpp: u32) type {
         // The texture at the pack's new size. When the device cannot make it, the pack is told
         // the size before is its last and the atlas is emptied at that size.
         fn grow_texture(self: *Self, size: u32) void {
-            std.debug.assert(size >= INITIAL_SIZE * 2 and size <= MAX_SIZE);
+            std.debug.assert(size >= INITIAL_SIZE * 2);
+            std.debug.assert(size <= MAX_SIZE);
             if (self.texture == null) return; // the next tile makes it, at this size
             const made = self.make_texture(size) orelse {
                 self.pack.refuse_grow(size / 2);
@@ -214,7 +216,8 @@ pub fn MetalAtlas(comptime fmt: NSUInteger, comptime bpp: u32) type {
         // texture holds, and tiles leave their padding unwritten: a linear sample at a tile's
         // edge reads that padding.
         fn make_texture(self: *Self, size: u32) ?Id {
-            std.debug.assert(size >= INITIAL_SIZE and size <= MAX_SIZE);
+            std.debug.assert(size >= INITIAL_SIZE);
+            std.debug.assert(size <= MAX_SIZE);
             const MTLTextureDescriptor = objc.get_class("MTLTextureDescriptor") orelse return null;
 
             const desc_selector = "texture2DDescriptorWithPixelFormat:width:height:mipmapped:";
@@ -236,11 +239,13 @@ pub fn MetalAtlas(comptime fmt: NSUInteger, comptime bpp: u32) type {
         // Writes zeros over the whole texture from a band on the stack, so emptying one never
         // waits on memory. Once per texture made or emptied, never per frame.
         fn zero(tex: Id, size: u32) void {
-            std.debug.assert(size >= INITIAL_SIZE and size <= MAX_SIZE);
+            std.debug.assert(size >= INITIAL_SIZE);
+            std.debug.assert(size <= MAX_SIZE);
             const row_bytes = size * bpp;
             var band: [ZERO_BAND]u8 = @splat(0);
             const rows: u32 = ZERO_BAND / row_bytes;
-            std.debug.assert(rows >= 1 and size % rows == 0); // both are powers of two
+            std.debug.assert(rows >= 1);
+            std.debug.assert(size % rows == 0); // both are powers of two
             std.debug.assert(size / rows <= ZERO_CALLS_MAX);
             var y: u32 = 0;
             while (y < size) : (y += rows) {

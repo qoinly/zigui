@@ -1608,8 +1608,6 @@ pub const PaintContext = struct {
     }
 };
 
-// The only failure the per-frame callback can surface is the render pass running
-// the arena out of memory; keep the boundary a closed set, not anyerror.
 // What becomes of a recorded frame once the atlases were asked: `rebuilt` when one dropped
 // its tiles under the frame, `again` when one showed it with glyphs missing that another frame
 // can bring (its hold is running out, or it had no texture yet), for which frames have to keep
@@ -1628,6 +1626,8 @@ test "a frame recorded over a rebuilt atlas is dropped, and one an atlas waits o
     try std.testing.expectEqual(FrameFate.shown_and_drawn_again, frame_fate(false, true));
 }
 
+// The only failure the per-frame callback can surface is the render pass running
+// the arena out of memory; keep the boundary a closed set, not anyerror.
 pub const PaintError = error{OutOfMemory};
 pub const PaintCallback = *const fn (
     ctx: *anyopaque,
