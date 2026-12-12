@@ -410,6 +410,7 @@ pub const PaintContext = struct {
         self.drag_yields = false;
         self.touch_cancelled = false;
         self.touch_pending = false;
+        self.atlas_short = .none;
         self.semantics = .{};
         self.touch_long_checked = false;
         self.touch_long_fired = false;
