@@ -41,7 +41,8 @@ test "Enter and Escape always go to the app; Up, Down and Tab only while a popup
     }
     try testing.expectEqual(@as(?FieldKey, .tab), special(VK_TAB, false, true));
     try testing.expectEqual(@as(?FieldKey, null), special('A', false, true));
-    try testing.expectEqual(@as(?FieldKey, null), special(0x25, false, true)); // Left stays the EDIT's
+    // Left stays the EDIT's.
+    try testing.expectEqual(@as(?FieldKey, null), special(0x25, false, true));
 }
 
 test "the EDIT never sees the character of Enter, Escape or Tab, and sees every other one" {
