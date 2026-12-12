@@ -105,9 +105,10 @@ zigui.col(.{ .semantics = &.{ .hidden = true } }, &.{ ... }),
 - `label` (merged): what it is called; empty on a clickable box merges the texts below it.
 - `value` (`""`): its current value ("3 items", "50%", a field's text).
 - `hint` (`""`): what activating does, in your app's words (zigui ships no English).
-- `flags` (none): `selected`, `disabled`, `busy`, `modal`, `sensitive` (a secret), `focused`
-  (holds the keyboard), `checked` and `expanded` (`.none .off .on .mixed`), `live` (`.off
-  .polite .assertive`).
+- `flags` (none): `selected`, `disabled`, `busy`, `modal`, `sensitive` (a secret), `masked`
+  (a secret drawn as dots; a sensitive element that is not masked is shown in the clear),
+  `focused` (holds the keyboard), `checked` and `expanded` (`.none .off .on .mixed`), `live`
+  (`.off .polite .assertive`).
 - `range` (`null`): `.{ .min, .max, .now }` for a slider or progress.
 - `key` (`0`, no key): the item this box stands for, scoping everything below it. Stable (the
   same item gets the same key every frame), non-zero, and unique among the items of one list.
@@ -235,6 +236,7 @@ id collisions, item keys used twice in one scope, and drops past the caps.
 
 A `sensitive` element's value is never written to the dump, shown on screen or not: its line
 carries `"value":"(secret)"` when the field holds something and `"value":""` when it is empty.
+Every line ends with `"sens"` and `"mask"`, true for a sensitive and for a masked element.
 Text an app draws as plain text elements is written as it is, so mark a field that holds a
 secret with the kit's password kind rather than drawing it as text.
 

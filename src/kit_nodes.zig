@@ -2270,7 +2270,7 @@ pub fn text_input(a: A, theme: *const Theme, field: *TextField, o: TextInputOpts
         .label = input_label(o),
         .value = if (secret) "" else field.slice(),
         .key = @intFromPtr(field),
-        .flags = .{ .focused = o.focused, .sensitive = o.kind == .password },
+        .flags = .{ .focused = o.focused, .sensitive = o.kind == .password, .masked = secret },
     });
 }
 
