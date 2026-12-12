@@ -558,9 +558,12 @@ R class.
 
 ## Limitations
 
-- Text is Latin / BMP without shaping: no ligatures or kerning, no CJK, no emoji
-  or colour glyphs, no bidi / RTL. The glyphs come from the platform `Paint` per
-  codepoint.
+- Text is drawn one code point at a time, without shaping: no ligatures or kerning, no
+  bidi / RTL. The glyphs come from the platform `Paint` per codepoint, in whatever font
+  Android picks for it. A single emoji draws in colour (it is rasterised into an
+  `ARGB_8888` bitmap and kept in the colour atlas); an emoji sequence does not combine: a
+  skin tone modifier draws as its own swatch after the base, a ZWJ sequence as its members
+  side by side, a flag as its two regional indicator letters.
 - One fullscreen surface: no extra windows, no custom chrome, no `grab` raw-input
   capture.
 - Touch tracks a single pointer (no multi-finger gestures).

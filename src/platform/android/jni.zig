@@ -189,6 +189,7 @@ pub fn on_ui_thread() bool {
 // native read. ALPHA_8 bitmaps give one coverage byte per pixel, rows padded to
 // `stride`.
 pub const ANDROID_BITMAP_FORMAT_A_8: i32 = 8;
+pub const ANDROID_BITMAP_FORMAT_RGBA_8888: i32 = 1;
 pub const AndroidBitmapInfo = extern struct {
     width: u32 = 0,
     height: u32 = 0,

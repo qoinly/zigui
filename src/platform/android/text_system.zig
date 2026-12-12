@@ -2,9 +2,12 @@
 // CoreText and Linux uses FreeType). NDK apps cannot dlopen the private system
 // freetype/harfbuzz, so glyphs are rasterized through Paint + Canvas into an
 // ALPHA_8 Bitmap, whose coverage bytes are read back with libjnigraphics and
-// packed into the shared Vulkan atlas. The glyph id is the Unicode codepoint:
-// each codepoint is measured and drawn on its own, so there is no cross-cluster
-// shaping (ligatures/kerning) - enough for Latin UI text.
+// packed into the shared Vulkan atlas. A code point that may be a colour font's
+// (an emoji) is drawn into an ARGB_8888 Bitmap instead and, when it has colour,
+// goes to the colour atlas (glyph_color.zig). The glyph id is the Unicode
+// codepoint: each codepoint is measured and drawn on its own, so there is no
+// cross-cluster shaping (ligatures/kerning, emoji sequences) - enough for Latin
+// UI text and single emoji.
 //
 // All JNI runs on the NativeActivity main thread (where the paint loop lives), so
 // no thread attach is needed. Class/instance handles are global refs cached at
@@ -14,6 +17,8 @@ const std = @import("std");
 const ts = @import("../../text_system.zig");
 const geometry = @import("../../geometry.zig");
 const jni = @import("jni.zig");
+const utf8 = @import("napi/utf8.zig");
+const glyph_color = @import("glyph_color.zig");
 
 const Allocator = std.mem.Allocator;
 const MAX_GLYPHS = 4096; // a longer line is truncated, not crashed
@@ -27,6 +32,7 @@ const Refs = struct {
     rect: jni.jobject, // a reused Rect for getTextBounds
     fm: jni.jobject, // a reused Paint.FontMetrics
     alpha8: jni.jobject, // Bitmap.Config.ALPHA_8
+    argb8888: jni.jobject, // Bitmap.Config.ARGB_8888, for a glyph that may be a colour one
     set_size: jni.jmethodID,
     set_typeface: jni.jmethodID,
     measure: jni.jmethodID,
@@ -148,6 +154,13 @@ pub const AndroidTextSystem = struct {
             "Landroid/graphics/Bitmap$Config;",
         ) orelse return error.Jni;
         const a8_local = t.GetStaticObjectField(e, config_cls, a8_fid) orelse return error.Jni;
+        const argb_fid = t.GetStaticFieldID(
+            e,
+            config_cls,
+            "ARGB_8888",
+            "Landroid/graphics/Bitmap$Config;",
+        ) orelse return error.Jni;
+        const argb_local = t.GetStaticObjectField(e, config_cls, argb_fid) orelse return error.Jni;
 
         // The Paint is configured once: anti-aliased, opaque white so ALPHA_8
         // coverage is the glyph's own alpha.
@@ -166,6 +179,7 @@ pub const AndroidTextSystem = struct {
             .rect = t.NewGlobalRef(e, rect_local) orelse return error.Jni,
             .fm = t.NewGlobalRef(e, fm_local) orelse return error.Jni,
             .alpha8 = t.NewGlobalRef(e, a8_local) orelse return error.Jni,
+            .argb8888 = t.NewGlobalRef(e, argb_local) orelse return error.Jni,
             .set_size = t.GetMethodID(e, paint_cls, "setTextSize", "(F)V") orelse return error.Jni,
             .set_typeface = t.GetMethodID(e, paint_cls, "setTypeface", "(Landroid/graphics/Typeface;)Landroid/graphics/Typeface;") orelse return error.Jni,
             .measure = t.GetMethodID(e, paint_cls, "measureText", "(Ljava/lang/String;)F") orelse
@@ -221,6 +235,7 @@ pub const AndroidTextSystem = struct {
             t.DeleteGlobalRef(self.env, self.refs.rect);
             t.DeleteGlobalRef(self.env, self.refs.fm);
             t.DeleteGlobalRef(self.env, self.refs.alpha8);
+            t.DeleteGlobalRef(self.env, self.refs.argb8888);
         }
         self.run_buffer.deinit(self.allocator);
         self.glyph_buffer.deinit(self.allocator);
@@ -262,24 +277,27 @@ pub const AndroidTextSystem = struct {
         self.env.*.CallVoidMethodA(self.env, self.refs.paint, self.refs.set_size, &a);
     }
 
-    // Builds a Java String for one codepoint (standard UTF-8 == JNI modified UTF-8
-    // for the BMP, which is the supported range). Caller frees the local ref.
+    // Builds a Java String for one codepoint, in JNI's modified UTF-8: a code point outside the
+    // BMP goes as its surrogate pair. Caller frees the local ref.
     fn jstring(self: *Self, cp: u21) ?jni.jobject {
-        var buf: [8]u8 = undefined;
-        const n = std.unicode.utf8Encode(cp, &buf) catch return null;
-        buf[n] = 0;
-        return self.env.*.NewStringUTF(self.env, @ptrCast(&buf));
+        var plain: [4]u8 = undefined;
+        const n = std.unicode.utf8Encode(cp, &plain) catch return null;
+        var buf: [16]u8 = undefined;
+        std.debug.assert(buf.len >= utf8.modified_cap(n));
+        const z = utf8.to_modified(plain[0..n], &buf) orelse return null;
+        return self.env.*.NewStringUTF(self.env, z.ptr);
     }
 
     // getTextBounds(str) -> the glyph ink box {left, top (negative above baseline),
-    // right, bottom} at the Paint's current text size.
-    fn text_bounds(self: *Self, str: jni.jobject) [4]i32 {
+    // right, bottom} at the Paint's current text size. `cp` is the string's one code point: the
+    // box is asked for all its UTF-16 units, two outside the BMP.
+    fn text_bounds(self: *Self, str: jni.jobject, cp: u21) [4]i32 {
         const e = self.env;
         const t = e.*;
         var args = [_]jni.jvalue{
             .{ .l = str },
             .{ .i = 0 },
-            .{ .i = 1 },
+            .{ .i = glyph_color.utf16_units(cp) },
             .{ .l = self.refs.rect },
         };
         t.CallVoidMethodA(e, self.refs.paint, self.refs.get_bounds, &args);
@@ -352,7 +370,7 @@ pub const AndroidTextSystem = struct {
             defer t.DeleteLocalRef(e, str);
             var ma = [_]jni.jvalue{.{ .l = str }};
             const advance = t.CallFloatMethodA(e, self.refs.paint, self.refs.measure, &ma);
-            const b = self.text_bounds(str);
+            const b = self.text_bounds(str, cp);
             self.glyph_buffer.append(self.allocator, .{
                 .id = cp,
                 .position = .{ .x = pen, .y = 0 },
@@ -405,25 +423,58 @@ pub const AndroidTextSystem = struct {
         self.set_font(params.font_id);
         self.set_text_size(px);
 
-        const str = self.jstring(@intCast(params.glyph_id)) orelse return null;
+        const cp: u21 = @intCast(params.glyph_id);
+        const str = self.jstring(cp) orelse return null;
         defer t.DeleteLocalRef(e, str);
-        const tight = self.text_bounds(str);
-        // An empty box is no ink at this size: a space or a format character. It is also what a
-        // code point outside the BMP measures as here (the string is cut at its first UTF-16
-        // unit, which alone is a lone surrogate with no box), and those drew nothing before
-        // this either, so remembering them as no ink changes no picture; it only stops asking
-        // again each frame. The memory goes with the atlas generation, so a path that learns
-        // to draw them is not held back for long. A failure to measure is null above.
+        const tight = self.text_bounds(str, cp);
+        // An empty box is no ink at this size: a space, a format character, a variation
+        // selector. A failure to measure is null above.
         if (tight[2] <= tight[0] or tight[3] <= tight[1]) return ts.NO_INK;
         const b = pad_bounds(tight);
         const w: u32 = @intCast(b[2] - b[0]);
         const h: u32 = @intCast(b[3] - b[1]);
         std.debug.assert(@as(u64, w) * @as(u64, h) <= MAX_GLYPH_PIXELS);
 
+        // A code point that may be a colour font's is drawn with colour kept, and looked at
+        // below; any other into coverage alone.
+        const rgba = glyph_color.candidate(cp);
+        const bmp = self.draw_glyph(str, b, rgba) orelse return null;
+        defer t.DeleteLocalRef(e, bmp);
+
+        var info: jni.AndroidBitmapInfo = .{};
+        if (jni.AndroidBitmap_getInfo(e, bmp, &info) != 0) return null;
+        const a8 = jni.ANDROID_BITMAP_FORMAT_A_8;
+        if (info.format != if (rgba) jni.ANDROID_BITMAP_FORMAT_RGBA_8888 else a8) return null;
+        var pixels: ?*anyopaque = null;
+        if (jni.AndroidBitmap_lockPixels(e, bmp, &pixels) != 0) return null;
+        defer _ = jni.AndroidBitmap_unlockPixels(e, bmp);
+        const base: [*]const u8 = @ptrCast(pixels orelse return null);
+        const src = base[0 .. @as(usize, info.stride) * h];
+        if (!rgba) return self.keep_coverage(src, w, h, info.stride);
+        std.debug.assert(info.stride >= w * 4);
+        if (!glyph_color.has_color(src, w, h, info.stride)) {
+            // A text font's glyph after all: its alpha is the coverage.
+            self.bitmap_buffer.resize(self.allocator, w * h) catch return null;
+            const dst = self.bitmap_buffer.items;
+            glyph_color.copy_alpha(dst, src, w, h, info.stride);
+            return .{ .width = w, .height = h, .data = dst, .is_colored = false };
+        }
+        // RGBA_8888 is premultiplied red, green, blue, alpha in memory, as the colour atlas takes.
+        self.bitmap_buffer.resize(self.allocator, w * h * 4) catch return null;
+        const dst = self.bitmap_buffer.items;
+        glyph_color.copy_rgba(dst, src, w, h, info.stride);
+        return .{ .width = w, .height = h, .data = dst, .is_colored = true };
+    }
+
+    // The glyph drawn into a new Bitmap the size of its padded box `b`, in ARGB_8888 when its
+    // colour is wanted and ALPHA_8 otherwise. Caller frees the local ref.
+    fn draw_glyph(self: *Self, str: jni.jobject, b: [4]i32, rgba: bool) ?jni.jobject {
+        const e = self.env;
+        const t = e.*;
         var cb = [_]jni.jvalue{
             .{ .i = b[2] - b[0] },
             .{ .i = b[3] - b[1] },
-            .{ .l = self.refs.alpha8 },
+            .{ .l = if (rgba) self.refs.argb8888 else self.refs.alpha8 },
         };
         const bmp = t.CallStaticObjectMethodA(
             e,
@@ -431,10 +482,11 @@ pub const AndroidTextSystem = struct {
             self.refs.create_bitmap,
             &cb,
         ) orelse return null;
-        defer t.DeleteLocalRef(e, bmp);
         var cc = [_]jni.jvalue{.{ .l = bmp }};
-        const canvas = t.NewObjectA(e, self.refs.canvas_cls, self.refs.canvas_ctor, &cc) orelse
+        const canvas = t.NewObjectA(e, self.refs.canvas_cls, self.refs.canvas_ctor, &cc) orelse {
+            t.DeleteLocalRef(e, bmp);
             return null;
+        };
         defer t.DeleteLocalRef(e, canvas);
         // Shift the glyph's ink box to the bitmap origin (its left/top are the
         // bearings relative to the pen on the baseline).
@@ -445,27 +497,18 @@ pub const AndroidTextSystem = struct {
             .{ .l = self.refs.paint },
         };
         t.CallVoidMethodA(e, canvas, self.refs.draw_text, &dt);
+        return bmp;
+    }
 
-        var info: jni.AndroidBitmapInfo = .{};
-        if (jni.AndroidBitmap_getInfo(e, bmp, &info) != 0) return null;
-        std.debug.assert(info.format == jni.ANDROID_BITMAP_FORMAT_A_8);
-        var pixels: ?*anyopaque = null;
-        if (jni.AndroidBitmap_lockPixels(e, bmp, &pixels) != 0) return null;
-        const src: [*]const u8 = @ptrCast(pixels orelse {
-            _ = jni.AndroidBitmap_unlockPixels(e, bmp);
-            return null;
-        });
-        std.debug.assert(info.stride >= w); // the per-row copy reads `w` of `stride`
-        self.bitmap_buffer.resize(self.allocator, w * h) catch {
-            _ = jni.AndroidBitmap_unlockPixels(e, bmp);
-            return null;
-        };
+    fn keep_coverage(self: *Self, src: []const u8, w: u32, h: u32, stride: u32) ?ts.GlyphBitmap {
+        std.debug.assert(stride >= w); // the per-row copy reads `w` of `stride`
+        self.bitmap_buffer.resize(self.allocator, w * h) catch return null;
         const dst = self.bitmap_buffer.items;
         var row: u32 = 0;
         while (row < h) : (row += 1) {
-            @memcpy(dst[row * w ..][0..w], src[row * info.stride ..][0..w]);
+            @memcpy(dst[row * w ..][0..w], src[row * stride ..][0..w]);
         }
-        _ = jni.AndroidBitmap_unlockPixels(e, bmp);
+        std.debug.assert(dst.len == w * h);
         return .{ .width = w, .height = h, .data = dst, .is_colored = false };
     }
 
@@ -478,10 +521,10 @@ pub const AndroidTextSystem = struct {
         const px = params.font_size * params.scale_factor;
         self.set_font(params.font_id);
         self.set_text_size(px);
-        const str = self.jstring(@intCast(params.glyph_id)) orelse
-            return geometry.Bounds(i32).init(0, 0, 0, 0);
+        const cp: u21 = @intCast(params.glyph_id);
+        const str = self.jstring(cp) orelse return geometry.Bounds(i32).init(0, 0, 0, 0);
         defer self.env.*.DeleteLocalRef(self.env, str);
-        const tight = self.text_bounds(str);
+        const tight = self.text_bounds(str, cp);
         if (tight[2] <= tight[0] or tight[3] <= tight[1]) return geometry.Bounds(i32).init(0, 0, 0, 0);
         const b = pad_bounds(tight);
         // top is already negative-above-baseline (the y-down sprite origin).
