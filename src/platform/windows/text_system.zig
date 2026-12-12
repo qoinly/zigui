@@ -265,7 +265,9 @@ pub const WinTextSystem = struct {
 
         const w: u32 = @intCast(@max(rect.right - rect.left, 0));
         const h: u32 = @intCast(@max(rect.bottom - rect.top, 0));
-        if (w == 0 or h == 0) return null;
+        // The analysis worked and its box is empty: no ink at this size (a space). Null is
+        // only for a failure, which is asked again.
+        if (w == 0 or h == 0) return ts.NO_INK;
         std.debug.assert(@as(u64, w) * @as(u64, h) <= MAX_GLYPH_PIXELS);
 
         const rgb_len = w * h * 3;
