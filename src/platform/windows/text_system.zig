@@ -23,6 +23,27 @@ const PlatformTextSystem = ts.PlatformTextSystem;
 
 const FALLBACK_FAMILY = "Segoe UI";
 const MAX_GLYPHS = 4096; // shaped-run cap; a longer line is truncated, not crashed
+
+// The system families asked, in order, for a character the line's own font lacks: symbols
+// before emoji (a check mark stays a text symbol), then Japanese, Chinese and Korean, then the
+// scripts Segoe UI leaves to its siblings. A family this machine doesn't have is passed over.
+const FALLBACK_CHAIN = [_][]const u8{
+    "Segoe UI",
+    "Segoe UI Symbol",
+    "Segoe UI Emoji",
+    "Yu Gothic UI",
+    "Microsoft YaHei",
+    "Malgun Gothic",
+    "Microsoft JhengHei",
+    "Nirmala UI",
+    "Leelawadee UI",
+    "Ebrima",
+    "Segoe UI Historic",
+};
+
+// A character's glyph in a fallback font; `font` is null when no family in the chain has one.
+const Fallback = struct { font: ?FontId, gid: u16, metrics: dwrite.DWRITE_GLYPH_METRICS };
+const FALLBACK_CACHE_MAX = 4096;
 const MAX_GLYPH_PIXELS = 1024 * 1024; // one rasterized glyph's pixel budget
 
 // App fonts live in their own DirectWrite collection built from the registered
@@ -118,6 +139,12 @@ pub const WinTextSystem = struct {
     codepoints: std.ArrayListUnmanaged(u32) = .empty,
     gids: std.ArrayListUnmanaged(u16) = .empty,
     gmetrics: std.ArrayListUnmanaged(dwrite.DWRITE_GLYPH_METRICS) = .empty,
+    // The font each glyph of the line comes from: the line's own, or a fallback.
+    gfonts: std.ArrayListUnmanaged(FontId) = .empty,
+    // The chain's faces, made the first time a character needs them.
+    fallback_fonts: [FALLBACK_CHAIN.len]?FontId = @splat(null),
+    fallback_asked: [FALLBACK_CHAIN.len]bool = @splat(false),
+    fallback_cache: std.AutoHashMapUnmanaged(u32, Fallback) = .empty,
 
     const Self = @This();
 
@@ -153,6 +180,8 @@ pub const WinTextSystem = struct {
         self.codepoints.deinit(self.allocator);
         self.gids.deinit(self.allocator);
         self.gmetrics.deinit(self.allocator);
+        self.gfonts.deinit(self.allocator);
+        self.fallback_cache.deinit(self.allocator);
         if (self.collection) |c| c.release();
         if (self.factory) |f| f.release();
     }
@@ -200,13 +229,17 @@ pub const WinTextSystem = struct {
         std.debug.assert(font_id < self.fonts.items.len);
         const e = self.fonts.items[font_id];
         std.debug.assert(e.units_per_em > 0);
-        const scale = font_size / e.units_per_em;
-
-        self.shape_codepoints(text, e.face) catch {};
+        self.shape_codepoints(text, font_id) catch {};
         const n = self.gids.items.len;
         std.debug.assert(n <= MAX_GLYPHS);
+        std.debug.assert(self.gfonts.items.len == n);
 
         self.glyph_buffer.clearRetainingCapacity();
+        self.run_buffer.clearRetainingCapacity();
+        // Room for the whole line first: the runs below are slices of this buffer.
+        self.glyph_buffer.ensureTotalCapacity(self.allocator, n) catch {
+            return empty_line(e, font_size);
+        };
         var pen_x: f32 = 0;
         // Tight ink extent above/below the baseline across the line's glyphs, in
         // design units (scaled to px after the walk). The Mac backend reads this
@@ -218,33 +251,46 @@ pub const WinTextSystem = struct {
         var ink_bottom: f32 = 0;
         var i: usize = 0;
         while (i < n) : (i += 1) {
-            self.glyph_buffer.append(self.allocator, .{
+            self.glyph_buffer.appendAssumeCapacity(.{
                 .id = self.gids.items[i],
                 .position = .{ .x = pen_x, .y = 0 },
                 .index = i,
                 .is_emoji = false,
-            }) catch break;
+            });
+            // A fallback glyph is measured in its own font's units.
+            const scale = font_size / self.fonts.items[self.gfonts.items[i]].units_per_em;
             const gm = self.gmetrics.items[i];
             pen_x += @as(f32, @floatFromInt(gm.advanceWidth)) * scale;
             const advance_height: i32 = @intCast(gm.advanceHeight);
             const glyph_top: i32 = gm.verticalOriginY - gm.topSideBearing;
             const glyph_bottom: i32 = advance_height - gm.verticalOriginY - gm.bottomSideBearing;
-            ink_top = @max(ink_top, @as(f32, @floatFromInt(glyph_top)));
-            ink_bottom = @max(ink_bottom, @as(f32, @floatFromInt(glyph_bottom)));
+            ink_top = @max(ink_top, @as(f32, @floatFromInt(glyph_top)) * scale);
+            ink_bottom = @max(ink_bottom, @as(f32, @floatFromInt(glyph_bottom)) * scale);
         }
 
-        self.run_buffer.clearRetainingCapacity();
-        self.run_buffer.append(self.allocator, .{
-            .font_id = font_id,
-            .glyphs = self.glyph_buffer.items,
-        }) catch {};
+        // One run per stretch of glyphs from the same font.
+        var start: usize = 0;
+        while (start < n) {
+            const run_font = self.gfonts.items[start];
+            var end = start + 1;
+            while (end < n and self.gfonts.items[end] == run_font) end += 1;
+            self.run_buffer.append(self.allocator, .{
+                .font_id = run_font,
+                .glyphs = self.glyph_buffer.items[start..end],
+            }) catch break;
+            start = end;
+        }
+        if (n == 0) {
+            self.run_buffer.append(self.allocator, .{ .font_id = font_id, .glyphs = &.{} }) catch {};
+        }
 
-        const ascent = e.ascent * scale;
-        const descent = e.descent * scale;
+        const line_scale = font_size / e.units_per_em;
+        const ascent = e.ascent * line_scale;
+        const descent = e.descent * line_scale;
         // Whitespace-only lines have no black box; fall back to cap height so
         // centering does not collapse the baseline onto the region center.
-        const ink_ascent = if (ink_top > 0) ink_top * scale else e.cap_height * scale;
-        const ink_descent = if (ink_bottom > 0) ink_bottom * scale else 0;
+        const ink_ascent = if (ink_top > 0) ink_top else e.cap_height * line_scale;
+        const ink_descent = if (ink_bottom > 0) ink_bottom else 0;
         std.debug.assert(ink_ascent >= 0);
         std.debug.assert(ink_descent >= 0);
         return .{
@@ -254,6 +300,19 @@ pub const WinTextSystem = struct {
             .ink_ascent = ink_ascent,
             .ink_descent = ink_descent,
             .runs = self.run_buffer.items,
+        };
+    }
+
+    // A line with nothing in it, for when its glyphs could not be held.
+    fn empty_line(e: FontEntry, font_size: f32) LineLayout {
+        const scale = font_size / e.units_per_em;
+        return .{
+            .width = 0,
+            .ascent = e.ascent * scale,
+            .descent = e.descent * scale,
+            .ink_ascent = e.cap_height * scale,
+            .ink_descent = 0,
+            .runs = &.{},
         };
     }
 
@@ -352,7 +411,8 @@ pub const WinTextSystem = struct {
         return a;
     }
 
-    fn shape_codepoints(self: *Self, text: []const u8, face: *dwrite.IDWriteFontFace) !void {
+    fn shape_codepoints(self: *Self, text: []const u8, font_id: FontId) !void {
+        const face = self.fonts.items[font_id].face;
         // Any failure route must leave the buffers empty, never the previous run's
         // glyphs, so the caller (which reads gids.len after `catch {}`) draws
         // nothing. errdefer covers the error returns; the void UTF-8 exit clears
@@ -360,11 +420,13 @@ pub const WinTextSystem = struct {
         errdefer {
             self.gids.clearRetainingCapacity();
             self.gmetrics.clearRetainingCapacity();
+            self.gfonts.clearRetainingCapacity();
         }
         self.codepoints.clearRetainingCapacity();
         const view = std.unicode.Utf8View.init(text) catch {
             self.gids.clearRetainingCapacity();
             self.gmetrics.clearRetainingCapacity();
+            self.gfonts.clearRetainingCapacity();
             return;
         };
         var it = view.iterator();
@@ -379,6 +441,8 @@ pub const WinTextSystem = struct {
         std.debug.assert(n <= MAX_GLYPHS);
         try self.gids.resize(self.allocator, n);
         try self.gmetrics.resize(self.allocator, n);
+        try self.gfonts.resize(self.allocator, n);
+        @memset(self.gfonts.items, font_id);
         if (n == 0) return;
         const gi = face.get_glyph_indices(
             self.codepoints.items.ptr,
@@ -395,6 +459,55 @@ pub const WinTextSystem = struct {
         if (com.failed(gi) or com.failed(gm)) {
             return error.ShapeFailed;
         }
+        // A character the line's font lacks (glyph 0) is asked of the system's fonts.
+        for (self.gids.items, 0..) |gid, i| {
+            if (gid != 0) continue;
+            const hit = self.fallback_for(self.codepoints.items[i]);
+            const fid = hit.font orelse continue;
+            self.gids.items[i] = hit.gid;
+            self.gmetrics.items[i] = hit.metrics;
+            self.gfonts.items[i] = fid;
+        }
+    }
+
+    // Where `cp` can be drawn from when the line's font has no glyph for it. Remembered, a
+    // miss included, so a line full of such characters asks each font once.
+    fn fallback_for(self: *Self, cp: u32) Fallback {
+        if (self.fallback_cache.get(cp)) |known| return known;
+        var found: Fallback = .{ .font = null, .gid = 0, .metrics = undefined };
+        for (0..FALLBACK_CHAIN.len) |slot| {
+            const fid = self.fallback_font(slot) orelse continue;
+            const face = self.fonts.items[fid].face;
+            var one = [1]u32{cp};
+            var gid = [1]u16{0};
+            if (com.failed(face.get_glyph_indices(&one, 1, &gid))) continue;
+            if (gid[0] == 0) continue;
+            var m: [1]dwrite.DWRITE_GLYPH_METRICS = undefined;
+            if (com.failed(face.get_design_glyph_metrics(&gid, 1, &m))) continue;
+            found = .{ .font = fid, .gid = gid[0], .metrics = m[0] };
+            break;
+        }
+        if (self.fallback_cache.count() >= FALLBACK_CACHE_MAX) {
+            self.fallback_cache.clearRetainingCapacity();
+        }
+        self.fallback_cache.put(self.allocator, cp, found) catch {};
+        return found;
+    }
+
+    // The chain's font at `slot`, made on first use; null when this machine lacks the family.
+    fn fallback_font(self: *Self, slot: usize) ?FontId {
+        std.debug.assert(slot < FALLBACK_CHAIN.len);
+        if (self.fallback_asked[slot]) return self.fallback_fonts[slot];
+        self.fallback_asked[slot] = true;
+        const collection = self.collection orelse return null;
+        const entry = create_face_in(collection, FALLBACK_CHAIN[slot], .normal) orelse return null;
+        const id: FontId = @intCast(self.fonts.items.len);
+        self.fonts.append(self.allocator, entry) catch {
+            entry.face.release();
+            return null;
+        };
+        self.fallback_fonts[slot] = id;
+        return id;
     }
 
     fn get_or_create_font(self: *Self, family: []const u8, weight: FontWeight) FontId {
