@@ -135,8 +135,9 @@ var g_secure_observer: ?Id = null;
 
 pub fn secure_screen(on: bool) void {
     ensure_secure_observer();
-    if (g_secure == on) return;
     g_secure = on;
+    // Every call, not only on a change: a cover that found no window, or one a missed
+    // notification left up, is put right by the next frame.
     apply_cover();
 }
 
