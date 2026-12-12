@@ -408,7 +408,13 @@ pub const AndroidTextSystem = struct {
         const str = self.jstring(@intCast(params.glyph_id)) orelse return null;
         defer t.DeleteLocalRef(e, str);
         const tight = self.text_bounds(str);
-        if (tight[2] <= tight[0] or tight[3] <= tight[1]) return ts.NO_INK; // whitespace
+        // An empty box is no ink at this size: a space or a format character. It is also what a
+        // code point outside the BMP measures as here (the string is cut at its first UTF-16
+        // unit, which alone is a lone surrogate with no box), and those drew nothing before
+        // this either, so remembering them as no ink changes no picture; it only stops asking
+        // again each frame. The memory goes with the atlas generation, so a path that learns
+        // to draw them is not held back for long. A failure to measure is null above.
+        if (tight[2] <= tight[0] or tight[3] <= tight[1]) return ts.NO_INK;
         const b = pad_bounds(tight);
         const w: u32 = @intCast(b[2] - b[0]);
         const h: u32 = @intCast(b[3] - b[1]);
