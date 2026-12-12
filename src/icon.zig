@@ -252,15 +252,16 @@ pub const IconSystem = struct {
     pub fn tile(self: *IconSystem, params: IconParams) ?AtlasTile {
         const key = IconKey.from_params(params).hash();
         if (self.atlas.get(key)) |t| return t;
-        if (self.refused(key)) return null;
+        if (self.note_refused(key)) return null;
 
         const bitmap = self.platform().rasterize(params);
         return self.insert(key, bitmap);
     }
 
-    // The atlas refused this icon for want of room and has gained none since: it is not drawn
-    // again only to be refused, and is no missing glyph.
-    fn refused(self: *IconSystem, key: u64) bool {
+    // Whether the atlas refused this icon for want of room and has gained none since: it is not
+    // drawn again only to be refused, and is no missing glyph. Also sets no_room to the answer,
+    // which the missing glyph warning reads.
+    fn note_refused(self: *IconSystem, key: u64) bool {
         if (comptime !@hasDecl(MonoAtlas, "refused")) return false;
         self.no_room = self.atlas.refused(key);
         return self.no_room;
@@ -315,7 +316,7 @@ pub const IconSystem = struct {
         h.update(std.mem.asBytes(&params.filled));
         const key = h.final();
         if (self.atlas.get(key)) |t| return t;
-        if (self.refused(key)) return null;
+        if (self.note_refused(key)) return null;
         const bmp = self.bundled.rasterize_icon(ic, params);
         return self.insert(key, bmp);
     }
