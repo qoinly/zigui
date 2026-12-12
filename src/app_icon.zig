@@ -84,6 +84,10 @@ pub const AppIconResolver = struct {
     pub fn tile(self: *AppIconResolver, params: AppIconParams) ?AtlasTile {
         const key = IconKey.from_params(params).hash();
         if (self.atlas.get(key)) |t| return t;
+        // Refused for want of room, and none gained since: not fetched again only for that.
+        if (comptime @hasDecl(ColorAtlas, "refused")) {
+            if (self.atlas.refused(key)) return null;
+        }
         const bitmap = self.platform().rasterize(params);
         return self.atlas.get_or_insert(key, bitmap, .{ .x = 0, .y = 0 });
     }

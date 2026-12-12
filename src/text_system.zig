@@ -724,6 +724,11 @@ pub const TextSystem = struct {
                 }
 
                 if (self.no_ink.has(key_hash, self.atlas.generation())) continue;
+                // An atlas that refused this glyph and has gained no room since would refuse
+                // it again: it is not rasterised only for that.
+                if (comptime @hasDecl(NativeAtlas, "refused")) {
+                    if (self.atlas.refused(key_hash) or color_atlas.refused(color_hash)) continue;
+                }
 
                 // First encounter: rasterize and route by whether it came back as a color bitmap.
                 const bitmap = self.platform().rasterize_glyph(params);

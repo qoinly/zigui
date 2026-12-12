@@ -72,8 +72,15 @@ pub const Pack = struct {
     // The last tile placed and where the shelf stood before it, so that forgetting it at once
     // gives its room back.
     last: ?Last = null,
+    // Keys refused for want of room since the shelves last gave room back (a rebuild, or a
+    // forgotten tile). Room only shrinks in between, so they would be refused again: a caller
+    // asks refused() before it pays for a tile's pixels, and a frame that goes out short costs
+    // a lookup per missing tile instead of rasterising each of them again.
+    refusals: std.AutoHashMapUnmanaged(u64, void) = .empty,
 
     const Last = struct { key: u64, x: u32, y: u32, row: u32 };
+    // Past this many, a refused key is not remembered and costs what it did before.
+    pub const REFUSALS_MAX: u32 = 4096;
 
     const PADDING: u32 = 1;
 
@@ -92,6 +99,16 @@ pub const Pack = struct {
 
     pub fn deinit(self: *Pack, allocator: std.mem.Allocator) void {
         self.tiles.deinit(allocator);
+        self.refusals.deinit(allocator);
+    }
+
+    // Whether place() refused `key` for want of room and would again. The pack is starved by
+    // the question as it would be by the refusal.
+    pub fn refused(self: *Pack, key: u64) bool {
+        if (!self.refusals.contains(key)) return false;
+        std.debug.assert(!self.tiles.contains(key));
+        self.starved = true;
+        return true;
     }
 
     pub fn count(self: *const Pack) u32 {
@@ -137,6 +154,10 @@ pub const Pack = struct {
         }
         if (y + ph > self.size) {
             self.starved = true;
+            // Not remembered when there is no memory or the set is full: it is asked again.
+            if (self.refusals.count() < REFUSALS_MAX)
+                self.refusals.put(allocator, key, {}) catch {};
+            std.debug.assert(self.refusals.count() <= REFUSALS_MAX);
             return null;
         }
         const tile: AtlasTile = .{
@@ -175,6 +196,8 @@ pub const Pack = struct {
         self.cur_y = last.y;
         self.row_height = last.row;
         self.last = null;
+        // There is room again that a refused tile may fit.
+        self.refusals.clearRetainingCapacity();
     }
 
     // Once per frame, after the frame is recorded and before it is shown. Anything but .none
@@ -219,6 +242,9 @@ pub const Pack = struct {
         std.debug.assert(self.cur_y == 0);
         std.debug.assert(size < self.size);
         std.debug.assert(size > self.tile_max);
+        // The rebuild that asked to grow forgot every refusal, and a smaller atlas has no
+        // more room than the one they were refused by.
+        std.debug.assert(self.refusals.count() == 0);
         std.debug.assert(std.math.isPowerOfTwo(size));
         self.size = size;
         self.max = size;
@@ -232,6 +258,7 @@ pub const Pack = struct {
         self.generation +%= 1;
         self.rebuilt_at = self.frames;
         self.last = null;
+        self.refusals.clearRetainingCapacity();
         std.debug.assert(self.tiles.count() == 0);
         std.debug.assert(self.used == 0);
     }
@@ -540,6 +567,64 @@ test "a tile forgotten at the start of a shelf gives the whole step back" {
     // All sixteen places are still there to be had.
     try testing.expectEqual(@as(u32, 0), ask(&p, a, 4, 12));
     try testing.expectEqual(@as(u32, 1), ask(&p, a, 16, 1));
+}
+
+test "a refused key is remembered until there is room again, and asking for it starves the pack" {
+    const a = testing.allocator;
+    var p = Pack.init(.{ .initial = 64, .max = 64 }, false);
+    defer p.deinit(a);
+    try testing.expect(!p.refused(16));
+    try testing.expectEqual(@as(u32, 1), ask(&p, a, 0, 17));
+    try testing.expect(p.refused(16));
+    try testing.expect(!p.refused(3)); // held: never refused
+    try testing.expect(!p.refused(17)); // never asked for
+    // Shown short. In the next frame the question alone starves the pack, as placing would.
+    try testing.expectEqual(Rebuild.none, p.boundary());
+    try testing.expect(p.short and !p.starved);
+    try testing.expectEqual(@as(u32, 0), ask(&p, a, 0, 16));
+    try testing.expect(p.refused(16));
+    try testing.expect(p.starved);
+    try testing.expectEqual(Rebuild.none, p.boundary());
+    try testing.expect(p.short);
+    // A tile too large for any atlas is refused each time without being remembered.
+    try testing.expect(p.place(a, 99, 64, 8, ORIGIN) == null);
+    try testing.expect(!p.refused(99));
+    // A forgotten tile gives room back: what was refused is asked for again, and fits.
+    try testing.expectEqual(@as(u32, 0), ask(&p, a, 0, 16));
+    p.starved = false;
+    p.forget(15);
+    try testing.expect(!p.refused(16));
+    try testing.expect(!p.starved);
+    try testing.expect(p.place(a, 16, 15, 15, ORIGIN) != null);
+}
+
+test "a rebuild forgets every refusal, and the set of them is bounded" {
+    const a = testing.allocator;
+    var p = Pack.init(.{ .initial = 64, .max = 128 }, false);
+    defer p.deinit(a);
+    try testing.expectEqual(@as(u32, 4), ask(&p, a, 0, 20));
+    try testing.expect(p.refused(16) and p.refused(19));
+    try testing.expectEqual(Rebuild{ .grow = 128 }, p.boundary());
+    try testing.expect(!p.refused(16) and !p.refused(19));
+    try testing.expect(!p.starved);
+    try testing.expectEqual(@as(u32, 0), ask(&p, a, 0, 64));
+    try testing.expectEqual(Rebuild.none, p.boundary());
+    // Far more keys than the set keeps are refused: the first REFUSALS_MAX are remembered.
+    try testing.expectEqual(@as(u32, 0), ask(&p, a, 0, 64));
+    try testing.expectEqual(Pack.REFUSALS_MAX + 50, ask(&p, a, 1000, Pack.REFUSALS_MAX + 50));
+    try testing.expectEqual(Pack.REFUSALS_MAX, p.refusals.count());
+    try testing.expect(p.refused(1000));
+    try testing.expect(!p.refused(1000 + Pack.REFUSALS_MAX + 49));
+    // At the limit and all used: shown short, the refusals stand.
+    try testing.expectEqual(Rebuild.none, p.boundary());
+    try testing.expect(p.refused(1000));
+    // Another picture: cleared in place, which forgets them like a grow does.
+    p.starved = false;
+    try testing.expectEqual(@as(u32, 3), ask(&p, a, 0, 3) + ask(&p, a, 1000, 3));
+    try testing.expectEqual(Rebuild.clear, p.boundary());
+    try testing.expectEqual(@as(u32, 0), p.refusals.count());
+    try testing.expect(!p.refused(1000) and !p.starved);
+    try testing.expectEqual(@as(u32, 0), ask(&p, a, 1000, 3));
 }
 
 test "a refused grow caps the pack at the size it keeps, which is then only cleared" {
