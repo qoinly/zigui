@@ -44,6 +44,9 @@ pub fn MetalAtlas(comptime fmt: NSUInteger, comptime bpp: u32) type {
         device: Id,
 
         texture: ?Id = null,
+        // No texture could be made since the last frame boundary: not tried again before the
+        // next one, or every glyph of the frame would ask the device in turn.
+        make_failed: bool = false,
         pack: atlas_pack.Pack = atlas_pack.Pack.init(LIMITS, bpp != 1),
 
         pub const INITIAL_SIZE: u32 = 2048;
@@ -53,7 +56,13 @@ pub fn MetalAtlas(comptime fmt: NSUInteger, comptime bpp: u32) type {
         pub const LIMITS: atlas_pack.Limits = .{ .initial = INITIAL_SIZE, .max = MAX_SIZE };
         pub const PIXEL_FORMAT: NSUInteger = fmt;
         pub const BYTES_PER_PIXEL: u32 = bpp;
-        const ZERO_ROWS: u32 = 64; // rows written per call when a texture is emptied
+        // Emptying a texture writes this many bytes of zeros a call: a whole row of the widest
+        // atlas at least, and at most ZERO_CALLS_MAX calls for the largest.
+        const ZERO_BAND: u32 = 16 * 1024;
+        const ZERO_CALLS_MAX: u32 = MAX_SIZE * MAX_SIZE * bpp / ZERO_BAND;
+        comptime {
+            std.debug.assert(MAX_SIZE * bpp <= ZERO_BAND);
+        }
 
         const Self = @This();
 
@@ -66,6 +75,8 @@ pub fn MetalAtlas(comptime fmt: NSUInteger, comptime bpp: u32) type {
 
         pub fn deinit(self: *Self) void {
             self.pack.deinit(self.allocator);
+            if (self.texture) |tex| objc.msg_send(void, tex, "release", .{});
+            self.texture = null;
         }
 
         pub fn get(self: *Self, key: u64) ?AtlasTile {
@@ -75,6 +86,7 @@ pub fn MetalAtlas(comptime fmt: NSUInteger, comptime bpp: u32) type {
         // Once a frame, after it is recorded and before it is drawn. True when the atlas
         // was rebuilt: every tile is gone, so the frame must not be drawn.
         pub fn boundary(self: *Self) bool {
+            self.make_failed = false;
             switch (self.pack.boundary()) {
                 .none => return false,
                 .clear => self.replace_texture(self.pack.size),
@@ -125,12 +137,12 @@ pub fn MetalAtlas(comptime fmt: NSUInteger, comptime bpp: u32) type {
             std.debug.assert(size == self.pack.size);
             const old = self.texture orelse return; // nothing uploaded yet: nothing to empty
             if (self.make_texture(size)) |made| return self.swap_texture(made);
-            if (zero(self.allocator, old, size)) return;
-            std.log.warn("atlas: no memory to empty a {d} px texture", .{size});
+            zero(old, size);
         }
 
         fn swap_texture(self: *Self, made: Id) void {
             const old = self.texture;
+            std.debug.assert(old == null or old.? != made);
             self.texture = made;
             if (old) |tex| objc.msg_send(void, tex, "release", .{});
             std.debug.assert(self.texture != null);
@@ -160,8 +172,10 @@ pub fn MetalAtlas(comptime fmt: NSUInteger, comptime bpp: u32) type {
         }
 
         fn ensure_texture(self: *Self) void {
-            if (self.texture != null) return;
+            if (self.texture != null or self.make_failed) return;
             self.texture = self.make_texture(self.pack.size);
+            self.make_failed = self.texture == null;
+            std.debug.assert(self.make_failed != (self.texture != null));
         }
 
         // A texture of `size`, every pixel zero, or null. Metal does not promise what a new
@@ -182,35 +196,34 @@ pub fn MetalAtlas(comptime fmt: NSUInteger, comptime bpp: u32) type {
             objc.msg_send(void, desc, "setUsage:", .{MTLTextureUsage.ShaderRead});
             objc.msg_send(void, desc, "setStorageMode:", .{atlas_storage_mode});
 
-            const made = objc.msg_send(?Id, self.device, "newTextureWithDescriptor:", .{desc});
-            const tex = made orelse return null;
-            if (zero(self.allocator, tex, size)) return tex;
-            objc.msg_send(void, tex, "release", .{});
-            return null;
+            const tex = objc.msg_send(?Id, self.device, "newTextureWithDescriptor:", .{desc});
+            if (tex) |t| zero(t, size);
+            return tex;
         }
 
-        // Writes zeros over the whole texture, a band of rows at a time. False with no memory
-        // for the band. Once per texture made or emptied, never per frame.
-        fn zero(allocator: Allocator, tex: Id, size: u32) bool {
-            std.debug.assert(size % ZERO_ROWS == 0);
-            const band = allocator.alloc(u8, @as(usize, size) * bpp * ZERO_ROWS) catch return false;
-            defer allocator.free(band);
-            @memset(band, 0);
+        // Writes zeros over the whole texture from a band on the stack, so emptying one never
+        // waits on memory. Once per texture made or emptied, never per frame.
+        fn zero(tex: Id, size: u32) void {
+            std.debug.assert(size >= INITIAL_SIZE and size <= MAX_SIZE);
+            const row_bytes = size * bpp;
+            var band: [ZERO_BAND]u8 = @splat(0);
+            const rows: u32 = ZERO_BAND / row_bytes;
+            std.debug.assert(rows >= 1 and size % rows == 0); // both are powers of two
+            std.debug.assert(size / rows <= ZERO_CALLS_MAX);
             var y: u32 = 0;
-            while (y < size) : (y += ZERO_ROWS) {
+            while (y < size) : (y += rows) {
                 const region = MTLRegion{
                     .origin = .{ .x = 0, .y = y, .z = 0 },
-                    .size = .{ .width = size, .height = ZERO_ROWS, .depth = 1 },
+                    .size = .{ .width = size, .height = rows, .depth = 1 },
                 };
                 objc.msg_send(void, tex, "replaceRegion:mipmapLevel:withBytes:bytesPerRow:", .{
                     region,
                     @as(NSUInteger, 0),
-                    @as(*const anyopaque, band.ptr),
-                    @as(NSUInteger, size * bpp),
+                    @as(*const anyopaque, &band),
+                    @as(NSUInteger, row_bytes),
                 });
             }
             std.debug.assert(y == size);
-            return true;
         }
 
         fn upload_region(self: *Self, bounds: geometry.Bounds(u32), bitmap: GlyphBitmap) void {

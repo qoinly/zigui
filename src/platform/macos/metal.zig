@@ -1222,9 +1222,9 @@ pub const Renderer = struct {
     const Scene = struct { []const Primitive, []const MonochromeSprite, []const PolychromeSprite };
 
     // A key over everything that draws the backdrop (the scene before the split, the clear
-    // color, the drawable's size and scale, the atlases). The sprite atlases are append-only
-    // and never evict (mono_atlas.zig), so a sprite's bytes pin its pixels; an evicting atlas
-    // would have to join the key. A video frame's bytes do not, and leave it uncached (null).
+    // color, the drawable's size and scale, the atlases). Between two rebuilds an atlas only
+    // gains tiles, so a sprite's bytes pin its pixels; a rebuild drops the kept blur (the frame
+    // hook clears backdrop_cached). A video frame's bytes do not, and leave it uncached (null).
     fn backdrop_key_of(
         scene: Scene,
         split: [3]usize,
