@@ -51,6 +51,17 @@ pub fn exclude_from_backup(path: []const u8) bool {
     return false;
 }
 
+// Keep what the app's window shows from being captured while `on`: for a screen that shows a
+// secret. Android sets FLAG_SECURE on the activity's window, so screenshots, screen recordings,
+// casts and the recent apps picture show it black; turning it off clears the flag. It is the
+// app's wanted state, not a counter: call it whenever that state changes, with the same value
+// as often as you like. A window Android makes again for the same process (a configuration
+// change) starts with the state last asked for; a new process starts with it off. On desktop
+// nothing is done: there a window cannot refuse to be captured. Call it on the UI thread.
+pub fn secure_screen(on: bool) void {
+    if (@hasDecl(impl, "secure_screen")) impl.secure_screen(on);
+}
+
 // The name its owner gave the device ("Budi's iPhone", the Android device name), copied into
 // buf, for telling one device from another in a list. Where the platform has none to give, the
 // host name; empty when neither is known. Call it from the UI thread (iOS reads UIDevice).

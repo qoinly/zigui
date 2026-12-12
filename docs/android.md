@@ -277,7 +277,7 @@ lookup fails, so a call is never a crash:
 | `napi.notifications` | post a notification, show a toast |
 | `napi.clipboard` | read / write the clipboard; see [system.md](system.md#clipboard) |
 | `napi.haptics` | the view's haptic feedback constants, vibrate |
-| `napi.device` | battery level, charging, connectivity |
+| `napi.device` | battery level, charging, connectivity, a window that cannot be captured (`secure_screen`) |
 | `napi.display` | keep-awake, status-bar icons, immersive mode, orientation, brightness |
 | `napi.links` | open a URL, share text |
 | `napi.permissions` | query and request runtime permissions |

@@ -177,6 +177,30 @@ fn build_model(env: JNIEnv, buf: []u8) []const u8 {
     return out;
 }
 
+// The state last handed to the activity; null until a call reached one.
+var g_secure_screen: ?bool = null;
+
+// ZiguiActivity.setSecureScreen(on): FLAG_SECURE on the activity's window, set or cleared on
+// the UI thread, and kept in a static there so that a window made again for this process starts
+// with it. Cached only once the call went through, so one made before an activity is bound is
+// made again.
+pub fn secure_screen(on: bool) void {
+    if (g_secure_screen) |last| if (last == on) return;
+    const c = util.ctx() orelse return;
+    const env = c.env;
+    const t = env.*;
+    const act_cls = t.GetObjectClass(env, c.activity) orelse return;
+    defer t.DeleteLocalRef(env, act_cls);
+    const set = t.GetMethodID(env, act_cls, "setSecureScreen", "(Z)V") orelse {
+        t.ExceptionClear(env); // an activity that is not zigui's: nothing to set
+        return;
+    };
+    var args = [_]jni.jvalue{.{ .z = @intFromBool(on) }};
+    t.CallVoidMethodA(env, c.activity, set, &args);
+    g_secure_screen = on;
+    std.debug.assert(g_secure_screen.? == on);
+}
+
 // PackageManager.getPackageInfo(packageName, 0).versionName copied into buf - the app's
 // own manifest versionName; empty when it is null (a build without one). Reading the
 // own package never throws NameNotFoundException, so no exception check is needed.
