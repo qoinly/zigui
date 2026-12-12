@@ -144,7 +144,9 @@ Android the field reports the keyboard's Return as `.enter` (the keyboard stays 
 decides what Return does); Android's field is single-line, so Return never types a line
 break. Android also reports `.dismiss` when the user puts the keyboard away (Back) while a
 single-line field holds it, so the app can drop its focus and leave no caret behind; a
-`textarea` keeps its focus and a tap raises the keyboard again. `text_field_replace` works on
+`textarea` keeps its focus and a tap raises the keyboard again. On Linux, macOS and Windows the
+field reports Enter, Shift+Enter and Escape always, and Up, Down and Tab while intercepting; a
+Tab outside a popup is left alone. `text_field_replace` works on
 Linux, macOS and Android. Open the popup
 when the text before the caret matches a trigger, call `set_field_intercept(true)`,
 route `text_field_special()` to its selection, commit with `text_field_replace`,

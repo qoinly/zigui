@@ -11,6 +11,7 @@
 const std = @import("std");
 const debug = @import("../../debug.zig");
 const wide_char = @import("wide_char.zig");
+const field_key = @import("field_key.zig");
 const win32 = @import("win32.zig");
 const napi_time = @import("../../napi/time.zig");
 const loop = @import("loop.zig");
@@ -1312,6 +1313,21 @@ fn ensure_edit(parent: win32.HWND) ?win32.HWND {
     return g_edit;
 }
 
+// A key the focused field saw but leaves to the app (Enter and Escape always; Up, Down and Tab
+// while a completion popup asks for them). The app polls it once.
+pub const FieldKey = field_key.FieldKey;
+var g_field_special: ?FieldKey = null;
+var g_field_intercept: bool = false;
+
+pub fn text_field_special() ?FieldKey {
+    defer g_field_special = null;
+    return g_field_special;
+}
+
+pub fn set_field_intercept(on: bool) void {
+    g_field_intercept = on;
+}
+
 // The EDIT child's own procedure, kept to forward every message to.
 var g_edit_proc: ?win32.WNDPROC = null;
 
@@ -1335,6 +1351,15 @@ fn edit_proc(
     std.debug.assert(@intFromPtr(hwnd) != 0);
     const prev = g_edit_proc orelse return win32.DefWindowProcW(hwnd, msg, w, l);
     std.debug.assert(g_edit == null or g_edit.? == hwnd); // one EDIT child, reused
+    if (msg == win32.WM_KEYDOWN) {
+        if (field_key.special(w, key_mods().shift, g_field_intercept)) |k| {
+            g_field_special = k;
+            // The app reads the key on its next frame: ask for one.
+            request_redraw();
+            return 0;
+        }
+    }
+    if (msg == win32.WM_CHAR and field_key.swallowed_char(w)) return 0;
     const r = win32.CallWindowProcW(prev, hwnd, msg, w, l);
     // After these the EDIT child's text, selection or caret may differ. A plain hover changes
     // nothing, so a pointer move counts only while it drags a selection.
