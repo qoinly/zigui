@@ -7,6 +7,7 @@ const std = @import("std");
 const win32 = @import("win32.zig");
 const com = @import("com.zig");
 const dwrite = @import("dwrite.zig");
+const wide_char = @import("wide_char.zig");
 const ts = @import("../../text_system.zig");
 const geometry = @import("../../geometry.zig");
 
@@ -241,8 +242,8 @@ pub const WinTextSystem = struct {
             return empty_line(e, font_size);
         };
         var pen_x: f32 = 0;
-        // Tight ink extent above/below the baseline across the line's glyphs, in
-        // design units (scaled to px after the walk). The Mac backend reads this
+        // Tight ink extent above/below the baseline across the line's glyphs, in px (each
+        // glyph scaled by its own font's units). The Mac backend reads this
         // from CTLineGetImageBounds; here it comes from each glyph's black-box side
         // bearings, so centered_top centers identically on both platforms. Copying
         // the font ascent/descent (the line box) instead pushes short labels off
@@ -281,7 +282,8 @@ pub const WinTextSystem = struct {
             start = end;
         }
         if (n == 0) {
-            self.run_buffer.append(self.allocator, .{ .font_id = font_id, .glyphs = &.{} }) catch {};
+            const none: ShapedRun = .{ .font_id = font_id, .glyphs = &.{} };
+            self.run_buffer.append(self.allocator, none) catch {};
         }
 
         const line_scale = font_size / e.units_per_em;
@@ -305,6 +307,8 @@ pub const WinTextSystem = struct {
 
     // A line with nothing in it, for when its glyphs could not be held.
     fn empty_line(e: FontEntry, font_size: f32) LineLayout {
+        std.debug.assert(e.units_per_em > 0);
+        std.debug.assert(font_size >= 0);
         const scale = font_size / e.units_per_em;
         return .{
             .width = 0,
@@ -459,10 +463,21 @@ pub const WinTextSystem = struct {
         if (com.failed(gi) or com.failed(gm)) {
             return error.ShapeFailed;
         }
-        // A character the line's font lacks (glyph 0) is asked of the system's fonts.
+        // A character the line's font lacks (glyph 0) is asked of the system's fonts. A joiner
+        // or selector the font lacks takes no room instead: glyph 0 would draw the font's
+        // missing-glyph box, and a fallback font may map it to a visible mark.
         for (self.gids.items, 0..) |gid, i| {
             if (gid != 0) continue;
-            const hit = self.fallback_for(self.codepoints.items[i]);
+            const cp = self.codepoints.items[i];
+            if (cp <= 0x10FFFF and wide_char.draws_nothing(@intCast(cp))) {
+                self.gmetrics.items[i] = std.mem.zeroes(dwrite.DWRITE_GLYPH_METRICS);
+                var space = [1]u32{' '};
+                var space_gid = [1]u16{0};
+                _ = face.get_glyph_indices(&space, 1, &space_gid);
+                self.gids.items[i] = space_gid[0];
+                continue;
+            }
+            const hit = self.fallback_for(cp);
             const fid = hit.font orelse continue;
             self.gids.items[i] = hit.gid;
             self.gmetrics.items[i] = hit.metrics;
@@ -473,6 +488,7 @@ pub const WinTextSystem = struct {
     // Where `cp` can be drawn from when the line's font has no glyph for it. Remembered, a
     // miss included, so a line full of such characters asks each font once.
     fn fallback_for(self: *Self, cp: u32) Fallback {
+        std.debug.assert(self.fallback_cache.count() <= FALLBACK_CACHE_MAX);
         if (self.fallback_cache.get(cp)) |known| return known;
         var found: Fallback = .{ .font = null, .gid = 0, .metrics = undefined };
         for (0..FALLBACK_CHAIN.len) |slot| {
@@ -484,6 +500,7 @@ pub const WinTextSystem = struct {
             if (gid[0] == 0) continue;
             var m: [1]dwrite.DWRITE_GLYPH_METRICS = undefined;
             if (com.failed(face.get_design_glyph_metrics(&gid, 1, &m))) continue;
+            std.debug.assert(fid < self.fonts.items.len);
             found = .{ .font = fid, .gid = gid[0], .metrics = m[0] };
             break;
         }

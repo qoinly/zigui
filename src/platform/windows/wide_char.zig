@@ -34,7 +34,27 @@ pub fn units(cp: u21, out: *[2]u16) []const u16 {
     return out[0..2];
 }
 
+// Characters that take no room and draw nothing by themselves: joiners, direction marks,
+// variation selectors. A font that maps one to a visible mark must not get to draw it.
+pub fn draws_nothing(cp: u21) bool {
+    return switch (cp) {
+        0x200B...0x200F, 0x202A...0x202E, 0x2060...0x2064, 0xFEFF => true,
+        0xFE00...0xFE0F, 0xE0100...0xE01EF => true,
+        else => false,
+    };
+}
+
 const testing = std.testing;
+
+test "joiners, direction marks and variation selectors draw nothing; text does" {
+    const quiet = [_]u21{
+        0x200D, 0x200C, 0x200B, 0x200E, 0x202E, 0x2060, 0xFE0F, 0xFE0E, 0xFEFF, 0xE0100,
+    };
+    for (quiet) |cp| try testing.expect(draws_nothing(cp));
+    for ([_]u21{ 'a', ' ', 0x2713, 0x65E5, 0x1F600, 0x2010, 0x00AD, 0x3000 }) |cp| {
+        try testing.expect(!draws_nothing(cp));
+    }
+}
 
 test "a character outside the basic plane arrives as two units and is joined into one" {
     var pending: u16 = 0;
