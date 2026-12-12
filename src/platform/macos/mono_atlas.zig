@@ -53,6 +53,7 @@ pub fn MetalAtlas(comptime fmt: NSUInteger, comptime bpp: u32) type {
         pub const LIMITS: atlas_pack.Limits = .{ .initial = INITIAL_SIZE, .max = MAX_SIZE };
         pub const PIXEL_FORMAT: NSUInteger = fmt;
         pub const BYTES_PER_PIXEL: u32 = bpp;
+        const ZERO_ROWS: u32 = 64; // rows written per call when a texture is emptied
 
         const Self = @This();
 
@@ -76,12 +77,12 @@ pub fn MetalAtlas(comptime fmt: NSUInteger, comptime bpp: u32) type {
         pub fn boundary(self: *Self) bool {
             switch (self.pack.boundary()) {
                 .none => return false,
-                .grow => |size| std.debug.assert(size <= MAX_SIZE and size == self.pack.size),
-                .clear => std.debug.assert(self.pack.size == MAX_SIZE),
+                .clear => self.replace_texture(self.pack.size),
+                .grow => |size| {
+                    std.debug.assert(size <= MAX_SIZE and size == self.pack.size);
+                    self.grow_texture(size);
+                },
             }
-            // A clear gets a new texture too: tiles leave their padding unwritten, and the
-            // old pixels there would bleed into a neighbour's edge.
-            self.drop_texture();
             return true;
         }
 
@@ -95,13 +96,44 @@ pub fn MetalAtlas(comptime fmt: NSUInteger, comptime bpp: u32) type {
             return self.pack.short;
         }
 
-        // A command buffer still in flight retains the texture it samples, so the release
-        // here frees it only once that frame is done.
-        fn drop_texture(self: *Self) void {
-            const old = self.texture orelse return;
-            self.texture = null;
-            objc.msg_send(void, old, "release", .{});
-            std.debug.assert(self.texture == null);
+        // It did, and a clear will make room once the pack's hold ends: the caller keeps
+        // drawing frames until this turns false.
+        pub fn waiting(self: *const Self) bool {
+            return self.pack.waiting;
+        }
+
+        pub fn tile_count(self: *const Self) u32 {
+            return self.pack.count();
+        }
+
+        // The texture at the pack's new size. When the device cannot make it, the pack is told
+        // the size before is its last and the atlas is emptied at that size.
+        fn grow_texture(self: *Self, size: u32) void {
+            std.debug.assert(size >= INITIAL_SIZE * 2 and size <= MAX_SIZE);
+            if (self.texture == null) return; // the next tile makes it, at this size
+            const made = self.make_texture(size) orelse {
+                self.pack.refuse_grow(size / 2);
+                return self.replace_texture(size / 2);
+            };
+            self.swap_texture(made);
+        }
+
+        // An empty texture of `size` in place of the one there is. A new one, not the old one
+        // wiped: a frame still in flight samples the old one, and holds it until it is done.
+        // When none can be made the old one is wiped after all.
+        fn replace_texture(self: *Self, size: u32) void {
+            std.debug.assert(size == self.pack.size);
+            const old = self.texture orelse return; // nothing uploaded yet: nothing to empty
+            if (self.make_texture(size)) |made| return self.swap_texture(made);
+            if (zero(self.allocator, old, size)) return;
+            std.log.warn("atlas: no memory to empty a {d} px texture", .{size});
+        }
+
+        fn swap_texture(self: *Self, made: Id) void {
+            const old = self.texture;
+            self.texture = made;
+            if (old) |tex| objc.msg_send(void, tex, "release", .{});
+            std.debug.assert(self.texture != null);
         }
 
         pub fn get_or_insert(
@@ -121,28 +153,64 @@ pub fn MetalAtlas(comptime fmt: NSUInteger, comptime bpp: u32) type {
             self.ensure_texture();
             if (self.texture == null) return null;
 
-            const tile = self.pack.place(self.allocator, key, bmp.width, bmp.height, raster_origin) orelse return null;
-            self.upload_region(tile.bounds, bmp);
-            return tile;
+            const tile = self.pack.place(self.allocator, key, bmp.width, bmp.height, raster_origin);
+            const placed = tile orelse return null;
+            self.upload_region(placed.bounds, bmp);
+            return placed;
         }
 
         fn ensure_texture(self: *Self) void {
             if (self.texture != null) return;
+            self.texture = self.make_texture(self.pack.size);
+        }
 
-            const MTLTextureDescriptor = objc.get_class("MTLTextureDescriptor") orelse return;
+        // A texture of `size`, every pixel zero, or null. Metal does not promise what a new
+        // texture holds, and tiles leave their padding unwritten: a linear sample at a tile's
+        // edge reads that padding.
+        fn make_texture(self: *Self, size: u32) ?Id {
+            std.debug.assert(size >= INITIAL_SIZE and size <= MAX_SIZE);
+            const MTLTextureDescriptor = objc.get_class("MTLTextureDescriptor") orelse return null;
 
             const desc_selector = "texture2DDescriptorWithPixelFormat:width:height:mipmapped:";
             const desc = objc.msg_send(Id, MTLTextureDescriptor, desc_selector, .{
                 fmt,
-                @as(NSUInteger, self.pack.size),
-                @as(NSUInteger, self.pack.size),
+                @as(NSUInteger, size),
+                @as(NSUInteger, size),
                 objc.NO,
             });
 
             objc.msg_send(void, desc, "setUsage:", .{MTLTextureUsage.ShaderRead});
             objc.msg_send(void, desc, "setStorageMode:", .{atlas_storage_mode});
 
-            self.texture = objc.msg_send(?Id, self.device, "newTextureWithDescriptor:", .{desc});
+            const made = objc.msg_send(?Id, self.device, "newTextureWithDescriptor:", .{desc});
+            const tex = made orelse return null;
+            if (zero(self.allocator, tex, size)) return tex;
+            objc.msg_send(void, tex, "release", .{});
+            return null;
+        }
+
+        // Writes zeros over the whole texture, a band of rows at a time. False with no memory
+        // for the band. Once per texture made or emptied, never per frame.
+        fn zero(allocator: Allocator, tex: Id, size: u32) bool {
+            std.debug.assert(size % ZERO_ROWS == 0);
+            const band = allocator.alloc(u8, @as(usize, size) * bpp * ZERO_ROWS) catch return false;
+            defer allocator.free(band);
+            @memset(band, 0);
+            var y: u32 = 0;
+            while (y < size) : (y += ZERO_ROWS) {
+                const region = MTLRegion{
+                    .origin = .{ .x = 0, .y = y, .z = 0 },
+                    .size = .{ .width = size, .height = ZERO_ROWS, .depth = 1 },
+                };
+                objc.msg_send(void, tex, "replaceRegion:mipmapLevel:withBytes:bytesPerRow:", .{
+                    region,
+                    @as(NSUInteger, 0),
+                    @as(*const anyopaque, band.ptr),
+                    @as(NSUInteger, size * bpp),
+                });
+            }
+            std.debug.assert(y == size);
+            return true;
         }
 
         fn upload_region(self: *Self, bounds: geometry.Bounds(u32), bitmap: GlyphBitmap) void {
