@@ -3,12 +3,15 @@
 // synchronous one-shot copy per NEW glyph - a cold path; hits come from the
 // tiles map. The `device` handed to init is the renderer's DeviceContext
 // (what get_device() returns on this backend), not a bare VkDevice.
+// Where tiles go, and growing or clearing when they no longer fit, is
+// atlas_pack.zig's; this file makes the image match.
 
 const std = @import("std");
 const ts = @import("../../text_system.zig");
 const geometry = @import("../../geometry.zig");
 const vk = @import("vulkan.zig");
 const renderer = @import("vulkan_renderer.zig");
+const atlas_pack = @import("../../atlas_pack.zig");
 
 const Allocator = std.mem.Allocator;
 const GlyphBitmap = ts.GlyphBitmap;
@@ -25,41 +28,48 @@ pub fn LinuxAtlas(comptime format: u32, comptime bpp: u32) type {
         staging: vk.Buffer = vk.NULL_HANDLE,
         staging_memory: vk.DeviceMemory = vk.NULL_HANDLE,
         staging_mapped: ?[*]u8 = null,
-        layout_initialized: bool = false,
 
-        size: u32 = INITIAL_SIZE,
-        cur_x: u32 = 0,
-        cur_y: u32 = 0,
-        row_height: u32 = 0,
-
-        tiles: std.AutoHashMapUnmanaged(u64, AtlasTile) = .empty,
+        pack: atlas_pack.Pack,
 
         pub const INITIAL_SIZE: u32 = 1024;
+        // One byte a pixel grows to 4096 (16 MiB), four bytes to 2048 (16 MiB), or to the
+        // device's largest image when that is smaller (the specification allows no less
+        // than 4096).
+        pub const MAX_SIZE: u32 = if (bpp == 1) 4096 else 2048;
         pub const BYTES_PER_PIXEL: u32 = bpp;
-        // Staging covers the whole atlas (1MiB mono / 4MiB color of VIRTUAL
-        // host-visible memory, mapped once); any glyph that fits the atlas
-        // fits the staging buffer by construction.
+        // Staging covers the first atlas size (1 MiB mono / 4 MiB color of VIRTUAL
+        // host-visible memory, mapped once); the pack takes no tile larger than that.
         const STAGING_BYTES: usize = @as(usize, INITIAL_SIZE) * INITIAL_SIZE * bpp;
 
         const Self = @This();
+        const Texture = struct { image: vk.Image, memory: vk.DeviceMemory, view: vk.ImageView };
 
         pub fn init(allocator: Allocator, device: *anyopaque) Self {
             comptime std.debug.assert(bpp == 1 or bpp == 4);
             std.debug.assert(@intFromPtr(device) != 0);
             const ctx: *renderer.DeviceContext = @ptrCast(@alignCast(device));
-            return .{ .allocator = allocator, .ctx = ctx };
+            const limits = size_limits(ctx.max_image_dim);
+            return .{
+                .allocator = allocator,
+                .ctx = ctx,
+                .pack = atlas_pack.Pack.init(limits, bpp != 1),
+            };
+        }
+
+        // The sizes this atlas takes on a device whose largest 2D image is `device_max`.
+        pub fn size_limits(device_max: u32) atlas_pack.Limits {
+            const floor = if (device_max == 0) 0 else std.math.floorPowerOfTwo(u32, device_max);
+            const max = std.math.clamp(floor, INITIAL_SIZE, MAX_SIZE);
+            std.debug.assert(std.math.isPowerOfTwo(max));
+            std.debug.assert(@as(u64, max) * max * bpp <= 16 << 20);
+            return .{ .initial = INITIAL_SIZE, .max = max };
         }
 
         pub fn deinit(self: *Self) void {
-            self.tiles.deinit(self.allocator);
+            self.pack.deinit(self.allocator);
             const ctx = self.ctx;
             _ = ctx.dfns.vkDeviceWaitIdle(ctx.device);
-            if (self.view != vk.NULL_HANDLE)
-                ctx.dfns.vkDestroyImageView(ctx.device, self.view, null);
-            if (self.image != vk.NULL_HANDLE)
-                ctx.dfns.vkDestroyImage(ctx.device, self.image, null);
-            if (self.memory != vk.NULL_HANDLE)
-                ctx.dfns.vkFreeMemory(ctx.device, self.memory, null);
+            self.destroy_texture(self.texture());
             if (self.staging != vk.NULL_HANDLE)
                 ctx.dfns.vkDestroyBuffer(ctx.device, self.staging, null);
             if (self.staging_memory != vk.NULL_HANDLE)
@@ -67,7 +77,59 @@ pub fn LinuxAtlas(comptime format: u32, comptime bpp: u32) type {
         }
 
         pub fn get(self: *Self, key: u64) ?AtlasTile {
-            return self.tiles.get(key);
+            return self.pack.get(key);
+        }
+
+        // Once a frame, after it is recorded and before it is drawn. True when the atlas
+        // was rebuilt: every tile is gone, so the frame must not be drawn.
+        pub fn boundary(self: *Self) bool {
+            switch (self.pack.boundary()) {
+                .none => return false,
+                .clear => self.zero(),
+                .grow => |size| {
+                    std.debug.assert(size <= MAX_SIZE and size == self.pack.size);
+                    self.grow_texture(size);
+                },
+            }
+            return true;
+        }
+
+        pub fn generation(self: *const Self) u32 {
+            return self.pack.generation;
+        }
+
+        // The frame at the last boundary went out with tiles missing: it needs more than
+        // the largest atlas holds.
+        pub fn short(self: *const Self) bool {
+            return self.pack.short;
+        }
+
+        // It did, and a clear will make room once the pack's hold ends: the caller keeps
+        // drawing frames until this turns false.
+        pub fn waiting(self: *const Self) bool {
+            return self.pack.waiting;
+        }
+
+        pub fn tile_count(self: *const Self) u32 {
+            return self.pack.count();
+        }
+
+        // The image at the pack's new size, emptied. When the device cannot make it, the
+        // image there is stays, emptied, and the pack is told that size is its last.
+        fn grow_texture(self: *Self, size: u32) void {
+            const ctx = self.ctx;
+            if (self.image == vk.NULL_HANDLE) return; // the next tile makes it, at this size
+            const made = self.make_texture(size) orelse {
+                self.pack.refuse_grow(size / 2);
+                return self.zero();
+            };
+            // Nothing in flight may still sample the old image.
+            _ = ctx.dfns.vkDeviceWaitIdle(ctx.device);
+            self.destroy_texture(self.texture());
+            self.image = made.image;
+            self.memory = made.memory;
+            self.view = made.view;
+            self.zero();
         }
 
         pub fn get_or_insert(
@@ -76,86 +138,122 @@ pub fn LinuxAtlas(comptime format: u32, comptime bpp: u32) type {
             bitmap: ?GlyphBitmap,
             raster_origin: geometry.Point(i32),
         ) ?AtlasTile {
-            if (self.tiles.get(key)) |tile| return tile;
+            if (self.pack.get(key)) |tile| return tile;
 
             const bmp = bitmap orelse return null;
             if (bmp.width == 0 or bmp.height == 0) return null;
             if (bpp == 1 and bmp.is_colored) return null;
             if (bpp != 1 and !bmp.is_colored) return null;
 
-            const padding: u32 = 1;
-            const padded_width = bmp.width + padding;
-            const padded_height = bmp.height + padding;
-
-            if (self.cur_x + padded_width > self.size) {
-                self.cur_x = 0;
-                self.cur_y += self.row_height;
-                self.row_height = 0;
-            }
-            if (self.cur_y + padded_height > self.size) return null;
-
             self.ensure_texture();
             if (self.image == vk.NULL_HANDLE) return null;
 
-            const tile = AtlasTile{
-                .texture_id = 0,
-                .bounds = geometry.Bounds(u32).init(self.cur_x, self.cur_y, bmp.width, bmp.height),
-                .raster_origin = raster_origin,
-                .is_colored = bpp != 1,
-            };
-
+            const tile = self.pack.place(
+                self.allocator,
+                key,
+                bmp.width,
+                bmp.height,
+                raster_origin,
+            ) orelse return null;
             self.upload_region(tile.bounds, bmp);
-
-            self.cur_x += padded_width;
-            self.row_height = @max(self.row_height, padded_height);
-
-            self.tiles.put(self.allocator, key, tile) catch return null;
             return tile;
         }
 
         fn ensure_texture(self: *Self) void {
             if (self.image != vk.NULL_HANDLE) return;
+            if (self.staging == vk.NULL_HANDLE and !self.create_staging()) return;
+            const made = self.make_texture(self.pack.size) orelse return;
+            self.image = made.image;
+            self.memory = made.memory;
+            self.view = made.view;
+            self.zero();
+        }
+
+        // An image of `size` with its memory and view, or nothing at all: a half made one
+        // would never be tried again.
+        fn make_texture(self: *Self, size: u32) ?Texture {
+            std.debug.assert(size >= INITIAL_SIZE and size <= MAX_SIZE);
             const ctx = self.ctx;
+            var made: Texture = .{
+                .image = vk.NULL_HANDLE,
+                .memory = vk.NULL_HANDLE,
+                .view = vk.NULL_HANDLE,
+            };
             const info = vk.ImageCreateInfo{
                 .format = format,
-                .extent = .{ .width = self.size, .height = self.size, .depth = 1 },
+                .extent = .{ .width = size, .height = size, .depth = 1 },
             };
-            if (ctx.dfns.vkCreateImage(ctx.device, &info, null, &self.image) != vk.SUCCESS) return;
-
+            if (ctx.dfns.vkCreateImage(ctx.device, &info, null, &made.image) != vk.SUCCESS)
+                return null;
             var requirements: vk.MemoryRequirements = undefined;
-            ctx.dfns.vkGetImageMemoryRequirements(ctx.device, self.image, &requirements);
+            ctx.dfns.vkGetImageMemoryRequirements(ctx.device, made.image, &requirements);
             const type_index = ctx.find_memory_type(
                 requirements.memory_type_bits,
                 vk.MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-            ) orelse return self.release_half_init();
+            ) orelse return self.unmade(made);
             const alloc = vk.MemoryAllocateInfo{
                 .allocation_size = requirements.size,
                 .memory_type_index = type_index,
             };
-            if (ctx.dfns.vkAllocateMemory(ctx.device, &alloc, null, &self.memory) != vk.SUCCESS)
-                return self.release_half_init();
-            if (ctx.dfns.vkBindImageMemory(ctx.device, self.image, self.memory, 0) != vk.SUCCESS)
-                return self.release_half_init();
-
-            const view_info = vk.ImageViewCreateInfo{ .image = self.image, .format = format };
-            if (ctx.dfns.vkCreateImageView(ctx.device, &view_info, null, &self.view) != vk.SUCCESS)
-                return self.release_half_init();
-
-            if (!self.create_staging()) return self.release_half_init();
+            if (ctx.dfns.vkAllocateMemory(ctx.device, &alloc, null, &made.memory) != vk.SUCCESS)
+                return self.unmade(made);
+            if (ctx.dfns.vkBindImageMemory(ctx.device, made.image, made.memory, 0) != vk.SUCCESS)
+                return self.unmade(made);
+            const view_info = vk.ImageViewCreateInfo{ .image = made.image, .format = format };
+            if (ctx.dfns.vkCreateImageView(ctx.device, &view_info, null, &made.view) != vk.SUCCESS)
+                return self.unmade(made);
+            return made;
         }
 
-        // Commit nothing on failure: a permanent half-init would never retry.
-        fn release_half_init(self: *Self) void {
+        fn texture(self: *const Self) Texture {
+            return .{ .image = self.image, .memory = self.memory, .view = self.view };
+        }
+
+        fn unmade(self: *Self, t: Texture) ?Texture {
+            self.destroy_texture(t);
+            return null;
+        }
+
+        fn destroy_texture(self: *Self, t: Texture) void {
             const ctx = self.ctx;
-            if (self.view != vk.NULL_HANDLE)
-                ctx.dfns.vkDestroyImageView(ctx.device, self.view, null);
-            if (self.image != vk.NULL_HANDLE)
-                ctx.dfns.vkDestroyImage(ctx.device, self.image, null);
-            if (self.memory != vk.NULL_HANDLE)
-                ctx.dfns.vkFreeMemory(ctx.device, self.memory, null);
-            self.view = vk.NULL_HANDLE;
-            self.image = vk.NULL_HANDLE;
-            self.memory = vk.NULL_HANDLE;
+            if (t.view != vk.NULL_HANDLE) ctx.dfns.vkDestroyImageView(ctx.device, t.view, null);
+            if (t.image != vk.NULL_HANDLE) ctx.dfns.vkDestroyImage(ctx.device, t.image, null);
+            if (t.memory != vk.NULL_HANDLE) ctx.dfns.vkFreeMemory(ctx.device, t.memory, null);
+        }
+
+        // Every texel to zero, with a clear command: a new image's are undefined and a
+        // cleared pack's are the last generation's glyphs. An upload never writes a tile's
+        // padding nor the room under a short tile on its shelf, and the sampler is linear,
+        // so whatever is left there shows at a tile's edge. Once per rebuild, never per
+        // frame. Leaves the image ready to be sampled.
+        fn zero(self: *Self) void {
+            const ctx = self.ctx;
+            if (self.image == vk.NULL_HANDLE) return;
+            const cmd = ctx.upload_cmd;
+            _ = ctx.dfns.vkResetCommandBuffer(cmd, 0);
+            const begin = vk.CommandBufferBeginInfo{};
+            _ = ctx.dfns.vkBeginCommandBuffer(cmd, &begin);
+            self.barrier(cmd, vk.IMAGE_LAYOUT_UNDEFINED, true);
+            const none: vk.ClearColorValue = .{ .float32 = .{ 0, 0, 0, 0 } };
+            const whole = vk.ImageSubresourceRange{};
+            ctx.dfns.vkCmdClearColorImage(
+                cmd,
+                self.image,
+                vk.IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                &none,
+                1,
+                @ptrCast(&whole),
+            );
+            self.barrier(cmd, vk.IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, false);
+            _ = ctx.dfns.vkEndCommandBuffer(cmd);
+            self.submit_and_wait();
+        }
+
+        fn submit_and_wait(self: *Self) void {
+            const ctx = self.ctx;
+            const submit = vk.SubmitInfo{ .command_buffers = @ptrCast(&ctx.upload_cmd) };
+            const rc = ctx.dfns.vkQueueSubmit(ctx.queue, 1, @ptrCast(&submit), vk.NULL_HANDLE);
+            if (rc == vk.SUCCESS) _ = ctx.dfns.vkQueueWaitIdle(ctx.queue);
         }
 
         fn create_staging(self: *Self) bool {
@@ -203,7 +301,7 @@ pub fn LinuxAtlas(comptime format: u32, comptime bpp: u32) type {
             _ = ctx.dfns.vkResetCommandBuffer(cmd, 0);
             const begin = vk.CommandBufferBeginInfo{};
             _ = ctx.dfns.vkBeginCommandBuffer(cmd, &begin);
-            self.barrier(cmd, true);
+            self.barrier(cmd, vk.IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
             const copy = vk.BufferImageCopy{
                 .image_offset = .{
                     .x = @intCast(bounds.origin.x),
@@ -219,28 +317,18 @@ pub fn LinuxAtlas(comptime format: u32, comptime bpp: u32) type {
                 1,
                 @ptrCast(&copy),
             );
-            self.barrier(cmd, false);
+            self.barrier(cmd, vk.IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, false);
             _ = ctx.dfns.vkEndCommandBuffer(cmd);
-
-            const submit = vk.SubmitInfo{ .command_buffers = @ptrCast(&ctx.upload_cmd) };
             // Synchronous wait: acceptable because this runs once per new glyph,
             // never per frame; hits come straight from the tiles map.
-            if (ctx.dfns.vkQueueSubmit(ctx.queue, 1, @ptrCast(&submit), vk.NULL_HANDLE) ==
-                vk.SUCCESS)
-            {
-                _ = ctx.dfns.vkQueueWaitIdle(ctx.queue);
-            }
-            self.layout_initialized = true;
+            self.submit_and_wait();
         }
 
-        fn barrier(self: *Self, cmd: *vk.CommandBuffer, to_transfer: bool) void {
+        // Into the transfer layout from `old_layout` (undefined drops what the image held),
+        // or back out of it to be sampled.
+        fn barrier(self: *Self, cmd: *vk.CommandBuffer, old_layout: u32, to_transfer: bool) void {
             std.debug.assert(self.image != vk.NULL_HANDLE);
-            const old_layout: u32 = if (!to_transfer)
-                vk.IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
-            else if (self.layout_initialized)
-                vk.IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
-            else
-                vk.IMAGE_LAYOUT_UNDEFINED;
+            std.debug.assert(to_transfer != (old_layout == vk.IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL));
             const transfer_stage = vk.PIPELINE_STAGE_TRANSFER_BIT;
             const b = vk.ImageMemoryBarrier{
                 .src_access_mask = if (to_transfer) 0 else vk.ACCESS_TRANSFER_WRITE_BIT,
@@ -276,11 +364,25 @@ pub fn LinuxAtlas(comptime format: u32, comptime bpp: u32) type {
         }
 
         pub fn get_texture_size(self: *Self) u32 {
-            std.debug.assert(self.size > 0);
-            return self.size;
+            std.debug.assert(self.pack.size >= INITIAL_SIZE);
+            return self.pack.size;
         }
     };
 }
 
 pub const LinuxMonoAtlas = LinuxAtlas(vk.FORMAT_R8_UNORM, 1);
 pub const LinuxColorAtlas = LinuxAtlas(vk.FORMAT_R8G8B8A8_UNORM, 4);
+
+test "an atlas grows to 16 MiB at most, and no further than the device's largest image" {
+    const mono = LinuxMonoAtlas.size_limits;
+    const color = LinuxColorAtlas.size_limits;
+    try std.testing.expectEqual(@as(u32, 1024), mono(16384).initial);
+    try std.testing.expectEqual(@as(u32, 4096), mono(16384).max);
+    try std.testing.expectEqual(@as(u32, 4096), mono(4096).max);
+    try std.testing.expectEqual(@as(u32, 2048), mono(4095).max);
+    try std.testing.expectEqual(@as(u32, 2048), color(16384).max);
+    try std.testing.expectEqual(@as(u32, 1024), color(2047).max);
+    // A device that reports less than the first size still gets the first size asked of it.
+    try std.testing.expectEqual(@as(u32, 1024), mono(0).max);
+    try std.testing.expectEqual(@as(u32, 1024), color(512).max);
+}

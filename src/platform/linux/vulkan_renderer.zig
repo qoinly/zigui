@@ -98,6 +98,7 @@ pub const DeviceContext = struct {
     queue: *vk.Queue,
     upload_cmd: *vk.CommandBuffer,
     mem_props: vk.PhysicalDeviceMemoryProperties,
+    max_image_dim: u32, // the device's maxImageDimension2D
 
     pub fn find_memory_type(self: *const DeviceContext, type_bits: u32, wanted: u32) ?u32 {
         std.debug.assert(wanted != 0);
@@ -471,6 +472,7 @@ pub const Renderer = struct {
 
     upload_cmd: ?*vk.CommandBuffer = null,
     mem_props: vk.PhysicalDeviceMemoryProperties = undefined,
+    max_image_dim: u32 = 0,
     device_ctx: DeviceContext = undefined,
 
     dirty: bool = true,
@@ -859,6 +861,9 @@ pub const Renderer = struct {
         self.dfns.vkGetDeviceQueue(device, self.queue_family, 0, &queue);
         self.queue = queue;
         self.ifns.vkGetPhysicalDeviceMemoryProperties(self.physical_device.?, &self.mem_props);
+        var props: vk.PhysicalDeviceProperties = .{};
+        self.ifns.vkGetPhysicalDeviceProperties(self.physical_device.?, &props);
+        self.max_image_dim = props.max_image_dimension_2d;
     }
 
     fn create_render_pass(self: *Renderer) Error!void {
@@ -1928,8 +1933,20 @@ pub const Renderer = struct {
             .queue = self.queue.?,
             .upload_cmd = self.upload_cmd.?,
             .mem_props = self.mem_props,
+            .max_image_dim = self.max_image_dim,
         };
         return @ptrCast(&self.device_ctx);
+    }
+
+    // An atlas dropped its tiles, and may have a new image. Its view is bound again whatever
+    // its handle (a driver may hand a new image the handle of one destroyed two rebuilds ago,
+    // which the descriptor still names), and the kept blur was keyed on sprite bytes that no
+    // longer say which pixels they show.
+    pub fn atlas_rebuilt(self: *Renderer) void {
+        self.bound_atlas_view = vk.NULL_HANDLE;
+        self.bound_color_view = vk.NULL_HANDLE;
+        self.backdrop_key = null;
+        std.debug.assert(self.device != null);
     }
 
     pub fn request_redraw(self: *Renderer) void {
@@ -2223,7 +2240,8 @@ pub const Renderer = struct {
     // Everything the blurred backdrop depends on, hashed; null when it cannot be trusted
     // across frames: a frame primitive (video, or an image node) can change its pixels
     // without changing its bytes, so such a backdrop is blurred again each frame.
-    // Atlas tiles are never rewritten once placed, so a sprite's bytes pin its pixels.
+    // An atlas tile is not rewritten until the atlas is rebuilt, and a rebuild drops
+    // backdrop_key (atlas_rebuilt), so until then a sprite's bytes pin its pixels.
     fn backdrop_fingerprint(
         self: *const Renderer,
         clear: ClearColor,

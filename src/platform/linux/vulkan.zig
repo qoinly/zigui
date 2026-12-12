@@ -754,6 +754,26 @@ pub const MemoryHeap = extern struct {
     flags: u32,
 };
 
+// VkPhysicalDeviceProperties as far as the one limit read from it; the rest is only room for
+// the driver to write into. VkPhysicalDeviceLimits holds 64-bit sizes, so it starts 8-aligned.
+pub const PhysicalDeviceProperties = extern struct {
+    api_version: u32 = 0,
+    driver_version: u32 = 0,
+    vendor_id: u32 = 0,
+    device_id: u32 = 0,
+    device_type: u32 = 0,
+    device_name: [256]u8 = @splat(0),
+    pipeline_cache_uuid: [16]u8 = @splat(0),
+    max_image_dimension_1d: u32 align(8) = 0,
+    max_image_dimension_2d: u32 = 0,
+    rest: [520]u8 align(8) = @splat(0),
+
+    comptime {
+        std.debug.assert(@offsetOf(PhysicalDeviceProperties, "max_image_dimension_2d") == 300);
+        std.debug.assert(@sizeOf(PhysicalDeviceProperties) == 824);
+    }
+};
+
 pub const PhysicalDeviceMemoryProperties = extern struct {
     memory_type_count: u32,
     memory_types: [32]MemoryType,
@@ -1082,6 +1102,10 @@ pub const InstanceFns = struct {
         *PhysicalDevice,
         *PhysicalDeviceMemoryProperties,
     ) callconv(.c) void,
+    vkGetPhysicalDeviceProperties: *const fn (
+        *PhysicalDevice,
+        *PhysicalDeviceProperties,
+    ) callconv(.c) void,
     vkCreateDevice: *const fn (
         *PhysicalDevice,
         *const DeviceCreateInfo,
@@ -1341,6 +1365,14 @@ pub const DeviceFns = struct {
         u32,
         u32,
         [*]const BufferImageCopy,
+    ) callconv(.c) void,
+    vkCmdClearColorImage: *const fn (
+        *CommandBuffer,
+        Image,
+        u32,
+        *const ClearColorValue,
+        u32,
+        [*]const ImageSubresourceRange,
     ) callconv(.c) void,
     vkCreateSampler: *const fn (
         *Device,
