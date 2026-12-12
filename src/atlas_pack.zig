@@ -69,6 +69,11 @@ pub const Pack = struct {
     // Tiles asked for since the last boundary, each counted once.
     used: u32 = 0,
     rebuilt_at: ?u32 = null,
+    // The last tile placed and where the shelf stood before it, so that forgetting it at once
+    // gives its room back.
+    last: ?Last = null,
+
+    const Last = struct { key: u64, x: u32, y: u32, row: u32 };
 
     const PADDING: u32 = 1;
 
@@ -148,19 +153,28 @@ pub const Pack = struct {
         // The map is never shrunk, only emptied: it is bounded by the atlas, where the
         // smallest tile takes two texels a side with its padding.
         std.debug.assert(self.tiles.count() <= (self.size / 2) * (self.size / 2));
+        self.last = .{ .key = key, .x = self.cur_x, .y = self.cur_y, .row = self.row_height };
         self.cur_x = x + pw;
         self.cur_y = y;
         self.row_height = @max(row, ph);
         return tile;
     }
 
-    // The backend could not write the pixels of the tile it just placed under `key`: the key
-    // is dropped so the tile is asked for again, and its room stays taken until a rebuild.
+    // The backend could not write the pixels of the tile placed under `key`: the key is
+    // dropped so the tile is asked for again. When it was the last tile placed, as it is when
+    // the backend forgets a tile straight after placing it, its room is free again; else the
+    // room stays taken until a rebuild.
     pub fn forget(self: *Pack, key: u64) void {
         const slot = self.tiles.fetchRemove(key) orelse return;
         std.debug.assert(slot.value.asked == self.frames);
         std.debug.assert(self.used > 0);
         self.used -= 1;
+        const last = self.last orelse return;
+        if (last.key != key) return;
+        self.cur_x = last.x;
+        self.cur_y = last.y;
+        self.row_height = last.row;
+        self.last = null;
     }
 
     // Once per frame, after the frame is recorded and before it is shown. Anything but .none
@@ -217,6 +231,7 @@ pub const Pack = struct {
         self.row_height = 0;
         self.generation +%= 1;
         self.rebuilt_at = self.frames;
+        self.last = null;
         std.debug.assert(self.tiles.count() == 0);
         std.debug.assert(self.used == 0);
     }
@@ -468,23 +483,63 @@ test "a frame that fits ends the hold, so the next starved frame clears at once"
     try testing.expectEqual(@as(u32, 2), p.generation);
 }
 
-test "a tile whose pixels could not be written is forgotten and placed again elsewhere" {
+test "a tile forgotten straight after it was placed gives its room back, a later one does not" {
     const a = testing.allocator;
     var p = Pack.init(.{ .initial = 64, .max = 64 }, false);
     defer p.deinit(a);
     try testing.expectEqual(@as(u32, 0), ask(&p, a, 0, 3));
-    const first = p.get(2).?.bounds.origin;
+    const third = p.get(2).?.bounds.origin;
     p.forget(2);
     try testing.expect(p.get(2) == null);
     try testing.expectEqual(@as(u32, 2), p.used);
     try testing.expectEqual(@as(u32, 2), p.count());
     p.forget(2); // not held: nothing to do
     try testing.expectEqual(@as(u32, 2), p.used);
-    // Asked for again it lands in new room: the old room is not handed out twice.
-    const again = p.place(a, 2, 15, 15, ORIGIN).?.bounds.origin;
-    try testing.expect(again.x != first.x or again.y != first.y);
+    // The next tile lands where the forgotten one was: with uploads that keep failing the
+    // atlas does not fill up.
+    const again = p.place(a, 9, 15, 15, ORIGIN).?.bounds.origin;
+    try testing.expect(again.x == third.x and again.y == third.y);
+    // A tile forgotten once another was placed after it keeps its room until a rebuild.
+    const first = p.get(0).?.bounds.origin;
+    p.forget(0);
+    const later = p.place(a, 0, 15, 15, ORIGIN).?.bounds.origin;
+    try testing.expect(later.x != first.x or later.y != first.y);
+    // Nor does it land on a tile that is held.
+    const nine = p.get(9).?.bounds.origin;
+    try testing.expect(later.x != nine.x or later.y != nine.y);
     try testing.expectEqual(@as(u32, 3), p.used);
     try testing.expectEqual(Rebuild.none, p.boundary());
+}
+
+test "a forgotten tile that had made its shelf taller leaves the shelf as low as it was" {
+    const a = testing.allocator;
+    var p = Pack.init(.{ .initial = 64, .max = 64 }, false);
+    defer p.deinit(a);
+    try testing.expect(p.place(a, 0, 15, 7, ORIGIN) != null);
+    try testing.expect(p.place(a, 1, 15, 30, ORIGIN) != null);
+    p.forget(1);
+    // Three more low tiles end the shelf; the next one starts a shelf 8 down, not 31.
+    try testing.expect(p.place(a, 2, 15, 7, ORIGIN) != null);
+    try testing.expect(p.place(a, 3, 15, 7, ORIGIN) != null);
+    try testing.expect(p.place(a, 4, 15, 7, ORIGIN) != null);
+    const next = p.place(a, 5, 15, 7, ORIGIN).?.bounds.origin;
+    try testing.expectEqual(@as(u32, 0), next.x);
+    try testing.expectEqual(@as(u32, 8), next.y);
+}
+
+test "a tile forgotten at the start of a shelf gives the whole step back" {
+    const a = testing.allocator;
+    var p = Pack.init(.{ .initial = 64, .max = 64 }, false);
+    defer p.deinit(a);
+    try testing.expectEqual(@as(u32, 0), ask(&p, a, 0, 4)); // one full shelf
+    const wrapped = p.place(a, 4, 15, 15, ORIGIN).?.bounds.origin;
+    try testing.expectEqual(@as(u32, 0), wrapped.x);
+    try testing.expectEqual(@as(u32, 16), wrapped.y);
+    p.forget(4);
+    try testing.expectEqual(@as(u32, 0), p.cur_y);
+    // All sixteen places are still there to be had.
+    try testing.expectEqual(@as(u32, 0), ask(&p, a, 4, 12));
+    try testing.expectEqual(@as(u32, 1), ask(&p, a, 16, 1));
 }
 
 test "a refused grow caps the pack at the size it keeps, which is then only cleared" {
