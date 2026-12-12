@@ -213,6 +213,8 @@ pub const IconSystem = struct {
     // one missing-glyph warning per (Icon, source); render is per-frame, so a
     // raw log would flood. Indexed [native, bundled] by @intFromEnum(source).
     warned: [2]WarnBits = .{ WarnBits.empty, WarnBits.empty },
+    // The last icon asked for was drawn by its source and found no room in the atlas.
+    no_room: bool = false,
 
     pub fn init(allocator: Allocator, atlas: *MonoAtlas) IconSystem {
         return .{
@@ -252,8 +254,17 @@ pub const IconSystem = struct {
         if (self.atlas.get(key)) |t| return t;
 
         const bitmap = self.platform().rasterize(params);
-        // Top-left origin (not glyph baseline) for icons.
-        return self.atlas.get_or_insert(key, bitmap, .{ .x = 0, .y = 0 });
+        return self.insert(key, bitmap);
+    }
+
+    // Top-left origin (not glyph baseline) for icons. An icon its source drew and the atlas
+    // had no room for is not a missing glyph: the atlas rebuilds before the frame is shown.
+    fn insert(self: *IconSystem, key: u64, bitmap: ?GlyphBitmap) ?AtlasTile {
+        const t = self.atlas.get_or_insert(key, bitmap, .{ .x = 0, .y = 0 });
+        const drawn = if (bitmap) |b| b.width > 0 and b.height > 0 else false;
+        self.no_room = t == null and drawn;
+        std.debug.assert(!self.no_room or bitmap != null);
+        return t;
     }
 
     // An Icon drawn from the chosen source: native (the OS set, resolved by
@@ -278,7 +289,7 @@ pub const IconSystem = struct {
             }),
             .bundled => self.bundled_tile(ic, params),
         } orelse {
-            self.warn_missing(ic, source);
+            if (!self.no_room) self.warn_missing(ic, source);
             return null;
         };
         return self.sprite_from_tile(t, x, y, rgba, params.scale_factor);
@@ -295,7 +306,7 @@ pub const IconSystem = struct {
         const key = h.final();
         if (self.atlas.get(key)) |t| return t;
         const bmp = self.bundled.rasterize_icon(ic, params);
-        return self.atlas.get_or_insert(key, bmp, .{ .x = 0, .y = 0 });
+        return self.insert(key, bmp);
     }
 
     fn sprite_from_tile(
