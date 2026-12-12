@@ -68,6 +68,9 @@ pub const Field = struct {
     // A password or passphrase: masked as typed (UIKit's secureTextEntry, Android's password
     // input type), and like `secret` never suggested or learned. Wins over `secret`.
     secure: bool = false,
+    // A password manager may fill the field and offer to save it (TextInputOpts). Off for a
+    // secret that is the app's own: a recovery phrase, an invite link.
+    password_manager: bool = true,
 };
 
 pub const Options = struct {
@@ -304,10 +307,13 @@ fn centered(text: *Node) *Node {
 
 // The field's editor: a password one for a secret or a secure field (no suggestions, nothing
 // learned), its text masked only when secure. The Android alert shares it.
-pub fn field_editor(fd: Field) struct { kind: InputKind, reveal: bool } {
-    if (fd.secure) return .{ .kind = .password, .reveal = false };
-    if (fd.secret) return .{ .kind = .password, .reveal = true };
-    return .{ .kind = .text, .reveal = false };
+pub const Editor = struct { kind: InputKind, reveal: bool, password_manager: bool };
+
+pub fn field_editor(fd: Field) Editor {
+    const manager = fd.password_manager;
+    if (fd.secure) return .{ .kind = .password, .reveal = false, .password_manager = manager };
+    if (fd.secret) return .{ .kind = .password, .reveal = true, .password_manager = manager };
+    return .{ .kind = .text, .reveal = false, .password_manager = manager };
 }
 const InputKind = @FieldType(kit_nodes.TextInputOpts, "kind");
 
@@ -337,6 +343,7 @@ fn field_row(st: *pd.State, fd: Field, v: f32) *Node {
             .placeholder = fd.placeholder,
             .kind = field_editor(fd).kind,
             .reveal = field_editor(fd).reveal,
+            .password_manager = field_editor(fd).password_manager,
             .paint = fc.paint,
         },
     )}));
@@ -670,4 +677,12 @@ test "alert: a secure field masks its text, a secret one shows it, a plain one i
     try std.testing.expect(secret.kind == .password and secret.reveal);
     const plain = field_editor(.{ .text = &t, .id = 1 });
     try std.testing.expect(plain.kind == .text and !plain.reveal);
+    // A password manager is let in unless the field says the secret is the app's own.
+    try std.testing.expect(secure.password_manager and secret.password_manager);
+    try std.testing.expect(plain.password_manager);
+    const own = field_editor(.{ .text = &t, .id = 1, .secret = true, .password_manager = false });
+    try std.testing.expect(own.kind == .password and own.reveal and !own.password_manager);
+    const masked: Field = .{ .text = &t, .id = 1, .secure = true, .password_manager = false };
+    try std.testing.expect(!field_editor(masked).password_manager);
+    try std.testing.expect(!field_editor(masked).reveal);
 }

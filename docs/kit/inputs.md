@@ -54,6 +54,7 @@ fn view(f: *zigui.Frame, app: *App) *zigui.Node {
 | `invalid` | `bool` | `false` | destructive error border |
 | `kind` | `InputKind` | `.text` | `.text`, `.number`, or `.password` (see below) |
 | `keyboard` | `Keyboard` | `.text` | what the field holds, for a soft keyboard (see below) |
+| `password_manager` | `bool` | `true` | a password manager may fill the field and offer to save it; turn it off for a secret that is the app's own (see below) |
 | `ctx` | `?*anyopaque` | `null` | focus-callback context; defaults to the run state (pass a per-cell ctx for a grid of fields sharing one `on_focus`) |
 | `font_family` | `?[]const u8` | `null` | editor font; null keeps the theme UI font (pass a mono family for a URL / code field) |
 | `font_size` | `?f32` | `null` | the text's size, idle and editing; null keeps the theme's (iOS search fields use 17) |
@@ -96,6 +97,13 @@ suggestions, nothing corrected). Desktop backends ignore it.
       .on_reveal_toggle = zigui.on(App, toggle_show_pw),
   })
   ```
+
+  A password field is a login field to the platform unless told otherwise. For a secret that
+  belongs to the app alone and is no login (a recovery phrase, an invite link) pass
+  `.password_manager = false`: a backend that tells the platform what a field is for reads
+  it as the field starts editing, so that no manager fills the field or offers to save it.
+  Android never offers the kit's editor to autofill, whatever the option says, since one
+  editor serves every field.
 
 - `.number` rejects non-numeric keystrokes. Pass `on_increment` / `on_decrement`
   to render the stepper buttons.

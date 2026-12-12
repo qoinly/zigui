@@ -324,6 +324,9 @@ pub fn show_text_field(
     // Read once: a field that does not set it (a select's search, an editable label) is text.
     const kind = field_hint.next;
     field_hint.next = .text;
+    // Nothing to do with it here: the one editor every field shares is never offered to
+    // autofill (IMPORTANT_FOR_AUTOFILL_NO, set where it is made), whatever the field asks.
+    field_hint.password_manager = true;
     _ = handle;
     _ = x;
     _ = y;
