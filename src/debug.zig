@@ -125,13 +125,7 @@ pub fn press_script(buf: []u8) []const u8 {
         const n = __system_property_get("debug.zigui.press", @ptrCast(buf.ptr));
         return if (n <= 0) "" else buf[0..@intCast(n)];
     }
-    if (comptime builtin.link_libc) {
-        const v = std.mem.span(std.c.getenv("ZIGUI_PRESS") orelse return "");
-        const n = @min(v.len, buf.len);
-        @memcpy(buf[0..n], v[0..n]);
-        return buf[0..n];
-    }
-    return "";
+    return env_var(buf, "ZIGUI_PRESS");
 }
 
 // The type script (dev_type.zig): ZIGUI_TYPE, or debug.zigui.type on Android (an Android
@@ -205,14 +199,63 @@ fn setting(buf: []u8, prop: [*:0]const u8, env: [*:0]const u8) []const u8 {
         const n = __system_property_get(prop, @ptrCast(buf.ptr));
         return if (n <= 0) "" else buf[0..@intCast(n)];
     }
+    return env_var(buf, env);
+}
+
+// An environment variable's value, cut to `buf`. Windows is asked itself: the C library's
+// getenv finds nothing in a program that starts at Zig's own entry point.
+fn env_var(buf: []u8, name: [*:0]const u8) []const u8 {
+    if (comptime builtin.os.tag == .windows) return env_var_windows(buf, name);
     if (comptime builtin.link_libc) {
-        const v = std.mem.span(std.c.getenv(env) orelse return "");
+        const v = std.mem.span(std.c.getenv(name) orelse return "");
         const n = @min(v.len, buf.len);
         @memcpy(buf[0..n], v[0..n]);
-        std.debug.assert(n <= buf.len);
         return buf[0..n];
     }
     return "";
+}
+
+const ENV_NAME_MAX = 48;
+const ENV_WIDE_MAX = 1024;
+
+extern "kernel32" fn GetEnvironmentVariableW(name: [*:0]const u16, value: [*]u16, size: u32) callconv(.winapi) u32;
+
+fn env_var_windows(buf: []u8, name: [*:0]const u8) []const u8 {
+    const ascii = std.mem.span(name);
+    std.debug.assert(ascii.len > 0 and ascii.len < ENV_NAME_MAX);
+    var wide_name: [ENV_NAME_MAX:0]u16 = undefined;
+    for (ascii, 0..) |c, i| wide_name[i] = c;
+    wide_name[ascii.len] = 0;
+    var wide: [ENV_WIDE_MAX]u16 = undefined;
+    // The count leaves the terminator out; a value that doesn't fit reports the room it needs.
+    const n = GetEnvironmentVariableW(@ptrCast(&wide_name), &wide, ENV_WIDE_MAX);
+    if (n == 0 or n >= ENV_WIDE_MAX) return "";
+    return utf8_from_wide(buf, wide[0..n]);
+}
+
+// `wide` as UTF-8 into `buf`, ending before the first unit that isn't text or doesn't fit.
+fn utf8_from_wide(buf: []u8, wide: []const u16) []const u8 {
+    var it = std.unicode.Utf16LeIterator.init(wide);
+    var len: usize = 0;
+    while (it.nextCodepoint() catch null) |cp| {
+        var enc: [4]u8 = undefined;
+        const k = std.unicode.utf8Encode(cp, &enc) catch break;
+        if (len + k > buf.len) break;
+        @memcpy(buf[len..][0..k], enc[0..k]);
+        len += k;
+    }
+    std.debug.assert(len <= buf.len);
+    return buf[0..len];
+}
+
+test "a wide value becomes UTF-8, cut at a whole character when the room runs out" {
+    const L = std.unicode.utf8ToUtf16LeStringLiteral;
+    var buf: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("Orders, 8 requests \u{b7} 2 folders|Send", utf8_from_wide(&buf, L("Orders, 8 requests \u{b7} 2 folders|Send")));
+    try std.testing.expectEqualStrings("\u{1f600}", utf8_from_wide(&buf, L("\u{1f600}")));
+    try std.testing.expectEqualStrings("a", utf8_from_wide(buf[0..2], L("a\u{b7}\u{b7}")));
+    try std.testing.expectEqualStrings("", utf8_from_wide(buf[0..0], L("a")));
+    try std.testing.expectEqualStrings("a", utf8_from_wide(&buf, &[_]u16{ 'a', 0xd800, 'b' }));
 }
 
 // Dump the semantics tree again at the next frame's end (a press script step landed).
@@ -223,11 +266,7 @@ pub fn arm_semantics_dump() void {
 
 fn read(buf: []u8) []const u8 {
     if (comptime is_android) return read_prop(buf);
-    if (comptime builtin.link_libc) {
-        const v = std.c.getenv("ZIGUI_DEBUG") orelse return "";
-        return std.mem.span(v);
-    }
-    return "";
+    return env_var(buf, "ZIGUI_DEBUG");
 }
 
 extern fn __system_property_get(name: [*:0]const u8, value: [*:0]u8) c_int;
