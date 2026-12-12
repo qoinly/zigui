@@ -47,6 +47,11 @@ pub fn MetalAtlas(comptime fmt: NSUInteger, comptime bpp: u32) type {
         // No texture could be made since the last frame boundary: not tried again before the
         // next one, or every glyph of the frame would ask the device in turn.
         make_failed: bool = false,
+        // Frames in a row that ended that way, and whether the caller is asked for another:
+        // a failure that passes then heals without waiting for input, and one that stays
+        // stops costing frames after MAKE_RETRIES of them.
+        failed_frames: u8 = 0,
+        retry: bool = false,
         pack: atlas_pack.Pack = atlas_pack.Pack.init(LIMITS, bpp != 1),
 
         pub const INITIAL_SIZE: u32 = 2048;
@@ -56,6 +61,7 @@ pub fn MetalAtlas(comptime fmt: NSUInteger, comptime bpp: u32) type {
         pub const LIMITS: atlas_pack.Limits = .{ .initial = INITIAL_SIZE, .max = MAX_SIZE };
         pub const PIXEL_FORMAT: NSUInteger = fmt;
         pub const BYTES_PER_PIXEL: u32 = bpp;
+        pub const MAKE_RETRIES: u8 = 8;
         // Emptying a texture writes this many bytes of zeros a call: a whole row of the widest
         // atlas at least, and at most ZERO_CALLS_MAX calls for the largest.
         const ZERO_BAND: u32 = 16 * 1024;
@@ -86,7 +92,7 @@ pub fn MetalAtlas(comptime fmt: NSUInteger, comptime bpp: u32) type {
         // Once a frame, after it is recorded and before it is drawn. True when the atlas
         // was rebuilt: every tile is gone, so the frame must not be drawn.
         pub fn boundary(self: *Self) bool {
-            self.make_failed = false;
+            self.note_make();
             switch (self.pack.boundary()) {
                 .none => return false,
                 .clear => self.replace_texture(self.pack.size),
@@ -116,6 +122,32 @@ pub fn MetalAtlas(comptime fmt: NSUInteger, comptime bpp: u32) type {
 
         pub fn tile_count(self: *const Self) u32 {
             return self.pack.count();
+        }
+
+        // A tile was refused for want of room since the last boundary (not for its size).
+        pub fn starved(self: *const Self) bool {
+            return self.pack.starved;
+        }
+
+        // The frame at the last boundary went out without a texture to hold its glyphs: the
+        // caller draws another, which tries to make one again.
+        pub fn retrying(self: *const Self) bool {
+            return self.retry;
+        }
+
+        // At a boundary: what the frame's attempt to make a texture came to.
+        fn note_make(self: *Self) void {
+            if (self.make_failed) {
+                if (self.failed_frames == 0) std.log.scoped(.zigui_atlas).warn(
+                    "no {d} px atlas texture could be made: glyphs are not drawn",
+                    .{self.pack.size},
+                );
+                self.failed_frames +|= 1;
+            } else if (self.texture != null) self.failed_frames = 0;
+            self.retry = self.make_failed and self.failed_frames <= MAKE_RETRIES;
+            self.make_failed = false;
+            std.debug.assert(!self.retry or self.texture == null);
+            std.debug.assert(!self.retry or self.failed_frames > 0);
         }
 
         // The texture at the pack's new size. When the device cannot make it, the pack is told

@@ -220,8 +220,8 @@ is rasterised or allocated for it in the frames between.
 
 On Vulkan the largest size is also held to the device's largest 2D image, and on every
 platform a size the device cannot make leaves the atlas at the size before it for good.
-While no texture can be made at all, frames go out without glyphs; on Vulkan and
-Direct3D the next eight frames are drawn to try again, then the next one input brings.
+While no texture can be made at all, frames go out without glyphs; the next eight
+frames are drawn to try again, then the next one input brings.
 
 A frame that needs more tiles than the largest atlas holds is shown with the ones that
 did not fit missing. After a rebuild that left the next frame still short, further
