@@ -198,6 +198,7 @@ fn field_row(st: *pd.State, fd: ca.Field, v: f32) *Node {
         .placeholder = fd.placeholder,
         .kind = ca.field_editor(fd).kind,
         .reveal = ca.field_editor(fd).reveal,
+        .password_manager = ca.field_editor(fd).password_manager,
         .paint = fc.paint,
     });
     const line = node.col(fc.arena, .{

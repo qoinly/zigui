@@ -457,7 +457,9 @@ return zigui.cupertino.alert(f, .{
   `id + 1` also used; `placeholder`; `secret`, for a phrase, code or link the user must not
   have the keyboard suggest or learn: shown, but typed as a visible password; `secure`, for
   a password or passphrase: masked as typed, as UIKit's `secureTextEntry` and Android's
-  password input type, and it wins over `secret`): a text field
+  password input type, and it wins over `secret`; `password_manager`, true unless the secret
+  is the app's own and no login, as a recovery phrase or an invite link is, so that no
+  password manager fills it or offers to save it): a text field
   between the text and the actions, the
   iOS way to ask for one short value (a new name). It is focused while the alert is up,
   holds 17pt text and a clear button, and the alert sits above the keyboard. Return runs

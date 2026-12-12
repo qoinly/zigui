@@ -8,3 +8,9 @@ pub const Keyboard = enum(i32) {
 };
 
 pub var next: Keyboard = .text;
+
+// Whether a password manager may fill the field about to be edited or offer to save what is
+// typed into it. False for a secret that belongs to the app alone (a recovery phrase, an invite
+// link), which is no login. Set by the kit beside `next`; a backend that speaks to a password
+// manager reads it as the field starts editing and puts it back to true.
+pub var password_manager: bool = true;

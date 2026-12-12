@@ -2173,6 +2173,9 @@ pub const TextInputOpts = struct {
     // What the field holds, for a soft keyboard (Android): its layout, suggestions and the
     // Return key's action. Desktop backends ignore it.
     keyboard: field_hint.Keyboard = .text,
+    // A password manager may fill the field and offer to save what is typed into it. Turn it
+    // off for a secret that is the app's own and no login (a recovery phrase, an invite link).
+    password_manager: bool = true,
 };
 
 const TextInputSpec = struct {
@@ -2213,6 +2216,7 @@ const TextInputSpec = struct {
         if (self.o.focused) if (self.o.paint) |pc| {
             const numeric = self.o.kind == .number;
             field_hint.next = self.o.keyboard; // read when the backend raises its keyboard
+            field_hint.password_manager = self.o.password_manager;
             const password = self.o.kind == .password;
             const id = self.o.id;
             editing = edit_begin(pc, r, line, self.field, theme, id, password, secure, numeric);
