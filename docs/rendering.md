@@ -230,9 +230,11 @@ not rasterised whole at every step. Two limits follow, both bounded and both far
 what an app's screens ask for:
 
 - Inside that wait, a picture that changed but still asks for at least half the tiles
-  held is shown with its new glyphs missing until the wait ends (about 2 s at 60 frames
-  a second; a still window keeps drawing until then). A picture that asks for less than
-  half is taken for another one and gets its clear at once.
+  held is shown with its new glyphs missing until the wait ends; a still window keeps
+  drawing until then. The wait is counted in frames, and a frame with glyphs missing
+  rasterises each of them again, so it is slow: 120 such frames can take many seconds.
+  A picture that asks for less than half is taken for another one and gets its clear
+  at once.
 - Two pictures shown in turn, each filling over half of the largest atlas and sharing
   under half their tiles, clear the atlas at every switch.
 
