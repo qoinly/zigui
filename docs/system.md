@@ -246,7 +246,7 @@ system announces a time change. A long-open app sees a new zone from its next fo
 | Call | What it does |
 |---|---|
 | `napi.qr.scan(prompt)` | open the camera scanner over the app (it asks for the camera itself) |
-| `napi.qr.scan_with(prompt, .{ .secret = true })` | the same for a code that is a secret: Android keeps the scanner's window out of screenshots, recordings, casts and the recent apps card (`FLAG_SECURE`); a platform without that opens the scanner as `scan` does |
+| `napi.qr.scan_with(prompt, .{ .secret = true })` | the same for a code that is a secret: Android keeps the scanner's window out of screenshots, recordings, casts and the recent apps card (`FLAG_SECURE`); iOS covers it in the app switcher's picture and while the screen is recorded or mirrored; a platform with neither opens the scanner as `scan` does |
 | `napi.qr.result()` | `?Outcome` = `text` (the bytes, valid until the next scan), `cancelled`, `denied`, `unavailable`; read once |
 | `napi.qr.wipe()` | zero every copy of the last scan's bytes zigui keeps, for a code that held a secret; `.text` reads as zeros after (managed-memory copies such as the Java string or AVFoundation's results can't be zeroed) |
 

@@ -12,6 +12,7 @@ const objc = @import("../../macos/objc.zig");
 const util = @import("util.zig");
 const cs = @import("../custom_shell.zig");
 const qr = @import("../../../qr/qr.zig");
+const screen = @import("device.zig");
 const Id = objc.Id;
 
 pub const TEXT = 1;
@@ -57,6 +58,12 @@ const AUTHORIZED: objc.NSInteger = 3;
 const NOT_DETERMINED: objc.NSInteger = 0;
 
 pub fn scan(prompt: []const u8) void {
+    scan_with(prompt, false);
+}
+
+// `secret`: what the camera will show is a secret (a recovery kit's code), so while the
+// scanner is up the window is covered where napi.device.secure_screen covers it.
+pub fn scan_with(prompt: []const u8, secret: bool) void {
     std.debug.assert(prompt.len <= PROMPT_MAX);
     std.debug.assert(std.unicode.utf8ValidateSlice(prompt));
     if (g_open and !stuck()) return;
@@ -66,6 +73,7 @@ pub fn scan(prompt: []const u8) void {
     g_prompt_len = prompt.len;
     const device_cls = objc.get_class("AVCaptureDevice") orelse return finish(UNAVAILABLE);
     g_open = true;
+    screen.secure_scanner(secret);
     const status_sel = "authorizationStatusForMediaType:";
     const status = objc.msg_send(objc.NSInteger, device_cls, status_sel, .{AVMediaTypeVideo});
     if (status == AUTHORIZED) return present();
@@ -338,6 +346,7 @@ fn finish(code: i32) void {
     std.debug.assert(g_session == null);
     g_code = code;
     g_open = false;
+    screen.secure_scanner(false);
     cs.request_redraw(); // wake the idle loop so the app's next poll lands the outcome
 }
 
