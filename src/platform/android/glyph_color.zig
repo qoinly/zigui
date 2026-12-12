@@ -21,18 +21,21 @@ pub fn utf16_units(cp: u21) u8 {
     return if (cp > 0xFFFF) 2 else 1;
 }
 
-// Whether an RGBA bitmap (premultiplied, `stride` bytes a row) holds colour. The paint is white,
-// so a glyph from a text font comes out with red, green and blue equal in every pixel; one pixel
-// where they differ is a colour font's.
+// Whether an RGBA bitmap (premultiplied, `stride` bytes a row) holds a colour font's glyph.
+// The paint is white, so a glyph from a text font comes out with red, green and blue each
+// equal to alpha in every pixel; one pixel where a channel is not its alpha is a colour
+// font's, a black or grey one included. A pure white colour glyph cannot be told from text.
 pub fn has_color(px: []const u8, w: u32, h: u32, stride: u32) bool {
     std.debug.assert(stride >= w * 4);
-    std.debug.assert(px.len >= @as(usize, stride) * (h -| 1) + @as(usize, w) * 4 or h == 0);
+    if (h == 0) return false;
+    std.debug.assert(px.len >= @as(usize, stride) * (h - 1) + @as(usize, w) * 4);
     var y: u32 = 0;
     while (y < h) : (y += 1) {
         const row = px[@as(usize, y) * stride ..][0 .. @as(usize, w) * 4];
         var x: usize = 0;
         while (x < row.len) : (x += 4) {
-            if (row[x] != row[x + 1] or row[x + 1] != row[x + 2]) return true;
+            const alpha = row[x + 3];
+            if (row[x] != alpha or row[x + 1] != alpha or row[x + 2] != alpha) return true;
         }
     }
     return false;
@@ -87,6 +90,11 @@ test "a white glyph has no colour, one coloured pixel anywhere makes a colour gl
     px[2] = 0; // blue of the first pixel
     try std.testing.expect(has_color(&px, 2, 2, 12));
     try std.testing.expect(!has_color(&px, 0, 0, 12));
+    // A black or grey pixel of a colour font: channels equal each other, not their alpha.
+    const black = [_]u8{ 0, 0, 0, 255 };
+    try std.testing.expect(has_color(&black, 1, 1, 4));
+    const grey = [_]u8{ 90, 90, 90, 255 };
+    try std.testing.expect(has_color(&grey, 1, 1, 4));
 }
 
 test "rows are copied without the stride's padding, as colour and as coverage" {

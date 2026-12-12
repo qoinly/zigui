@@ -563,7 +563,9 @@ R class.
   Android picks for it. A single emoji draws in colour (it is rasterised into an
   `ARGB_8888` bitmap and kept in the colour atlas); an emoji sequence does not combine: a
   skin tone modifier draws as its own swatch after the base, a ZWJ sequence as its members
-  side by side, a flag as its two regional indicator letters.
+  side by side, a flag as its two regional indicator letters. A symbol that is text by
+  default (a heart, a sun) stays in its text form even with a variation selector after it,
+  and a colour glyph that is pure white takes the text colour.
 - One fullscreen surface: no extra windows, no custom chrome, no `grab` raw-input
   capture.
 - Touch tracks a single pointer (no multi-finger gestures).
