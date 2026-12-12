@@ -136,9 +136,9 @@ frames: atlas glyphs 1024 px 412 tiles, color 1024 px 3 tiles, 0 rebuilt
 | `key to present` | from a key reaching the UI to the first later frame on screen (Metal only) |
 
 The `atlas` line is the glyph and color atlases of the window drawn last (rendering.md): the
-side of each, the tiles it holds, and how many times either was rebuilt since the summary
-before. Two summaries with the same tile counts and no rebuild cover frames that rasterised
-nothing new.
+side of each and the tiles it holds, then how many frames were dropped for an atlas rebuild, in
+any window, since the summary before. Two summaries with the same tile counts and no rebuild
+cover frames that rasterised nothing new into them.
 
 `key to present` ends at the frame's `presentedTime` as Metal reports it. A summary comes every
 300 frames, at a normal exit on macOS and Linux, and for a burst of at least 10 frames once the

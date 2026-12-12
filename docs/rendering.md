@@ -207,22 +207,46 @@ retry, and once a window has no retries left its dropped frames wake nothing.
 ## The glyph atlas
 
 Glyphs and icons are rasterised once and kept as tiles in an atlas texture, one for
-one-byte coverage and one for colour (emoji, app icons). Each starts at 1024 x 1024.
-When a tile finds no room, the frame that asked for it is not shown: the atlas drops
-every tile and doubles, up to 4096 x 4096 for coverage and 2048 x 2048 for colour
-(16 MiB each, less on a device whose largest texture is smaller), and the frame is
-recorded again, rasterising what it draws as the first frame of a run does. At its
-largest size the atlas is cleared instead of grown. Nothing is rasterised or allocated
-for it in the frames between.
+one-byte coverage and one for colour (emoji, app icons). When a tile finds no room, the
+frame that asked for it is not shown: the atlas drops every tile and doubles, up to its
+largest size, and the frame is recorded again, rasterising what it draws as the first
+frame of a run does. At its largest size the atlas is cleared instead of grown. Nothing
+is rasterised or allocated for it in the frames between.
+
+| Platform | Coverage atlas | Colour atlas |
+|---|---|---|
+| Linux, Android, Windows | 1024, 2048, 4096 a side (1, 4, 16 MiB) | 1024, 2048 (4, 16 MiB) |
+| macOS, iOS | 2048, 4096 (4, 16 MiB) | 2048 (16 MiB): only ever cleared |
+
+On Vulkan the largest size is also held to the device's largest 2D image, and on every
+platform a size the device cannot make leaves the atlas at the size before it for good.
 
 A frame that needs more tiles than the largest atlas holds is shown with the ones that
-did not fit missing, and a warning is logged once. The log names each rebuild, and the
-frame timing summary (debugging.md) says what the atlases hold:
+did not fit missing. After a rebuild that left the next frame still short, further
+clears wait 120 frames while frames stay short, so that such a picture, scrolled, is
+not rasterised whole at every step. Two limits follow, both bounded and both far from
+what an app's screens ask for:
+
+- Inside that wait, a picture that changed but still asks for at least half the tiles
+  held is shown with its new glyphs missing until the wait ends (about 2 s at 60 frames
+  a second; a still window keeps drawing until then). A picture that asks for less than
+  half is taken for another one and gets its clear at once.
+- Two pictures shown in turn, each filling over half of the largest atlas and sharing
+  under half their tiles, clear the atlas at every switch.
+
+The log names each rebuild, and says once, from the first short frame until a whole
+frame is shown again, why frames go out short. The frame timing summary (debugging.md)
+says what the atlases hold:
 
 ```text
-atlas full: 657 glyph and 0 color tiles dropped, now 2048 px and 1024 px, frame drawn again
+atlas full: the glyph atlas dropped 657 tiles, now 2048 px, frame drawn again
 a frame needs more glyphs than the largest atlas holds: some are not drawn
+the atlas holds an earlier picture's tiles and clears within 120 frames: some glyphs wait
 ```
+
+A warm pass (below) asks for tiles like any other content. When it is the warm pass
+that finds no room, the atlas is rebuilt all the same: the frame is recorded again
+without it, and what it had warmed is gone unless the view warms again.
 
 ## Warming a view before it shows
 

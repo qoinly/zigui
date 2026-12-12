@@ -17,6 +17,7 @@ const input = @import("../input.zig");
 const background = @import("../background.zig");
 const debug = @import("../debug.zig");
 const frame_stats = @import("../frame_stats.zig");
+const atlas_pack = @import("../atlas_pack.zig");
 const semantics = @import("../semantics.zig");
 
 // The focused-field id a multi-line editor reports while it holds the soft keyboard.
@@ -222,7 +223,8 @@ pub const PaintContext = struct {
     text_system: text_system.TextSystem,
     icon_system: icon_system.IconSystem,
     color_atlas: app_icon.ColorAtlas,
-    atlas_short: bool = false, // the last frame went out with glyphs missing (logged once)
+    // What has been logged about frames going out with glyphs missing since the last whole one.
+    atlas_short: enum { none, oversize, waited } = .none,
     app_icon_resolver: app_icon.AppIconResolver,
     prims: std.ArrayListUnmanaged(primitives.Primitive) = .empty,
     sprites: std.ArrayListUnmanaged(primitives.MonochromeSprite) = .empty,
@@ -1232,20 +1234,18 @@ pub const PaintContext = struct {
         const held = self.atlas_note();
         const rebuilt_mono = mono.boundary();
         const rebuilt_color = self.color_atlas.boundary();
-        const rebuilt = rebuilt_mono or rebuilt_color;
         const log = std.log.scoped(.zigui_atlas);
-        if (rebuilt) log.info("atlas full: {d} glyph and {d} color tiles dropped, now {d} px " ++
-            "and {d} px, frame drawn again", .{
-            if (held) |h| h.glyph_tiles else 0,
-            if (held) |h| h.color_tiles else 0,
-            mono.get_texture_size(),
-            self.color_atlas.get_texture_size(),
+        if (rebuilt_mono) log.info(REBUILT_LINE, .{
+            "glyph", if (held) |h| h.glyph_tiles else 0, mono.get_texture_size(),
         });
-        const short = mono.short() or self.color_atlas.short();
-        if (short and !self.atlas_short) log.warn("a frame needs more glyphs than the " ++
-            "largest atlas holds: some are not drawn", .{});
-        self.atlas_short = short;
-        if (!rebuilt) return false;
+        if (rebuilt_color) log.info(REBUILT_LINE, .{
+            "color", if (held) |h| h.color_tiles else 0, self.color_atlas.get_texture_size(),
+        });
+        if (!rebuilt_mono and !rebuilt_color) {
+            self.note_short(mono.short() or self.color_atlas.short(), self.atlases_waiting());
+            return false;
+        }
+        if (comptime debug.tools) frame_stats.note_rebuild();
         if (comptime @hasDecl(renderer.Renderer, "atlas_rebuilt")) {
             self.renderer.atlas_rebuilt();
         } else if (comptime @hasField(renderer.Renderer, "backdrop_cached")) {
@@ -1253,6 +1253,30 @@ pub const PaintContext = struct {
             self.renderer.backdrop_cached = false;
         }
         return true;
+    }
+
+    const REBUILT_LINE = "atlas full: the {s} atlas dropped {d} tiles, now {d} px, frame " ++
+        "drawn again";
+
+    // A frame is about to be shown, whole or `short` of tiles. Each reason is logged once from
+    // the first short frame until a whole frame is shown again, however many rebuilds and
+    // short frames come between.
+    fn note_short(self: *PaintContext, short: bool, waiting: bool) void {
+        std.debug.assert(short or !waiting);
+        const log = std.log.scoped(.zigui_atlas);
+        if (!short) {
+            self.atlas_short = .none;
+            return;
+        }
+        if (waiting and self.atlas_short != .waited) {
+            log.warn("the atlas holds an earlier picture's tiles and clears within {d} " ++
+                "frames: some glyphs wait", .{atlas_pack.CLEAR_HOLD});
+            self.atlas_short = .waited;
+        } else if (self.atlas_short == .none) {
+            log.warn("a frame needs more glyphs than the largest atlas holds: some are not " ++
+                "drawn", .{});
+            self.atlas_short = .oversize;
+        }
     }
 
     // What the atlases hold, for the log and the frame summary; null on a backend that does
@@ -1266,7 +1290,6 @@ pub const PaintContext = struct {
             .glyph_tiles = mono.tile_count(),
             .color_px = self.color_atlas.get_texture_size(),
             .color_tiles = self.color_atlas.tile_count(),
-            .rebuilds = mono.generation() +% self.color_atlas.generation(),
         };
     }
 
@@ -1274,28 +1297,24 @@ pub const PaintContext = struct {
     // in frames, so a still picture is drawn until then: at most atlas_pack.CLEAR_HOLD more.
     fn atlases_waiting(self: *PaintContext) bool {
         if (comptime !@hasDecl(text_system.MonoAtlas, "waiting")) return false;
-        const waiting = self.text_system.mono_atlas().waiting() or self.color_atlas.waiting();
-        std.debug.assert(self.atlas_short or !waiting);
-        return waiting;
+        return self.text_system.mono_atlas().waiting() or self.color_atlas.waiting();
     }
 
     // False when the frame was dropped instead: an atlas was rebuilt under it.
     pub fn draw_frame(self: *PaintContext, frame: Frame) bool {
         _ = frame;
-        // Nothing of this frame reaches the renderer: no image is acquired, the last one
-        // stays up, and the renderer stays dirty so the next tick records it whole. The
-        // desktop loop sized its sleep before this frame was dropped: it is told to hurry.
-        if (self.atlases_rebuilt()) {
-            self.renderer.request_redraw();
-            wants_fast_poll = true;
-            return false;
-        }
-        self.draw_recorded();
-        if (self.atlases_waiting()) {
+        const rebuilt = self.atlases_rebuilt();
+        const fate = frame_fate(rebuilt, !rebuilt and self.atlases_waiting());
+        // A dropped frame never reaches the renderer: no image is acquired, the last one
+        // stays up, and the renderer stays dirty so the next tick records it whole.
+        if (fate != .dropped) self.draw_recorded();
+        // The desktop loop sized its sleep before this frame's fate was known: it is told
+        // to hurry for the frame that follows a dropped or a waiting one.
+        if (fate != .shown) {
             self.renderer.request_redraw();
             wants_fast_poll = true;
         }
-        return true;
+        return fate != .dropped;
     }
 
     fn draw_recorded(self: *PaintContext) void {
@@ -1582,6 +1601,23 @@ pub const PaintContext = struct {
 
 // The only failure the per-frame callback can surface is the render pass running
 // the arena out of memory; keep the boundary a closed set, not anyerror.
+// What becomes of a recorded frame once the atlases were asked: `rebuilt` when one dropped
+// its tiles under the frame, `waiting` when one showed it short and will clear once its hold
+// ends, for which frames have to keep coming.
+pub const FrameFate = enum { dropped, shown, shown_and_drawn_again };
+
+pub fn frame_fate(rebuilt: bool, waiting: bool) FrameFate {
+    if (rebuilt) return .dropped;
+    return if (waiting) .shown_and_drawn_again else .shown;
+}
+
+test "a frame recorded over a rebuilt atlas is dropped, and one an atlas waits on is drawn again" {
+    try std.testing.expectEqual(FrameFate.dropped, frame_fate(true, false));
+    try std.testing.expectEqual(FrameFate.dropped, frame_fate(true, true));
+    try std.testing.expectEqual(FrameFate.shown, frame_fate(false, false));
+    try std.testing.expectEqual(FrameFate.shown_and_drawn_again, frame_fate(false, true));
+}
+
 pub const PaintError = error{OutOfMemory};
 pub const PaintCallback = *const fn (
     ctx: *anyopaque,
