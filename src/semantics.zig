@@ -91,12 +91,15 @@ pub const Flags = packed struct(u16) {
     modal: bool = false,
     // A secret: bridges never hand its value to a service that is not an assistive tool.
     sensitive: bool = false,
+    // A secret drawn as dots: nothing of it is on screen, and it has no value in the tree.
+    // A sensitive element that is not masked is a secret shown in the clear.
+    masked: bool = false,
     // Holds the keyboard focus: a text field being edited.
     focused: bool = false,
     checked: Tristate = .none,
     expanded: Tristate = .none,
     live: Live = .off,
-    _pad: u4 = 0,
+    _pad: u3 = 0,
 };
 
 pub const Actions = struct {
@@ -1724,7 +1727,7 @@ fn dump_line(buf: *[DUMP_LINE_MAX]u8, s: *const Snapshot, e: *const Element, i: 
     const line = std.fmt.bufPrint(buf, "{{\"i\":{d},\"id\":{d},\"p\":{d},\"role\":\"{s}\"," ++
         "\"label\":\"{s}\",\"value\":\"{s}\",\"sel\":{},\"chk\":\"{s}\",\"dis\":{}," ++
         "\"x\":{d:.1},\"y\":{d:.1},\"w\":{d:.1},\"h\":{d:.1}," ++
-        "\"vis\":{},\"act\":{},\"inert\":{}}}", .{
+        "\"vis\":{},\"act\":{},\"inert\":{},\"sens\":{},\"mask\":{}}}", .{
         i,                                                e.id,
         if (e.parent == none) -1 else @as(i32, e.parent), role_name(e.role),
         json(&lb, s.string(e.label)),                     json(&vb, value),
@@ -1733,6 +1736,7 @@ fn dump_line(buf: *[DUMP_LINE_MAX]u8, s: *const Snapshot, e: *const Element, i: 
         e.rect[1],                                        e.rect[2],
         e.rect[3],                                        e.visible(),
         e.action != none,                                 e.inert,
+        e.flags.sensitive,                                e.flags.masked,
     }) catch "{}";
     std.debug.assert(line.len >= 2);
     return line;
@@ -2868,6 +2872,45 @@ test "the dump never writes a secret's value, shown on screen or not, and still 
     try std.testing.expect(std.mem.indexOf(u8, none_typed, "\"value\":\"\"") != null);
     const open = dump_line(&buf, s, &s.elements[2], 2);
     try std.testing.expect(std.mem.indexOf(u8, open, "\"value\":\"QEDJ S5W9 SSER\"") != null);
+}
+
+test "a password field is sensitive, masked while its dots are drawn, and the dump says both" {
+    if (comptime !enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 400, 600);
+    defer t.deinit();
+    var tap: Tap = .{};
+    t.begin(&tap);
+    var hidden: zigui.TextField = .{};
+    var shown: zigui.TextField = .{};
+    var plain: zigui.TextField = .{};
+    const typed = "QEDJ S5W9";
+    for ([_]*zigui.TextField{ &hidden, &shown, &plain }) |field| {
+        @memcpy(field.buf[0..typed.len], typed);
+        field.len = typed.len;
+    }
+    try t.layout(zigui.col(.{}, &.{
+        zigui.text_input(&hidden, .{ .placeholder = "Password", .kind = .password }),
+        zigui.text_input(&shown, .{ .placeholder = "Phrase", .kind = .password, .reveal = true }),
+        zigui.text_input(&plain, .{ .placeholder = "Name" }),
+    }));
+    _ = try t.collect_semantics();
+    const s = t.semantics_state.snapshot().?;
+    try std.testing.expectEqual(@as(u16, 3), s.count);
+    const want = [3][2]bool{ .{ true, true }, .{ true, false }, .{ false, false } };
+    var buf: [DUMP_LINE_MAX]u8 = undefined;
+    for (want, 0..) |w, i| {
+        const e = &s.elements[i];
+        try std.testing.expectEqual(w[0], e.flags.sensitive);
+        try std.testing.expectEqual(w[1], e.flags.masked);
+        const line = dump_line(&buf, s, e, i);
+        const sens = if (w[0]) "\"sens\":true" else "\"sens\":false";
+        const mask = if (w[1]) "\"mask\":true" else "\"mask\":false";
+        try std.testing.expect(std.mem.indexOf(u8, line, sens) != null);
+        try std.testing.expect(std.mem.indexOf(u8, line, mask) != null);
+    }
+    // Masked, nothing of it is in the tree; shown, its value is there for a screen reader.
+    try std.testing.expectEqualStrings("", s.string(s.elements[0].value));
+    try std.testing.expectEqualStrings(typed, s.string(s.elements[1].value));
 }
 
 test "a press script's {type} step is found at its position only" {
