@@ -1300,11 +1300,19 @@ pub const PaintContext = struct {
         return self.text_system.mono_atlas().waiting() or self.color_atlas.waiting();
     }
 
+    // An atlas had no texture for the frame's glyphs and will try to make one in the next
+    // frame, a bounded number of times: the frame is drawn so that a still picture gets them.
+    fn atlases_retrying(self: *PaintContext) bool {
+        if (comptime !@hasDecl(text_system.MonoAtlas, "retrying")) return false;
+        return self.text_system.mono_atlas().retrying() or self.color_atlas.retrying();
+    }
+
     // False when the frame was dropped instead: an atlas was rebuilt under it.
     pub fn draw_frame(self: *PaintContext, frame: Frame) bool {
         _ = frame;
         const rebuilt = self.atlases_rebuilt();
-        const fate = frame_fate(rebuilt, !rebuilt and self.atlases_waiting());
+        const again = !rebuilt and (self.atlases_waiting() or self.atlases_retrying());
+        const fate = frame_fate(rebuilt, again);
         // A dropped frame never reaches the renderer: no image is acquired, the last one
         // stays up, and the renderer stays dirty so the next tick records it whole.
         if (fate != .dropped) self.draw_recorded();
@@ -1602,13 +1610,14 @@ pub const PaintContext = struct {
 // The only failure the per-frame callback can surface is the render pass running
 // the arena out of memory; keep the boundary a closed set, not anyerror.
 // What becomes of a recorded frame once the atlases were asked: `rebuilt` when one dropped
-// its tiles under the frame, `waiting` when one showed it short and will clear once its hold
-// ends, for which frames have to keep coming.
+// its tiles under the frame, `again` when one showed it with glyphs missing that another frame
+// can bring (its hold is running out, or it had no texture yet), for which frames have to keep
+// coming.
 pub const FrameFate = enum { dropped, shown, shown_and_drawn_again };
 
-pub fn frame_fate(rebuilt: bool, waiting: bool) FrameFate {
+pub fn frame_fate(rebuilt: bool, again: bool) FrameFate {
     if (rebuilt) return .dropped;
-    return if (waiting) .shown_and_drawn_again else .shown;
+    return if (again) .shown_and_drawn_again else .shown;
 }
 
 test "a frame recorded over a rebuilt atlas is dropped, and one an atlas waits on is drawn again" {

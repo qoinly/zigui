@@ -32,6 +32,11 @@ pub fn WinAtlas(comptime format: u32, comptime bpp: u32) type {
         // No texture could be made since the last frame boundary: not tried again before the
         // next, so a device that keeps refusing costs one attempt a frame, not one a glyph.
         make_failed: bool = false,
+        // Frames in a row that ended that way, and whether the caller is asked for another:
+        // a failure that passes then heals without waiting for input, and one that stays
+        // stops costing frames after MAKE_RETRIES of them.
+        failed_frames: u8 = 0,
+        retry: bool = false,
         pack: atlas_pack.Pack = atlas_pack.Pack.init(LIMITS, bpp != 1),
 
         pub const INITIAL_SIZE: u32 = 1024;
@@ -40,6 +45,7 @@ pub fn WinAtlas(comptime format: u32, comptime bpp: u32) type {
         pub const MAX_SIZE: u32 = if (bpp == 1) 4096 else 2048;
         pub const LIMITS: atlas_pack.Limits = .{ .initial = INITIAL_SIZE, .max = MAX_SIZE };
         pub const BYTES_PER_PIXEL: u32 = bpp;
+        pub const MAKE_RETRIES: u8 = 8;
 
         const Self = @This();
 
@@ -64,6 +70,9 @@ pub fn WinAtlas(comptime format: u32, comptime bpp: u32) type {
         // was rebuilt: every tile is gone, so the frame must not be drawn. Grown or only
         // cleared, the texture goes and the next tile makes one, zeroed, at the pack's size.
         pub fn boundary(self: *Self) bool {
+            if (self.make_failed) self.failed_frames +|= 1 else if (self.texture != null)
+                self.failed_frames = 0;
+            self.retry = self.make_failed and self.failed_frames <= MAKE_RETRIES;
             self.make_failed = false;
             switch (self.pack.boundary()) {
                 .none => return false,
@@ -102,6 +111,12 @@ pub fn WinAtlas(comptime format: u32, comptime bpp: u32) type {
         // A tile was refused for want of room since the last boundary (not for its size).
         pub fn starved(self: *const Self) bool {
             return self.pack.starved;
+        }
+
+        // The frame at the last boundary went out without a texture to hold its glyphs: the
+        // caller draws another, which tries to make one again.
+        pub fn retrying(self: *const Self) bool {
+            return self.retry;
         }
 
         pub fn get_or_insert(

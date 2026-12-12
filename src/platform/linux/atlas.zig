@@ -31,6 +31,11 @@ pub fn LinuxAtlas(comptime format: u32, comptime bpp: u32) type {
         // No image could be made since the last frame boundary: not tried again before the
         // next, so a device that keeps refusing costs one attempt a frame, not one a glyph.
         make_failed: bool = false,
+        // Frames in a row that ended that way, and whether the caller is asked for another:
+        // a failure that passes then heals without waiting for input, and one that stays
+        // stops costing frames after MAKE_RETRIES of them.
+        failed_frames: u8 = 0,
+        retry: bool = false,
 
         pack: atlas_pack.Pack,
 
@@ -40,6 +45,7 @@ pub fn LinuxAtlas(comptime format: u32, comptime bpp: u32) type {
         // than 4096).
         pub const MAX_SIZE: u32 = if (bpp == 1) 4096 else 2048;
         pub const BYTES_PER_PIXEL: u32 = bpp;
+        pub const MAKE_RETRIES: u8 = 8;
         // Staging covers the first atlas size (1 MiB mono / 4 MiB color of VIRTUAL
         // host-visible memory, mapped once); the pack takes no tile larger than that.
         const STAGING_BYTES: usize = @as(usize, INITIAL_SIZE) * INITIAL_SIZE * bpp;
@@ -86,7 +92,7 @@ pub fn LinuxAtlas(comptime format: u32, comptime bpp: u32) type {
         // Once a frame, after it is recorded and before it is drawn. True when the atlas
         // was rebuilt: every tile is gone, so the frame must not be drawn.
         pub fn boundary(self: *Self) bool {
-            self.make_failed = false;
+            self.note_make();
             switch (self.pack.boundary()) {
                 .none => return false,
                 .clear => self.empty(),
@@ -123,6 +129,27 @@ pub fn LinuxAtlas(comptime format: u32, comptime bpp: u32) type {
         // A tile was refused for want of room since the last boundary (not for its size).
         pub fn starved(self: *const Self) bool {
             return self.pack.starved;
+        }
+
+        // The frame at the last boundary went out without an image to hold its glyphs: the
+        // caller draws another, which tries to make one again.
+        pub fn retrying(self: *const Self) bool {
+            return self.retry;
+        }
+
+        // At a boundary: what the frame's attempt to make an image came to.
+        fn note_make(self: *Self) void {
+            if (self.make_failed) {
+                if (self.failed_frames == 0) std.log.scoped(.zigui_atlas).warn(
+                    "no {d} px atlas image could be made: glyphs are not drawn",
+                    .{self.pack.size},
+                );
+                self.failed_frames +|= 1;
+            } else if (self.image != vk.NULL_HANDLE) self.failed_frames = 0;
+            self.retry = self.make_failed and self.failed_frames <= MAKE_RETRIES;
+            self.make_failed = false;
+            std.debug.assert(!self.retry or self.image == vk.NULL_HANDLE);
+            std.debug.assert(!self.retry or self.failed_frames > 0);
         }
 
         // The image at the pack's new size, emptied. When the device cannot make it, the
