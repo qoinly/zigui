@@ -81,6 +81,7 @@ public class ZiguiActivity extends NativeActivity {
     protected void onCreate(Bundle state) {
         loadAppLibrary();
         super.onCreate(state);
+        applySecureScreen();
         setupFoldListener();
         setupImeInsetListener();
         // The keyboard only ever opens because a field asked for it. Without this the system can
@@ -381,6 +382,26 @@ public class ZiguiActivity extends NativeActivity {
     // The hidden editor, for ZiguiA11y: it stands in the tree for the field it edits.
     EditText editor() {
         return edit;
+    }
+
+    // Whether the window is kept out of screenshots, recordings, casts and the recent apps
+    // picture (napi.device.secure_screen). Static, so an activity made again in this process
+    // (a configuration change the manifest does not take) gives its window the same before it
+    // draws; a new process starts with it off.
+    private static boolean secureScreen;
+
+    public void setSecureScreen(final boolean on) {
+        secureScreen = on;
+        runOnUiThread(new Runnable() {
+            public void run() {
+                applySecureScreen();
+            }
+        });
+    }
+
+    private void applySecureScreen() {
+        int flag = WindowManager.LayoutParams.FLAG_SECURE;
+        getWindow().setFlags(secureScreen ? flag : 0, flag);
     }
 
     // Dark status and navigation bar icons over a light app, light icons over a dark one.
