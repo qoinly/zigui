@@ -211,8 +211,16 @@ fn apply_cover() void {
     const want = covers(g_secure or g_scanner, g_inactive, captured());
     // A cover already up is kept on top: a view presented after it (the scanner, opened while
     // a recording runs) is added to the window above it.
-    if (want) if (g_cover) |cover| if (objc.msg_send(?Id, cover, "superview", .{})) |window| {
-        objc.msg_send(void, window, "bringSubviewToFront:", .{cover});
+    // One the system took out of its window covers nothing: it is let go and made again.
+    if (want) if (g_cover) |cover| {
+        if (objc.msg_send(?Id, cover, "superview", .{})) |window| {
+            const views = objc.msg_send(Id, window, "subviews", .{});
+            const last = objc.msg_send(?Id, views, "lastObject", .{});
+            if (last != cover) objc.msg_send(void, window, "bringSubviewToFront:", .{cover});
+        } else {
+            objc.msg_send(void, cover, "release", .{});
+            g_cover = null;
+        }
     };
     if (want == (g_cover != null)) return;
     if (!want) {
