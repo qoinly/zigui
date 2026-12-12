@@ -222,6 +222,7 @@ pub const PaintContext = struct {
     text_system: text_system.TextSystem,
     icon_system: icon_system.IconSystem,
     color_atlas: app_icon.ColorAtlas,
+    atlas_short: bool = false, // the last frame went out with glyphs missing (logged once)
     app_icon_resolver: app_icon.AppIconResolver,
     prims: std.ArrayListUnmanaged(primitives.Primitive) = .empty,
     sprites: std.ArrayListUnmanaged(primitives.MonochromeSprite) = .empty,
@@ -1223,8 +1224,60 @@ pub const PaintContext = struct {
         };
     }
 
-    pub fn draw_frame(self: *PaintContext, frame: Frame) void {
+    // Asks both atlases once the frame is recorded. True when one was rebuilt because a
+    // glyph or icon found no room: what the frame recorded points at tiles that are gone.
+    fn atlases_rebuilt(self: *PaintContext) bool {
+        if (comptime !@hasDecl(text_system.MonoAtlas, "boundary")) return false;
+        const mono = self.text_system.mono_atlas();
+        const rebuilt_mono = mono.boundary();
+        const rebuilt_color = self.color_atlas.boundary();
+        const rebuilt = rebuilt_mono or rebuilt_color;
+        const log = std.log.scoped(.zigui_atlas);
+        if (rebuilt) log.info("atlas full: rebuilt (glyphs {d} px, color {d} px), frame " ++
+            "drawn again", .{ mono.get_texture_size(), self.color_atlas.get_texture_size() });
+        const short = mono.short() or self.color_atlas.short();
+        if (short and !self.atlas_short) log.warn("a frame needs more glyphs than the " ++
+            "largest atlas holds: some are not drawn", .{});
+        self.atlas_short = short;
+        if (!rebuilt) return false;
+        if (comptime @hasDecl(renderer.Renderer, "atlas_rebuilt")) {
+            self.renderer.atlas_rebuilt();
+        } else if (comptime @hasField(renderer.Renderer, "backdrop_cached")) {
+            // A blur kept from an earlier frame was drawn from tiles that are gone.
+            self.renderer.backdrop_cached = false;
+        }
+        return true;
+    }
+
+    // An atlas showed the frame short and will clear once its hold ends. The hold is counted
+    // in frames, so a still picture is drawn until then: at most atlas_pack.CLEAR_HOLD more.
+    fn atlases_waiting(self: *PaintContext) bool {
+        if (comptime !@hasDecl(text_system.MonoAtlas, "waiting")) return false;
+        const waiting = self.text_system.mono_atlas().waiting() or self.color_atlas.waiting();
+        std.debug.assert(self.atlas_short or !waiting);
+        return waiting;
+    }
+
+    // False when the frame was dropped instead: an atlas was rebuilt under it.
+    pub fn draw_frame(self: *PaintContext, frame: Frame) bool {
         _ = frame;
+        // Nothing of this frame reaches the renderer: no image is acquired, the last one
+        // stays up, and the renderer stays dirty so the next tick records it whole. The
+        // desktop loop sized its sleep before this frame was dropped: it is told to hurry.
+        if (self.atlases_rebuilt()) {
+            self.renderer.request_redraw();
+            wants_fast_poll = true;
+            return false;
+        }
+        self.draw_recorded();
+        if (self.atlases_waiting()) {
+            self.renderer.request_redraw();
+            wants_fast_poll = true;
+        }
+        return true;
+    }
+
+    fn draw_recorded(self: *PaintContext) void {
         // macOS clears transparent so the glass chrome shows through; the other
         // backends have no glass, so they clear to the opaque theme background.
         const clear = if (builtin.os.tag == .macos)
@@ -1578,8 +1631,9 @@ fn paint_tick_thunk(p: ?*anyopaque) callconv(.c) void {
     s.paint_ctx.wheel_dx = 0;
     custom_shell.apply_cursor(s.paint_ctx.cursor);
     const built_ns = if (timed) frame_stats.now_ns() else 0;
-    s.paint_ctx.draw_frame(frame);
-    if (timed) frame_stats.record(begin_ns, built_ns, frame_stats.now_ns());
+    const drawn = s.paint_ctx.draw_frame(frame);
+    // A frame dropped for an atlas rebuild is not a drawn frame: the next one is timed.
+    if (timed and drawn) frame_stats.record(begin_ns, built_ns, frame_stats.now_ns());
     if (converge) {
         s.paint_ctx.request_redraw();
         wants_fast_poll = true;

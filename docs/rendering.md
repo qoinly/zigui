@@ -204,6 +204,25 @@ after a quiet spell) asks for another frame, up to 15 in a row until one shows, 
 last change does not stay off screen until the next input. A hidden window does not
 retry, and once a window has no retries left its dropped frames wake nothing.
 
+## The glyph atlas
+
+Glyphs and icons are rasterised once and kept as tiles in an atlas texture, one for
+one-byte coverage and one for colour (emoji, app icons). Each starts at 1024 x 1024.
+When a tile finds no room, the frame that asked for it is not shown: the atlas drops
+every tile and doubles, up to 4096 x 4096 for coverage and 2048 x 2048 for colour
+(16 MiB each, less on a device whose largest texture is smaller), and the frame is
+recorded again, rasterising what it draws as the first frame of a run does. At its
+largest size the atlas is cleared instead of grown. Nothing is rasterised or allocated
+for it in the frames between.
+
+A frame that needs more tiles than the largest atlas holds is shown with the ones that
+did not fit missing, and a warning is logged once. The log names each rebuild:
+
+```text
+atlas full: rebuilt (glyphs 2048 px, color 1024 px), frame drawn again
+a frame needs more glyphs than the largest atlas holds: some are not drawn
+```
+
 ## Warming a view before it shows
 
 The first frame that shows a new view pays for everything it uses for the first time:

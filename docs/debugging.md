@@ -137,9 +137,11 @@ frames: key to present n 40 min 19.602 p50 20.110 p95 28.401 p99 28.903 max 29.0
 `key to present` ends at the frame's `presentedTime` as Metal reports it. A summary comes every
 300 frames, at a normal exit on macOS and Linux, and for a burst of at least 10 frames once the
 next frame starts half a second or more after it (so the burst's summary waits for that frame).
-A gap of half a second or more is idle time, not an interval. The value is a list of words: a
-number from 10 to 4096 sets how many frames a summary covers, and `each` also logs a line per
-frame (`frame: at 4.0503 s build 0.620 wait 0.061 draw 0.244 ms`), per timed key
+A gap of half a second or more is idle time, not an interval. A frame dropped because the glyph
+atlas was rebuilt under it (rendering.md) is not timed; the frame recorded in its place is. The
+value is a list of words: a number from 10 to 4096 sets how many frames a summary covers, and
+`each` also logs a line per frame
+(`frame: at 4.0503 s build 0.620 wait 0.061 draw 0.244 ms`), per timed key
 (`key: 20.110 ms to present`), and, at the first tick 2 s or more after the last such line, how
 many paint-loop ticks came in between, drawn or not (`ticks: 4 in 12.0 s`), for slicing a run by
 hand:
