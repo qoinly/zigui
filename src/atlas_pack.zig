@@ -12,6 +12,11 @@
 // so each tile remembers the boundary it was last asked for. A frame that asked for every tile
 // held needs more than a whole atlas: it is shown with tiles missing and nothing is dropped,
 // which is also why a rebuild is never followed by another for the same picture.
+//
+// Two limits of that, both bounded and both far from what an app's screens ask for: inside the
+// hold a picture that changed but still asks for half the tiles held is shown with its new
+// tiles missing until the hold ends, and two pictures shown in turn, each over half an atlas
+// and sharing under half their tiles, clear the atlas at every switch.
 const std = @import("std");
 const geometry = @import("geometry.zig");
 const AtlasTile = @import("text_system.zig").AtlasTile;
@@ -68,7 +73,8 @@ pub const Pack = struct {
     const PADDING: u32 = 1;
 
     pub fn init(limits: Limits, colored: bool) Pack {
-        std.debug.assert(limits.initial >= 64 and limits.initial <= limits.max);
+        std.debug.assert(limits.initial >= 64);
+        std.debug.assert(limits.initial <= limits.max);
         std.debug.assert(std.math.isPowerOfTwo(limits.initial));
         std.debug.assert(std.math.isPowerOfTwo(limits.max));
         return .{
@@ -109,8 +115,10 @@ pub const Pack = struct {
         h: u32,
         raster_origin: geometry.Point(i32),
     ) ?AtlasTile {
-        std.debug.assert(w > 0 and h > 0);
-        std.debug.assert(self.cur_x <= self.size and self.cur_y <= self.size);
+        std.debug.assert(w > 0);
+        std.debug.assert(h > 0);
+        std.debug.assert(self.cur_x <= self.size);
+        std.debug.assert(self.cur_y <= self.size);
         if (w > self.tile_max or h > self.tile_max) return null;
         const pw = w + PADDING;
         const ph = h + PADDING;
@@ -137,10 +145,22 @@ pub const Pack = struct {
         std.debug.assert(!entry.found_existing);
         entry.value_ptr.* = .{ .tile = tile, .asked = self.frames };
         self.used += 1;
+        // The map is never shrunk, only emptied: it is bounded by the atlas, where the
+        // smallest tile takes two texels a side with its padding.
+        std.debug.assert(self.tiles.count() <= (self.size / 2) * (self.size / 2));
         self.cur_x = x + pw;
         self.cur_y = y;
         self.row_height = @max(row, ph);
         return tile;
+    }
+
+    // The backend could not write the pixels of the tile it just placed under `key`: the key
+    // is dropped so the tile is asked for again, and its room stays taken until a rebuild.
+    pub fn forget(self: *Pack, key: u64) void {
+        const slot = self.tiles.fetchRemove(key) orelse return;
+        std.debug.assert(slot.value.asked == self.frames);
+        std.debug.assert(self.used > 0);
+        self.used -= 1;
     }
 
     // Once per frame, after the frame is recorded and before it is shown. Anything but .none
@@ -181,8 +201,10 @@ pub const Pack = struct {
     // The backend could not make the texture a grow asked for and keeps the one it had, emptied:
     // `size` is its side, and the pack never asks to grow again.
     pub fn refuse_grow(self: *Pack, size: u32) void {
-        std.debug.assert(self.tiles.count() == 0 and self.cur_y == 0);
-        std.debug.assert(size < self.size and size > self.tile_max);
+        std.debug.assert(self.tiles.count() == 0);
+        std.debug.assert(self.cur_y == 0);
+        std.debug.assert(size < self.size);
+        std.debug.assert(size > self.tile_max);
         std.debug.assert(std.math.isPowerOfTwo(size));
         self.size = size;
         self.max = size;
@@ -195,7 +217,8 @@ pub const Pack = struct {
         self.row_height = 0;
         self.generation +%= 1;
         self.rebuilt_at = self.frames;
-        std.debug.assert(self.tiles.count() == 0 and self.used == 0);
+        std.debug.assert(self.tiles.count() == 0);
+        std.debug.assert(self.used == 0);
     }
 };
 
@@ -443,6 +466,25 @@ test "a frame that fits ends the hold, so the next starved frame clears at once"
     try testing.expectEqual(@as(u32, 6), ask_moving(&p, a, 2));
     try testing.expectEqual(Rebuild.clear, p.boundary());
     try testing.expectEqual(@as(u32, 2), p.generation);
+}
+
+test "a tile whose pixels could not be written is forgotten and placed again elsewhere" {
+    const a = testing.allocator;
+    var p = Pack.init(.{ .initial = 64, .max = 64 }, false);
+    defer p.deinit(a);
+    try testing.expectEqual(@as(u32, 0), ask(&p, a, 0, 3));
+    const first = p.get(2).?.bounds.origin;
+    p.forget(2);
+    try testing.expect(p.get(2) == null);
+    try testing.expectEqual(@as(u32, 2), p.used);
+    try testing.expectEqual(@as(u32, 2), p.count());
+    p.forget(2); // not held: nothing to do
+    try testing.expectEqual(@as(u32, 2), p.used);
+    // Asked for again it lands in new room: the old room is not handed out twice.
+    const again = p.place(a, 2, 15, 15, ORIGIN).?.bounds.origin;
+    try testing.expect(again.x != first.x or again.y != first.y);
+    try testing.expectEqual(@as(u32, 3), p.used);
+    try testing.expectEqual(Rebuild.none, p.boundary());
 }
 
 test "a refused grow caps the pack at the size it keeps, which is then only cleared" {
