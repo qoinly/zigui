@@ -42,7 +42,9 @@ Most of an app reads correctly from its tree alone:
   the active one selected, and its close button "Close List Posts"), segmented controls
   (tabs, the chosen one selected), `adaptive.choice` and `material.radio` (radio marks),
   `adaptive.toggle` (a switch mark), `material.main_switch` (a switch named by its title, on
-  or off), bottom sheets and alerts (modal dialogs, `cupertino`'s
+  or off), `adaptive.button` and the `cupertino` and `material` capsule buttons under it (a
+  button named by its label; disabled, it stays a button, marked so and inert, and is the
+  same element once enabled), bottom sheets and alerts (modal dialogs, `cupertino`'s
   and `material`'s alike; the Material alert's title is a heading and an action it shows
   disabled is marked so; a sheet's tap
   outside is its dismiss, so VoiceOver's two-finger scrub closes it), `material.app_bar` (its
