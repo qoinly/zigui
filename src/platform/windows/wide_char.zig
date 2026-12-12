@@ -15,7 +15,8 @@ pub fn joined(pending: *u16, unit: u16) ?u21 {
     pending.* = 0;
     if (!low) return unit;
     if (first == 0) return null;
-    std.debug.assert(first >= 0xD800 and first <= 0xDBFF);
+    std.debug.assert(first >= 0xD800);
+    std.debug.assert(first <= 0xDBFF);
     return 0x10000 + ((@as(u21, first) - 0xD800) << 10) + (@as(u21, unit) - 0xDC00);
 }
 

@@ -553,7 +553,10 @@ pub extern "user32" fn CallWindowProcW(
     w: WPARAM,
     l: LPARAM,
 ) callconv(.winapi) LRESULT;
-pub extern "user32" fn LoadCursorW(instance: ?HINSTANCE, name: ResourceName) callconv(.winapi) ?HCURSOR;
+pub extern "user32" fn LoadCursorW(
+    instance: ?HINSTANCE,
+    name: ResourceName,
+) callconv(.winapi) ?HCURSOR;
 pub extern "user32" fn LoadIconW(instance: ?HINSTANCE, name: ResourceName) callconv(.winapi) ?HICON;
 pub extern "user32" fn SetCursor(cursor: ?HCURSOR) callconv(.winapi) ?HCURSOR;
 pub extern "user32" fn ShowCursor(show: BOOL) callconv(.winapi) i32;
@@ -592,7 +595,12 @@ pub extern "user32" fn PeekMessageW(
 
 pub extern "user32" fn SetWindowTextW(hwnd: HWND, text: LPCWSTR) callconv(.winapi) BOOL;
 pub extern "user32" fn GetWindowTextW(hwnd: HWND, buf: LPWSTR, max: i32) callconv(.winapi) i32;
-pub extern "user32" fn PostMessageW(hwnd: ?HWND, msg: UINT, w: WPARAM, l: LPARAM) callconv(.winapi) BOOL;
+pub extern "user32" fn PostMessageW(
+    hwnd: ?HWND,
+    msg: UINT,
+    w: WPARAM,
+    l: LPARAM,
+) callconv(.winapi) BOOL;
 pub extern "user32" fn SendMessageW(
     hwnd: HWND,
     msg: UINT,

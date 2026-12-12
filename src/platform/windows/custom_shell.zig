@@ -624,13 +624,19 @@ pub fn dev_inject_key(ev: KeyEvent) void {
     const target = field orelse g_main_hwnd orelse return;
     if (ev.code == .char) {
         var buf: [2]u16 = undefined;
-        for (wide_char.units(ev.ch, &buf)) |u| _ = win32.PostMessageW(target, win32.WM_CHAR, u, 1);
+        for (wide_char.units(ev.ch, &buf)) |u| dev_post(target, win32.WM_CHAR, u, 1);
         return;
     }
     const vk = vk_for_key_code(ev.code) orelse return;
     // lParam: a repeat count of 1; a key-up also says the key was down and is now released.
-    _ = win32.PostMessageW(target, win32.WM_KEYDOWN, vk, 1);
-    _ = win32.PostMessageW(target, win32.WM_KEYUP, vk, @bitCast(@as(usize, 0xC0000001)));
+    dev_post(target, win32.WM_KEYDOWN, vk, 1);
+    dev_post(target, win32.WM_KEYUP, vk, @bitCast(@as(usize, 0xC0000001)));
+}
+
+// A full queue refuses a message: said in the log, or a script would lose a key unseen.
+fn dev_post(target: win32.HWND, msg: win32.UINT, w: win32.WPARAM, l: win32.LPARAM) void {
+    if (win32.PostMessageW(target, msg, w, l) != 0) return;
+    std.log.scoped(.zigui_type).warn("type: a key was not taken (message {x})", .{msg});
 }
 
 fn vk_for_key_code(code: KeyCode) ?win32.WPARAM {
