@@ -213,7 +213,7 @@ pub const IconSystem = struct {
     // one missing-glyph warning per (Icon, source); render is per-frame, so a
     // raw log would flood. Indexed [native, bundled] by @intFromEnum(source).
     warned: [2]WarnBits = .{ WarnBits.empty, WarnBits.empty },
-    // The last icon asked for was drawn by its source and found no room in the atlas.
+    // The last icon asked for was drawn by its source while the atlas had run out of room.
     no_room: bool = false,
 
     pub fn init(allocator: Allocator, atlas: *MonoAtlas) IconSystem {
@@ -257,12 +257,13 @@ pub const IconSystem = struct {
         return self.insert(key, bitmap);
     }
 
-    // Top-left origin (not glyph baseline) for icons. An icon its source drew and the atlas
-    // had no room for is not a missing glyph: the atlas rebuilds before the frame is shown.
+    // Top-left origin (not glyph baseline) for icons. An icon its source drew that found no
+    // room in a full atlas is not a missing glyph: the atlas rebuilds before the frame is
+    // shown. One refused for any other reason (too large for a tile, no memory) still is.
     fn insert(self: *IconSystem, key: u64, bitmap: ?GlyphBitmap) ?AtlasTile {
         const t = self.atlas.get_or_insert(key, bitmap, .{ .x = 0, .y = 0 });
-        const drawn = if (bitmap) |b| b.width > 0 and b.height > 0 else false;
-        self.no_room = t == null and drawn;
+        const full = if (comptime @hasDecl(MonoAtlas, "starved")) self.atlas.starved() else false;
+        self.no_room = t == null and bitmap != null and full;
         std.debug.assert(!self.no_room or bitmap != null);
         return t;
     }
