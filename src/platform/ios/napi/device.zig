@@ -129,6 +129,7 @@ pub fn network_code() u8 {
 // asks for it and either holds, an opaque view lies over the window.
 
 var g_secure: bool = false;
+var g_scanner: bool = false; // the scanner is up for a code that is a secret
 var g_inactive: bool = false;
 var g_cover: ?Id = null;
 var g_secure_observer: ?Id = null;
@@ -138,6 +139,13 @@ pub fn secure_screen(on: bool) void {
     g_secure = on;
     // Every call, not only on a change: a cover that found no window, or one a missed
     // notification left up, is put right by the next frame.
+    apply_cover();
+}
+
+// The QR scanner asks for the same cover while it shows a secret code, whatever the app asks.
+pub fn secure_scanner(on: bool) void {
+    ensure_secure_observer();
+    g_scanner = on;
     apply_cover();
 }
 
@@ -195,7 +203,7 @@ pub fn covers(secure: bool, inactive: bool, recorded: bool) bool {
 }
 
 fn apply_cover() void {
-    const want = covers(g_secure, g_inactive, captured());
+    const want = covers(g_secure or g_scanner, g_inactive, captured());
     if (want == (g_cover != null)) return;
     if (!want) {
         const cover = g_cover.?;

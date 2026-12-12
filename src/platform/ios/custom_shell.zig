@@ -656,7 +656,8 @@ fn seed_field(
     objc.msg_send(void, f, "setSecureTextEntry:", .{if (secure) objc.YES else objc.NO});
     // A revealed password is still one to the keyboard (UITextContentTypePassword). A secret
     // that is the app's own and no login gets no content type, so the keyboard's password
-    // bar neither offers to fill it nor to save it.
+    // bar neither offers to fill it nor to save it. The kit sets the hint right before every
+    // call for a field that has one; a caller that sets none gets a login field.
     const manager = field_hint.password_manager;
     field_hint.password_manager = true;
     var kind: [16]u8 = undefined;
