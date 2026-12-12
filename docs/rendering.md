@@ -211,7 +211,9 @@ one-byte coverage and one for colour (emoji, app icons). When a tile finds no ro
 frame that asked for it is not shown: the atlas drops every tile and doubles, up to its
 largest size, and the frame is recorded again, rasterising what it draws as the first
 frame of a run does. At its largest size the atlas is cleared instead of grown. Nothing
-is rasterised or allocated for it in the frames between.
+is rasterised or allocated for it in the frames between. A glyph with no ink (a space)
+takes no tile: once its rasteriser has said so it is not asked for again until the
+atlas is rebuilt.
 
 | Platform | Coverage atlas | Colour atlas |
 |---|---|---|

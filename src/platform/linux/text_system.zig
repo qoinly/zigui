@@ -351,7 +351,7 @@ pub const LinuxTextSystem = struct {
         const slot = ft.load_and_render(face, params.glyph_id) orelse return null;
         const w = slot.bitmap.width;
         const h = slot.bitmap.rows;
-        if (w == 0 or h == 0) return null;
+        if (w == 0 or h == 0) return ts.NO_INK; // rendered, and nothing in it: whitespace
         std.debug.assert(@as(u64, w) * @as(u64, h) <= MAX_GLYPH_PIXELS);
         std.debug.assert(slot.bitmap.pitch > 0);
         const src = slot.bitmap.buffer orelse return null;

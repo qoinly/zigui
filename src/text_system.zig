@@ -159,6 +159,50 @@ pub const GlyphKey = extern struct {
     }
 };
 
+// What a rasteriser returns for a glyph that has no ink, as apart from null for a failure.
+pub const NO_INK: GlyphBitmap = .{ .width = 0, .height = 0, .data = &.{} };
+
+// The glyphs known to have no ink, by the key the atlases use (font, glyph, size, scale), so a
+// space is not rasterised again every frame it is on screen: the atlases only hold tiles with
+// pixels. A glyph enters when its rasteriser returned a bitmap with no pixels, never when it
+// returned nothing: a failure remembered would leave a glyph that has ink blank for good.
+pub const NoInk = struct {
+    keys: std.AutoHashMapUnmanaged(u64, void) = .empty,
+    // The atlas generation the keys were learnt in. Nothing a rebuild does changes whether a
+    // glyph has ink; starting over with the atlas keeps one rule for both: what was learnt
+    // from a rasteriser lasts until the tiles learnt from it are dropped.
+    generation: u32 = 0,
+
+    // A few glyphs (space, no-break space, tab) per font and size in use come to tens of keys.
+    // At the limit the set starts over; the keys still in use cost one rasterise each again.
+    pub const LIMIT: u32 = 1024;
+
+    pub fn deinit(self: *NoInk, allocator: Allocator) void {
+        self.keys.deinit(allocator);
+    }
+
+    pub fn has(self: *NoInk, key: u64, generation: u32) bool {
+        if (generation != self.generation) {
+            self.keys.clearRetainingCapacity();
+            self.generation = generation;
+        }
+        std.debug.assert(self.keys.count() <= LIMIT);
+        return self.keys.contains(key);
+    }
+
+    // What the rasteriser answered for `key`. True when the glyph has no ink: there is
+    // nothing to draw, now or the next time.
+    pub fn learn(self: *NoInk, allocator: Allocator, key: u64, bitmap: ?GlyphBitmap) bool {
+        const b = bitmap orelse return false;
+        if (b.width > 0 and b.height > 0) return false;
+        if (self.keys.count() >= LIMIT) self.keys.clearRetainingCapacity();
+        // Not kept when there is no memory: it is rasterised again, as before.
+        self.keys.put(allocator, key, {}) catch {};
+        std.debug.assert(self.keys.count() <= LIMIT);
+        return true;
+    }
+};
+
 pub const AtlasTile = struct {
     texture_id: u32,
     bounds: geometry.Bounds(u32),
@@ -179,6 +223,10 @@ pub const PlatformTextSystem = struct {
             font_size: f32,
             font_id: FontId,
         ) LineLayout,
+        // Null: the glyph could not be rasterised now (no font yet, no memory); it is asked
+        // for again the next frame. NO_INK, or any bitmap with no width or no height: the
+        // glyph has no ink at this size (a space), which is remembered, so say it only when
+        // it is so. Otherwise its pixels.
         rasterize_glyph: *const fn (ptr: *anyopaque, params: RenderGlyphParams) ?GlyphBitmap,
         glyph_raster_bounds: *const fn (
             ptr: *anyopaque,
@@ -379,6 +427,7 @@ pub const TextSystem = struct {
     shape_budget: usize = SHAPE_CACHE_BYTES,
     frame: u32 = 1, // advanced by next_frame; entries remember the last one that read them
     swept: u32 = 0, // the frame of the last eviction sweep: at most one a frame
+    no_ink: NoInk = .{},
 
     pub fn init(allocator: Allocator, device: *anyopaque) TextSystem {
         return .{
@@ -392,6 +441,7 @@ pub const TextSystem = struct {
     pub fn deinit(self: *TextSystem) void {
         self.clear_shape_cache();
         self.shape_cache.deinit();
+        self.no_ink.deinit(self.allocator);
         self.atlas.deinit();
         self.native.deinit();
     }
@@ -673,8 +723,12 @@ pub const TextSystem = struct {
                     continue;
                 }
 
+                if (self.no_ink.has(key_hash, self.atlas.generation())) continue;
+
                 // First encounter: rasterize and route by whether it came back as a color bitmap.
                 const bitmap = self.platform().rasterize_glyph(params);
+                if (self.no_ink.learn(self.allocator, key_hash, bitmap)) continue;
+                if (bitmap == null) continue;
                 const bounds = self.platform().glyph_raster_bounds(params);
                 const colored = if (bitmap) |bm| bm.is_colored else false;
                 if (colored) {
@@ -702,6 +756,46 @@ test "TextStyle.mergeWith inherits when null" {
     const m = a.merge_with(b);
     try std.testing.expect(m.font_size.? == 16);
     try std.testing.expect(m.font_weight.? == .bold);
+}
+
+test "a glyph is known to have no ink only once its rasteriser said so, never after a failure" {
+    const a = std.testing.allocator;
+    var set: NoInk = .{};
+    defer set.deinit(a);
+    // The rasteriser failed (fonts not ready): asked again, however often it fails.
+    try std.testing.expect(!set.learn(a, 7, null));
+    try std.testing.expect(!set.learn(a, 7, null));
+    try std.testing.expect(!set.has(7, 0));
+    // It has ink: nothing to remember here, the atlas holds its tile.
+    const pixels: [15]u8 = @splat(0xff);
+    const ink: GlyphBitmap = .{ .width = 3, .height = 5, .data = &pixels };
+    try std.testing.expect(!set.learn(a, 7, ink));
+    try std.testing.expect(!set.has(7, 0));
+    // No ink, said with a bitmap of no pixels: remembered under its own key only.
+    try std.testing.expect(set.learn(a, 8, NO_INK));
+    try std.testing.expect(set.learn(a, 9, .{ .width = 4, .height = 0, .data = &.{} }));
+    try std.testing.expect(set.has(8, 0) and set.has(9, 0));
+    try std.testing.expect(!set.has(7, 0) and !set.has(10, 0));
+    // An atlas rebuild starts the set over.
+    try std.testing.expect(!set.has(8, 1));
+    try std.testing.expect(!set.has(9, 1));
+    try std.testing.expectEqual(@as(u32, 0), set.keys.count());
+}
+
+test "the set of glyphs with no ink starts over at its limit instead of growing" {
+    const a = std.testing.allocator;
+    var set: NoInk = .{};
+    defer set.deinit(a);
+    var key: u64 = 0;
+    while (key < NoInk.LIMIT) : (key += 1) try std.testing.expect(set.learn(a, key, NO_INK));
+    try std.testing.expectEqual(NoInk.LIMIT, set.keys.count());
+    try std.testing.expect(set.has(0, 0) and set.has(NoInk.LIMIT - 1, 0));
+    try std.testing.expect(set.learn(a, NoInk.LIMIT, NO_INK));
+    try std.testing.expectEqual(@as(u32, 1), set.keys.count());
+    // A key dropped there is only rasterised once more, and found again.
+    try std.testing.expect(!set.has(0, 0));
+    try std.testing.expect(set.learn(a, 0, NO_INK));
+    try std.testing.expect(set.has(0, 0));
 }
 
 test "GlyphKey.fromParams bit-casts font_size" {

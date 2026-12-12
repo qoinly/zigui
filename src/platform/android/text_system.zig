@@ -408,7 +408,7 @@ pub const AndroidTextSystem = struct {
         const str = self.jstring(@intCast(params.glyph_id)) orelse return null;
         defer t.DeleteLocalRef(e, str);
         const tight = self.text_bounds(str);
-        if (tight[2] <= tight[0] or tight[3] <= tight[1]) return null; // whitespace has no ink
+        if (tight[2] <= tight[0] or tight[3] <= tight[1]) return ts.NO_INK; // whitespace
         const b = pad_bounds(tight);
         const w: u32 = @intCast(b[2] - b[0]);
         const h: u32 = @intCast(b[3] - b[1]);
