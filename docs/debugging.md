@@ -90,9 +90,9 @@ the properties `debug.zigui.type`, `debug.zigui.type_ms` and `debug.zigui.type_w
 (a property holds at most 91 bytes); on iOS each one takes the `SIMCTL_CHILD_` prefix. The
 script is cut at 256 bytes (91 from an Android property) and typing stops at the cut. The log
 says `type: N bytes, a key every M ms` when it loads, `type: first key` when the first key goes
-in and `type: done` at the end. Linux (X11
-and Wayland), Android, iOS and macOS type; on Windows it logs
-`type: this platform has no type hook yet`. The soft keyboard has no arrow or Escape keys, so
+in and `type: done` at the end. On Windows the keys are put in the window's own message queue,
+as the keyboard's are, so they arrive whether or not the window is in front. The soft keyboard
+has no arrow or Escape keys, so
 on iOS those reach a focused field not at all and a multi-line editor as key events.
 
 ## Scrolling

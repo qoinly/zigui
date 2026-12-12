@@ -101,11 +101,7 @@ pub fn step(pc: *paint.PaintContext, press_pending: bool) void {
         return;
     };
     std.debug.assert(s.end > at and s.end <= script.len);
-    if (!custom_shell.dev_inject_key(event_of(s.token))) {
-        at = script.len;
-        log.info("type: this platform has no type hook yet", .{});
-        return;
-    }
+    custom_shell.dev_inject_key(event_of(s.token));
     if (at == 0) log.info("type: first key", .{});
     at = s.end;
     std.debug.assert(interval_s > 0);

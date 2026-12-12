@@ -1477,6 +1477,7 @@ test {
         _ = @import("platform/linux/x11_shell.zig");
     }
     _ = @import("dev_type.zig");
+    _ = @import("platform/windows/wide_char.zig");
     _ = @import("frame_stats.zig");
     _ = @import("atlas_pack.zig");
     _ = @import("dev_scroll.zig");

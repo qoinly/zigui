@@ -9,6 +9,8 @@
 // cross-platform paint loop drives.
 
 const std = @import("std");
+const debug = @import("../../debug.zig");
+const wide_char = @import("wide_char.zig");
 const win32 = @import("win32.zig");
 const napi_time = @import("../../napi/time.zig");
 const loop = @import("loop.zig");
@@ -611,6 +613,40 @@ fn key_mods() KeyMods {
     };
 }
 
+// Dev tools (dev_type.zig): a typed key, put in the window's queue as the keyboard's own
+// messages are: for the EDIT child while a native field is up, for the window otherwise. A
+// character goes as its WM_CHAR units; any other key as its key-down and key-up, and the loop's
+// TranslateMessage makes the WM_CHAR a real Enter, Tab, Backspace or Escape brings.
+pub fn dev_inject_key(ev: KeyEvent) void {
+    comptime std.debug.assert(debug.tools);
+    std.debug.assert(ev.code != .char or ev.ch != 0);
+    const field = if (g_field_visible) g_edit else null;
+    const target = field orelse g_main_hwnd orelse return;
+    if (ev.code == .char) {
+        var buf: [2]u16 = undefined;
+        for (wide_char.units(ev.ch, &buf)) |u| _ = win32.PostMessageW(target, win32.WM_CHAR, u, 1);
+        return;
+    }
+    const vk = vk_for_key_code(ev.code) orelse return;
+    // lParam: a repeat count of 1; a key-up also says the key was down and is now released.
+    _ = win32.PostMessageW(target, win32.WM_KEYDOWN, vk, 1);
+    _ = win32.PostMessageW(target, win32.WM_KEYUP, vk, @bitCast(@as(usize, 0xC0000001)));
+}
+
+fn vk_for_key_code(code: KeyCode) ?win32.WPARAM {
+    return switch (code) {
+        .left => win32.VK_LEFT,
+        .right => win32.VK_RIGHT,
+        .up => win32.VK_UP,
+        .down => win32.VK_DOWN,
+        .backspace => win32.VK_BACK,
+        .enter => win32.VK_RETURN,
+        .tab => win32.VK_TAB,
+        .escape => win32.VK_ESCAPE,
+        else => null,
+    };
+}
+
 fn key_code_for_vk(vk: win32.WPARAM) ?KeyCode {
     return switch (vk) {
         win32.VK_LEFT => .left,
@@ -1101,10 +1137,13 @@ fn handle_key_down(hwnd: win32.HWND, w: win32.WPARAM) ?win32.LRESULT {
     return null;
 }
 
+// The first half of a character that arrives as two WM_CHARs (an emoji, a rare ideograph).
+var g_char_pending: u16 = 0;
+
 fn handle_char(hwnd: win32.HWND, w: win32.WPARAM) win32.LRESULT {
     if (g_dispatch) |d| {
         const mods = key_mods();
-        const raw: u21 = @intCast(w & 0x10FFFF);
+        const raw: u21 = wide_char.joined(&g_char_pending, @truncate(w)) orelse return 0;
         const ch: u21 = if (mods.cmd and raw >= 0x01 and raw <= 0x1A) raw + 0x60 else raw;
         const printable = ch >= 0x20 and ch != 0x7F;
         const cmd_letter = mods.cmd and ch >= 'a' and ch <= 'z';

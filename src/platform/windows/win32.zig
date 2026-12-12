@@ -592,6 +592,7 @@ pub extern "user32" fn PeekMessageW(
 
 pub extern "user32" fn SetWindowTextW(hwnd: HWND, text: LPCWSTR) callconv(.winapi) BOOL;
 pub extern "user32" fn GetWindowTextW(hwnd: HWND, buf: LPWSTR, max: i32) callconv(.winapi) i32;
+pub extern "user32" fn PostMessageW(hwnd: ?HWND, msg: UINT, w: WPARAM, l: LPARAM) callconv(.winapi) BOOL;
 pub extern "user32" fn SendMessageW(
     hwnd: HWND,
     msg: UINT,

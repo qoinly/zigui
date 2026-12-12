@@ -136,15 +136,10 @@ pub fn set_field_intercept(on: bool) void {
 }
 
 // Dev tools (dev_type.zig): a key typed into whatever has keyboard focus, through the same path a
-// real key or the keyboard's commit takes. False on Windows, which has no hook yet.
-pub fn dev_inject_key(ev: KeyEvent) bool {
+// real key or the keyboard's commit takes.
+pub fn dev_inject_key(ev: KeyEvent) void {
     std.debug.assert(ev.code != .char or ev.ch != 0);
-    if (comptime builtin.os.tag != .windows) {
-        impl.dev_inject_key(ev);
-        return true;
-    }
-    std.debug.assert(builtin.os.tag == .windows);
-    return false;
+    impl.dev_inject_key(ev);
 }
 
 // Dev tools (the press script's {hide} step): hide the app for 10 s, as Cmd+H does, so a run
