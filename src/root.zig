@@ -1469,6 +1469,7 @@ test {
     _ = @import("material/main_switch.zig");
     _ = @import("qr/qr.zig");
     _ = @import("platform/android/napi/utf8.zig"); // pure helper, host-testable
+    _ = @import("platform/android/napi/secure_cache.zig"); // pure helper, host-testable
     _ = @import("platform/ios/key_filter.zig"); // pure helper, host-testable
     if (builtin.os.tag == .linux and builtin.abi != .android) {
         _ = @import("platform/linux/wayland_shell.zig");

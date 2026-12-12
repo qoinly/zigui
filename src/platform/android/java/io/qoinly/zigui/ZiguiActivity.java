@@ -387,8 +387,9 @@ public class ZiguiActivity extends NativeActivity {
     // Whether the window is kept out of screenshots, recordings, casts and the recent apps
     // picture (napi.device.secure_screen). Static, so an activity made again in this process
     // (a configuration change the manifest does not take) gives its window the same before it
-    // draws; a new process starts with it off.
-    private static boolean secureScreen;
+    // draws; a new process starts with it off. Volatile: set from a native thread, read on the
+    // UI thread in onCreate with nothing else ordering the two.
+    private static volatile boolean secureScreen;
 
     public void setSecureScreen(final boolean on) {
         secureScreen = on;

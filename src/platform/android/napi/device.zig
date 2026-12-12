@@ -5,6 +5,7 @@
 const std = @import("std");
 const jni = @import("../jni.zig");
 const util = @import("util.zig");
+const secure_cache = @import("secure_cache.zig");
 
 const JNIEnv = util.JNIEnv;
 
@@ -182,10 +183,10 @@ var g_secure_screen: ?bool = null;
 
 // ZiguiActivity.setSecureScreen(on): FLAG_SECURE on the activity's window, set or cleared on
 // the UI thread, and kept in a static there so that a window made again for this process starts
-// with it. Cached only once the call went through, so one made before an activity is bound is
-// made again.
+// with it. Cached only once the call went through, so one made before an activity is bound, or
+// one that threw, is made again.
 pub fn secure_screen(on: bool) void {
-    if (g_secure_screen) |last| if (last == on) return;
+    if (!secure_cache.needed(g_secure_screen, on)) return;
     const c = util.ctx() orelse return;
     const env = c.env;
     const t = env.*;
@@ -197,8 +198,10 @@ pub fn secure_screen(on: bool) void {
     };
     var args = [_]jni.jvalue{.{ .z = @intFromBool(on) }};
     t.CallVoidMethodA(env, c.activity, set, &args);
-    g_secure_screen = on;
-    std.debug.assert(g_secure_screen.? == on);
+    const threw = t.ExceptionCheck(env) != 0;
+    if (threw) t.ExceptionClear(env);
+    g_secure_screen = secure_cache.remembered(g_secure_screen, on, threw);
+    std.debug.assert(threw or g_secure_screen.? == on);
 }
 
 // PackageManager.getPackageInfo(packageName, 0).versionName copied into buf - the app's
