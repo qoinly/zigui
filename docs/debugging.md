@@ -124,6 +124,7 @@ frames: wait n 300 min 0.040 p50 0.061 p95 3.512 p99 4.002 max 8.725
 frames: draw n 300 min 0.130 p50 0.244 p95 0.410 p99 0.502 max 0.611
 frames: interval n 299 min 7.902 p50 8.333 p95 8.710 p99 16.664 max 16.701
 frames: key to present n 40 min 19.602 p50 20.110 p95 28.401 p99 28.903 max 29.011
+frames: atlas glyphs 1024 px 412 tiles, color 1024 px 3 tiles, 0 rebuilt
 ```
 
 | Figure | What it covers, in ms |
@@ -133,6 +134,11 @@ frames: key to present n 40 min 19.602 p50 20.110 p95 28.401 p99 28.903 max 29.0
 | `draw` | encoding the frame and submitting it to the GPU, on the CPU |
 | `interval` | from one frame's start to the next's, within a burst |
 | `key to present` | from a key reaching the UI to the first later frame on screen (Metal only) |
+
+The `atlas` line is the glyph and color atlases of the window drawn last (rendering.md): the
+side of each, the tiles it holds, and how many times either was rebuilt since the summary
+before. Two summaries with the same tile counts and no rebuild cover frames that rasterised
+nothing new.
 
 `key to present` ends at the frame's `presentedTime` as Metal reports it. A summary comes every
 300 frames, at a normal exit on macOS and Linux, and for a burst of at least 10 frames once the

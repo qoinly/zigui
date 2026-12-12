@@ -1229,12 +1229,18 @@ pub const PaintContext = struct {
     fn atlases_rebuilt(self: *PaintContext) bool {
         if (comptime !@hasDecl(text_system.MonoAtlas, "boundary")) return false;
         const mono = self.text_system.mono_atlas();
+        const held = self.atlas_note();
         const rebuilt_mono = mono.boundary();
         const rebuilt_color = self.color_atlas.boundary();
         const rebuilt = rebuilt_mono or rebuilt_color;
         const log = std.log.scoped(.zigui_atlas);
-        if (rebuilt) log.info("atlas full: rebuilt (glyphs {d} px, color {d} px), frame " ++
-            "drawn again", .{ mono.get_texture_size(), self.color_atlas.get_texture_size() });
+        if (rebuilt) log.info("atlas full: {d} glyph and {d} color tiles dropped, now {d} px " ++
+            "and {d} px, frame drawn again", .{
+            if (held) |h| h.glyph_tiles else 0,
+            if (held) |h| h.color_tiles else 0,
+            mono.get_texture_size(),
+            self.color_atlas.get_texture_size(),
+        });
         const short = mono.short() or self.color_atlas.short();
         if (short and !self.atlas_short) log.warn("a frame needs more glyphs than the " ++
             "largest atlas holds: some are not drawn", .{});
@@ -1247,6 +1253,21 @@ pub const PaintContext = struct {
             self.renderer.backdrop_cached = false;
         }
         return true;
+    }
+
+    // What the atlases hold, for the log and the frame summary; null on a backend that does
+    // not count its tiles.
+    fn atlas_note(self: *PaintContext) ?frame_stats.Atlases {
+        if (comptime !@hasDecl(text_system.MonoAtlas, "tile_count")) return null;
+        const mono = self.text_system.mono_atlas();
+        std.debug.assert(mono.get_texture_size() > 0);
+        return .{
+            .glyph_px = mono.get_texture_size(),
+            .glyph_tiles = mono.tile_count(),
+            .color_px = self.color_atlas.get_texture_size(),
+            .color_tiles = self.color_atlas.tile_count(),
+            .rebuilds = mono.generation() +% self.color_atlas.generation(),
+        };
     }
 
     // An atlas showed the frame short and will clear once its hold ends. The hold is counted
@@ -1633,7 +1654,10 @@ fn paint_tick_thunk(p: ?*anyopaque) callconv(.c) void {
     const built_ns = if (timed) frame_stats.now_ns() else 0;
     const drawn = s.paint_ctx.draw_frame(frame);
     // A frame dropped for an atlas rebuild is not a drawn frame: the next one is timed.
-    if (timed and drawn) frame_stats.record(begin_ns, built_ns, frame_stats.now_ns());
+    if (timed and drawn) {
+        frame_stats.record(begin_ns, built_ns, frame_stats.now_ns());
+        if (s.paint_ctx.atlas_note()) |a| frame_stats.note_atlases(a);
+    }
     if (converge) {
         s.paint_ctx.request_redraw();
         wants_fast_poll = true;

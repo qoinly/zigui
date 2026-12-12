@@ -197,10 +197,39 @@ fn flush() void {
     summarize("interval", interval_us[0..interval_count]);
     summarize("key to present", key_us[0..key_count]);
     if (key_untimed > 0) log.info("frames: {d} keys not timed", .{key_untimed});
+    if (atlases) |a| log.info("frames: atlas glyphs {d} px {d} tiles, color {d} px {d} tiles, " ++
+        "{d} rebuilt", .{ a.glyph_px, a.glyph_tiles, a.color_px, a.color_tiles, take_rebuilds(a) });
     frame_count = 0;
     interval_count = 0;
     key_count = 0;
     key_untimed = 0;
+}
+
+// The atlases of the window drawn last (docs/rendering.md): each one's side in pixels and the
+// tiles it holds, and the rebuilds of both so far. Two summaries in a row with the same tile
+// counts and no rebuild cover frames that placed no tile.
+pub const Atlases = struct {
+    glyph_px: u32,
+    glyph_tiles: u32,
+    color_px: u32,
+    color_tiles: u32,
+    rebuilds: u32,
+};
+var atlases: ?Atlases = null;
+var rebuilds_summarized: u32 = 0;
+
+pub fn note_atlases(a: Atlases) void {
+    comptime std.debug.assert(debug.tools);
+    std.debug.assert(a.glyph_px > 0 and a.color_px > 0);
+    atlases = a;
+}
+
+// The rebuilds since the last summary, which this call ends.
+fn take_rebuilds(a: Atlases) u32 {
+    const n = a.rebuilds -% rebuilds_summarized;
+    rebuilds_summarized = a.rebuilds;
+    std.debug.assert(a.rebuilds -% rebuilds_summarized == 0);
+    return n;
 }
 
 pub const Summary = struct { count: u32, min: u32, p50: u32, p95: u32, p99: u32, max: u32 };
@@ -341,6 +370,21 @@ test "the summary ranks samples by nearest rank" {
     try testing.expectEqual(@as(u32, 100), s.max);
     var one = [_]u32{7};
     try testing.expectEqual(@as(u32, 7), summary_of(&one).p99);
+}
+
+test "a summary counts the atlas rebuilds since the one before it" {
+    defer rebuilds_summarized = 0;
+    var a: Atlases = .{
+        .glyph_px = 1024,
+        .glyph_tiles = 9,
+        .color_px = 1024,
+        .color_tiles = 0,
+        .rebuilds = 3,
+    };
+    try testing.expectEqual(@as(u32, 3), take_rebuilds(a));
+    try testing.expectEqual(@as(u32, 0), take_rebuilds(a));
+    a.rebuilds = 5;
+    try testing.expectEqual(@as(u32, 2), take_rebuilds(a));
 }
 
 test "a key is timed to the first frame after it that reached the screen" {

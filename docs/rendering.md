@@ -216,10 +216,11 @@ largest size the atlas is cleared instead of grown. Nothing is rasterised or all
 for it in the frames between.
 
 A frame that needs more tiles than the largest atlas holds is shown with the ones that
-did not fit missing, and a warning is logged once. The log names each rebuild:
+did not fit missing, and a warning is logged once. The log names each rebuild, and the
+frame timing summary (debugging.md) says what the atlases hold:
 
 ```text
-atlas full: rebuilt (glyphs 2048 px, color 1024 px), frame drawn again
+atlas full: 657 glyph and 0 color tiles dropped, now 2048 px and 1024 px, frame drawn again
 a frame needs more glyphs than the largest atlas holds: some are not drawn
 ```
 
