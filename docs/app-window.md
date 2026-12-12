@@ -31,6 +31,10 @@ a generic icon. Windows opened later with `open_window` carry the same id. On X1
 the window's `WM_CLASS` (instance and class), which docks match to the `.desktop` file's name or
 its `StartupWMClass`. macOS, Windows and the phones don't read it.
 
+On Windows a window shows the icon its exe carries as icon resource `1`: add a resource file
+with `1 ICON "app.ico"` to the exe (`exe.root_module.addWin32ResourceFile`), and Explorer, the
+taskbar and Alt+Tab show it too. An exe without one gets the system's generic icon.
+
 Use an ASCII reverse-DNS name. X11 reads `WM_CLASS` as Latin-1, and ids longer than 128 bytes are cut,
 which could split a multi-byte character. An empty id stays `"zigui"`.
 

@@ -455,6 +455,8 @@ pub fn open(opts: types.NativeShellOptions) Error!CustomShellHandle {
     };
 }
 
+const APP_ICON_ID = 1;
+
 fn ensure_window_class(instance: win32.HINSTANCE) Error!void {
     if (g_class_registered) return;
     const wc = win32.WNDCLASSEXW{
@@ -464,7 +466,9 @@ fn ensure_window_class(instance: win32.HINSTANCE) Error!void {
         .cbClsExtra = 0,
         .cbWndExtra = 0,
         .hInstance = instance,
-        .hIcon = null,
+        // The app's own icon, when its exe carries one as resource 1; Windows picks the small
+        // one for the title bar and taskbar from the same resource.
+        .hIcon = win32.LoadIconW(instance, win32.make_int_resource(APP_ICON_ID)),
         .hCursor = win32.LoadCursorW(null, win32.make_int_resource(win32.IDC_ARROW)),
         .hbrBackground = null,
         .lpszMenuName = null,

@@ -554,6 +554,7 @@ pub extern "user32" fn CallWindowProcW(
     l: LPARAM,
 ) callconv(.winapi) LRESULT;
 pub extern "user32" fn LoadCursorW(instance: ?HINSTANCE, name: LPCWSTR) callconv(.winapi) ?HCURSOR;
+pub extern "user32" fn LoadIconW(instance: ?HINSTANCE, name: LPCWSTR) callconv(.winapi) ?HICON;
 pub extern "user32" fn SetCursor(cursor: ?HCURSOR) callconv(.winapi) ?HCURSOR;
 pub extern "user32" fn ShowCursor(show: BOOL) callconv(.winapi) i32;
 pub extern "user32" fn SetForegroundWindow(hwnd: HWND) callconv(.winapi) BOOL;
