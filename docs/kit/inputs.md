@@ -102,8 +102,9 @@ suggestions, nothing corrected). Desktop backends ignore it.
   belongs to the app alone and is no login (a recovery phrase, an invite link) pass
   `.password_manager = false`: a backend that tells the platform what a field is for reads
   it as the field starts editing, so that no manager fills the field or offers to save it.
-  Android never offers the kit's editor to autofill, whatever the option says, since one
-  editor serves every field.
+  On iOS the field then gets no password content type, so the keyboard's password bar stays
+  away. Android never offers the kit's editor to autofill, whatever the option says, since
+  one editor serves every field.
 
 - `.number` rejects non-numeric keystrokes. Pass `on_increment` / `on_decrement`
   to render the stepper buttons.

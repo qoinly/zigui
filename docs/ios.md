@@ -176,7 +176,7 @@ call is never a crash:
 | `napi.notifications` | post a local notification, show a toast |
 | `napi.clipboard` | read / write the clipboard |
 | `napi.haptics` | the feedback generators (selection, impact, notification), vibrate |
-| `napi.device` | battery level, charging, connectivity, app version |
+| `napi.device` | battery level, charging, connectivity, app version, a secret kept out of the app switcher and out of recordings (`secure_screen`) |
 | `napi.display` | keep-awake, status-bar style, immersive mode, orientation lock, brightness |
 | `napi.links` | open a URL, share text |
 | `napi.permissions` | query and request camera / mic / photos / notifications / location |

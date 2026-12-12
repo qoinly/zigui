@@ -120,3 +120,106 @@ pub fn network_code() u8 {
     ensure_monitor();
     return @atomicLoad(u8, &g_net, .acquire);
 }
+
+// --- a secret kept from capture ---
+//
+// iOS gives an app no way to refuse a screenshot. What it can do is not be in the picture
+// where one is taken without the user looking at the app: the app switcher's snapshot, taken
+// as the app stops being active, and a recording or a mirror of the screen. While the app
+// asks for it and either holds, an opaque view lies over the window.
+
+var g_secure: bool = false;
+var g_inactive: bool = false;
+var g_cover: ?Id = null;
+var g_secure_observer: ?Id = null;
+
+pub fn secure_screen(on: bool) void {
+    ensure_secure_observer();
+    if (g_secure == on) return;
+    g_secure = on;
+    apply_cover();
+}
+
+fn ensure_secure_observer() void {
+    if (g_secure_observer != null) return;
+    const NSObject = objc.get_class("NSObject") orelse return;
+    const Center = objc.get_class("NSNotificationCenter") orelse return;
+    const cls = objc.objc_allocateClassPair(NSObject, "ZiguiSecureObserver", 0) orelse return;
+    _ = objc.class_addMethod(cls, objc.sel("resigned:"), @ptrCast(&on_resigned), "v@:@");
+    _ = objc.class_addMethod(cls, objc.sel("became:"), @ptrCast(&on_became), "v@:@");
+    _ = objc.class_addMethod(cls, objc.sel("captured:"), @ptrCast(&on_captured), "v@:@");
+    objc.objc_registerClassPair(cls);
+    const obs = objc.msg_send(Id, objc.msg_send(Id, cls, "alloc", .{}), "init", .{});
+    const center = objc.msg_send(Id, Center, "defaultCenter", .{});
+    const pairs = [_]struct { sel: [:0]const u8, name: []const u8 }{
+        .{ .sel = "resigned:", .name = "UIApplicationWillResignActiveNotification" },
+        .{ .sel = "became:", .name = "UIApplicationDidBecomeActiveNotification" },
+        .{ .sel = "captured:", .name = "UIScreenCapturedDidChangeNotification" },
+    };
+    const nothing: ?Id = null;
+    for (pairs) |pair| {
+        var buf: [64]u8 = undefined;
+        const note = util.nsstring(&buf, pair.name) orelse continue;
+        const add = "addObserver:selector:name:object:";
+        objc.msg_send(void, center, add, .{ obs, objc.sel(pair.sel), note, nothing });
+    }
+    g_secure_observer = obs;
+}
+
+fn on_resigned(_: Id, _: objc.Sel, _: Id) callconv(.c) void {
+    g_inactive = true;
+    apply_cover();
+}
+
+fn on_became(_: Id, _: objc.Sel, _: Id) callconv(.c) void {
+    g_inactive = false;
+    apply_cover();
+}
+
+fn on_captured(_: Id, _: objc.Sel, _: Id) callconv(.c) void {
+    apply_cover();
+    cs.request_redraw();
+}
+
+// The screen is being recorded or mirrored (UIScreen.isCaptured).
+fn captured() bool {
+    const UIScreen = objc.get_class("UIScreen") orelse return false;
+    const screen = objc.msg_send(?Id, UIScreen, "mainScreen", .{}) orelse return false;
+    return objc.msg_send(objc.BOOL, screen, "isCaptured", .{}) != 0;
+}
+
+// Whether the cover is up, from what was asked and where the picture could go.
+pub fn covers(secure: bool, inactive: bool, recorded: bool) bool {
+    return secure and (inactive or recorded);
+}
+
+fn apply_cover() void {
+    const want = covers(g_secure, g_inactive, captured());
+    if (want == (g_cover != null)) return;
+    if (!want) {
+        const cover = g_cover.?;
+        objc.msg_send(void, cover, "removeFromSuperview", .{});
+        objc.msg_send(void, cover, "release", .{});
+        g_cover = null;
+        return;
+    }
+    const window = util.key_window() orelse return; // no window yet: nothing to be seen
+    const UIView = objc.get_class("UIView") orelse return;
+    const UIColor = objc.get_class("UIColor") orelse return;
+    const cover = objc.msg_send(Id, objc.msg_send(Id, UIView, "alloc", .{}), "init", .{});
+    objc.msg_send(void, cover, "setFrame:", .{objc.msg_send(objc.NSRect, window, "bounds", .{})});
+    // Follows the window through a rotation: flexible width and height.
+    objc.msg_send(void, cover, "setAutoresizingMask:", .{@as(objc.NSUInteger, 2 | 16)});
+    const black = objc.msg_send(Id, UIColor, "blackColor", .{});
+    objc.msg_send(void, cover, "setBackgroundColor:", .{black});
+    objc.msg_send(void, window, "addSubview:", .{cover});
+    g_cover = cover;
+    std.debug.assert(g_cover != null);
+}
+
+test "the cover is up only while a secret is asked kept and the picture could leave the screen" {
+    try std.testing.expect(!covers(false, true, true));
+    try std.testing.expect(!covers(true, false, false));
+    try std.testing.expect(covers(true, true, false));
+    try std.testing.expect(covers(true, false, true));
+}

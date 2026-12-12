@@ -346,7 +346,9 @@ fn get_label(self: Id, _: Sel) callconv(.c) ?Id {
 fn get_value(self: Id, _: Sel) callconv(.c) ?Id {
     const e = lookup(self) orelse return null;
     const s = g_state.?.snapshot().?;
-    if (e.flags.sensitive) return null;
+    // A secret behind its dots has no value in the tree. One shown on screen is read out like
+    // the text it is: UIKit hands a value to assistive technologies only.
+    if (e.flags.masked) return null;
     if (e.value.len > 0) return ns_string(s.string(e.value));
     // A switch's value, as UISwitch reports it; a toggle trait alone only says "selected".
     if (e.role == .switch_ or e.role == .checkbox) return switch (e.flags.checked) {

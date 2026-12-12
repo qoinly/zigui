@@ -56,7 +56,9 @@ pub fn exclude_from_backup(path: []const u8) bool {
 // casts and the recent apps picture show it black; turning it off clears the flag. It is the
 // app's wanted state, not a counter: call it whenever that state changes, with the same value
 // as often as you like. A window Android makes again for the same process (a configuration
-// change) starts with the state last asked for; a new process starts with it off. On desktop
+// change) starts with the state last asked for; a new process starts with it off. iOS cannot
+// refuse a screenshot: while on, an opaque cover lies over the window when the app is not
+// active (the app switcher's picture) and while the screen is recorded or mirrored. On desktop
 // nothing is done: there a window cannot refuse to be captured. Call it on the UI thread.
 pub fn secure_screen(on: bool) void {
     if (@hasDecl(impl, "secure_screen")) impl.secure_screen(on);

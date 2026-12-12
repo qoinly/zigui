@@ -261,7 +261,9 @@ Any query includes Voice Control, the Accessibility Inspector and `idb`. On iOS 
 a flat list in reading order. VoiceOver's double tap activates, swipe up or down runs an
 element's increment or decrement, the two-finger scrub dismisses a sheet, three-finger swipes
 scroll, and moving onto an element scrolled out of view scrolls it in. A focused text field is
-the real `UITextField` in its place, so VoiceOver edits it like any UIKit field.
+the real `UITextField` in its place, so VoiceOver edits it like any UIKit field. A secret
+behind its dots has no value; one shown on screen is read out like the text it is, though a
+change to it is never announced by itself.
 
 `idb ui describe-all` on a simulator lists what VoiceOver gets; the first call turns the tree
 on, so run it twice.

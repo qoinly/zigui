@@ -20,6 +20,7 @@ const types = @import("../../window/types.zig");
 const geometry = @import("../../geometry.zig");
 const ios_app = @import("app.zig");
 const debug = @import("../../debug.zig");
+const field_hint = @import("../../field_hint.zig");
 
 pub const KeyMods = shell_types.KeyMods;
 pub const FieldKey = shell_types.FieldKey;
@@ -653,9 +654,14 @@ fn seed_field(
         objc.msg_send(void, f, "setTextColor:", .{col});
     }
     objc.msg_send(void, f, "setSecureTextEntry:", .{if (secure) objc.YES else objc.NO});
-    // A revealed password is still one to the keyboard (UITextContentTypePassword).
+    // A revealed password is still one to the keyboard (UITextContentTypePassword). A secret
+    // that is the app's own and no login gets no content type, so the keyboard's password
+    // bar neither offers to fill it nor to save it.
+    const manager = field_hint.password_manager;
+    field_hint.password_manager = true;
     var kind: [16]u8 = undefined;
-    const content: ?objc.Id = if (password) ns_string_stack(&kind, "password") else null;
+    const login = password and manager;
+    const content: ?objc.Id = if (login) ns_string_stack(&kind, "password") else null;
     objc.msg_send(void, f, "setTextContentType:", .{content});
     // A single-line field holds names, URLs, keys and search terms, as on the desktop: iOS's
     // typing aids would rewrite them ("Get" became "Agent"), so they are off.
