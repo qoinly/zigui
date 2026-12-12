@@ -235,8 +235,10 @@ what an app's screens ask for:
   held is shown with its new glyphs missing until the wait ends; a still window keeps
   drawing until then. The wait is counted in frames, two seconds at sixty a second: a
   glyph the atlas refused is not rasterised again until the atlas has room, so a frame
-  with glyphs missing costs what a whole one does. A picture that asks for less than
-  half is taken for another one and gets its clear at once.
+  with glyphs missing costs what a whole one does. Each atlas remembers up to 4096 refused
+  glyphs; past that, the rest are rasterised again at every frame, and such a frame costs
+  what it did before the wait. A picture that asks for less than half is taken for
+  another one and gets its clear at once.
 - Two pictures shown in turn, each filling over half of the largest atlas and sharing
   under half their tiles, clear the atlas at every switch.
 
