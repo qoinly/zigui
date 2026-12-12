@@ -70,10 +70,7 @@ pub fn WinAtlas(comptime format: u32, comptime bpp: u32) type {
         // was rebuilt: every tile is gone, so the frame must not be drawn. Grown or only
         // cleared, the texture goes and the next tile makes one, zeroed, at the pack's size.
         pub fn boundary(self: *Self) bool {
-            if (self.make_failed) self.failed_frames +|= 1 else if (self.texture != null)
-                self.failed_frames = 0;
-            self.retry = self.make_failed and self.failed_frames <= MAKE_RETRIES;
-            self.make_failed = false;
+            self.note_make();
             switch (self.pack.boundary()) {
                 .none => return false,
                 .clear => {},
@@ -125,6 +122,21 @@ pub fn WinAtlas(comptime format: u32, comptime bpp: u32) type {
             return self.retry;
         }
 
+        // At a boundary: what the frame's attempt to make a texture came to.
+        fn note_make(self: *Self) void {
+            if (self.make_failed) {
+                if (self.failed_frames == 0) std.log.scoped(.zigui_atlas).warn(
+                    "no {d} px atlas texture could be made: glyphs are not drawn",
+                    .{self.pack.size},
+                );
+                self.failed_frames +|= 1;
+            } else if (self.texture != null) self.failed_frames = 0;
+            self.retry = self.make_failed and self.failed_frames <= MAKE_RETRIES;
+            self.make_failed = false;
+            std.debug.assert(!self.retry or self.texture == null);
+            std.debug.assert(!self.retry or self.failed_frames > 0);
+        }
+
         pub fn get_or_insert(
             self: *Self,
             key: u64,
@@ -172,7 +184,8 @@ pub fn WinAtlas(comptime format: u32, comptime bpp: u32) type {
         // A texture of the pack's size, every texel zero: an upload never writes a tile's
         // padding, and the sampler is linear, so what is left there shows at a tile's edge.
         fn make_texture(self: *Self) bool {
-            std.debug.assert(self.texture == null and self.srv == null);
+            std.debug.assert(self.texture == null);
+            std.debug.assert(self.srv == null);
             const side: usize = self.pack.size;
             const zeros = self.allocator.alloc(u8, side * side * bpp) catch return false;
             defer self.allocator.free(zeros);
