@@ -41,7 +41,51 @@ pub const apply_cursor = impl.apply_cursor;
 pub const current_shift_down = impl.current_shift_down;
 pub const show_text_field = impl.show_text_field;
 pub const hide_text_field = impl.hide_text_field;
-pub const text_field_value = impl.text_field_value;
+// The focused native field's text, as much of it as `buf` holds. A platform's field may hold
+// more than that and hand back a text cut where the room ran out, inside a character: only
+// whole characters are returned, or the cut bytes would be saved and sent as they are.
+pub fn text_field_value(buf: []u8) []const u8 {
+    const value = impl.text_field_value(buf);
+    return value[0..whole_chars(value)];
+}
+
+// How much of `bytes` is whole UTF-8 characters when the end may have been cut inside one: the
+// length without a trailing lead byte or run of continuation bytes that lacks its rest. Text
+// that was never cut comes back whole.
+pub fn whole_chars(bytes: []const u8) usize {
+    var i = bytes.len;
+    var tail: usize = 0; // continuation bytes seen at the end
+    while (i > 0 and tail < 3 and (bytes[i - 1] & 0xC0) == 0x80) : (i -= 1) tail += 1;
+    if (i == 0) return if (tail == 0) 0 else bytes.len; // no lead byte in reach: not a cut
+    const lead = bytes[i - 1];
+    if (lead < 0x80) return bytes.len; // ASCII before the tail: nothing was cut
+    const want = std.unicode.utf8ByteSequenceLength(lead) catch return bytes.len;
+    return if (tail + 1 < want) i - 1 else bytes.len;
+}
+
+test "a text cut inside a character keeps only its whole characters" {
+    const kanji = "\u{65e5}"; // 3 bytes
+    const emoji = "\u{1f600}"; // 4 bytes
+    try std.testing.expectEqual(@as(usize, 0), whole_chars(""));
+    try std.testing.expectEqual(@as(usize, 3), whole_chars("abc"));
+    try std.testing.expectEqual(@as(usize, 5), whole_chars("ab" ++ kanji));
+    try std.testing.expectEqual(@as(usize, 2), whole_chars("ab" ++ kanji[0..2]));
+    try std.testing.expectEqual(@as(usize, 2), whole_chars("ab" ++ kanji[0..1]));
+    try std.testing.expectEqual(@as(usize, 6), whole_chars("ab" ++ emoji));
+    try std.testing.expectEqual(@as(usize, 2), whole_chars("ab" ++ emoji[0..3]));
+    try std.testing.expectEqual(@as(usize, 2), whole_chars("ab" ++ emoji[0..1]));
+    try std.testing.expectEqual(@as(usize, 4), whole_chars("ab\u{e9}"));
+    try std.testing.expectEqual(@as(usize, 2), whole_chars("ab\xc3"));
+    var all: [258]u8 = undefined; // 86 kanji: a 256-byte buffer cuts the last one
+    for (0..86) |k| @memcpy(all[k * 3 ..][0..3], kanji);
+    for (0..257) |n| {
+        const cut = all[0..n];
+        const kept = whole_chars(cut);
+        try std.testing.expectEqual(@as(usize, 0), kept % 3);
+        try std.testing.expect(cut.len - kept < 3);
+        try std.testing.expect(std.unicode.utf8ValidateSlice(cut[0..kept]));
+    }
+}
 
 // The window took a new theme; a platform that tints system chrome to match follows it.
 pub fn theme_applied(theme: types.Theme) void {
