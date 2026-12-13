@@ -410,6 +410,13 @@ pub extern "kernel32" fn CreateEventW(
 ) callconv(.winapi) ?HANDLE;
 pub extern "kernel32" fn SetEvent(event: HANDLE) callconv(.winapi) BOOL;
 pub extern "kernel32" fn WaitForSingleObject(handle: HANDLE, ms: DWORD) callconv(.winapi) DWORD;
+pub const WAIT_OBJECT_0: DWORD = 0;
+pub extern "kernel32" fn WaitForMultipleObjects(
+    count: DWORD,
+    handles: [*]const HANDLE,
+    wait_all: BOOL,
+    ms: DWORD,
+) callconv(.winapi) DWORD;
 
 // Native file dialogs (comdlg32). lpstrFilter is label/pattern pairs, each
 // NUL-terminated, the whole list double-NUL-terminated.

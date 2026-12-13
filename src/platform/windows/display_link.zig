@@ -46,6 +46,8 @@ pub const DisplayLink = struct {
             slot.running.store(false, .seq_cst);
             // Snap an in-progress idle wait so the join never sits out the cap.
             if (slot.wake_event) |ev| _ = win32.SetEvent(ev);
+            // And a wait for a posted tick's report: a closing window's tick never reports.
+            if (slot.published_event) |ev| _ = win32.SetEvent(ev);
         }
         if (self.thread) |t| {
             t.join();
@@ -118,15 +120,24 @@ fn vsync_loop(token: usize) void {
 
 // The demand of the tick posted last. Waits for it to report, up to the idle cap a
 // time and twice at most (a report that came after an earlier wait gave up leaves the
-// event set once); a tick that never reports (the window is closing) counts as idle.
+// event set once); a tick that never reports (the window is closing, or a system modal
+// loop dropped the posted message) counts as idle. A redraw request ends the wait at once:
+// the tick it is waiting for may never come, and the request wants a frame now.
 fn posted_demand(slot: *loop.VsyncSlot, cap: u32) i32 {
     var tries: u32 = 0;
     while (tries < 2) : (tries += 1) {
         const demand = slot.demand_ms.load(.seq_cst);
         if (demand != loop.DEMAND_PENDING) return demand;
         const ev = slot.published_event orelse return 0; // no event: plain vsync pacing
-        _ = win32.WaitForSingleObject(ev, cap);
+        const wake = slot.wake_event orelse {
+            _ = win32.WaitForSingleObject(ev, cap);
+            if (!slot.running.load(.seq_cst)) return -1;
+            continue;
+        };
+        const both = [2]win32.HANDLE{ ev, wake };
+        const woke = win32.WaitForMultipleObjects(both.len, &both, win32.FALSE, cap);
         if (!slot.running.load(.seq_cst)) return -1;
+        if (woke == win32.WAIT_OBJECT_0 + 1) return 0; // a redraw was asked for: vsync pacing
     }
     const demand = slot.demand_ms.load(.seq_cst);
     return if (demand == loop.DEMAND_PENDING) -1 else demand;
