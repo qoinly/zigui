@@ -6,6 +6,8 @@
 //
 // Syntax: the text as typed, with {enter} {tab} {backspace} {esc} {left} {right} {up} {down}
 // for those keys, and {{ for a literal {. A brace that names no key is typed as written.
+// {next} ends a part: typing stops there until the press script reaches its next {type} step,
+// so a run can type, press something, and type on.
 
 const std = @import("std");
 const debug = @import("debug.zig");
@@ -15,7 +17,8 @@ const paint = @import("window/paint.zig");
 const log = std.log.scoped(.zigui_type);
 
 pub const KeyCode = custom_shell.KeyCode;
-pub const Token = union(enum) { char: u21, key: KeyCode };
+pub const Token = union(enum) { char: u21, key: KeyCode, pause };
+const pause_name = "next";
 pub const Step = struct { token: Token, end: usize };
 
 const specials = [_]struct { name: []const u8, code: KeyCode }{
@@ -39,6 +42,7 @@ pub fn next(text: []const u8, pos: usize) ?Step {
         if (doubled) return .{ .token = .{ .char = '{' }, .end = pos + 2 };
         if (std.mem.indexOfScalarPos(u8, text, pos, '}')) |close| {
             const name = text[pos + 1 .. close];
+            if (std.mem.eql(u8, name, pause_name)) return .{ .token = .pause, .end = close + 1 };
             for (specials) |s| {
                 if (!std.mem.eql(u8, s.name, name)) continue;
                 return .{ .token = .{ .key = s.code }, .end = close + 1 };
@@ -56,6 +60,7 @@ pub fn event_of(t: Token) custom_shell.KeyEvent {
     const ev: custom_shell.KeyEvent = switch (t) {
         .char => |cp| if (cp == '\n') .{ .code = .enter } else .{ .code = .char, .ch = cp },
         .key => |k| .{ .code = k },
+        .pause => unreachable, // a part's end is no key
     };
     std.debug.assert(ev.code != .char or ev.ch != 0 or t.char == 0);
     std.debug.assert(t != .key or ev.code == t.key);
@@ -70,13 +75,25 @@ var at: usize = 0;
 var interval_s: f64 = 0.08;
 var wait_s: f64 = 1; // before the first key, after the press script
 var next_s: f64 = -1;
+// A {next} was reached: the rest waits for the press script's next {type} step.
+var held = false;
+// Whether the press script was mid-presses at the last frame: its arrival at a {type} step (or
+// its end) is the moment a held part goes on.
+var was_pending = false;
 
 // Whether the type script has typed its last key (or has none): a press script's {type} step
 // waits for it.
 pub fn done() bool {
     std.debug.assert(at <= script.len);
     std.debug.assert(loaded or at == 0);
-    return loaded and at >= script.len;
+    return loaded and (held or at >= script.len);
+}
+
+// Whether a held part goes on at this frame: only when the press script has just stopped
+// pressing, which is its arrival at the next {type} step. A step still waiting on the part that
+// was just held is not an arrival.
+pub fn resumes(held_now: bool, pending_before: bool, pending_now: bool) bool {
+    return held_now and pending_before and !pending_now;
 }
 
 // Start of a frame, before the views read the key queue: type the next key when it is due.
@@ -91,7 +108,12 @@ pub fn step(pc: *paint.PaintContext, press_pending: bool) void {
         const ms: u32 = @intFromFloat(interval_s * 1000);
         if (script.len > 0) log.info("type: {d} bytes, a key every {d} ms", .{ script.len, ms });
     }
-    if (at >= script.len) return;
+    if (resumes(held, was_pending, press_pending)) {
+        held = false;
+        next_s = -1;
+    }
+    was_pending = press_pending;
+    if (at >= script.len or held) return;
     next_s = due_s(next_s, pc.now_s, press_pending, wait_s);
     if (next_s < 0) return;
     if (pc.now_s < next_s) return pc.request_redraw_after(next_s - pc.now_s);
@@ -101,6 +123,12 @@ pub fn step(pc: *paint.PaintContext, press_pending: bool) void {
         return;
     };
     std.debug.assert(s.end > at and s.end <= script.len);
+    if (s.token == .pause) {
+        at = s.end;
+        held = at < script.len;
+        log.info("type: part done", .{});
+        return pc.request_redraw();
+    }
     custom_shell.dev_inject_key(event_of(s.token));
     if (at == 0) log.info("type: first key", .{});
     at = s.end;
@@ -132,6 +160,14 @@ test "the first key waits from the end of the press script, not from launch" {
     try testing.expectEqual(@as(f64, 7.0), due_s(due, 6.5, false, 1)); // a set time holds
 }
 
+test "a held part goes on when the presses stop at the next type step, not while its own step waits" {
+    try testing.expect(!resumes(true, false, false)); // just held: its own {type} step still waits
+    try testing.expect(!resumes(true, false, true)); // the press script moved on to its presses
+    try testing.expect(!resumes(true, true, true)); // still pressing
+    try testing.expect(resumes(true, true, false)); // arrived at the next {type} step
+    try testing.expect(!resumes(false, true, false)); // nothing held
+}
+
 test "the type script reads text, named keys and a doubled brace" {
     const t = "a{enter}é{{x}{nope}{tab}";
     var p: usize = 0;
@@ -150,6 +186,8 @@ test "the type script reads text, named keys and a doubled brace" {
     try testing.expectEqual(want.len, n);
     for (want, got[0..n]) |w, g| try testing.expectEqualDeep(w, g);
     try testing.expectEqual(@as(?Step, null), next("\xff", 0)); // not UTF-8: stop
+    try testing.expectEqual(Token.pause, next("ab{next}cd", 2).?.token);
+    try testing.expectEqual(@as(usize, 8), next("ab{next}cd", 2).?.end);
 }
 
 test "a typed newline is the Enter key, everything else a character" {
