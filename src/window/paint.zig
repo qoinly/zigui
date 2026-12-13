@@ -932,6 +932,9 @@ pub const PaintContext = struct {
 
     fn press_at(self: *PaintContext, x: f32, y: f32) void {
         debug.note_input();
+        // A capture still held at a new press lost its release (the system kept it): end that
+        // drag first, so the press is a press to whatever it lands on, not a move of the old.
+        if (!touch_input and self.drag_cb != null) self.end_capture();
         self.mouse_x = x;
         self.mouse_y = y;
         self.mouse_inside = true;
@@ -1030,12 +1033,24 @@ pub const PaintContext = struct {
         const cancel = if (touch_input and self.touch_cancelled) self.drag_cancel_cb else null;
         if (cancel) |cb| cb(self.drag_ctx) else if (self.drag_end_cb) |cb| cb(self.drag_ctx);
         self.touch_cancelled = false;
+        self.clear_capture();
+        self.renderer.request_redraw();
+    }
+
+    // Ends a drag whose release never came, as a release would.
+    fn end_capture(self: *PaintContext) void {
+        std.debug.assert(self.drag_cb != null);
+        if (self.drag_end_cb) |cb| cb(self.drag_ctx);
+        self.touch_cancelled = false;
+        self.clear_capture();
+    }
+
+    fn clear_capture(self: *PaintContext) void {
         self.drag_cb = null;
         self.drag_ctx = null;
         self.drag_end_cb = null;
         self.drag_cancel_cb = null;
         self.drag_yields = false;
-        self.renderer.request_redraw();
     }
 
     // Touch has no separate wheel: a finger drag scrolls the region under it,
