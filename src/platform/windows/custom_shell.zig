@@ -1498,7 +1498,7 @@ fn seed_text_field(edit: win32.HWND, initial: []const u8, secure: bool, id: u32)
         request_redraw();
         return;
     }
-    var wbuf: [512]u16 = undefined;
+    var wbuf: [FIELD_UNITS_BUF]u16 = undefined;
     // The conversion writes without checking its room: text past what the buffer holds is cut
     // at a whole character first.
     const fits = initial[0..wide_char.cut_to(initial, wbuf.len - 1)];
@@ -1576,7 +1576,7 @@ pub fn text_field_replace(a: usize, b: usize, text: []const u8) void {
     // A replacement that would run past what a field holds is not made at all: cut by the
     // limits below, a completion would leave half a name behind.
     if (!replacement_fits(value, lo, hi, text)) return;
-    var wide: [512]u16 = undefined;
+    var wide: [FIELD_UNITS_BUF]u16 = undefined;
     // The conversion writes without checking its room: a replacement that doesn't fit is not
     // made at all, rather than made in part.
     if (wide_char.units_of(text) > wide.len - 1) return;
@@ -1600,17 +1600,19 @@ fn replacement_fits(value: []const u8, lo: usize, hi: usize, text: []const u8) b
     return bytes <= FIELD_BYTES_MAX and units <= FIELD_UNITS_LIMIT;
 }
 
-// How many characters the EDIT child takes: a kit field's 256 bytes, less one, in ASCII.
-const FIELD_UNITS_LIMIT = 255;
+// How many characters the EDIT child takes: a kit field's bytes, less one, in ASCII.
+const FIELD_UNITS_LIMIT = FIELD_BYTES_MAX - 1;
+// A buffer for a field's text in UTF-16: every character it can hold, and the terminator.
+const FIELD_UNITS_BUF = FIELD_BYTES_MAX + 1;
 // What a kit field holds, in bytes of UTF-8 (the kit's TextField.buf). The control counts
 // characters, so text of more than a byte a character is held to this after each edit.
-const FIELD_BYTES_MAX = 256;
+const FIELD_BYTES_MAX = @import("../../field_size.zig").BYTES;
 
 // After an edit: when the text no longer fits a field as UTF-8, what was just typed or pasted
 // (the characters before the caret) is taken out again, so the field never shows text the app
 // cannot hold. Straight to the control's own procedure: this is no edit of the person's.
 fn keep_field_room(edit: win32.HWND, own: win32.WNDPROC) void {
-    var wide: [512]u16 = undefined;
+    var wide: [FIELD_UNITS_BUF]u16 = undefined;
     const got = win32.GetWindowTextW(edit, @ptrCast(&wide), @intCast(wide.len));
     if (got <= 0) return;
     const text = wide[0..@intCast(got)];
@@ -1629,13 +1631,13 @@ fn keep_field_room(edit: win32.HWND, own: win32.WNDPROC) void {
     _ = win32.CallWindowProcW(own, edit, win32.EM_REPLACESEL, 0, @bitCast(@intFromPtr(&nothing)));
 }
 
-// A field's text as UTF-8 never exceeds this: 511 UTF-16 units of at most 3 bytes each (a
-// pair of units is 4 bytes for 2).
-const FIELD_UTF8_MAX = 511 * 3;
+// Room for a field's text as UTF-8: the control is held to this after every edit, and a read
+// in between is cut to it.
+const FIELD_UTF8_MAX = FIELD_BYTES_MAX;
 
 pub fn text_field_value(buf: []u8) []const u8 {
     const edit = g_edit orelse return "";
-    var wbuf: [512]u16 = undefined;
+    var wbuf: [FIELD_UNITS_BUF]u16 = undefined;
     const wlen = win32.GetWindowTextW(edit, @ptrCast(&wbuf), @intCast(wbuf.len));
     if (wlen <= 0) return "";
     // The EDIT can hold more than the caller has room for: what fits, cut at a character.

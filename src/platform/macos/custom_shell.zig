@@ -46,7 +46,8 @@ const NSEdgeInsets = extern struct {
     right: CGFloat,
 };
 
-const MAX_NSSTRING_BYTES: usize = 512;
+// Room for a field's whole text and its terminator.
+const MAX_NSSTRING_BYTES: usize = @import("../../field_size.zig").BYTES + 1;
 
 pub const Error = error{
     NoNSWindowClass,

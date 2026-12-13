@@ -10,7 +10,7 @@ const jni = @import("jni.zig");
 const utf8 = @import("napi/utf8.zig");
 const custom_shell = @import("custom_shell.zig");
 
-pub const FIELD_BUF_MAX: usize = 256;
+pub const FIELD_BUF_MAX: usize = @import("../../field_size.zig").BYTES; // the kit's TextField
 
 var g_buf: [FIELD_BUF_MAX]u8 = undefined;
 var g_len: usize = 0;

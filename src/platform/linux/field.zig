@@ -9,7 +9,7 @@ const shell_types = @import("shell_types.zig");
 
 const KeyEvent = shell_types.KeyEvent;
 
-pub const FIELD_BUF_MAX: usize = 256; // matches the kit TextField buffer
+pub const FIELD_BUF_MAX: usize = @import("../../field_size.zig").BYTES; // the kit's TextField
 
 // The arms' clipboard entry points, kept as a vtable so the engine never
 // imports either arm.

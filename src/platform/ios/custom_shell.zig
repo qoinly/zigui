@@ -394,7 +394,7 @@ const keyboard_type_number_pad: objc.NSInteger = 4;
 // UITextAutocorrectionTypeNo and its kin (spelling, smart quotes, smart dashes).
 const type_no: objc.NSInteger = 1;
 const capitalize_none: objc.NSInteger = 0;
-const field_buf_max: usize = 256;
+const field_buf_max: usize = @import("../../field_size.zig").BYTES; // the kit's TextField
 
 fn ensure_field(view: objc.Id) ?objc.Id {
     std.debug.assert(@intFromPtr(view) != 0);

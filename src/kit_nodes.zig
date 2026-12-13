@@ -52,6 +52,7 @@ const color = @import("color.zig");
 const callbacks = @import("callbacks.zig");
 const custom_paint = @import("window/paint.zig");
 const custom_shell = @import("custom_shell.zig");
+const field_size = @import("field_size.zig");
 const theme_resolve = @import("kit/theme_resolve.zig");
 const primitives = @import("primitives.zig");
 const frame_mod = @import("frame.zig");
@@ -1822,7 +1823,7 @@ const SidebarSpec = struct {
 // A live single-line text field: the caller owns the buffer; when focused the
 // node drives the native editor over its rect and polls the typed value back.
 pub const TextField = struct {
-    buf: [256]u8 = undefined,
+    buf: [field_size.BYTES]u8 = undefined,
     len: usize = 0,
 
     pub fn slice(self: *const TextField) []const u8 {
@@ -1940,7 +1941,7 @@ fn edit_begin(
 // value asks for one more frame, so what the view derives from it (search results, a
 // filtered list) catches up now instead of at the next caret blink or input.
 fn pull_value(pc: *custom_paint.PaintContext, field: *TextField) void {
-    var tmp: [256]u8 = undefined;
+    var tmp: [field_size.BYTES]u8 = undefined;
     const value = pc.text_field_value(&tmp);
     std.debug.assert(value.len <= tmp.len);
     std.debug.assert(field.len <= field.buf.len);
@@ -2025,7 +2026,7 @@ fn draw_field_overlay(
     std.debug.assert(!custom_shell.text_field_native_paint);
     // A secure field must never paint its plaintext; bullets carry the same
     // caret/selection offsets because the mask is per-codepoint.
-    var mask_buf: [256 * 3]u8 = undefined;
+    var mask_buf: [field_size.BYTES * 3]u8 = undefined;
     const secure = custom_shell.text_field_secure();
     const shown_value = if (secure)
         field_mask(value, &mask_buf)
@@ -2110,11 +2111,11 @@ fn render_field_runs(
     if (i < value.len) _ = try label_render.render(b, pen, top, value[i..], base);
 }
 
-// One U+2022 (3 bytes) per codepoint; a 256-byte value caps the buffer.
-fn field_mask(value: []const u8, buf: *[256 * 3]u8) []const u8 {
+// One U+2022 (3 bytes) per codepoint; a field's own size caps the buffer.
+fn field_mask(value: []const u8, buf: *[field_size.BYTES * 3]u8) []const u8 {
     const dot = "\u{2022}";
     const n = std.unicode.utf8CountCodepoints(value) catch value.len;
-    const count = @min(n, 256);
+    const count = @min(n, field_size.BYTES);
     var i: usize = 0;
     while (i < count) : (i += 1) @memcpy(buf[i * 3 .. i * 3 + 3], dot);
     return buf[0 .. count * 3];
