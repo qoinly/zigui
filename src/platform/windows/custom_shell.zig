@@ -1447,11 +1447,39 @@ fn place_text_field(edit: win32.HWND, x: f32, y: f32, w: f32, h: f32, scale: f32
     );
 }
 
+// The face the hidden EDIT lays its text out in: the field's own (a mono URL), else the
+// system UI face the kit draws a plain field in. Nothing the EDIT paints is seen; its layout
+// still places the caret a click or an arrow key lands on, and the IME window beside it.
+const EDIT_FACE_MAX = 32; // LOGFONT's face name holds 32 units, the terminator included
+var g_edit_face: [EDIT_FACE_MAX:0]u16 = init: {
+    var face: [EDIT_FACE_MAX:0]u16 = @splat(0);
+    for ("Segoe UI", 0..) |c, i| face[i] = c;
+    break :init face;
+};
+var g_edit_face_changed = false;
+
+pub fn text_field_face(family: ?[]const u8) void {
+    var face: [EDIT_FACE_MAX:0]u16 = @splat(0);
+    const name = family orelse "Segoe UI";
+    // A family that doesn't fit a face name stays on the UI face rather than a cut-off name.
+    const fits = name.len < EDIT_FACE_MAX and wide_char.fits(name, EDIT_FACE_MAX - 1);
+    const use = if (fits) name else "Segoe UI";
+    const n = std.unicode.utf8ToUtf16Le(face[0 .. EDIT_FACE_MAX - 1], use) catch 0;
+    std.debug.assert(n < EDIT_FACE_MAX);
+    if (std.mem.eql(u16, face[0..], g_edit_face[0..])) return;
+    g_edit_face = face;
+    g_edit_face_changed = true;
+    const edit = g_edit orelse return;
+    if (g_edit_font_px > 0) update_text_field_font(edit, g_edit_font_px);
+}
+
 fn update_text_field_font(edit: win32.HWND, font_px: i32) void {
     std.debug.assert(@intFromPtr(edit) != 0);
     std.debug.assert(font_px > 0);
-    if (font_px == g_edit_font_px) return;
+    if (font_px == g_edit_font_px and !g_edit_face_changed and g_edit_font != null) return;
     if (g_edit_font) |f| _ = win32.DeleteObject(@ptrCast(f));
+    // DEFAULT_CHARSET: GDI then links the face to the system's fonts for a character it lacks,
+    // instead of holding the text to one code page.
     g_edit_font = win32.CreateFontW(
         -font_px,
         0,
@@ -1461,14 +1489,15 @@ fn update_text_field_font(edit: win32.HWND, font_px: i32) void {
         0,
         0,
         0,
+        win32.DEFAULT_CHARSET,
         0,
         0,
         0,
         0,
-        0,
-        win32.L("Segoe UI"),
+        &g_edit_face,
     );
     g_edit_font_px = font_px;
+    g_edit_face_changed = false;
     if (g_edit_font) |f| _ = win32.SendMessageW(edit, win32.WM_SETFONT, @intFromPtr(f), 1);
 }
 
@@ -1533,6 +1562,27 @@ pub fn register_window_close(cb: WindowCloseFn, ctx: *anyopaque) void {
 var g_field_window: ?win32.HWND = null;
 var g_field_scale: f32 = 1;
 var g_field_line_h: f32 = 0;
+
+// The focused field's selection as byte offsets into its text, start first; equal when
+// nothing is selected. The kit draws the band from it.
+pub fn text_field_selection() [2]usize {
+    const edit = g_edit orelse return .{ 0, 0 };
+    if (!g_field_visible) return .{ 0, 0 };
+    var start: win32.DWORD = 0;
+    var end: win32.DWORD = 0;
+    _ = win32.SendMessageW(edit, win32.EM_GETSEL, @intFromPtr(&start), @bitCast(@intFromPtr(&end)));
+    var buf: [FIELD_UTF8_MAX]u8 = undefined;
+    const value = text_field_value(&buf);
+    const a = wide_char.byte_at(value, @min(start, end));
+    const b = wide_char.byte_at(value, @max(start, end));
+    std.debug.assert(a <= b and b <= value.len);
+    return .{ a, b };
+}
+
+// Whether the focused field masks what it holds: the kit then draws bullets, not the text.
+pub fn text_field_secure() bool {
+    return g_field_visible and g_active_secure;
+}
 
 // The caret of the focused field as a byte offset into its text (the end of a selection).
 pub fn text_field_caret() usize {

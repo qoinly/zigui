@@ -88,6 +88,10 @@ pub fn register_app_font(path: []const u8) bool {
         return false;
     }
     g_app_fonts_added = true;
+    // GDI too, private to this process: the focused field's hidden EDIT lays its text out in
+    // the field's own face, so its caret and the IME window line up with what the kit draws.
+    // A failure only leaves the EDIT on its fallback face.
+    _ = win32.AddFontResourceExW(@ptrCast(&wbuf), win32.FR_PRIVATE, null);
     return true;
 }
 

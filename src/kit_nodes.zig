@@ -2024,6 +2024,8 @@ fn draw_field_overlay(
     caret_index_out: ?*usize,
 ) RenderError!void {
     std.debug.assert(!custom_shell.text_field_native_paint);
+    // A hidden editor that lays the text out itself (Windows) does it in the face drawn here.
+    custom_shell.text_field_face(font);
     // A secure field must never paint its plaintext; bullets carry the same
     // caret/selection offsets because the mask is per-codepoint.
     var mask_buf: [field_size.BYTES * 3]u8 = undefined;

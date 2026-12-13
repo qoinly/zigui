@@ -137,8 +137,10 @@ pub fn color_text_field(
 
 // Whether the platform's text-field overlay paints itself (a real native
 // control floats above the surface). When false the platform owns only the
-// editing state and the kit draws the value, caret, and selection.
-pub const text_field_native_paint = builtin.os.tag != .linux;
+// editing state and the kit draws the value, caret, and selection. Windows is
+// one of the latter: its EDIT child sits under the DirectComposition surface,
+// which is composed above child windows, so nothing it paints is seen.
+pub const text_field_native_paint = builtin.os.tag == .macos or builtin.os.tag == .ios;
 
 pub fn text_field_caret() usize {
     return switch (builtin.os.tag) {
@@ -223,11 +225,23 @@ pub fn text_field_replace(a: usize, b: usize, text: []const u8) void {
 }
 
 pub fn text_field_selection() [2]usize {
-    return if (builtin.os.tag == .linux) impl.text_field_selection() else .{ 0, 0 };
+    return switch (builtin.os.tag) {
+        .linux, .windows => impl.text_field_selection(),
+        else => .{ 0, 0 },
+    };
+}
+
+// The face a focused kit-drawn field is drawn in (null: the UI face), for a backend whose
+// hidden editor lays the text out itself (Windows): its caret then matches the drawn one.
+pub fn text_field_face(family: ?[]const u8) void {
+    if (builtin.os.tag == .windows) impl.text_field_face(family);
 }
 
 pub fn text_field_secure() bool {
-    return if (builtin.os.tag == .linux) impl.text_field_secure() else false;
+    return switch (builtin.os.tag) {
+        .linux, .windows => impl.text_field_secure(),
+        else => false,
+    };
 }
 
 pub const pasteboard_read_into = impl.pasteboard_read_into;
