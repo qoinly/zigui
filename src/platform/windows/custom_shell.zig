@@ -1313,7 +1313,7 @@ fn ensure_edit(parent: win32.HWND) ?win32.HWND {
     );
     if (g_edit) |e| {
         subclass_edit(e);
-        // The kit's fields hold 256 bytes. Without a limit of its own the control takes any
+        // The kit's fields hold a fixed size. Without a limit of its own the control takes any
         // length, and what the app reads back is then cut short of what the person sees.
         _ = win32.SendMessageW(e, win32.EM_LIMITTEXT, FIELD_UNITS_LIMIT, 0);
     }
