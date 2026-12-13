@@ -77,9 +77,8 @@ var wait_s: f64 = 1; // before the first key, after the press script
 var next_s: f64 = -1;
 // A {next} was reached: the rest waits for the press script's next {type} step.
 var held = false;
-// Whether the press script was mid-presses at the last frame: its arrival at a {type} step (or
-// its end) is the moment a held part goes on.
-var was_pending = false;
+// The {type} step the held part was typed for: the rest goes on at another one.
+var held_step: ?usize = null;
 
 // Whether the type script has typed its last key (or has none): a press script's {type} step
 // waits for it.
@@ -89,16 +88,18 @@ pub fn done() bool {
     return loaded and (held or at >= script.len);
 }
 
-// Whether a held part goes on at this frame: only when the press script has just stopped
-// pressing, which is its arrival at the next {type} step. A step still waiting on the part that
-// was just held is not an arrival.
-pub fn resumes(held_now: bool, pending_before: bool, pending_now: bool) bool {
-    return held_now and pending_before and !pending_now;
+// Whether a held part goes on at this frame: when the press script stands at a {type} step
+// other than the one the part before it was typed for. The same step, still waiting on that
+// part, is not a new one, and with no {type} step to stand at nothing goes on.
+pub fn resumes(held_now: bool, typed_for: ?usize, step_now: ?usize) bool {
+    const now = step_now orelse return false;
+    if (!held_now) return false;
+    return typed_for == null or typed_for.? != now;
 }
 
 // Start of a frame, before the views read the key queue: type the next key when it is due.
 // `press_pending` holds typing back while a press script is still running.
-pub fn step(pc: *paint.PaintContext, press_pending: bool) void {
+pub fn step(pc: *paint.PaintContext, press_pending: bool, type_step: ?usize) void {
     if (comptime !debug.tools) return;
     if (!loaded) {
         loaded = true;
@@ -108,11 +109,10 @@ pub fn step(pc: *paint.PaintContext, press_pending: bool) void {
         const ms: u32 = @intFromFloat(interval_s * 1000);
         if (script.len > 0) log.info("type: {d} bytes, a key every {d} ms", .{ script.len, ms });
     }
-    if (resumes(held, was_pending, press_pending)) {
+    if (resumes(held, held_step, type_step)) {
         held = false;
         next_s = -1;
     }
-    was_pending = press_pending;
     if (at >= script.len or held) return;
     next_s = due_s(next_s, pc.now_s, press_pending, wait_s);
     if (next_s < 0) return;
@@ -126,7 +126,14 @@ pub fn step(pc: *paint.PaintContext, press_pending: bool) void {
     if (s.token == .pause) {
         at = s.end;
         held = at < script.len;
-        log.info("type: part done", .{});
+        held_step = type_step;
+        if (!held) {
+            log.info("type: done", .{});
+        } else if (type_step == null) {
+            // Typed with no {type} step standing: only a later one can let the rest go on.
+            const why = "the rest waits for a {type} step in the press script";
+            log.info("type: part done, {s}", .{why});
+        } else log.info("type: part done", .{});
         return pc.request_redraw();
     }
     custom_shell.dev_inject_key(event_of(s.token));
@@ -160,12 +167,13 @@ test "the first key waits from the end of the press script, not from launch" {
     try testing.expectEqual(@as(f64, 7.0), due_s(due, 6.5, false, 1)); // a set time holds
 }
 
-test "a held part goes on when the presses stop at the next type step, not while its own step waits" {
-    try testing.expect(!resumes(true, false, false)); // just held: its own {type} step still waits
-    try testing.expect(!resumes(true, false, true)); // the press script moved on to its presses
-    try testing.expect(!resumes(true, true, true)); // still pressing
-    try testing.expect(resumes(true, true, false)); // arrived at the next {type} step
-    try testing.expect(!resumes(false, true, false)); // nothing held
+test "a held part goes on at another type step, never at its own or with none" {
+    try testing.expect(!resumes(true, 12, 12)); // its own step, still waiting on it
+    try testing.expect(!resumes(true, 12, null)); // the press script is pressing
+    try testing.expect(resumes(true, 12, 30)); // the next step, a press or none between
+    try testing.expect(resumes(true, null, 30)); // typed before any step: the first one resumes it
+    try testing.expect(!resumes(true, null, null)); // no press script at all
+    try testing.expect(!resumes(false, 12, 30)); // nothing held
 }
 
 test "the type script reads text, named keys and a doubled brace" {

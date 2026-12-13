@@ -838,6 +838,14 @@ pub fn press_pending() bool {
     return press_loaded and press_pos < press_text.len and !is_type_step(press_text, press_pos);
 }
 
+// Where in the press script its current {type} step is, or null when it is not at one. Each
+// step has its own place, so the type script can tell a new step from the one it last typed for.
+pub fn press_type_at() ?usize {
+    if (comptime !debug.tools) return null;
+    if (!press_loaded or press_pos >= press_text.len) return null;
+    return if (is_type_step(press_text, press_pos)) press_pos else null;
+}
+
 // Whether the press script has made its last step (or has none, or never starts).
 pub fn press_finished() bool {
     // Without the semantics layer a press script never runs.

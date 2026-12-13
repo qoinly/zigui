@@ -257,7 +257,7 @@ pub fn WindowRunner(comptime State: type, comptime views: Views(State)) type {
             keyboard_frame_start(pc, raw.height);
             // A typed key joins this frame's key queue before the views read it, as a real
             // key from between frames does (the queue is cleared once the frame is built).
-            if (comptime debug.tools) dev_type.step(pc, semantics.press_pending());
+            if (comptime debug.tools) dev_type.step(pc, semantics.press_pending(), semantics.press_type_at());
             if (comptime debug.tools) {
                 dev_scroll.step(pc, semantics.press_finished() and dev_type.done());
             }

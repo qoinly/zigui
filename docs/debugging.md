@@ -78,7 +78,9 @@ hands over early: typing starts there, and the presses after it run once the las
 (`Orders|Pre-request script|{type}|Send` focuses an editor, types, then sends). A `{next}` in
 the type script ends a part: typing stops there and goes on at the press script's next `{type}`
 step, so one run can type, press and type again (`ZIGUI_PRESS="Password|{type}|Show
-password|{type}"` with `ZIGUI_TYPE="abc{next}def"`):
+password|{type}"` with `ZIGUI_TYPE="abc{next}def"`). Two `{type}` steps in a row type two parts
+one after the other. With no `{type}` step left to reach, the rest is never typed, and the log
+says so:
 
 ```sh
 ZIGUI_TYPE_WAIT_MS=5000 ZIGUI_TYPE='const id = dover.uu{enter}.v4();{enter}' ./app
