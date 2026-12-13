@@ -58,6 +58,29 @@ pub fn units_of(text: []const u8) usize {
     return n;
 }
 
+// Whether `text` (UTF-8) converts into `room` UTF-16 units. std's conversion writes without
+// checking its room, so every fixed buffer asks this, or cuts with byte_at, first.
+pub fn fits(text: []const u8, room: usize) bool {
+    return units_of(text) <= room;
+}
+
+// The longest start of `text` (UTF-8) that converts into `room` UTF-16 units: its length in
+// bytes, between characters. What a fixed buffer cuts a too-long text to.
+pub fn cut_to(text: []const u8, room: usize) usize {
+    var n: usize = 0;
+    var i: usize = 0;
+    while (i < text.len) {
+        const len = std.unicode.utf8ByteSequenceLength(text[i]) catch 1;
+        const step = if (i + len <= text.len) len else 1;
+        const takes: usize = if (step == 4) 2 else 1;
+        if (n + takes > room) break;
+        n += takes;
+        i += step;
+    }
+    std.debug.assert(n <= room);
+    return i;
+}
+
 // The byte offset in `text` (UTF-8) that `count` UTF-16 units reach, never inside a character
 // and never past the end.
 pub fn byte_at(text: []const u8, count: usize) usize {
@@ -79,7 +102,9 @@ test "byte offsets and UTF-16 units agree across plain, accented, CJK and emoji 
     const text = "a\u{e9}\u{65e5}\u{1f600}z"; // 1 + 2 + 3 + 4 + 1 bytes; 1 + 1 + 1 + 2 + 1 units
     try testing.expectEqual(@as(usize, 6), units_of(text));
     try testing.expectEqual(@as(usize, 0), units_of(""));
-    const offsets = [_][2]usize{ .{ 0, 0 }, .{ 1, 1 }, .{ 2, 3 }, .{ 3, 6 }, .{ 5, 10 }, .{ 6, 11 } };
+    const offsets = [_][2]usize{
+        .{ 0, 0 }, .{ 1, 1 }, .{ 2, 3 }, .{ 3, 6 }, .{ 5, 10 }, .{ 6, 11 },
+    };
     for (offsets) |p| {
         try testing.expectEqual(p[1], byte_at(text, p[0]));
         try testing.expectEqual(p[0], units_of(text[0..p[1]]));
@@ -87,6 +112,18 @@ test "byte offsets and UTF-16 units agree across plain, accented, CJK and emoji 
     try testing.expectEqual(@as(usize, 10), byte_at(text, 4)); // half an emoji: on to its end
     try testing.expectEqual(@as(usize, 11), byte_at(text, 99));
     try testing.expectEqual(@as(usize, 2), units_of("\xff\xfe")); // not text: a unit a byte
+    try testing.expect(fits("abc", 3) and !fits("abcd", 3));
+    try testing.expect(!fits("\u{1f600}", 1) and fits("\u{1f600}", 2));
+    // A cut for a buffer of so many units never takes more than fit, nor half a character.
+    var long: [1200]u8 = undefined; // 300 emoji: 600 units, 1200 bytes
+    for (0..300) |i| @memcpy(long[i * 4 ..][0..4], "\u{1f600}");
+    const cut = long[0..cut_to(&long, 511)];
+    try testing.expectEqual(@as(usize, 510), units_of(cut)); // 255 whole emoji, no half one
+    try testing.expectEqual(@as(usize, 0), cut.len % 4);
+    try testing.expectEqual(@as(usize, 3), cut_to("abc", 5));
+    try testing.expectEqual(@as(usize, 2), cut_to("abc", 2));
+    try testing.expectEqual(@as(usize, 0), cut_to("\u{1f600}", 1));
+    try testing.expectEqual(@as(usize, 0), cut_to("abc", 0));
 }
 
 test "joiners, direction marks and variation selectors draw nothing; text does" {

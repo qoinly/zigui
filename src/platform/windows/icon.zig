@@ -10,6 +10,7 @@
 // a mapped codepoint yields glyph index 0, also handled as null.
 
 const std = @import("std");
+const wide_char = @import("wide_char.zig");
 const win32 = @import("win32.zig");
 const com = @import("com.zig");
 const dwrite = @import("dwrite.zig");
@@ -265,6 +266,7 @@ fn create_face(
 ) ?*dwrite.IDWriteFontFace {
     std.debug.assert(family.len > 0);
     var wbuf: [64]u16 = undefined;
+    if (!wide_char.fits(family, wbuf.len - 1)) return null; // no family has such a name
     const wlen = std.unicode.utf8ToUtf16Le(&wbuf, family) catch return null;
     if (wlen >= wbuf.len) return null;
     wbuf[wlen] = 0;

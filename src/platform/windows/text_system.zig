@@ -73,6 +73,7 @@ pub fn register_app_font(path: []const u8) bool {
     defer factory.release();
 
     var wbuf: [1024]u16 = undefined;
+    if (!wide_char.fits(path, wbuf.len - 1)) return false; // a path cut short names another file
     const wlen = std.unicode.utf8ToUtf16Le(wbuf[0 .. wbuf.len - 1], path) catch return false;
     wbuf[wlen] = 0;
     var file: ?*anyopaque = null;
@@ -577,6 +578,7 @@ pub const WinTextSystem = struct {
 
     fn create_face_in(collection: *dwrite.IDWriteFontCollection, family: []const u8, weight: FontWeight) ?FontEntry {
         var wbuf: [128]u16 = undefined;
+        if (!wide_char.fits(family, wbuf.len - 1)) return null; // no family has such a name
         const wlen = std.unicode.utf8ToUtf16Le(&wbuf, family) catch return null;
         if (wlen >= wbuf.len) return null;
         wbuf[wlen] = 0;

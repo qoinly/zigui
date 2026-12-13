@@ -5,6 +5,7 @@
 // setters are no-ops (show/hide/focus/deinit, which only touch the HWND, do work).
 
 const std = @import("std");
+const wide_char = @import("wide_char.zig");
 const win32 = @import("win32.zig");
 const custom_shell = @import("custom_shell.zig");
 const types = @import("../../window/types.zig");
@@ -257,14 +258,20 @@ fn run_file_dialog(opts: types.FilePickerOptions, out_buf: []u8, save: bool) []c
     // Result buffer, WTF-16; the save panel also seeds it with the suggested name.
     var file_w: [1024]u16 = @splat(0);
     if (save and opts.default_filename.len > 0) {
-        const n = std.unicode.utf8ToUtf16Le(file_w[0 .. file_w.len - 1], opts.default_filename) catch 0;
+        // A suggested name past the buffer is cut at a whole character: the person can still
+        // type their own.
+        const name = opts.default_filename;
+        const cut = name[0..wide_char.cut_to(name, file_w.len - 1)];
+        const n = std.unicode.utf8ToUtf16Le(file_w[0 .. file_w.len - 1], cut) catch 0;
+        std.debug.assert(n < file_w.len);
         file_w[n] = 0;
     }
 
     var title_w: [256]u16 = undefined;
     var title_ptr: ?[*:0]const u16 = null;
     if (opts.title.len > 0) {
-        const n = std.unicode.utf8ToUtf16Le(title_w[0 .. title_w.len - 1], opts.title) catch 0;
+        const title_cut = opts.title[0..wide_char.cut_to(opts.title, title_w.len - 1)];
+        const n = std.unicode.utf8ToUtf16Le(title_w[0 .. title_w.len - 1], title_cut) catch 0;
         if (n > 0) {
             title_w[n] = 0;
             title_ptr = @ptrCast(&title_w);

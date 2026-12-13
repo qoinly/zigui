@@ -424,8 +424,10 @@ pub fn open(opts: types.NativeShellOptions) Error!CustomShellHandle {
     g_min_h_pt = @floatCast(opts.min_height);
 
     var title_buf: [256]u16 = undefined;
-    const tlen = std.unicode.utf8ToUtf16Le(&title_buf, opts.title) catch 0;
-    title_buf[@min(tlen, title_buf.len - 1)] = 0;
+    const title_fits = opts.title[0..wide_char.cut_to(opts.title, title_buf.len - 1)];
+    const tlen = std.unicode.utf8ToUtf16Le(&title_buf, title_fits) catch 0;
+    std.debug.assert(tlen < title_buf.len);
+    title_buf[tlen] = 0;
     const title: [*:0]const u16 = @ptrCast(&title_buf);
 
     const hwnd = try create_shell_window(instance, title, opts.width, opts.height);
@@ -1486,8 +1488,12 @@ fn seed_text_field(edit: win32.HWND, initial: []const u8, secure: bool, id: u32)
         return;
     }
     var wbuf: [512]u16 = undefined;
-    const wlen = std.unicode.utf8ToUtf16Le(&wbuf, initial) catch 0;
-    wbuf[@min(wlen, wbuf.len - 1)] = 0;
+    // The conversion writes without checking its room: text past what the buffer holds is cut
+    // at a whole character first.
+    const fits = initial[0..wide_char.cut_to(initial, wbuf.len - 1)];
+    const wlen = std.unicode.utf8ToUtf16Le(&wbuf, fits) catch 0;
+    std.debug.assert(wlen < wbuf.len);
+    wbuf[wlen] = 0;
     _ = win32.SetWindowTextW(edit, @ptrCast(&wbuf));
     // The whole text selected, as on macOS and Linux: typing into a field just reached (by
     // Tab, or by a click on its idle text) replaces what it held.
@@ -1557,7 +1563,11 @@ pub fn text_field_replace(a: usize, b: usize, text: []const u8) void {
     const hi = @min(@max(b, lo), value.len);
     std.debug.assert(lo <= hi);
     var wide: [512]u16 = undefined;
+    // The conversion writes without checking its room: a replacement that doesn't fit is not
+    // made at all, rather than made in part.
+    if (wide_char.units_of(text) > wide.len - 1) return;
     const n = std.unicode.utf8ToUtf16Le(wide[0 .. wide.len - 1], text) catch return;
+    std.debug.assert(n < wide.len);
     wide[n] = 0;
     const from: win32.WPARAM = wide_char.units_of(value[0..lo]);
     const to: isize = @intCast(wide_char.units_of(value[0..hi]));
