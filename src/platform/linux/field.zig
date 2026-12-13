@@ -86,12 +86,15 @@ pub fn replace_range(a: usize, b: usize, text: []const u8) void {
 
 pub fn show(win: *anyopaque, initial: []const u8, is_secure: bool, numeric: bool, id: u32) void {
     std.debug.assert(id != 0);
-    const reseed = !g_visible or g_id != id or g_win != win or g_secure != is_secure;
+    const reached = !g_visible or g_id != id or g_win != win;
+    const reseed = reached or g_secure != is_secure;
     if (reseed) {
         g_len = @min(initial.len, FIELD_BUF_MAX);
         @memcpy(g_buf[0..g_len], initial[0..g_len]);
-        // Select-all on seed, the windows EM_SETSEL behavior: typing replaces.
-        g_anchor = 0;
+        // Select-all on a field just reached, the windows EM_SETSEL behavior: typing replaces.
+        // The same field with only its masking flipped (the show-password button) is being
+        // typed in: its caret stays at the end, or the next key would wipe it.
+        g_anchor = if (reached) 0 else g_len;
         g_caret = g_len;
     } else if (!std.mem.eql(u8, initial, g_shown[0..g_shown_len]) and !was_read(initial)) {
         // The app changed the text itself since the last value it read (a Clear button,
@@ -308,6 +311,39 @@ fn copy_selection(clipboard: Clipboard) void {
     if (g_secure) return; // never leak a password through the clipboard
     const sel = sel_range() orelse return;
     clipboard.write_string(g_buf[sel[0]..sel[1]]);
+}
+
+test "a field just reached has its text selected; flipping its masking mid-typing keeps the caret" {
+    var owner: u8 = 0;
+    const win: *anyopaque = &owner;
+    defer hide(win);
+    show(win, "hunter2", true, false, 52);
+    try std.testing.expectEqual([2]usize{ 0, 7 }, selection()); // reached: typing replaces
+    show(win, "hunter2", false, false, 52); // the show-password button
+    try std.testing.expectEqual([2]usize{ 7, 7 }, selection()); // still typing: caret at the end
+    show(win, "other", false, false, 51); // on to another field
+    try std.testing.expectEqual([2]usize{ 0, 5 }, selection());
+}
+
+test "Tab and Shift+Tab are handed to the app from the field, with or without a popup" {
+    var owner: u8 = 0;
+    const win: *anyopaque = &owner;
+    const none: Clipboard = .{ .read_into = struct {
+        fn f(b: []u8) []const u8 {
+            return b[0..0];
+        }
+    }.f, .write_string = struct {
+        fn f(_: []const u8) void {}
+    }.f };
+    defer hide(win);
+    show(win, "abc", false, false, 40);
+    apply_key(.{ .code = .tab, .mods = .{} }, none);
+    try std.testing.expectEqual(@as(?shell_types.FieldKey, .tab), g_special);
+    apply_key(.{ .code = .tab, .mods = .{ .shift = true } }, none);
+    try std.testing.expectEqual(@as(?shell_types.FieldKey, .shift_tab), g_special);
+    g_special = null;
+    apply_key(.{ .code = .up, .mods = .{} }, none); // no popup: Up stays inert
+    try std.testing.expectEqual(@as(?shell_types.FieldKey, null), g_special);
 }
 
 test "typing survives an app peeking at the live text before its field catches up" {

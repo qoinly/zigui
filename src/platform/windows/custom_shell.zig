@@ -1472,14 +1472,23 @@ fn seed_text_field(edit: win32.HWND, initial: []const u8, secure: bool, id: u32)
     std.debug.assert(@intFromPtr(edit) != 0);
     std.debug.assert(id != 0);
     if (g_field_visible and g_active_secure == secure and g_active_id == id) return;
+    // The same field with only its masking flipped (the show-password button): the person is
+    // in the middle of typing it.
+    const reached = !g_field_visible or g_active_id != id;
     _ = win32.SendMessageW(edit, win32.EM_SETPASSWORDCHAR, if (secure) 0x2022 else 0, 0);
     var wbuf: [512]u16 = undefined;
     const wlen = std.unicode.utf8ToUtf16Le(&wbuf, initial) catch 0;
     wbuf[@min(wlen, wbuf.len - 1)] = 0;
     _ = win32.SetWindowTextW(edit, @ptrCast(&wbuf));
     // The whole text selected, as on macOS and Linux: typing into a field just reached (by
-    // Tab, or by a click on its idle text) replaces what it held.
-    _ = win32.SendMessageW(edit, win32.EM_SETSEL, 0, -1);
+    // Tab, or by a click on its idle text) replaces what it held. A field already being typed
+    // in keeps its caret at the end instead, or the next key would wipe it.
+    if (reached) {
+        _ = win32.SendMessageW(edit, win32.EM_SETSEL, 0, -1);
+    } else {
+        const end: isize = std.math.maxInt(i32);
+        _ = win32.SendMessageW(edit, win32.EM_SETSEL, @bitCast(end), end);
+    }
     _ = win32.SetFocus(edit);
     g_field_visible = true;
     g_active_secure = secure;
