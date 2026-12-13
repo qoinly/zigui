@@ -97,6 +97,8 @@ suggestions, nothing corrected). Desktop backends ignore it.
       .on_reveal_toggle = zigui.on(App, toggle_show_pw),
   })
   ```
+  A screen reader hears the eye as a button named "Show password" or "Hide password", and a
+  press script can press it by that name.
 
   A password field is a login field to the platform unless told otherwise. For a secret that
   belongs to the app alone and is no login (a recovery phrase, an invite link) pass

@@ -2256,6 +2256,29 @@ const TextInputSpec = struct {
     }
 };
 
+// The show/hide eye of a password field is drawn inside the field's own leaf, so the leaf
+// names it for the screen reader: a button over the eye's slot, which does what a tap does.
+fn input_emit_eye(ctx: *anyopaque, r: BoundsF, sink: *semantics.Sink) void {
+    const self: *TextInputSpec = @ptrCast(@alignCast(ctx));
+    const flip = self.o.on_reveal_toggle orelse return;
+    std.debug.assert(self.o.kind == .password);
+    const slot = input_kit.trailing_slot(.{
+        .value = "",
+        .kind = .password,
+        .theme = self.theme,
+        .on_reveal_toggle = flip,
+    });
+    if (slot <= 0 or r.size.width < slot) return;
+    sink.add(&.{
+        .role = .button,
+        .label = if (self.o.reveal) "Hide password" else "Show password",
+        .actions = .{ .activate = flip, .ctx = self.o.ctx },
+    }, .{
+        .origin = .{ .x = r.origin.x + r.size.width - slot, .y = r.origin.y },
+        .size = .{ .width = slot, .height = r.size.height },
+    });
+}
+
 fn input_label(o: TextInputOpts) []const u8 {
     return if (o.a11y_label.len > 0) o.a11y_label else o.placeholder;
 }
@@ -2275,6 +2298,7 @@ pub fn text_input(a: A, theme: *const Theme, field: *TextField, o: TextInputOpts
         .value = if (secret) "" else field.slice(),
         .key = @intFromPtr(field),
         .flags = .{ .focused = o.focused, .sensitive = o.kind == .password, .masked = secret },
+        .emit = if (o.kind == .password and o.on_reveal_toggle != null) input_emit_eye else null,
     });
 }
 
