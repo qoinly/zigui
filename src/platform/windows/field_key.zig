@@ -74,7 +74,7 @@ pub fn chord(vk: usize, held: Held) ?Chord {
         VK_KEY_A => if (held.shift) null else .select_all,
         VK_BACK => .delete_word_back,
         VK_KEY_Z => if (held.shift) .redo else .undo,
-        VK_KEY_Y => .redo,
+        VK_KEY_Y => if (held.shift) null else .redo, // with Shift it is the app's
         VK_LEFT => if (held.shift) .extend_word_left else .word_left,
         VK_RIGHT => if (held.shift) .extend_word_right else .word_right,
         else => null,
@@ -185,6 +185,8 @@ test "app chords: what the field has no use for and types no text goes to the ap
     try testing.expect(app_chord('C', ctrl_shift, false)); // an app's chord, not copy
     try testing.expect(app_chord('I', ctrl_shift, false));
     try testing.expect(!app_chord('Z', ctrl_shift, false)); // redo stays the field's
+    try testing.expect(app_chord('Y', ctrl_shift, false));
+    try testing.expectEqual(@as(?Chord, null), chord('Y', ctrl_shift));
     try testing.expect(app_chord('N', ctrl_alt, false));
     try testing.expect(app_chord(VK_RIGHT, ctrl_alt, false)); // an app's tab switch
     // The field's own.

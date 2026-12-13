@@ -1158,8 +1158,12 @@ fn handle_key_down(hwnd: win32.HWND, w: win32.WPARAM) ?win32.LRESULT {
         // A Ctrl chord the layout makes no character for (Ctrl+digit, Ctrl+Alt+letter,
         // Ctrl+comma) brings no WM_CHAR, so it is the app's key from here. One that does
         // (Ctrl+letter's control character, AltGr text) arrives as that WM_CHAR instead.
+        // A control character outside Ctrl+A..Ctrl+Z (Ctrl+[ makes 0x1B) names no letter the
+        // WM_CHAR path could dispatch, so that chord is this path's too.
         const mods = key_mods();
-        if (mods.cmd and pending_char(hwnd) == null) {
+        const pending = pending_char(hwnd);
+        const no_letter = if (pending) |c| c < 0x20 and (c == 0 or c > 0x1A) else true;
+        if (mods.cmd and no_letter) {
             if (field_key.chord_char(w)) |ch| {
                 d.on_key(dispatch_ctx(hwnd, d.ctx), .{ .code = .char, .ch = ch, .mods = mods });
                 return 0;
@@ -1170,11 +1174,14 @@ fn handle_key_down(hwnd: win32.HWND, w: win32.WPARAM) ?win32.LRESULT {
 }
 
 // The character the key-down being handled turns into, already queued by TranslateMessage,
-// or null when it makes none.
+// or null when it makes none. A dead key (an accent waiting for its letter) counts: it is
+// typing, and arrives as WM_DEADCHAR, the message right after WM_CHAR.
 fn pending_char(hwnd: win32.HWND) ?u16 {
+    comptime std.debug.assert(win32.WM_DEADCHAR == win32.WM_CHAR + 1);
     var m: win32.MSG = undefined;
-    const queued = win32.PeekMessageW(&m, hwnd, win32.WM_CHAR, win32.WM_CHAR, win32.PM_NOREMOVE);
-    if (queued == 0) return null;
+    const first = win32.WM_CHAR;
+    const last = win32.WM_DEADCHAR;
+    if (win32.PeekMessageW(&m, hwnd, first, last, win32.PM_NOREMOVE) == 0) return null;
     return @truncate(m.wParam);
 }
 

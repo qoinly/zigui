@@ -280,6 +280,7 @@ pub const WM_NCMOUSELEAVE: UINT = 0x02A2;
 pub const WM_KEYDOWN: UINT = 0x0100;
 pub const WM_KEYUP: UINT = 0x0101;
 pub const WM_CHAR: UINT = 0x0102;
+pub const WM_DEADCHAR: UINT = 0x0103;
 pub const WM_CUT: UINT = 0x0300;
 pub const WM_PASTE: UINT = 0x0302;
 pub const WM_CLEAR: UINT = 0x0303;
