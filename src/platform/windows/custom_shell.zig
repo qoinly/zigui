@@ -774,6 +774,7 @@ fn wnd_proc(
         win32.WM_NCLBUTTONUP,
         => if (handle_caption_message(hwnd, msg, w)) |r| return r,
         win32.WM_ACTIVATE => handle_activate(w),
+        win32.WM_SETFOCUS => if (refocus_field(hwnd)) return 0,
         win32.WM_KILLFOCUS => set_grab(false),
         win32.WM_ERASEBKGND => return 1,
         win32.WM_ENTERSIZEMOVE,
@@ -838,6 +839,18 @@ fn handle_minmax(hwnd: win32.HWND, l: win32.LPARAM) win32.LRESULT {
     mmi.ptMinTrackSize.x = @intFromFloat(g_min_w_pt * scale);
     mmi.ptMinTrackSize.y = @intFromFloat(g_min_h_pt * scale);
     return 0;
+}
+
+// The window got the keyboard back (reactivated by a click, Alt+Tab or a restore: the default
+// activation focuses the top-level window). A field of this window that is still the focused
+// one takes it on, or the keys typed next would reach no field while its caret blinks on.
+// A window whose field is not up keeps the focus itself.
+fn refocus_field(hwnd: win32.HWND) bool {
+    if (!g_field_visible) return false;
+    const edit = g_edit orelse return false;
+    if (win32.GetParent(edit) != hwnd) return false;
+    _ = win32.SetFocus(edit);
+    return true;
 }
 
 fn handle_activate(w: win32.WPARAM) void {
@@ -1322,6 +1335,7 @@ fn ensure_edit(parent: win32.HWND) ?win32.HWND {
         // The kit's fields hold a fixed size. Without a limit of its own the control takes any
         // length, and what the app reads back is then cut short of what the person sees.
         _ = win32.SendMessageW(e, win32.EM_LIMITTEXT, FIELD_UNITS_LIMIT, 0);
+        _ = win32.SendMessageW(e, win32.EM_SETWORDBREAKPROC, 0, @bitCast(@intFromPtr(&word_break)));
     }
     return g_edit;
 }
@@ -1343,6 +1357,112 @@ pub fn set_field_intercept(on: bool) void {
 
 // The EDIT child's own procedure, kept to forward every message to.
 var g_edit_proc: ?win32.WNDPROC = null;
+
+// The plain EDIT keeps one undo step and Ctrl+Z toggles it; Ctrl+Y may toggle it back only
+// right after an undo, before any new edit.
+var g_redo_ready = false;
+
+// A chord the plain EDIT lacks or gets wrong, done on the control itself (through its own
+// procedure, so it is not mistaken for a new edit here).
+fn apply_chord(edit: win32.HWND, prev: win32.WNDPROC, c: field_key.Chord) void {
+    switch (c) {
+        .select_all => _ = win32.CallWindowProcW(prev, edit, win32.EM_SETSEL, 0, -1),
+        .undo => {
+            _ = win32.CallWindowProcW(prev, edit, win32.EM_UNDO, 0, 0);
+            g_redo_ready = true;
+        },
+        .redo => {
+            if (!g_redo_ready) return;
+            _ = win32.CallWindowProcW(prev, edit, win32.EM_UNDO, 0, 0);
+            g_redo_ready = false;
+        },
+        .delete_word_back => {
+            const sel = edit_selection(edit, prev);
+            if (sel[0] == sel[1]) {
+                var wbuf: [FIELD_UNITS_BUF]u16 = undefined;
+                const text = edit_text(edit, prev, &wbuf);
+                const from = field_key.word_left(text, @min(sel[1], text.len));
+                if (from == sel[1]) return;
+                _ = win32.CallWindowProcW(prev, edit, win32.EM_SETSEL, from, @intCast(sel[1]));
+            }
+            const nothing = [1:0]u16{0};
+            const with: win32.LPARAM = @bitCast(@intFromPtr(&nothing));
+            _ = win32.CallWindowProcW(prev, edit, win32.EM_REPLACESEL, 1, with);
+            g_redo_ready = false;
+        },
+        .word_left,
+        .word_right,
+        .extend_word_left,
+        .extend_word_right,
+        => move_by_word(edit, prev, c),
+    }
+}
+
+// The EDIT's selection in UTF-16 units, start first, asked of its own procedure.
+fn edit_selection(edit: win32.HWND, prev: win32.WNDPROC) [2]usize {
+    var start: win32.DWORD = 0;
+    var end: win32.DWORD = 0;
+    const end_at: win32.LPARAM = @bitCast(@intFromPtr(&end));
+    _ = win32.CallWindowProcW(prev, edit, win32.EM_GETSEL, @intFromPtr(&start), end_at);
+    std.debug.assert(start <= end);
+    return .{ start, end };
+}
+
+// The EDIT's text in UTF-16 units, read into `wbuf` through its own procedure.
+fn edit_text(edit: win32.HWND, prev: win32.WNDPROC, wbuf: *[FIELD_UNITS_BUF]u16) []const u16 {
+    const into: win32.LPARAM = @bitCast(@intFromPtr(wbuf));
+    const got = win32.CallWindowProcW(prev, edit, win32.WM_GETTEXT, wbuf.len, into);
+    const n: usize = @intCast(@max(got, 0));
+    std.debug.assert(n < wbuf.len);
+    return wbuf[0..n];
+}
+
+// The fixed end of a selection Ctrl+Shift+arrows grew, so the next one moves the other end. A
+// selection made some other way is taken as anchored at its start.
+var g_word_anchor: ?usize = null;
+
+fn move_by_word(edit: win32.HWND, prev: win32.WNDPROC, c: field_key.Chord) void {
+    const sel = edit_selection(edit, prev);
+    const start = sel[0];
+    const end = sel[1];
+    var wbuf: [FIELD_UNITS_BUF]u16 = undefined;
+    const text = edit_text(edit, prev, &wbuf);
+    const extend = c == .extend_word_left or c == .extend_word_right;
+    const left = c == .word_left or c == .extend_word_left;
+    const kept = g_word_anchor orelse start;
+    const anchor: usize = if (kept == start or kept == end) kept else start;
+    const caret: usize = if (start == end) end else if (anchor == end) start else end;
+    // A plain move from a selection starts at the end it moves toward.
+    const edge: usize = if (left) start else end;
+    const from: usize = @min(if (extend or start == end) caret else edge, text.len);
+    const to = if (left) field_key.word_left(text, from) else field_key.word_right(text, from);
+    if (extend) {
+        const fixed = if (start == end) caret else anchor;
+        g_word_anchor = fixed;
+        // EM_SETSEL puts the caret at its second end, whichever way round the two are.
+        _ = win32.CallWindowProcW(prev, edit, win32.EM_SETSEL, fixed, @intCast(to));
+    } else {
+        g_word_anchor = null;
+        _ = win32.CallWindowProcW(prev, edit, win32.EM_SETSEL, to, @intCast(to));
+    }
+}
+
+// The EDIT's word breaks for what it still does itself (a double-click): at spaces and URL
+// punctuation, as the Ctrl+arrows and Ctrl+Backspace have them.
+const WB_LEFT = 0;
+const WB_RIGHT = 1;
+const WB_ISDELIMITER = 2;
+fn word_break(text: [*]u16, at: c_int, len: c_int, code: c_int) callconv(.winapi) c_int {
+    if (len <= 0) return 0;
+    const s = text[0..@intCast(len)];
+    const i: usize = @intCast(std.math.clamp(at, 0, len));
+    return switch (code) {
+        WB_LEFT => @intCast(field_key.word_start(s, i)),
+        WB_RIGHT => @intCast(field_key.word_right(s, i)),
+        WB_ISDELIMITER => @intFromBool(i < s.len and field_key.word_delimiter(s[i])),
+        else => 0,
+    };
+}
 
 // The kit draws the field, and redraws only when asked while it holds focus (at the caret's
 // blink edges), so every edit and caret move the EDIT child makes asks for a frame here.
@@ -1374,13 +1494,23 @@ fn edit_proc(
             request_redraw();
             return 0;
         }
+        if (field_key.chord(w, held)) |c| {
+            apply_chord(hwnd, prev, c);
+            request_redraw();
+            return 0;
+        }
     }
     if (msg == win32.WM_CHAR and field_key.swallowed_char(w)) return 0;
+    // The EDIT's own context menu (undo, clipboard, reading order, Unicode control characters,
+    // IME) is system UI over a field the kit draws: a right-click or the menu key shows nothing.
+    if (msg == win32.WM_CONTEXTMENU) return 0;
     const r = win32.CallWindowProcW(prev, hwnd, msg, w, l);
     switch (msg) {
         win32.WM_CHAR, win32.WM_PASTE, win32.EM_REPLACESEL, win32.WM_IME_ENDCOMPOSITION => {
             keep_field_room(hwnd, prev);
+            g_redo_ready = false; // a new edit ends what Ctrl+Y could bring back
         },
+        win32.WM_CUT, win32.WM_CLEAR => g_redo_ready = false,
         else => {},
     }
     // After these the EDIT child's text, selection or caret may differ. A plain hover changes
@@ -1425,6 +1555,13 @@ pub fn show_text_field(
     std.debug.assert(id != 0);
     _ = numeric;
     const edit = ensure_edit(handle.window) orelse return false;
+    // One EDIT serves every window: it moves into the window whose field takes focus, or
+    // focusing it would hand the keyboard (and the activation) back to the window it was
+    // made in. Moved, it is a new field there, seeded and focused afresh.
+    if (win32.GetParent(edit) != handle.window) {
+        _ = win32.SetParent(edit, handle.window);
+        g_field_visible = false;
+    }
     const scale = scale_for(handle.window);
 
     place_text_field(edit, x, y, w, h, scale);
@@ -1552,8 +1689,13 @@ fn seed_text_field(edit: win32.HWND, initial: []const u8, secure: bool, id: u32)
 
 pub fn hide_text_field(handle: CustomShellHandle) void {
     if (!g_field_visible) return;
-    if (g_edit) |e| _ = win32.ShowWindow(e, win32.SW_HIDE);
-    _ = win32.SetFocus(handle.window);
+    const edit = g_edit orelse return;
+    // Another window's field is up: this window has none to hide.
+    if (win32.GetParent(edit) != handle.window) return;
+    _ = win32.ShowWindow(edit, win32.SW_HIDE);
+    // The keyboard comes back to the window only from its own field: a window that is no
+    // longer active must not take the focus (and with it the activation) back.
+    if (win32.GetFocus() == edit) _ = win32.SetFocus(handle.window);
     g_field_visible = false;
 }
 
