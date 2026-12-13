@@ -444,6 +444,8 @@ fn ensure_field_delegate() ?objc.Id {
     const changed = objc.sel("textFieldDidChangeSelection:");
     _ = objc.class_addMethod(cls, changed, @ptrCast(&field_changed), "v@:@");
     _ = objc.class_addMethod(cls, objc.sel("fieldEdited:"), @ptrCast(&field_changed), "v@:@");
+    const takes = objc.sel("textField:shouldChangeCharactersInRange:replacementString:");
+    _ = objc.class_addMethod(cls, takes, @ptrCast(&field_should_change), "B@:@{_NSRange=QQ}@");
     objc.objc_registerClassPair(cls);
     const d = objc.msg_send(objc.Id, objc.msg_send(objc.Id, cls, "alloc", .{}), "init", .{});
     std.debug.assert(@intFromPtr(d) != 0);
@@ -458,6 +460,40 @@ fn field_changed(self: objc.Id, _: objc.Sel, _: objc.Id) callconv(.c) void {
     std.debug.assert(g_field_delegate != null);
     request_redraw();
 }
+
+// UIKit asks before typing, a paste or a correction changes the field. An insert that would
+// take the text past the kit's field is refused whole, so the field never shows text the app
+// would read cut short.
+fn field_should_change(_: objc.Id, _: objc.Sel, f: objc.Id, range: NSRange, with: ?objc.Id) callconv(.c) bool {
+    std.debug.assert(@intFromPtr(f) != 0);
+    std.debug.assert(g_field_delegate != null);
+    return field_takes(f, range, with);
+}
+
+// Whether `f` still fits the kit's field once `with` replaces `range` (UTF-16 units). Taking
+// text away is always allowed, and so is a composition in progress: its text is not final.
+fn field_takes(f: objc.Id, range: NSRange, with: ?objc.Id) bool {
+    std.debug.assert(@intFromPtr(f) != 0);
+    const incoming = if (with) |w| utf8_bytes(w) else 0;
+    if (incoming == 0) return true;
+    if (objc.msg_send(?objc.Id, f, "markedTextRange", .{}) != null) return true;
+    const text = objc.msg_send(?objc.Id, f, "text", .{}) orelse return incoming <= field_buf_max;
+    const units = objc.msg_send(objc.NSUInteger, text, "length", .{});
+    if (range.location > units or range.length > units - range.location) return true; // not ours to judge
+    const leaving = utf8_bytes(objc.msg_send(objc.Id, text, "substringWithRange:", .{range}));
+    const now = utf8_bytes(text);
+    std.debug.assert(leaving <= now);
+    return now - leaving + incoming <= field_buf_max;
+}
+
+fn utf8_bytes(string: objc.Id) usize {
+    std.debug.assert(@intFromPtr(string) != 0);
+    const n = objc.msg_send(objc.NSUInteger, string, "lengthOfBytesUsingEncoding:", .{utf8_encoding});
+    std.debug.assert(n <= std.math.maxInt(usize));
+    return n;
+}
+
+const utf8_encoding: objc.NSUInteger = 4; // NSUTF8StringEncoding
 
 // Records the Return and keeps the keyboard: the app decides what Return does.
 fn field_should_return(_: objc.Id, _: objc.Sel, _: objc.Id) callconv(.c) bool {
@@ -482,6 +518,8 @@ pub fn dev_inject_key(ev: KeyEvent) void {
             _ = objc.msg_send(bool, d, "textFieldShouldReturn:", .{f});
             return;
         }
+        // insertText: does not ask the delegate, so the typed character is checked here.
+        if (ev.code == .char and !dev_char_fits(f, ev.ch)) return request_redraw();
         _ = keyboard_key(f, ev);
         return request_redraw();
     }
@@ -491,6 +529,18 @@ pub fn dev_inject_key(ev: KeyEvent) void {
     const d = g_dispatch orelse return;
     d.on_key(d.ctx, ev);
     request_redraw();
+}
+
+fn dev_char_fits(f: objc.Id, ch: u21) bool {
+    comptime std.debug.assert(debug.tools);
+    std.debug.assert(ch != 0);
+    var utf8: [4]u8 = undefined;
+    const n = std.unicode.utf8Encode(ch, &utf8) catch return true;
+    var buf: [8]u8 = undefined;
+    const sel = selection_offsets(f) orelse return true;
+    if (sel[0] < 0 or sel[1] < sel[0]) return true;
+    const range = NSRange{ .location = @intCast(sel[0]), .length = @intCast(sel[1] - sel[0]) };
+    return field_takes(f, range, ns_string_stack(&buf, utf8[0..n]));
 }
 
 // The UIKeyInput call the keyboard makes for `ev`: Return and Tab arrive as their characters.
