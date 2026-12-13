@@ -86,15 +86,15 @@ pub fn replace_range(a: usize, b: usize, text: []const u8) void {
 
 pub fn show(win: *anyopaque, initial: []const u8, is_secure: bool, numeric: bool, id: u32) void {
     std.debug.assert(id != 0);
+    // A field just reached is seeded. The same field with only its masking flipped (the
+    // show-password button) is being typed in: its text and caret are its own and stay, since
+    // the app's copy may be a key behind and a reselect would let the next key wipe it.
     const reached = !g_visible or g_id != id or g_win != win;
-    const reseed = reached or g_secure != is_secure;
-    if (reseed) {
+    if (reached) {
         g_len = @min(initial.len, FIELD_BUF_MAX);
         @memcpy(g_buf[0..g_len], initial[0..g_len]);
-        // Select-all on a field just reached, the windows EM_SETSEL behavior: typing replaces.
-        // The same field with only its masking flipped (the show-password button) is being
-        // typed in: its caret stays at the end, or the next key would wipe it.
-        g_anchor = if (reached) 0 else g_len;
+        // Select-all on seed, the windows EM_SETSEL behavior: typing replaces.
+        g_anchor = 0;
         g_caret = g_len;
     } else if (!std.mem.eql(u8, initial, g_shown[0..g_shown_len]) and !was_read(initial)) {
         // The app changed the text itself since the last value it read (a Clear button,
@@ -317,10 +317,25 @@ test "a field just reached has its text selected; flipping its masking mid-typin
     var owner: u8 = 0;
     const win: *anyopaque = &owner;
     defer hide(win);
+    const none: Clipboard = .{ .read_into = struct {
+        fn f(b: []u8) []const u8 {
+            return b[0..0];
+        }
+    }.f, .write_string = struct {
+        fn f(_: []const u8) void {}
+    }.f };
+    var buf: [FIELD_BUF_MAX]u8 = undefined;
     show(win, "hunter2", true, false, 52);
     try std.testing.expectEqual([2]usize{ 0, 7 }, selection()); // reached: typing replaces
-    show(win, "hunter2", false, false, 52); // the show-password button
-    try std.testing.expectEqual([2]usize{ 7, 7 }, selection()); // still typing: caret at the end
+    apply_key(.{ .code = .char, .ch = 'a', .mods = .{} }, none);
+    try std.testing.expectEqualStrings("a", value(&buf)); // the app's pull, a frame ago
+    apply_key(.{ .code = .char, .ch = 'b', .mods = .{} }, none);
+    // The show-password button, with the app's copy still a key behind.
+    show(win, "a", false, false, 52);
+    try std.testing.expectEqualStrings("ab", value(&buf));
+    try std.testing.expectEqual([2]usize{ 2, 2 }, selection()); // still typing: caret at the end
+    apply_key(.{ .code = .char, .ch = 'c', .mods = .{} }, none);
+    try std.testing.expectEqualStrings("abc", value(&buf));
     show(win, "other", false, false, 51); // on to another field
     try std.testing.expectEqual([2]usize{ 0, 5 }, selection());
 }

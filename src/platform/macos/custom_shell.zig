@@ -1329,6 +1329,10 @@ pub fn show_text_field(
     const owner_moved = g_field_owner == null or
         @intFromPtr(g_field_owner.?) != @intFromPtr(handle.content_view);
     if (!g_visible or g_active_secure != secure or g_active_id != id or owner_moved) {
+        // The same field with only its masking flipped (the show-password button): the person
+        // is in the middle of typing it, so the text is the other field's live one, not the
+        // app's copy of a frame ago, and the caret goes back to its end.
+        const flipped = g_visible and g_active_id == id and !owner_moved;
         // Font + colour stay constant while a field is focused, so resolve and
         // apply them only on (re)seed - colorWithRed: allocs an NSColor per call,
         // which on the per-frame path would be pure waste.
@@ -1356,10 +1360,24 @@ pub fn show_text_field(
             const formatter = if (numeric) int_formatter() else @as(?Id, null);
             objc.msg_send(void, f, "setFormatter:", .{formatter});
         }
+        const live: ?Id = if (flipped) blk: {
+            const other = (if (secure) g_field else g_secure_field) orelse break :blk null;
+            break :blk objc.msg_send(?Id, other, "stringValue", .{});
+        } else null;
         var buf: [MAX_NSSTRING_BYTES]u8 = undefined;
-        objc.msg_send(void, f, "setStringValue:", .{nsstring_from_stack(&buf, initial)});
+        const text = live orelse nsstring_from_stack(&buf, initial);
+        objc.msg_send(void, f, "setStringValue:", .{text});
         objc.msg_send(void, f, "setHidden:", .{objc.NO});
+        // Becoming first responder selects the whole text: right for a field just reached,
+        // where typing replaces, and wrong mid-typing, where the next key would wipe it.
         objc.msg_send(void, handle.window, "makeFirstResponder:", .{f});
+        if (flipped) {
+            if (objc.msg_send(?Id, f, "currentEditor", .{})) |editor| {
+                const len = objc.msg_send(objc.NSUInteger, text, "length", .{});
+                const end = NSRange{ .location = len, .length = 0 };
+                objc.msg_send(void, editor, "setSelectedRange:", .{end});
+            }
+        }
         g_visible = true;
         g_active_secure = secure;
         g_active_id = id;
