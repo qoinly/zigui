@@ -1043,6 +1043,8 @@ pub const PaintContext = struct {
         if (self.drag_end_cb) |cb| cb(self.drag_ctx);
         self.touch_cancelled = false;
         self.clear_capture();
+        // The control it ended draws its resting state even if the new press lands on nothing.
+        self.renderer.request_redraw();
     }
 
     fn clear_capture(self: *PaintContext) void {
