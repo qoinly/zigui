@@ -1714,11 +1714,12 @@ pub fn hide_text_field(handle: CustomShellHandle) void {
     // Cleared first: hiding the control and focusing the window both tell the window it has
     // the keyboard, and refocus_field would hand it straight back to a field still marked up.
     g_field_visible = false;
-    const held_focus = win32.GetFocus() == edit;
-    _ = win32.ShowWindow(edit, win32.SW_HIDE);
     // The keyboard comes back to the window only from its own field: a window that is no
-    // longer active must not take the focus (and with it the activation) back.
-    if (held_focus) _ = win32.SetFocus(handle.window);
+    // longer active must not take the focus (and with it the activation) back. It moves before
+    // the control is hidden: hiding the control that holds the focus leaves the window with
+    // none, and Windows then activates another window.
+    if (win32.GetFocus() == edit) _ = win32.SetFocus(handle.window);
+    _ = win32.ShowWindow(edit, win32.SW_HIDE);
     std.debug.assert(!g_field_visible);
 }
 
