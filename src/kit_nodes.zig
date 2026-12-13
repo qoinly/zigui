@@ -53,6 +53,7 @@ const callbacks = @import("callbacks.zig");
 const custom_paint = @import("window/paint.zig");
 const custom_shell = @import("custom_shell.zig");
 const field_size = @import("field_size.zig");
+const text_words = @import("text_words.zig");
 const theme_resolve = @import("kit/theme_resolve.zig");
 const primitives = @import("primitives.zig");
 const frame_mod = @import("frame.zig");
@@ -2046,6 +2047,9 @@ fn draw_field_overlay(
     // An empty value measures zero; a reference glyph keeps the caret's
     // vertical metrics stable while the field is empty.
     const m = label_render.measure(b, if (shown_value.len == 0) "M" else shown_value, sty);
+    // A press or a drag in the box places the caret from the glyphs drawn last frame, so it
+    // lands under the pointer at the scroll the user saw.
+    try field_pointer_place(b, pc, x, y, w, h, value, shown_value, secure, sty, scroll.*);
     const caret = @min(mask_offset(value, custom_shell.text_field_caret(), shown_value), shown_value.len);
     const raw_sel = custom_shell.text_field_selection();
     const sel = [2]usize{
@@ -2091,6 +2095,242 @@ fn draw_field_overlay(
         _ = caret_q.set_background(theme.foreground).set_clip_bounds(clip);
         try b.append_quad(caret_q);
     }
+}
+
+// The pointer in the focused one-line field. A press or a drag only records where it went;
+// the next draw, which has the field's glyphs, turns that into a caret or a selection and
+// hands it to the platform's editor. One field holds focus at a time, so one state serves.
+const FieldPointer = struct {
+    key: usize = 0, // the field it belongs to (its value buffer's address)
+    pc: ?*custom_paint.PaintContext = null,
+    pending: ?FieldPress = null, // a press the next draw places
+    held: bool = false, // the button is down since a press in the field
+    drag_x: ?f32 = null, // where a held pointer is now (window points)
+    anchor: usize = 0, // the value offset a press fixed, for a drag to extend from
+    clicks: u8 = 0, // 1 caret, 2 word, 3 all
+    last_t: f64 = -10,
+    last_x: f32 = -1e6,
+};
+const FieldPress = struct { x: f32, shift: bool, clicks: u8 };
+var g_field_pointer: FieldPointer = .{};
+
+const MULTI_CLICK_S: f64 = 0.5; // a press this soon after the last, close by, counts on
+const MULTI_CLICK_PT: f32 = 4;
+
+fn field_point(ctx: ?*anyopaque, x: f32, y: f32) void {
+    _ = y;
+    const fp: *FieldPointer = @ptrCast(@alignCast(ctx orelse return));
+    const pc = fp.pc orelse return;
+    // The kit calls this on the press before it records the capture, and on each drag after.
+    if (pc.drag_cb == &field_point and fp.held) {
+        fp.drag_x = x;
+    } else {
+        const near = @abs(x - fp.last_x) <= MULTI_CLICK_PT;
+        const soon = pc.now_s - fp.last_t <= MULTI_CLICK_S;
+        fp.clicks = if (near and soon) @min(fp.clicks + 1, 3) else 1;
+        fp.last_t = pc.now_s;
+        fp.last_x = x;
+        fp.held = true;
+        fp.drag_x = null;
+        fp.pending = .{ .x = x, .shift = custom_shell.current_shift_down(), .clicks = fp.clicks };
+    }
+    pc.request_redraw();
+}
+
+fn field_point_end(ctx: ?*anyopaque) void {
+    const fp: *FieldPointer = @ptrCast(@alignCast(ctx orelse return));
+    fp.held = false;
+    fp.drag_x = null;
+}
+
+// The boundary nearest `x` among `n` boundaries at increasing widths: a point in a glyph's
+// right half goes after it. `width(ctx, i)` is the text's width up to boundary i.
+fn nearest_boundary(
+    n: usize,
+    ctx: anytype,
+    comptime width: fn (@TypeOf(ctx), usize) f32,
+    x: f32,
+) usize {
+    std.debug.assert(n >= 1);
+    if (x <= 0) return 0;
+    if (x >= width(ctx, n - 1)) return n - 1;
+    var lo: usize = 0; // width(lo) < x
+    var hi: usize = n - 1; // width(hi) >= x
+    while (hi - lo > 1) {
+        const mid = lo + (hi - lo) / 2;
+        if (width(ctx, mid) < x) lo = mid else hi = mid;
+    }
+    const before = width(ctx, lo);
+    const after = width(ctx, hi);
+    std.debug.assert(before < x and x <= after);
+    return if (x - before >= after - x) hi else lo;
+}
+
+test "a point maps to the nearest boundary: a glyph's right half goes after it" {
+    const Mono = struct {
+        fn w(advance: f32, i: usize) f32 {
+            return advance * @as(f32, @floatFromInt(i));
+        }
+    };
+    // Ten glyphs 8 wide: boundaries at 0, 8, 16, ... 80.
+    try std.testing.expectEqual(@as(usize, 0), nearest_boundary(11, @as(f32, 8), Mono.w, -5));
+    try std.testing.expectEqual(@as(usize, 0), nearest_boundary(11, @as(f32, 8), Mono.w, 3.9));
+    try std.testing.expectEqual(@as(usize, 1), nearest_boundary(11, @as(f32, 8), Mono.w, 4));
+    try std.testing.expectEqual(@as(usize, 5), nearest_boundary(11, @as(f32, 8), Mono.w, 41));
+    try std.testing.expectEqual(@as(usize, 6), nearest_boundary(11, @as(f32, 8), Mono.w, 45));
+    try std.testing.expectEqual(@as(usize, 10), nearest_boundary(11, @as(f32, 8), Mono.w, 500));
+    // Empty text has the one place.
+    try std.testing.expectEqual(@as(usize, 0), nearest_boundary(1, @as(f32, 8), Mono.w, 50));
+}
+
+test "a drag held past the right edge scrolls a step each frame until the text's end" {
+    const Mono = struct {
+        fn w(advance: f32, i: usize) f32 {
+            return advance * @as(f32, @floatFromInt(i));
+        }
+    };
+    // 100 glyphs 8 wide (800 of text) in a 200-wide box; the pointer is held 40 past its
+    // right edge.
+    const n: usize = 101;
+    const box_w: f32 = 200;
+    const past: f32 = box_w + 40;
+    var shift: f32 = 0;
+    var last: f32 = -1;
+    var frames: usize = 0;
+    while (frames < 100) : (frames += 1) {
+        const at = nearest_boundary(n, @as(f32, 8), Mono.w, past + shift);
+        const next = field_scroll(shift, Mono.w(8, at), Mono.w(8, n - 1), box_w);
+        try std.testing.expect(next >= shift); // never back
+        if (next == shift) break;
+        last = shift;
+        shift = next;
+    }
+    try std.testing.expectEqual(@as(f32, 600), shift); // the end shows, flush right
+    try std.testing.expect(frames > 3 and frames < 30); // steps, not one jump, and it stops
+    try std.testing.expect(last < shift);
+}
+
+// The start of each character in `text` and its end: the places a caret can stand.
+fn char_bounds(text: []const u8, out: []u16) []u16 {
+    std.debug.assert(out.len >= 1);
+    var n: usize = 0;
+    var i: usize = 0;
+    while (i < text.len and n + 1 < out.len) {
+        out[n] = @intCast(i);
+        n += 1;
+        const len = std.unicode.utf8ByteSequenceLength(text[i]) catch 1;
+        i += @max(1, @min(len, text.len - i));
+    }
+    out[n] = @intCast(@min(i, text.len));
+    return out[0 .. n + 1];
+}
+
+test "caret places are character starts and the end" {
+    var buf: [16]u16 = undefined;
+    try std.testing.expectEqualSlices(u16, &.{ 0, 1, 4, 5 }, char_bounds("a\u{4E2D}b", &buf));
+    try std.testing.expectEqualSlices(u16, &.{0}, char_bounds("", &buf));
+}
+
+// A value offset for a place in the shown string: the same unless masked, where each
+// character shows as one three-byte bullet.
+fn unmask_offset(value: []const u8, shown_at: usize, masked: bool) usize {
+    if (!masked) return @min(shown_at, value.len);
+    var chars = shown_at / 3;
+    var i: usize = 0;
+    while (i < value.len and chars > 0) : (chars -= 1) {
+        const len = std.unicode.utf8ByteSequenceLength(value[i]) catch 1;
+        i += @max(1, @min(len, value.len - i));
+    }
+    return i;
+}
+
+test "a bullet place maps back to the character it stands for" {
+    // After two characters.
+    try std.testing.expectEqual(@as(usize, 4), unmask_offset("a\u{4E2D}b", 6, true));
+    try std.testing.expectEqual(@as(usize, 5), unmask_offset("a\u{4E2D}b", 99, true));
+    try std.testing.expectEqual(@as(usize, 3), unmask_offset("abcdef", 3, false));
+}
+
+const FieldGlyphs = struct {
+    b: *RenderBuilder,
+    shown: []const u8,
+    bounds: []const u16,
+    sty: label_render.Style,
+    fn width(self: *const FieldGlyphs, i: usize) f32 {
+        return label_render.measure(self.b, self.shown[0..self.bounds[i]], self.sty).width;
+    }
+};
+
+// Turns the pointer's press or drag into the field's caret or selection, and adds the box's
+// pointer hitbox. `shift` is the scroll the field was last drawn at.
+fn field_pointer_place(
+    b: *RenderBuilder,
+    pc: *custom_paint.PaintContext,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    value: []const u8,
+    shown: []const u8,
+    secure: bool,
+    sty: label_render.Style,
+    shift: f32,
+) RenderError!void {
+    std.debug.assert(w >= 0 and h >= 0);
+    if (comptime !custom_shell.text_field_pointer) return;
+    const fp = &g_field_pointer;
+    const key = @intFromPtr(value.ptr);
+    if (fp.key != key) fp.* = .{ .key = key }; // another field: no click counts on from there
+    fp.pc = pc;
+    try pc.add_hitbox(.{
+        .x = x,
+        .y = y,
+        .w = w,
+        .h = h,
+        .on_point = field_point,
+        .on_drag_end = field_point_end,
+        .ctx = fp,
+    });
+    const dragging = fp.held and fp.drag_x != null and pc.drag_cb == &field_point;
+    if (fp.pending == null and !dragging) return;
+    var bounds_buf: [field_size.BYTES + 1]u16 = undefined;
+    const glyphs = FieldGlyphs{
+        .b = b,
+        .shown = shown,
+        .bounds = char_bounds(shown, &bounds_buf),
+        .sty = sty,
+    };
+    if (fp.pending) |press| {
+        fp.pending = null;
+        const at = field_offset_at(&glyphs, value, secure, press.x - x + shift);
+        const sel = custom_shell.text_field_selection();
+        const caret_now = custom_shell.text_field_caret();
+        const span: [2]usize = switch (press.clicks) {
+            1 => .{ if (press.shift) (if (caret_now == sel[0]) sel[1] else sel[0]) else at, at },
+            2 => if (secure) .{ 0, value.len } else text_words.around(u8, value, at),
+            else => .{ 0, value.len },
+        };
+        fp.anchor = span[0];
+        custom_shell.text_field_set_selection(span[0], span[1]);
+    } else if (fp.clicks < 3) {
+        const px = fp.drag_x.?;
+        const at = field_offset_at(&glyphs, value, secure, px - x + shift);
+        custom_shell.text_field_set_selection(fp.anchor, at);
+        // Held past an edge, the text keeps scrolling under the pointer: the caret goes past
+        // what shows and the scroll follows it, a step each frame until the pointer comes back.
+        if (px < x or px > x + w) pc.request_redraw_after(AUTO_SCROLL_S);
+    }
+}
+
+const AUTO_SCROLL_S: f64 = 0.05;
+
+// The value offset for a point `local` across the field's text (0 at its start, scroll included).
+fn field_offset_at(glyphs: *const FieldGlyphs, value: []const u8, secure: bool, local: f32) usize {
+    const i = nearest_boundary(glyphs.bounds.len, glyphs, FieldGlyphs.width, local);
+    const shown_at = glyphs.bounds[i];
+    const at = unmask_offset(value, shown_at, secure);
+    std.debug.assert(at <= value.len);
+    return at;
 }
 
 // The scroll a one-line field keeps: last frame's, moved only as far as keeps the caret inside

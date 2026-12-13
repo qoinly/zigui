@@ -81,6 +81,13 @@ zigui.col(.{ .grow = 1, .on_click = zigui.on(App, blur) }, &.{ ... })
 where the kit draws the focused field (Linux, Android, Windows). The kit keeps it between
 frames and moves it only when the caret would leave the box; an app has no need to set it.
 
+On Windows and desktop Linux the kit also takes the pointer in a focused field: a press places
+the caret under it, a drag selects (and scrolls when held past an edge), Shift with a press
+extends the selection, a double press takes a word and a triple press the whole value. A word
+stops at a space and at `/ ? & = . : #`, so a URL's parts select one at a time; in a password
+field a double press takes everything. macOS and iOS use the system's field, and Android its
+own taps.
+
 A field holds 4096 bytes of UTF-8. The platform's own field is held to the same size while it
 is typed in: a character typed or pasted past it is taken out again, so the field never shows
 text the app does not keep. On iOS and Linux an insert that does not fit is refused whole; on
