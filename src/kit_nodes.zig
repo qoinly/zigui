@@ -2102,7 +2102,7 @@ fn draw_field_overlay(
 // hands it to the platform's editor. One field holds focus at a time, so one state serves.
 const FieldPointer = struct {
     key: usize = 0, // the field it belongs to (its value buffer's address)
-    pc: ?*custom_paint.PaintContext = null,
+    window: usize = 0, // the window whose box took the press (its PaintContext's address)
     pending: ?FieldPress = null, // a press the next draw places
     held: bool = false, // the button is down since a press in the field
     drag_x: ?f32 = null, // where a held pointer is now (window points)
@@ -2117,10 +2117,11 @@ var g_field_pointer: FieldPointer = .{};
 const MULTI_CLICK_S: f64 = 0.5; // a press this soon after the last, close by, counts on
 const MULTI_CLICK_PT: f32 = 4;
 
+// The box's hitbox carries its window, so a press is placed only by that window's next draw.
 fn field_point(ctx: ?*anyopaque, x: f32, y: f32) void {
     _ = y;
-    const fp: *FieldPointer = @ptrCast(@alignCast(ctx orelse return));
-    const pc = fp.pc orelse return;
+    const pc: *custom_paint.PaintContext = @ptrCast(@alignCast(ctx orelse return));
+    const fp = &g_field_pointer;
     // The kit calls this on the press before it records the capture, and on each drag after.
     if (pc.drag_cb == &field_point and fp.held) {
         fp.drag_x = x;
@@ -2132,13 +2133,15 @@ fn field_point(ctx: ?*anyopaque, x: f32, y: f32) void {
         fp.last_x = x;
         fp.held = true;
         fp.drag_x = null;
+        fp.window = @intFromPtr(pc);
         fp.pending = .{ .x = x, .shift = custom_shell.current_shift_down(), .clicks = fp.clicks };
     }
     pc.request_redraw();
 }
 
 fn field_point_end(ctx: ?*anyopaque) void {
-    const fp: *FieldPointer = @ptrCast(@alignCast(ctx orelse return));
+    _ = ctx;
+    const fp = &g_field_pointer;
     fp.held = false;
     fp.drag_x = null;
 }
@@ -2281,7 +2284,6 @@ fn field_pointer_place(
     const fp = &g_field_pointer;
     const key = @intFromPtr(value.ptr);
     if (fp.key != key) fp.* = .{ .key = key }; // another field: no click counts on from there
-    fp.pc = pc;
     try pc.add_hitbox(.{
         .x = x,
         .y = y,
@@ -2289,8 +2291,9 @@ fn field_pointer_place(
         .h = h,
         .on_point = field_point,
         .on_drag_end = field_point_end,
-        .ctx = fp,
+        .ctx = pc,
     });
+    if (fp.window != @intFromPtr(pc)) return; // a press another window took is its own
     const dragging = fp.held and fp.drag_x != null and pc.drag_cb == &field_point;
     if (fp.pending == null and !dragging) return;
     var bounds_buf: [field_size.BYTES + 1]u16 = undefined;
