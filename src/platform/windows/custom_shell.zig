@@ -1381,7 +1381,9 @@ fn apply_chord(edit: win32.HWND, prev: win32.WNDPROC, c: field_key.Chord) void {
             if (sel[0] == sel[1]) {
                 var wbuf: [FIELD_UNITS_BUF]u16 = undefined;
                 const text = edit_text(edit, prev, &wbuf);
-                const from = field_key.word_left(text, @min(sel[1], text.len));
+                // A password is one word: its punctuation must not show through as stops.
+                const at = @min(sel[1], text.len);
+                const from = if (g_active_secure) 0 else field_key.word_left(text, at);
                 if (from == sel[1]) return;
                 _ = win32.CallWindowProcW(prev, edit, win32.EM_SETSEL, from, @intCast(sel[1]));
             }
@@ -1435,7 +1437,13 @@ fn move_by_word(edit: win32.HWND, prev: win32.WNDPROC, c: field_key.Chord) void 
     // A plain move from a selection starts at the end it moves toward.
     const edge: usize = if (left) start else end;
     const from: usize = @min(if (extend or start == end) caret else edge, text.len);
-    const to = if (left) field_key.word_left(text, from) else field_key.word_right(text, from);
+    // A password is one word: its punctuation must not show through as stops.
+    const to = if (g_active_secure)
+        (if (left) 0 else text.len)
+    else if (left)
+        field_key.word_left(text, from)
+    else
+        field_key.word_right(text, from);
     if (extend) {
         const fixed = if (start == end) caret else anchor;
         g_word_anchor = fixed;
@@ -1456,6 +1464,12 @@ fn word_break(text: [*]u16, at: c_int, len: c_int, code: c_int) callconv(.winapi
     if (len <= 0) return 0;
     const s = text[0..@intCast(len)];
     const i: usize = @intCast(std.math.clamp(at, 0, len));
+    // A password is one word, for a double-click as for the chords.
+    if (g_active_secure) return switch (code) {
+        WB_LEFT => 0,
+        WB_RIGHT => len,
+        else => 0,
+    };
     return switch (code) {
         WB_LEFT => @intCast(field_key.word_start(s, i)),
         WB_RIGHT => @intCast(field_key.word_right(s, i)),
@@ -1487,7 +1501,7 @@ fn edit_proc(
     if (msg == win32.WM_KEYDOWN) {
         const mods = key_mods();
         // key_mods names the primary modifier `cmd`: Ctrl on Windows.
-        const held: field_key.Held = .{ .shift = mods.shift, .ctrl = mods.cmd };
+        const held: field_key.Held = .{ .shift = mods.shift, .ctrl = mods.cmd, .alt = mods.alt };
         if (field_key.special(w, held, g_field_intercept)) |k| {
             g_field_special = k;
             // The app reads the key on its next frame: ask for one.
@@ -1663,6 +1677,11 @@ fn seed_text_field(edit: win32.HWND, initial: []const u8, secure: bool, id: u32)
     // The same field with only its masking flipped (the show-password button): the person is
     // in the middle of typing it.
     const reached = !g_field_visible or g_active_id != id;
+    if (reached) {
+        // Another field: what the last one's chords remembered does not carry over.
+        g_word_anchor = null;
+        g_redo_ready = false;
+    }
     _ = win32.SendMessageW(edit, win32.EM_SETPASSWORDCHAR, if (secure) 0x2022 else 0, 0);
     if (!reached) {
         // Its text and caret are the control's own and stay: the app's copy may be a key behind.
@@ -1692,11 +1711,15 @@ pub fn hide_text_field(handle: CustomShellHandle) void {
     const edit = g_edit orelse return;
     // Another window's field is up: this window has none to hide.
     if (win32.GetParent(edit) != handle.window) return;
+    // Cleared first: hiding the control and focusing the window both tell the window it has
+    // the keyboard, and refocus_field would hand it straight back to a field still marked up.
+    g_field_visible = false;
+    const held_focus = win32.GetFocus() == edit;
     _ = win32.ShowWindow(edit, win32.SW_HIDE);
     // The keyboard comes back to the window only from its own field: a window that is no
     // longer active must not take the focus (and with it the activation) back.
-    if (win32.GetFocus() == edit) _ = win32.SetFocus(handle.window);
-    g_field_visible = false;
+    if (held_focus) _ = win32.SetFocus(handle.window);
+    std.debug.assert(!g_field_visible);
 }
 
 pub const WindowCloseFn = *const fn (ctx: *anyopaque, ns_window: ?*anyopaque) void;

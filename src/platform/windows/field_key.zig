@@ -11,7 +11,9 @@ pub const VK_ESCAPE = 0x1B;
 pub const VK_UP = 0x26;
 pub const VK_DOWN = 0x28;
 
-pub const Held = struct { shift: bool = false, ctrl: bool = false };
+// `alt` with `ctrl` is AltGr on the layouts that have it: Windows reports it as both, and it
+// types a character (Polish AltGr+A is a-ogonek), so it is never a chord.
+pub const Held = struct { shift: bool = false, ctrl: bool = false, alt: bool = false };
 
 // The special a key-down means, or null when the EDIT keeps the key. Ctrl+Tab is not Tab: it
 // stays out of the form's way, as on Linux.
@@ -67,7 +69,7 @@ pub const Chord = enum {
 };
 
 pub fn chord(vk: usize, held: Held) ?Chord {
-    if (!held.ctrl) return null;
+    if (!held.ctrl or held.alt) return null;
     return switch (vk) {
         VK_KEY_A => if (held.shift) null else .select_all,
         VK_BACK => .delete_word_back,
@@ -161,6 +163,11 @@ test "the chords: Ctrl+A, Ctrl+Backspace, Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z; nothi
     try testing.expectEqual(@as(?Chord, .word_left), chord(VK_LEFT, ctrl));
     try testing.expectEqual(@as(?Chord, .extend_word_right), chord(VK_RIGHT, ctrl_shift));
     try testing.expectEqual(@as(?Chord, null), chord(VK_LEFT, .{}));
+    // AltGr arrives as Ctrl and Alt together and types a character: never a chord.
+    const alt_gr: Held = .{ .ctrl = true, .alt = true };
+    for ([_]usize{ VK_KEY_A, VK_KEY_Z, VK_KEY_Y, VK_BACK, VK_LEFT, VK_RIGHT }) |vk| {
+        try testing.expectEqual(@as(?Chord, null), chord(vk, alt_gr));
+    }
 }
 
 test "words stop at URL punctuation and spaces" {
