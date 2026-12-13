@@ -637,7 +637,13 @@ pub extern "gdi32" fn SetBkColor(hdc: HDC, color: COLORREF) callconv(.winapi) CO
 pub extern "gdi32" fn DeleteObject(obj: HGDIOBJ) callconv(.winapi) BOOL;
 pub const FR_PRIVATE: DWORD = 0x10;
 pub const DEFAULT_CHARSET: DWORD = 1;
-pub extern "gdi32" fn AddFontResourceExW(name: LPCWSTR, flags: DWORD, reserved: ?*anyopaque) callconv(.winapi) i32;
+pub extern "gdi32" fn AddFontResourceExW(
+    name: LPCWSTR,
+    flags: DWORD,
+    reserved: ?*anyopaque,
+) callconv(.winapi) i32;
+pub extern "gdi32" fn CreateRectRgn(l: i32, t: i32, r: i32, b: i32) callconv(.winapi) ?HGDIOBJ;
+pub extern "user32" fn SetWindowRgn(hwnd: HWND, region: ?HGDIOBJ, redraw: BOOL) callconv(.winapi) i32;
 pub extern "gdi32" fn CreateFontW(
     height: i32,
     width: i32,

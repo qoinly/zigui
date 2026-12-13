@@ -1313,6 +1313,12 @@ fn ensure_edit(parent: win32.HWND) ?win32.HWND {
     );
     if (g_edit) |e| {
         subclass_edit(e);
+        // The kit draws the focused field. Under the composed surface the control is never
+        // seen; without DirectComposition it would paint over the kit's text, so there it gets
+        // an empty region: it still takes keys and the IME, and shows nothing.
+        if (!dcomp.available()) {
+            _ = win32.SetWindowRgn(e, win32.CreateRectRgn(0, 0, 0, 0), win32.FALSE);
+        }
         // The kit's fields hold a fixed size. Without a limit of its own the control takes any
         // length, and what the app reads back is then cut short of what the person sees.
         _ = win32.SendMessageW(e, win32.EM_LIMITTEXT, FIELD_UNITS_LIMIT, 0);
