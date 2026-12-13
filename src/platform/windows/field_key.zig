@@ -119,7 +119,95 @@ pub fn word_right(text: []const u16, at: usize) usize {
     return i;
 }
 
+// Whether a key-down made with Ctrl held is the app's shortcut rather than the field's: the
+// EDIT has no use for it and it types no text. The field keeps the clipboard (Ctrl+C/V/X and
+// Ctrl+Insert), the chords done here (A, Z, Y, Backspace, Left and Right) and the caret and
+// delete keys; Enter, Escape and Tab are specials already. `makes_text` says the layout turns
+// the key into a character (AltGr, which arrives as Ctrl+Alt): that is typing, never a chord.
+// The app is handed the key as it would be with no field focused, and decides; an unbound
+// chord does nothing.
+pub fn app_chord(vk: usize, held: Held, makes_text: bool) bool {
+    if (!held.ctrl or makes_text) return false;
+    return switch (vk) {
+        // Clipboard, select-all and redo are the field's plain Ctrl chords; with Shift (an app
+        // may bind Ctrl+Shift+C) or Alt they are the app's. Ctrl+Shift+Z is redo, taken before.
+        VK_KEY_A, VK_KEY_C, VK_KEY_V, VK_KEY_X, VK_KEY_Y => held.alt or held.shift,
+        VK_KEY_Z => held.alt,
+        VK_LEFT, VK_RIGHT => held.alt, // Ctrl+arrows move by word; Ctrl+Alt+arrows are the app's
+        VK_BACK, VK_DELETE, VK_INSERT, VK_HOME, VK_END, VK_PRIOR, VK_NEXT, VK_UP, VK_DOWN => false,
+        VK_TAB, VK_RETURN, VK_ESCAPE => false,
+        else => chord_char(vk) != null,
+    };
+}
+
+pub const VK_KEY_C = 0x43;
+pub const VK_KEY_V = 0x56;
+pub const VK_KEY_X = 0x58;
+pub const VK_INSERT = 0x2D;
+pub const VK_DELETE = 0x2E;
+pub const VK_HOME = 0x24;
+pub const VK_END = 0x23;
+pub const VK_PRIOR = 0x21;
+pub const VK_NEXT = 0x22;
+
+// The character a shortcut key names, as the app's key events carry it with no field focused
+// (a letter lowercase), or null for a key that names none. US-position punctuation for the OEM
+// keys, as Ctrl gives them no character of their own to go by.
+pub fn chord_char(vk: usize) ?u8 {
+    return switch (vk) {
+        0x41...0x5A => @intCast(vk - 0x41 + 'a'),
+        0x30...0x39 => @intCast(vk),
+        0xBA => ';',
+        0xBB => '=',
+        0xBC => ',',
+        0xBD => '-',
+        0xBE => '.',
+        0xBF => '/',
+        0xC0 => '`',
+        0xDB => '[',
+        0xDC => '\\',
+        0xDD => ']',
+        0xDE => '\'',
+        else => null,
+    };
+}
+
 const testing = std.testing;
+
+test "app chords: what the field has no use for and types no text goes to the app" {
+    const ctrl: Held = .{ .ctrl = true };
+    const ctrl_shift: Held = .{ .ctrl = true, .shift = true };
+    const ctrl_alt: Held = .{ .ctrl = true, .alt = true };
+    // An app's own: a palette, save, new and close tab, find, go to tab, comma.
+    for ([_]usize{ 'K', 'S', 'T', 'W', 'N', 'F', 'G', '2', 0xBC }) |vk| {
+        try testing.expect(app_chord(vk, ctrl, false));
+    }
+    try testing.expect(app_chord('C', ctrl_shift, false)); // an app's chord, not copy
+    try testing.expect(app_chord('I', ctrl_shift, false));
+    try testing.expect(!app_chord('Z', ctrl_shift, false)); // redo stays the field's
+    try testing.expect(app_chord('N', ctrl_alt, false));
+    try testing.expect(app_chord(VK_RIGHT, ctrl_alt, false)); // an app's tab switch
+    // The field's own.
+    const letters = [_]usize{ 'A', 'C', 'V', 'X', 'Y', 'Z' };
+    const moves = [_]usize{ VK_BACK, VK_LEFT, VK_RIGHT, VK_DELETE, VK_INSERT, VK_HOME, VK_END };
+    for (letters ++ moves) |vk| try testing.expect(!app_chord(vk, ctrl, false));
+    try testing.expect(!app_chord('C', ctrl, false));
+    try testing.expect(!app_chord(VK_RETURN, ctrl, false)); // a special already
+    try testing.expect(!app_chord(VK_TAB, ctrl, false));
+    // No Ctrl, or AltGr typing a character: never a chord.
+    try testing.expect(!app_chord('K', .{}, false));
+    try testing.expect(!app_chord('A', ctrl_alt, true));
+    try testing.expect(!app_chord('N', ctrl_alt, true));
+    // A key that names nothing is not forwarded.
+    try testing.expect(!app_chord(0x91, ctrl, false)); // Scroll Lock
+}
+
+test "chord characters" {
+    try testing.expectEqual(@as(?u8, 'k'), chord_char('K'));
+    try testing.expectEqual(@as(?u8, '2'), chord_char('2'));
+    try testing.expectEqual(@as(?u8, ','), chord_char(0xBC));
+    try testing.expectEqual(@as(?u8, null), chord_char(VK_LEFT));
+}
 
 test "Enter, Escape and Tab always go to the app; Up and Down only while a popup asks" {
     try testing.expectEqual(@as(?FieldKey, .enter), special(VK_RETURN, .{}, false));

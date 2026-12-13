@@ -1155,9 +1155,43 @@ fn handle_key_down(hwnd: win32.HWND, w: win32.WPARAM) ?win32.LRESULT {
             d.on_key(dispatch_ctx(hwnd, d.ctx), .{ .code = code, .ch = 0, .mods = key_mods() });
             return 0;
         }
+        // A Ctrl chord the layout makes no character for (Ctrl+digit, Ctrl+Alt+letter,
+        // Ctrl+comma) brings no WM_CHAR, so it is the app's key from here. One that does
+        // (Ctrl+letter's control character, AltGr text) arrives as that WM_CHAR instead.
+        const mods = key_mods();
+        if (mods.cmd and pending_char(hwnd) == null) {
+            if (field_key.chord_char(w)) |ch| {
+                d.on_key(dispatch_ctx(hwnd, d.ctx), .{ .code = .char, .ch = ch, .mods = mods });
+                return 0;
+            }
+        }
     }
     return null;
 }
+
+// The character the key-down being handled turns into, already queued by TranslateMessage,
+// or null when it makes none.
+fn pending_char(hwnd: win32.HWND) ?u16 {
+    var m: win32.MSG = undefined;
+    const queued = win32.PeekMessageW(&m, hwnd, win32.WM_CHAR, win32.WM_CHAR, win32.PM_NOREMOVE);
+    if (queued == 0) return null;
+    return @truncate(m.wParam);
+}
+
+// An app shortcut typed in a field, handed to the window's app as the same key event it gets
+// with no field focused: a letter, digit or punctuation as its character, an arrow as itself.
+fn forward_chord(top: win32.HWND, vk: win32.WPARAM, mods: KeyMods) void {
+    const d = g_dispatch orelse return;
+    if (field_key.chord_char(vk)) |ch| {
+        d.on_key(dispatch_ctx(top, d.ctx), .{ .code = .char, .ch = ch, .mods = mods });
+    } else if (key_code_for_vk(vk)) |code| {
+        d.on_key(dispatch_ctx(top, d.ctx), .{ .code = code, .ch = 0, .mods = mods });
+    }
+}
+
+// Set when an app chord left the field: its control character (Ctrl+K's 0x0B) is not the
+// EDIT's to act on.
+var g_drop_control_char = false;
 
 // The first half of a character that arrives as two WM_CHARs (an emoji, a rare ideograph).
 var g_char_pending: u16 = 0;
@@ -1513,6 +1547,20 @@ fn edit_proc(
             request_redraw();
             return 0;
         }
+        // An app shortcut goes to the app as it would with no field focused; the control
+        // character it would leave for the EDIT is dropped, so only one of them acts on it.
+        const next = pending_char(hwnd);
+        if (field_key.app_chord(w, held, next != null and next.? >= 0x20)) {
+            g_drop_control_char = next != null;
+            if (win32.GetParent(hwnd)) |top| forward_chord(top, w, mods);
+            request_redraw();
+            return 0;
+        }
+        g_drop_control_char = false;
+    }
+    if (msg == win32.WM_CHAR and g_drop_control_char and w < 0x20) {
+        g_drop_control_char = false;
+        return 0;
     }
     if (msg == win32.WM_CHAR and field_key.swallowed_char(w)) return 0;
     // The EDIT's own context menu (undo, clipboard, reading order, Unicode control characters,

@@ -301,6 +301,7 @@ pub const WM_NCMOUSEFIRST: UINT = 0x00A0;
 pub const WM_NCMOUSELAST: UINT = 0x00A9;
 pub const WM_MOUSEFIRST: UINT = 0x0200;
 pub const WM_MOUSELAST: UINT = 0x020E;
+pub const PM_NOREMOVE: UINT = 0x0000;
 pub const PM_REMOVE: UINT = 0x0001;
 
 // WM_ACTIVATE wParam.
