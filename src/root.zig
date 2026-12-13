@@ -1479,6 +1479,7 @@ test {
     _ = @import("dev_type.zig");
     _ = @import("platform/windows/wide_char.zig");
     _ = @import("platform/windows/field_key.zig");
+    _ = @import("text_words.zig");
     // The Linux field is plain logic over its own buffer, so its tests run on any host.
     _ = @import("platform/linux/field.zig");
     _ = @import("frame_stats.zig");

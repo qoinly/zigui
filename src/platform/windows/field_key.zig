@@ -2,6 +2,8 @@
 // EDIT does nothing useful with Enter, Escape or Tab (it beeps), so those always go to the
 // app; Up and Down go only while a completion popup asks for them.
 const std = @import("std");
+// The word rule the kit's own field uses too, so a double-click and a word move agree.
+const words = @import("../../text_words.zig");
 
 pub const FieldKey = enum { enter, shift_enter, escape, up, down, tab, shift_tab };
 
@@ -85,38 +87,24 @@ pub fn chord(vk: usize, held: Held) ?Chord {
 // punctuation, so Ctrl+arrows, Ctrl+Backspace and a double-click take a path segment or a query
 // value rather than the whole URL.
 pub fn word_delimiter(unit: u16) bool {
-    return switch (unit) {
-        ' ', '\t', '/', '?', '&', '=', '.', ':', '#' => true,
-        else => false,
-    };
+    return words.delimiter(unit);
 }
 
 // The start of the word left of `at`: back over delimiters, then over the word.
 pub fn word_left(text: []const u16, at: usize) usize {
-    var i = @min(at, text.len);
-    while (i > 0 and word_delimiter(text[i - 1])) i -= 1;
-    while (i > 0 and !word_delimiter(text[i - 1])) i -= 1;
-    std.debug.assert(i <= at);
-    return i;
+    return words.left(u16, text, at);
 }
 
 // The start of the run of word characters that ends at `at` (`at` itself right after a
 // delimiter): what an EDIT word-break procedure answers to WB_LEFT. The EDIT steps across the
 // delimiters itself, asking again from one unit further on.
 pub fn word_start(text: []const u16, at: usize) usize {
-    var i = @min(at, text.len);
-    while (i > 0 and !word_delimiter(text[i - 1])) i -= 1;
-    std.debug.assert(i <= at);
-    return i;
+    return words.start(u16, text, at);
 }
 
 // The start of the word right of `at`: over the word, then over the delimiters after it.
 pub fn word_right(text: []const u16, at: usize) usize {
-    var i = @min(at, text.len);
-    while (i < text.len and !word_delimiter(text[i])) i += 1;
-    while (i < text.len and word_delimiter(text[i])) i += 1;
-    std.debug.assert(i >= @min(at, text.len));
-    return i;
+    return words.right(u16, text, at);
 }
 
 // Whether a key-down made with Ctrl held is the app's shortcut rather than the field's: the
