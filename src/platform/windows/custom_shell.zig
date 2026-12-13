@@ -1477,9 +1477,9 @@ fn seed_text_field(edit: win32.HWND, initial: []const u8, secure: bool, id: u32)
     const wlen = std.unicode.utf8ToUtf16Le(&wbuf, initial) catch 0;
     wbuf[@min(wlen, wbuf.len - 1)] = 0;
     _ = win32.SetWindowTextW(edit, @ptrCast(&wbuf));
-    const sel_end: win32.WPARAM = @bitCast(@as(isize, std.math.maxInt(i32)));
-    const sel_lp: win32.LPARAM = @bitCast(@as(isize, std.math.maxInt(i32)));
-    _ = win32.SendMessageW(edit, win32.EM_SETSEL, sel_end, sel_lp);
+    // The whole text selected, as on macOS and Linux: typing into a field just reached (by
+    // Tab, or by a click on its idle text) replaces what it held.
+    _ = win32.SendMessageW(edit, win32.EM_SETSEL, 0, -1);
     _ = win32.SetFocus(edit);
     g_field_visible = true;
     g_active_secure = secure;
