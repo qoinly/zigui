@@ -36,8 +36,9 @@ pub const KeyEvent = struct {
 
 // A special key the focused native field saw this frame but does not act on itself (a
 // single-line field has no use for them), surfaced so app-level UI (e.g. an in-editor find
-// bar) can: Enter to advance, Shift+Enter to go back, Escape to dismiss. up/down/tab are
-// forwarded only while intercept is on (an open completion popup drives them).
+// bar) can: Enter to advance, Shift+Enter to go back, Escape to dismiss, Tab and Shift+Tab to
+// move on. up/down are forwarded only while intercept is on (an open completion popup drives
+// them).
 pub const FieldKey = enum { enter, shift_enter, escape, up, down, tab, shift_tab, dismiss };
 
 pub const MouseDispatch = struct {

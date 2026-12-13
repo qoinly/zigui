@@ -1352,7 +1352,10 @@ fn edit_proc(
     const prev = g_edit_proc orelse return win32.DefWindowProcW(hwnd, msg, w, l);
     std.debug.assert(g_edit == null or g_edit.? == hwnd); // one EDIT child, reused
     if (msg == win32.WM_KEYDOWN) {
-        if (field_key.special(w, key_mods().shift, g_field_intercept)) |k| {
+        const mods = key_mods();
+        // key_mods names the primary modifier `cmd`: Ctrl on Windows.
+        const held: field_key.Held = .{ .shift = mods.shift, .ctrl = mods.cmd };
+        if (field_key.special(w, held, g_field_intercept)) |k| {
             g_field_special = k;
             // The app reads the key on its next frame: ask for one.
             request_redraw();

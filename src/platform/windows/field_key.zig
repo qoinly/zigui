@@ -11,8 +11,13 @@ pub const VK_ESCAPE = 0x1B;
 pub const VK_UP = 0x26;
 pub const VK_DOWN = 0x28;
 
-// The special a key-down means, or null when the EDIT keeps the key.
-pub fn special(vk: usize, shift: bool, intercept: bool) ?FieldKey {
+pub const Held = struct { shift: bool = false, ctrl: bool = false };
+
+// The special a key-down means, or null when the EDIT keeps the key. Ctrl+Tab is not Tab: it
+// stays out of the form's way, as on Linux.
+pub fn special(vk: usize, held: Held, intercept: bool) ?FieldKey {
+    const shift = held.shift;
+    if (vk == VK_TAB and held.ctrl) return null;
     return switch (vk) {
         VK_RETURN => if (shift) .shift_enter else .enter,
         VK_ESCAPE => .escape,
@@ -32,20 +37,24 @@ pub fn swallowed_char(unit: usize) bool {
 const testing = std.testing;
 
 test "Enter, Escape and Tab always go to the app; Up and Down only while a popup asks" {
-    try testing.expectEqual(@as(?FieldKey, .enter), special(VK_RETURN, false, false));
-    try testing.expectEqual(@as(?FieldKey, .shift_enter), special(VK_RETURN, true, false));
-    try testing.expectEqual(@as(?FieldKey, .escape), special(VK_ESCAPE, false, false));
+    try testing.expectEqual(@as(?FieldKey, .enter), special(VK_RETURN, .{}, false));
+    const shifted: Held = .{ .shift = true };
+    try testing.expectEqual(@as(?FieldKey, .shift_enter), special(VK_RETURN, shifted, false));
+    try testing.expectEqual(@as(?FieldKey, .escape), special(VK_ESCAPE, .{}, false));
     for ([_]usize{ VK_UP, VK_DOWN }) |vk| {
-        try testing.expectEqual(@as(?FieldKey, null), special(vk, false, false));
-        try testing.expect(special(vk, false, true) != null);
+        try testing.expectEqual(@as(?FieldKey, null), special(vk, .{}, false));
+        try testing.expect(special(vk, .{}, true) != null);
     }
+    try testing.expectEqual(@as(?FieldKey, null), special(VK_TAB, .{ .ctrl = true }, false));
+    const both: Held = .{ .ctrl = true, .shift = true };
+    try testing.expectEqual(@as(?FieldKey, null), special(VK_TAB, both, true));
     for ([_]bool{ false, true }) |intercept| {
-        try testing.expectEqual(@as(?FieldKey, .tab), special(VK_TAB, false, intercept));
-        try testing.expectEqual(@as(?FieldKey, .shift_tab), special(VK_TAB, true, intercept));
+        try testing.expectEqual(@as(?FieldKey, .tab), special(VK_TAB, .{}, intercept));
+        try testing.expectEqual(@as(?FieldKey, .shift_tab), special(VK_TAB, shifted, intercept));
     }
-    try testing.expectEqual(@as(?FieldKey, null), special('A', false, true));
+    try testing.expectEqual(@as(?FieldKey, null), special('A', .{}, true));
     // Left stays the EDIT's.
-    try testing.expectEqual(@as(?FieldKey, null), special(0x25, false, true));
+    try testing.expectEqual(@as(?FieldKey, null), special(0x25, .{}, true));
 }
 
 test "the EDIT never sees the character of Enter, Escape or Tab, and sees every other one" {
