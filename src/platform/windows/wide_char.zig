@@ -44,7 +44,50 @@ pub fn draws_nothing(cp: u21) bool {
     };
 }
 
+// How many UTF-16 units `text` (UTF-8) takes: where a byte offset falls for a call that counts
+// in units. Bytes that are no text count one unit each, so an offset never runs past the end.
+pub fn units_of(text: []const u8) usize {
+    var n: usize = 0;
+    var i: usize = 0;
+    while (i < text.len) {
+        const len = std.unicode.utf8ByteSequenceLength(text[i]) catch 1;
+        const step = if (i + len <= text.len) len else 1;
+        n += if (step == 4) 2 else 1;
+        i += step;
+    }
+    return n;
+}
+
+// The byte offset in `text` (UTF-8) that `count` UTF-16 units reach, never inside a character
+// and never past the end.
+pub fn byte_at(text: []const u8, count: usize) usize {
+    var n: usize = 0;
+    var i: usize = 0;
+    while (i < text.len and n < count) {
+        const len = std.unicode.utf8ByteSequenceLength(text[i]) catch 1;
+        const step = if (i + len <= text.len) len else 1;
+        n += if (step == 4) 2 else 1;
+        i += step;
+    }
+    std.debug.assert(i <= text.len);
+    return i;
+}
+
 const testing = std.testing;
+
+test "byte offsets and UTF-16 units agree across plain, accented, CJK and emoji text" {
+    const text = "a\u{e9}\u{65e5}\u{1f600}z"; // 1 + 2 + 3 + 4 + 1 bytes; 1 + 1 + 1 + 2 + 1 units
+    try testing.expectEqual(@as(usize, 6), units_of(text));
+    try testing.expectEqual(@as(usize, 0), units_of(""));
+    const offsets = [_][2]usize{ .{ 0, 0 }, .{ 1, 1 }, .{ 2, 3 }, .{ 3, 6 }, .{ 5, 10 }, .{ 6, 11 } };
+    for (offsets) |p| {
+        try testing.expectEqual(p[1], byte_at(text, p[0]));
+        try testing.expectEqual(p[0], units_of(text[0..p[1]]));
+    }
+    try testing.expectEqual(@as(usize, 10), byte_at(text, 4)); // half an emoji: on to its end
+    try testing.expectEqual(@as(usize, 11), byte_at(text, 99));
+    try testing.expectEqual(@as(usize, 2), units_of("\xff\xfe")); // not text: a unit a byte
+}
 
 test "joiners, direction marks and variation selectors draw nothing; text does" {
     const quiet = [_]u21{

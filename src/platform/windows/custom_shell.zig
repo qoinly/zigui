@@ -1409,6 +1409,9 @@ pub fn show_text_field(
     const scale = scale_for(handle.window);
 
     place_text_field(edit, x, y, w, h, scale);
+    g_field_window = handle.window;
+    g_field_scale = scale;
+    g_field_line_h = font_size * 1.3;
     update_text_field_font(edit, @intFromFloat(font_size * scale));
     update_text_field_colors(handle.theme, color);
     seed_text_field(edit, initial, secure, id);
@@ -1507,6 +1510,65 @@ pub fn register_window_close(cb: WindowCloseFn, ctx: *anyopaque) void {
     g_window_close = cb;
     g_window_close_ctx = ctx;
 }
+
+// The window the field sits in, its scale and its line height in points, as last shown: what
+// the caret's place in the EDIT child is turned into the app's own coordinates with.
+var g_field_window: ?win32.HWND = null;
+var g_field_scale: f32 = 1;
+var g_field_line_h: f32 = 0;
+
+// The caret of the focused field as a byte offset into its text (the end of a selection).
+pub fn text_field_caret() usize {
+    const edit = g_edit orelse return 0;
+    if (!g_field_visible) return 0;
+    var start: win32.DWORD = 0;
+    var end: win32.DWORD = 0;
+    _ = win32.SendMessageW(edit, win32.EM_GETSEL, @intFromPtr(&start), @bitCast(@intFromPtr(&end)));
+    var buf: [FIELD_UTF8_MAX]u8 = undefined;
+    const value = text_field_value(&buf);
+    const off = wide_char.byte_at(value, end);
+    std.debug.assert(off <= value.len);
+    return off;
+}
+
+// The caret's rect in the window (points, top-left origin), for anchoring a popup under it.
+pub fn text_field_caret_rect() ?[4]f32 {
+    const edit = g_edit orelse return null;
+    const window = g_field_window orelse return null;
+    if (!g_field_visible or g_field_scale <= 0) return null;
+    // The caret belongs to the focused EDIT child and is given in its client area.
+    var pt: win32.POINT = .{ .x = 0, .y = 0 };
+    if (win32.GetCaretPos(&pt) == 0) return null;
+    if (win32.ClientToScreen(edit, &pt) == 0) return null;
+    if (win32.ScreenToClient(window, &pt) == 0) return null;
+    const x = @as(f32, @floatFromInt(pt.x)) / g_field_scale;
+    const y = @as(f32, @floatFromInt(pt.y)) / g_field_scale;
+    return .{ x, y, 1.5, g_field_line_h };
+}
+
+// Replace bytes [a, b) of the focused field with `text` (accept a completion); the caret lands
+// after it.
+pub fn text_field_replace(a: usize, b: usize, text: []const u8) void {
+    const edit = g_edit orelse return;
+    if (!g_field_visible) return;
+    var buf: [FIELD_UTF8_MAX]u8 = undefined;
+    const value = text_field_value(&buf);
+    const lo = @min(a, value.len);
+    const hi = @min(@max(b, lo), value.len);
+    std.debug.assert(lo <= hi);
+    var wide: [512]u16 = undefined;
+    const n = std.unicode.utf8ToUtf16Le(wide[0 .. wide.len - 1], text) catch return;
+    wide[n] = 0;
+    const from: win32.WPARAM = wide_char.units_of(value[0..lo]);
+    const to: isize = @intCast(wide_char.units_of(value[0..hi]));
+    _ = win32.SendMessageW(edit, win32.EM_SETSEL, from, to);
+    // wParam TRUE: the edit can be undone, as a typed one can.
+    _ = win32.SendMessageW(edit, win32.EM_REPLACESEL, 1, @bitCast(@intFromPtr(&wide)));
+}
+
+// A field's text as UTF-8 never exceeds this: 511 UTF-16 units of at most 3 bytes each (a
+// pair of units is 4 bytes for 2).
+const FIELD_UTF8_MAX = 511 * 3;
 
 pub fn text_field_value(buf: []u8) []const u8 {
     const edit = g_edit orelse return "";

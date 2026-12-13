@@ -98,16 +98,20 @@ pub const text_field_native_paint = builtin.os.tag != .linux;
 
 pub fn text_field_caret() usize {
     return switch (builtin.os.tag) {
-        .linux, .macos => impl.text_field_caret(),
+        .linux, .macos, .windows => impl.text_field_caret(),
         else => 0,
     };
 }
 
 // The focused native field's caret rect (window-abs [x,y,w,h], renderer points) for anchoring
 // a completion popup. Overlay backends (Linux) publish it from the kit while drawing the caret,
-// so this native-side query is only meaningful where the platform paints the field (macOS).
+// so this native-side query is only meaningful where the platform paints the field (macOS and
+// Windows).
 pub fn text_field_caret_rect() ?[4]f32 {
-    return if (builtin.os.tag == .macos) impl.text_field_caret_rect() else null;
+    return switch (builtin.os.tag) {
+        .macos, .windows => impl.text_field_caret_rect(),
+        else => null,
+    };
 }
 
 // A special key the focused native field saw but leaves for app-level UI (find bar Enter /
@@ -168,7 +172,10 @@ pub fn dev_rotate(landscape: bool) bool {
 
 // Replace bytes [a, b) of the focused field with `text` (accept a completion). No-op elsewhere.
 pub fn text_field_replace(a: usize, b: usize, text: []const u8) void {
-    if (builtin.os.tag == .linux or builtin.os.tag == .macos) impl.text_field_replace(a, b, text);
+    switch (builtin.os.tag) {
+        .linux, .macos, .windows => impl.text_field_replace(a, b, text),
+        else => {},
+    }
 }
 
 pub fn text_field_selection() [2]usize {
