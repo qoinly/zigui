@@ -1471,6 +1471,7 @@ const SelectOverlaySpec = struct {
                         sr[2],
                         sr[3],
                         fld.slice(),
+                        &fld.scroll,
                         theme,
                         &.{},
                         null, // font
@@ -1825,6 +1826,10 @@ const SidebarSpec = struct {
 pub const TextField = struct {
     buf: [field_size.BYTES]u8 = undefined,
     len: usize = 0,
+    // How far the focused field's text is scrolled left, in points: kept from frame to frame
+    // and moved only when the caret would leave the box, so a click or an arrow inside the
+    // visible text does not slide the text under the pointer.
+    scroll: f32 = 0,
 
     pub fn slice(self: *const TextField) []const u8 {
         return self.buf[0..self.len];
@@ -1975,6 +1980,7 @@ fn edit_finish(
             l.w,
             l.h,
             field.slice(),
+            &field.scroll,
             theme,
             spans,
             font,
@@ -2017,6 +2023,7 @@ fn draw_field_overlay(
     w: f32,
     h: f32,
     value: []const u8,
+    scroll: *f32,
     theme: *const Theme,
     spans: []const textarea_kit.TextSpan,
     font: ?[]const u8,
@@ -2046,7 +2053,8 @@ fn draw_field_overlay(
         mask_offset(value, raw_sel[1], shown_value),
     };
     const caret_x = label_render.measure(b, shown_value[0..caret], sty).width;
-    const shift: f32 = if (caret_x > w) caret_x - w else 0;
+    const shift = field_scroll(scroll.*, caret_x, m.width, w);
+    scroll.* = shift;
     const top = label_render.centered_top(y, h, m);
     const line_h = @max(m.ascent + m.descent, theme.font_size);
     const clip: [4]f32 = .{ x, y - 2, w, h + 4 }; // caret may stand taller than glyphs
@@ -2083,6 +2091,30 @@ fn draw_field_overlay(
         _ = caret_q.set_background(theme.foreground).set_clip_bounds(clip);
         try b.append_quad(caret_q);
     }
+}
+
+// The scroll a one-line field keeps: last frame's, moved only as far as keeps the caret inside
+// the box, and never past where the text's end would leave room on the right.
+fn field_scroll(kept: f32, caret_x: f32, text_w: f32, box_w: f32) f32 {
+    std.debug.assert(box_w >= 0);
+    var s = kept;
+    if (caret_x - s > box_w) s = caret_x - box_w;
+    if (caret_x - s < 0) s = caret_x;
+    s = std.math.clamp(s, 0, @max(0, text_w - box_w));
+    std.debug.assert(s >= 0);
+    return s;
+}
+
+test "a field's scroll moves only when the caret would leave the box" {
+    // Text 1000 wide in a 300 box, scrolled to its end: a caret moved back inside the box
+    // keeps the scroll; one moved past the left edge brings the text along to it.
+    try std.testing.expectEqual(@as(f32, 700), field_scroll(700, 900, 1000, 300));
+    try std.testing.expectEqual(@as(f32, 600), field_scroll(700, 600, 1000, 300));
+    // Past the right edge it scrolls just enough.
+    try std.testing.expectEqual(@as(f32, 50), field_scroll(0, 350, 1000, 300));
+    // Short text never scrolls, and a kept scroll shrinks when the text gets shorter.
+    try std.testing.expectEqual(@as(f32, 0), field_scroll(0, 100, 200, 300));
+    try std.testing.expectEqual(@as(f32, 100), field_scroll(700, 400, 400, 300));
 }
 
 // Render `value` as base-colored text with `spans` recolored, left to right. Spans

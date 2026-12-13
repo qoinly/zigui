@@ -75,6 +75,11 @@ zigui.col(.{ .grow = 1, .on_click = zigui.on(App, blur) }, &.{ ... })
 |---|---|---|
 | `buf` | `[4096]u8` | `undefined` |
 | `len` | `usize` | `0` |
+| `scroll` | `f32` | `0` |
+
+`scroll` is how far the focused field's text is scrolled left, in points, on the platforms
+where the kit draws the focused field (Linux, Android, Windows). The kit keeps it between
+frames and moves it only when the caret would leave the box; an app has no need to set it.
 
 A field holds 4096 bytes of UTF-8. The platform's own field is held to the same size while it
 is typed in: a character typed or pasted past it is taken out again, so the field never shows
