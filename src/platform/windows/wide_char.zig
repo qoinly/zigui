@@ -68,6 +68,39 @@ pub fn to_utf8_whole(out: []u8, wide: []const u16) ?[]const u8 {
     return if (units_of(got) == wide.len) got else null;
 }
 
+// How many bytes `wide` takes as UTF-8. A unit that is no text counts three, as its
+// replacement would.
+pub fn utf8_len(wide: []const u16) usize {
+    var n: usize = 0;
+    var i: usize = 0;
+    while (i < wide.len) : (i += 1) {
+        const u = wide[i];
+        const pair = u >= 0xD800 and u <= 0xDBFF and i + 1 < wide.len and
+            wide[i + 1] >= 0xDC00 and wide[i + 1] <= 0xDFFF;
+        if (pair) {
+            n += 4;
+            i += 1;
+        } else n += if (u < 0x80) 1 else if (u < 0x800) @as(usize, 2) else 3;
+    }
+    return n;
+}
+
+// How many units to take out just before `caret` so `wide` fits `max_bytes` as UTF-8: whole
+// characters, the ones typed or pasted last. Zero when it already fits.
+pub fn excess_before(wide: []const u16, caret: usize, max_bytes: usize) usize {
+    std.debug.assert(caret <= wide.len);
+    var over = utf8_len(wide);
+    var at = caret;
+    while (over > max_bytes and at > 0) {
+        const low = wide[at - 1] >= 0xDC00 and wide[at - 1] <= 0xDFFF;
+        const pair = low and at >= 2 and wide[at - 2] >= 0xD800 and wide[at - 2] <= 0xDBFF;
+        const step: usize = if (pair) 2 else 1;
+        over -= utf8_len(wide[at - step .. at]);
+        at -= step;
+    }
+    return caret - at;
+}
+
 // How many UTF-16 units `text` (UTF-8) takes: where a byte offset falls for a call that counts
 // in units. Bytes that are no text count one unit each, so an offset never runs past the end.
 pub fn units_of(text: []const u8) usize {
@@ -136,8 +169,20 @@ test "byte offsets and UTF-16 units agree across plain, accented, CJK and emoji 
     try testing.expectEqual(@as(usize, 10), byte_at(text, 4)); // half an emoji: on to its end
     try testing.expectEqual(@as(usize, 11), byte_at(text, 99));
     try testing.expectEqual(@as(usize, 2), units_of("\xff\xfe")); // not text: a unit a byte
-    // Out of Windows into a small buffer: whole characters, never past the end.
     const L = std.unicode.utf8ToUtf16LeStringLiteral;
+    // A field that holds bytes: what was typed last is what goes when it runs over.
+    try testing.expectEqual(@as(usize, 6), utf8_len(L("a\u{e9}\u{65e5}")));
+    try testing.expectEqual(@as(usize, 4), utf8_len(L("\u{1f600}")));
+    try testing.expectEqual(@as(usize, 3), utf8_len(&[_]u16{0xd800}));
+    try testing.expectEqual(@as(usize, 0), excess_before(L("abc"), 3, 3));
+    try testing.expectEqual(@as(usize, 1), excess_before(L("abcd"), 4, 3));
+    // Five bytes into four: the kanji goes. A pair goes whole.
+    try testing.expectEqual(@as(usize, 1), excess_before(L("ab\u{65e5}"), 3, 4));
+    try testing.expectEqual(@as(usize, 2), excess_before(L("ab\u{1f600}"), 4, 5));
+    // Typed mid-text: what was typed goes, not the end. Nothing before the caret: nothing.
+    try testing.expectEqual(@as(usize, 2), excess_before(L("xy__"), 2, 2));
+    try testing.expectEqual(@as(usize, 0), excess_before(L("abcd"), 0, 3));
+    // Out of Windows into a small buffer: whole characters, never past the end.
     var small: [5]u8 = undefined;
     try testing.expectEqualStrings("ab", to_utf8(&small, L("ab")));
     // The last character would not fit, so it is left out whole.

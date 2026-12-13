@@ -1371,6 +1371,12 @@ fn edit_proc(
     }
     if (msg == win32.WM_CHAR and field_key.swallowed_char(w)) return 0;
     const r = win32.CallWindowProcW(prev, hwnd, msg, w, l);
+    switch (msg) {
+        win32.WM_CHAR, win32.WM_PASTE, win32.EM_REPLACESEL, win32.WM_IME_ENDCOMPOSITION => {
+            keep_field_room(hwnd, prev);
+        },
+        else => {},
+    }
     // After these the EDIT child's text, selection or caret may differ. A plain hover changes
     // nothing, so a pointer move counts only while it drags a selection.
     switch (msg) {
@@ -1583,6 +1589,32 @@ pub fn text_field_replace(a: usize, b: usize, text: []const u8) void {
 
 // How many characters the EDIT child takes: a kit field's 256 bytes, less one, in ASCII.
 const FIELD_UNITS_LIMIT = 255;
+// What a kit field holds, in bytes of UTF-8. The control counts characters, so text of more
+// than a byte a character is held to this after each edit.
+const FIELD_BYTES_MAX = 256;
+
+// After an edit: when the text no longer fits a field as UTF-8, what was just typed or pasted
+// (the characters before the caret) is taken out again, so the field never shows text the app
+// cannot hold. Straight to the control's own procedure: this is no edit of the person's.
+fn keep_field_room(edit: win32.HWND, own: win32.WNDPROC) void {
+    var wide: [512]u16 = undefined;
+    const got = win32.GetWindowTextW(edit, @ptrCast(&wide), @intCast(wide.len));
+    if (got <= 0) return;
+    const text = wide[0..@intCast(got)];
+    if (wide_char.utf8_len(text) <= FIELD_BYTES_MAX) return;
+    var start: win32.DWORD = 0;
+    var end: win32.DWORD = 0;
+    const get = win32.EM_GETSEL;
+    _ = win32.CallWindowProcW(own, edit, get, @intFromPtr(&start), @bitCast(@intFromPtr(&end)));
+    const caret = @min(@as(usize, end), text.len);
+    const cut = wide_char.excess_before(text, caret, FIELD_BYTES_MAX);
+    if (cut == 0) return;
+    const from: win32.WPARAM = caret - cut;
+    const to: isize = @intCast(caret);
+    const nothing = [_:0]u16{};
+    _ = win32.CallWindowProcW(own, edit, win32.EM_SETSEL, from, to);
+    _ = win32.CallWindowProcW(own, edit, win32.EM_REPLACESEL, 0, @bitCast(@intFromPtr(&nothing)));
+}
 
 // A field's text as UTF-8 never exceeds this: 511 UTF-16 units of at most 3 bytes each (a
 // pair of units is 4 bytes for 2).
