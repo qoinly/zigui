@@ -92,9 +92,10 @@ fn vsync_loop(token: usize) void {
         // woken frame aligned to the compositor, so a continuous input stream
         // still renders at vsync rate rather than at input rate.
         if (loop.adaptive_poll.load(.seq_cst)) {
-            const demand = slot.demand_ms.load(.seq_cst);
+            const cap = loop.idle_cap_ms.load(.seq_cst);
+            const demand = posted_demand(slot, cap);
+            if (!slot.running.load(.seq_cst)) return;
             if (demand != 0) {
-                const cap = loop.idle_cap_ms.load(.seq_cst);
                 const timeout: u32 = if (demand < 0)
                     cap
                 else
@@ -106,6 +107,27 @@ fn vsync_loop(token: usize) void {
         if (win32.DwmFlush() != 0) {
             win32.Sleep(8);
         }
-        _ = win32.PostThreadMessageW(loop.gui_thread_id, loop.WM_VSYNC, token, 0);
+        // The tick this posts reports its demand when it has run; until then the
+        // slot says so, and the next wait is sized by that tick, not the one before.
+        if (loop.adaptive_poll.load(.seq_cst)) slot.demand_ms.store(loop.DEMAND_PENDING, .seq_cst);
+        if (win32.PostThreadMessageW(loop.gui_thread_id, loop.WM_VSYNC, token, 0) == 0) {
+            slot.demand_ms.store(0, .seq_cst); // not posted: no report is coming
+        }
     }
+}
+
+// The demand of the tick posted last. Waits for it to report, up to the idle cap a
+// time and twice at most (a report that came after an earlier wait gave up leaves the
+// event set once); a tick that never reports (the window is closing) counts as idle.
+fn posted_demand(slot: *loop.VsyncSlot, cap: u32) i32 {
+    var tries: u32 = 0;
+    while (tries < 2) : (tries += 1) {
+        const demand = slot.demand_ms.load(.seq_cst);
+        if (demand != loop.DEMAND_PENDING) return demand;
+        const ev = slot.published_event orelse return 0; // no event: plain vsync pacing
+        _ = win32.WaitForSingleObject(ev, cap);
+        if (!slot.running.load(.seq_cst)) return -1;
+    }
+    const demand = slot.demand_ms.load(.seq_cst);
+    return if (demand == loop.DEMAND_PENDING) -1 else demand;
 }

@@ -1665,12 +1665,12 @@ fn paint_tick_thunk(p: ?*anyopaque) callconv(.c) void {
     }
     // Publish on every exit: the dirty-gated early return IS the idle path. A
     // still-dirty renderer (keyed follow-up) or an animation keeps vsync pacing;
-    // otherwise the nearest scheduled redraw (or full idle) sizes the wait.
+    // otherwise the nearest scheduled redraw (or full idle) sizes the wait. Read
+    // after the build, as the display-link path below does: a redraw the view
+    // schedules while it builds (a caret blink, a value's follow-up frame) would
+    // otherwise be missed, and the link would sit out its whole idle cap.
     defer if (builtin.os.tag == .windows) {
-        const demand: i32 = if (wants_fast_poll or s.paint_ctx.renderer.dirty)
-            0
-        else
-            soonest_deadline_ms;
+        const demand: i32 = if (wants_fast_poll) 0 else s.paint_ctx.demand_ms();
         windows_loop.publish_demand(@ptrCast(s), demand);
     };
     // A link that pauses while idle learns this tick's demand on every exit, read

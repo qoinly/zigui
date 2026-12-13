@@ -23,7 +23,13 @@ pub const VsyncSlot = struct {
     // a redraw is requested, or the link stops. Created once per slot and kept
     // for process life (16 handles at most), so no close/wait race exists.
     wake_event: ?win32.HANDLE = null,
+    // Auto-reset; set by each publish_demand. The vsync thread waits on it after
+    // posting a tick, so it paces on that tick's demand instead of the one before.
+    published_event: ?win32.HANDLE = null,
 };
+
+// demand_ms while a posted tick has not reported yet.
+pub const DEMAND_PENDING: i32 = std.math.minInt(i32);
 
 pub var gui_thread_id: win32.DWORD = 0;
 pub var vsync_slots: [MAX_VSYNC_LINKS]VsyncSlot = init: {
@@ -57,6 +63,7 @@ pub fn alloc_vsync_slot(callback: VsyncCallback, context: ?*anyopaque) ?usize {
         // A null event just disables the idle wait for this slot (pure vsync
         // pacing), so creation failure degrades to the old behavior.
         if (slot.wake_event == null) slot.wake_event = win32.CreateEventW(null, win32.FALSE, win32.FALSE, null);
+        if (slot.published_event == null) slot.published_event = win32.CreateEventW(null, win32.FALSE, win32.FALSE, null);
         return i + 1;
     }
     return null;
@@ -77,6 +84,7 @@ pub fn free_vsync_slot(token: usize) void {
     const slot = get_vsync_slot(token) orelse return;
     slot.running.store(false, .seq_cst);
     if (slot.wake_event) |ev| _ = win32.SetEvent(ev); // snap an idle wait so the thread exits now
+    if (slot.published_event) |ev| _ = win32.SetEvent(ev);
     slot.callback = null;
     slot.context = null;
 }
@@ -86,6 +94,7 @@ pub fn stop_all_vsync() void {
     for (&vsync_slots) |*slot| {
         slot.running.store(false, .seq_cst);
         if (slot.wake_event) |ev| _ = win32.SetEvent(ev);
+        if (slot.published_event) |ev| _ = win32.SetEvent(ev);
     }
 }
 
@@ -116,6 +125,7 @@ pub fn publish_demand(ctx: *anyopaque, demand_ms: i32) void {
     for (&vsync_slots) |*slot| {
         if (slot.context != @as(?*anyopaque, ctx)) continue;
         slot.demand_ms.store(demand_ms, .seq_cst);
+        if (slot.published_event) |ev| _ = win32.SetEvent(ev);
         return;
     }
 }
