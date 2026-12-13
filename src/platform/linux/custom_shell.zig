@@ -342,6 +342,13 @@ pub fn text_field_selection() [2]usize {
     };
 }
 
+pub fn text_field_set_selection(anchor: usize, caret: usize) void {
+    switch (backend.active) {
+        .wayland => wayland_shell.text_field_set_selection(anchor, caret),
+        .x11 => x11_shell.text_field_set_selection(anchor, caret),
+    }
+}
+
 pub fn text_field_secure() bool {
     return switch (backend.active) {
         .wayland => wayland_shell.text_field_secure(),

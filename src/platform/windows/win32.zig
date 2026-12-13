@@ -311,6 +311,7 @@ pub const WA_INACTIVE: WPARAM = 0;
 
 // WM_NCHITTEST results.
 pub const HTNOWHERE: LRESULT = 0;
+pub const HTTRANSPARENT: LRESULT = -1;
 pub const HTCLIENT: LRESULT = 1;
 pub const HTCAPTION: LRESULT = 2;
 pub const HTMINBUTTON: LRESULT = 8;

@@ -1605,6 +1605,9 @@ fn edit_proc(
     // The EDIT's own context menu (undo, clipboard, reading order, Unicode control characters,
     // IME) is system UI over a field the kit draws: a right-click or the menu key shows nothing.
     if (msg == win32.WM_CONTEXTMENU) return 0;
+    // The kit places the caret and selection from its own glyphs, so the pointer passes
+    // through the EDIT to the window: the EDIT's GDI layout differs from the drawn text.
+    if (msg == win32.WM_NCHITTEST) return win32.HTTRANSPARENT;
     const r = win32.CallWindowProcW(prev, hwnd, msg, w, l);
     switch (msg) {
         win32.WM_CHAR, win32.WM_PASTE, win32.EM_REPLACESEL, win32.WM_IME_ENDCOMPOSITION => {
@@ -1768,6 +1771,7 @@ fn seed_text_field(edit: win32.HWND, initial: []const u8, secure: bool, id: u32)
         // Another field: what the last one's chords remembered does not carry over.
         g_word_anchor = null;
         g_redo_ready = false;
+        g_set_sel = null;
     }
     _ = win32.SendMessageW(edit, win32.EM_SETPASSWORDCHAR, if (secure) 0x2022 else 0, 0);
     if (!reached) {
@@ -1843,18 +1847,41 @@ pub fn text_field_secure() bool {
     return g_field_visible and g_active_secure;
 }
 
-// The caret of the focused field as a byte offset into its text (the end of a selection).
+// The caret of the focused field as a byte offset into its text: the moving end of a
+// selection. EM_GETSEL gives the two ends start first, so a backward selection the kit set
+// is known as one from the anchor and caret it set; any other selection has its caret last.
 pub fn text_field_caret() usize {
     const edit = g_edit orelse return 0;
     if (!g_field_visible) return 0;
     var start: win32.DWORD = 0;
     var end: win32.DWORD = 0;
     _ = win32.SendMessageW(edit, win32.EM_GETSEL, @intFromPtr(&start), @bitCast(@intFromPtr(&end)));
+    var at = end;
+    if (g_set_sel) |s| {
+        if (@min(s[0], s[1]) == start and @max(s[0], s[1]) == end) at = s[1];
+    }
     var buf: [FIELD_UTF8_MAX]u8 = undefined;
     const value = text_field_value(&buf);
-    const off = wide_char.byte_at(value, end);
+    const off = wide_char.byte_at(value, at);
     std.debug.assert(off <= value.len);
     return off;
+}
+
+// The selection the kit set last, in UTF-16 units, anchor first and caret second.
+var g_set_sel: ?[2]win32.DWORD = null;
+
+// Select from `anchor` to `caret` (byte offsets into the field's text; the caret is the end
+// that moves, so anchor > caret is a backward selection, and equal ends place the caret).
+pub fn text_field_set_selection(anchor: usize, caret: usize) void {
+    const edit = g_edit orelse return;
+    if (!g_field_visible) return;
+    var buf: [FIELD_UTF8_MAX]u8 = undefined;
+    const value = text_field_value(&buf);
+    const a: win32.DWORD = @intCast(wide_char.units_of(value[0..@min(anchor, value.len)]));
+    const c: win32.DWORD = @intCast(wide_char.units_of(value[0..@min(caret, value.len)]));
+    // EM_SETSEL keeps its first end as the anchor and puts the caret at its second.
+    _ = win32.SendMessageW(edit, win32.EM_SETSEL, a, @intCast(c));
+    g_set_sel = .{ a, c };
 }
 
 // The caret's rect in the window (points, top-left origin), for anchoring a popup under it.

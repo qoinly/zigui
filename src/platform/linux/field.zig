@@ -160,6 +160,22 @@ pub fn secure() bool {
     return g_secure;
 }
 
+// Select from `anchor` to `caret` (byte offsets; the caret is the moving end), each moved back
+// to the start of the character it falls in and kept inside the value.
+pub fn set_selection(anchor: usize, caret_at: usize) void {
+    if (!g_visible) return;
+    g_anchor = char_start(@min(anchor, g_len));
+    g_caret = char_start(@min(caret_at, g_len));
+    std.debug.assert(g_anchor <= g_len and g_caret <= g_len);
+}
+
+fn char_start(at: usize) usize {
+    std.debug.assert(at <= g_len);
+    var i = at;
+    while (i > 0 and i < g_len and g_buf[i] & 0xC0 == 0x80) i -= 1;
+    return i;
+}
+
 fn sel_range() ?[2]usize {
     if (g_anchor == g_caret) return null;
     return selection();
@@ -419,4 +435,19 @@ test "reading the same text many times keeps an earlier read the app may still h
     while (i < 20) : (i += 1) _ = value(&buf); // the app peeks "abc" once per row
     show(win, "ab", false, false, 7);
     try std.testing.expectEqualStrings("abc", value(&buf));
+}
+
+test "the kit sets a selection, a backward one too, with both ends on whole characters" {
+    var owner: u8 = 0;
+    const win: *anyopaque = &owner;
+    defer hide(win);
+    show(win, "ab\u{4E2D}cd", false, false, 53); // "ab中cd": 中 is bytes 2..5
+    set_selection(1, 4);
+    try std.testing.expectEqual(@as(usize, 2), caret()); // inside 中: moved back to its start
+    try std.testing.expectEqual([2]usize{ 1, 2 }, selection());
+    set_selection(7, 0); // backward: the caret is the moving end
+    try std.testing.expectEqual(@as(usize, 0), caret());
+    try std.testing.expectEqual([2]usize{ 0, 7 }, selection());
+    set_selection(99, 99); // past the end: kept inside
+    try std.testing.expectEqual(@as(usize, 7), caret());
 }

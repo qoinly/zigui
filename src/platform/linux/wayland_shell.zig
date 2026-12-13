@@ -2053,6 +2053,10 @@ pub fn text_field_selection() [2]usize {
     return field.selection();
 }
 
+pub fn text_field_set_selection(anchor: usize, caret: usize) void {
+    field.set_selection(anchor, caret);
+}
+
 pub fn text_field_secure() bool {
     return field.secure();
 }

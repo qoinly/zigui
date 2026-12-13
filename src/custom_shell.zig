@@ -231,6 +231,19 @@ pub fn text_field_selection() [2]usize {
     };
 }
 
+// Select from `anchor` to `caret` in the focused kit-drawn field (byte offsets into its value;
+// the caret is the moving end, so anchor > caret is a backward selection). The kit places the
+// caret and selection from its own glyphs on a press or a drag. No-op on native-painted fields.
+pub fn text_field_set_selection(anchor: usize, caret: usize) void {
+    if (comptime text_field_pointer) impl.text_field_set_selection(anchor, caret);
+}
+
+// Whether the kit places a focused one-line field's caret and selection from the pointer
+// itself: the desktop backends whose hidden editor is never under the pointer. Android's
+// field takes its taps its own way.
+pub const text_field_pointer = builtin.os.tag == .windows or
+    (builtin.os.tag == .linux and !builtin.abi.isAndroid());
+
 // The face a focused kit-drawn field is drawn in (null: the UI face), for a backend whose
 // hidden editor lays the text out itself (Windows): its caret then matches the drawn one.
 pub fn text_field_face(family: ?[]const u8) void {
