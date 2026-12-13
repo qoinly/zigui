@@ -463,10 +463,12 @@ pub fn perform(st: *State, id: u32, action: Action, identity: u32) bool {
 }
 
 // O(elements) per action, not per frame: actions are rare and the table is at most 1024 long.
+// Among what can be reached: an element behind an open modal takes no action and is read by
+// no one, so it is no twin to confuse with the one the modal shows.
 fn unique_identity(s: *const Snapshot, identity: u32) bool {
     std.debug.assert(s.count <= max_elements);
     var seen: u32 = 0;
-    for (s.elements[0..s.count]) |*e| {
+    for (s.exposed()) |*e| {
         if (e.identity != identity) continue;
         seen += 1;
         if (seen > 1) return false;
@@ -2204,6 +2206,32 @@ test "an element under an open modal does not act, as it takes no finger" {
     try std.testing.expectEqual(@as(u32, 0), tap.hits);
     try std.testing.expect(act(&t.semantics_state, id_of(s, "Inside").?, .activate));
     try std.testing.expectEqual(@as(u32, 1), tap.hits);
+}
+
+test "a button in a modal acts even when one with the same name sits behind the modal" {
+    if (comptime !enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 400, 400);
+    defer t.deinit();
+    var behind: Tap = .{};
+    var inside: Tap = .{};
+    t.begin(&behind);
+    const click = zigui.on(Tap, Tap.hit);
+    const modal: Semantics = .{ .flags = .{ .modal = true }, .label = "Settings" };
+    try t.layout(zigui.layers(&.{
+        zigui.row(.{ .on_click = click, .click_ctx = &behind }, &.{zigui.text("Search", .{})}),
+        zigui.col(.{ .semantics = &modal }, &.{
+            zigui.row(.{ .on_click = click, .click_ctx = &inside }, &.{zigui.text("Search", .{})}),
+        }),
+    }));
+    _ = try t.collect_semantics();
+    const s = t.semantics_state.snapshot().?;
+    const shown = for (s.exposed()) |*e| {
+        if (e.role == .button and std.mem.eql(u8, s.string(e.label), "Search")) break e;
+    } else return error.TestUnexpectedResult;
+    // The one behind can't be reached, so it is no twin to be confused with.
+    try std.testing.expect(perform(&t.semantics_state, shown.id, .activate, shown.identity));
+    try std.testing.expectEqual(@as(u32, 1), inside.hits);
+    try std.testing.expectEqual(@as(u32, 0), behind.hits);
 }
 
 fn two_buttons(tap: *Tap, with_delete: bool) *Node {
