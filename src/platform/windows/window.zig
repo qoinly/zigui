@@ -298,7 +298,9 @@ fn run_file_dialog(opts: types.FilePickerOptions, out_buf: []u8, save: bool) []c
     if (ok == 0) return "";
     const len = std.mem.indexOfScalar(u16, &file_w, 0) orelse return "";
     if (len == 0) return "";
-    const n = std.unicode.utf16LeToUtf8(out_buf, file_w[0..len]) catch return "";
+    // A path that doesn't fit is no path: cut short it would name another file.
+    const whole = wide_char.to_utf8_whole(out_buf, file_w[0..len]) orelse return "";
+    const n = whole.len;
     return out_buf[0..n];
 }
 

@@ -44,6 +44,30 @@ pub fn draws_nothing(cp: u21) bool {
     };
 }
 
+// `wide` as UTF-8 into `out`, as much of it as fits: whole characters only, ending before the
+// first unit that is no text. std's conversion writes without checking its room, so anything
+// read from Windows into a caller's buffer goes through here.
+pub fn to_utf8(out: []u8, wide: []const u16) []const u8 {
+    var it = std.unicode.Utf16LeIterator.init(wide);
+    var len: usize = 0;
+    while (it.nextCodepoint() catch null) |cp| {
+        var enc: [4]u8 = undefined;
+        const k = std.unicode.utf8Encode(cp, &enc) catch break;
+        if (len + k > out.len) break;
+        @memcpy(out[len..][0..k], enc[0..k]);
+        len += k;
+    }
+    std.debug.assert(len <= out.len);
+    return out[0..len];
+}
+
+// The same, or null when `wide` does not fit whole: for a path, where a cut one names
+// another file.
+pub fn to_utf8_whole(out: []u8, wide: []const u16) ?[]const u8 {
+    const got = to_utf8(out, wide);
+    return if (units_of(got) == wide.len) got else null;
+}
+
 // How many UTF-16 units `text` (UTF-8) takes: where a byte offset falls for a call that counts
 // in units. Bytes that are no text count one unit each, so an offset never runs past the end.
 pub fn units_of(text: []const u8) usize {
@@ -112,6 +136,19 @@ test "byte offsets and UTF-16 units agree across plain, accented, CJK and emoji 
     try testing.expectEqual(@as(usize, 10), byte_at(text, 4)); // half an emoji: on to its end
     try testing.expectEqual(@as(usize, 11), byte_at(text, 99));
     try testing.expectEqual(@as(usize, 2), units_of("\xff\xfe")); // not text: a unit a byte
+    // Out of Windows into a small buffer: whole characters, never past the end.
+    const L = std.unicode.utf8ToUtf16LeStringLiteral;
+    var small: [5]u8 = undefined;
+    try testing.expectEqualStrings("ab", to_utf8(&small, L("ab")));
+    // The last character would not fit, so it is left out whole.
+    try testing.expectEqualStrings("ab\u{e9}", to_utf8(&small, L("ab\u{e9}\u{65e5}")));
+    try testing.expectEqualStrings("a", to_utf8(small[0..4], L("a\u{1f600}")));
+    try testing.expectEqualStrings("", to_utf8(small[0..0], L("a")));
+    try testing.expectEqualStrings("a", to_utf8(&small, &[_]u16{ 'a', 0xd800, 'b' }));
+    try testing.expect(to_utf8_whole(&small, L("abcde")) != null);
+    try testing.expect(to_utf8_whole(&small, L("abcdef")) == null);
+    try testing.expect(to_utf8_whole(&small, L("ab\u{65e5}")) != null);
+    try testing.expect(to_utf8_whole(&small, L("abc\u{65e5}")) == null);
     try testing.expect(fits("abc", 3) and !fits("abcd", 3));
     try testing.expect(!fits("\u{1f600}", 1) and fits("\u{1f600}", 2));
     // A cut for a buffer of so many units never takes more than fit, nor half a character.

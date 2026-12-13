@@ -132,7 +132,9 @@ const win = struct {
 };
 
 fn write_file_windows(path: []const u8, bytes: []const u8) bool {
-    std.debug.assert(path.len < path_max);
+    // UTF-16 never takes more units than the UTF-8 has bytes, and the conversion below writes
+    // without checking its room: a path that might not fit is refused, in every build.
+    if (path.len >= path_max) return false;
     std.debug.assert(bytes.len <= std.math.maxInt(u32)); // one WriteFile call
     var wbuf: [path_max]u16 = undefined;
     const n = std.unicode.utf8ToUtf16Le(wbuf[0 .. wbuf.len - 1], path) catch return false;

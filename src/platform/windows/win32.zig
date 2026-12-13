@@ -194,6 +194,7 @@ pub const WM_CTLCOLOREDIT: UINT = 0x0133;
 pub const EM_SETSEL: UINT = 0x00B1;
 pub const EM_REPLACESEL: UINT = 0x00C2;
 pub const EM_GETSEL: UINT = 0x00B0;
+pub const EM_LIMITTEXT: UINT = 0x00C5;
 pub const WM_SETTEXT: UINT = 0x000C;
 pub const WM_LBUTTONDBLCLK: UINT = 0x0203;
 pub const MK_LBUTTON: WPARAM = 0x0001;

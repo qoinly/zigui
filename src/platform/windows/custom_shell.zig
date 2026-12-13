@@ -1311,7 +1311,12 @@ fn ensure_edit(parent: win32.HWND) ?win32.HWND {
         instance,
         null,
     );
-    if (g_edit) |e| subclass_edit(e);
+    if (g_edit) |e| {
+        subclass_edit(e);
+        // The kit's fields hold 256 bytes. Without a limit of its own the control takes any
+        // length, and what the app reads back is then cut short of what the person sees.
+        _ = win32.SendMessageW(e, win32.EM_LIMITTEXT, FIELD_UNITS_LIMIT, 0);
+    }
     return g_edit;
 }
 
@@ -1576,6 +1581,9 @@ pub fn text_field_replace(a: usize, b: usize, text: []const u8) void {
     _ = win32.SendMessageW(edit, win32.EM_REPLACESEL, 1, @bitCast(@intFromPtr(&wide)));
 }
 
+// How many characters the EDIT child takes: a kit field's 256 bytes, less one, in ASCII.
+const FIELD_UNITS_LIMIT = 255;
+
 // A field's text as UTF-8 never exceeds this: 511 UTF-16 units of at most 3 bytes each (a
 // pair of units is 4 bytes for 2).
 const FIELD_UTF8_MAX = 511 * 3;
@@ -1585,8 +1593,8 @@ pub fn text_field_value(buf: []u8) []const u8 {
     var wbuf: [512]u16 = undefined;
     const wlen = win32.GetWindowTextW(edit, @ptrCast(&wbuf), @intCast(wbuf.len));
     if (wlen <= 0) return "";
-    const n = std.unicode.utf16LeToUtf8(buf, wbuf[0..@intCast(wlen)]) catch return "";
-    return buf[0..n];
+    // The EDIT can hold more than the caller has room for: what fits, cut at a character.
+    return wide_char.to_utf8(buf, wbuf[0..@intCast(wlen)]);
 }
 
 pub fn pasteboard_read_into(buf: []u8) []const u8 {
@@ -1597,8 +1605,8 @@ pub fn pasteboard_read_into(buf: []u8) []const u8 {
     defer _ = win32.GlobalUnlock(h);
     const wptr: [*:0]const u16 = @ptrCast(@alignCast(ptr));
     const wlen = std.mem.len(wptr);
-    const n = std.unicode.utf16LeToUtf8(buf, wptr[0..wlen]) catch return "";
-    return buf[0..n];
+    // A clipboard can hold far more than the caller has room for: what fits, cut at a character.
+    return wide_char.to_utf8(buf, wptr[0..wlen]);
 }
 
 pub fn pasteboard_write_string(text: []const u8) void {
