@@ -107,6 +107,20 @@ pub fn word_right(text: []const u16, at: usize) usize {
     return words.right(u16, text, at);
 }
 
+// Whether a key-down is a modifier on its own (Shift, Ctrl, Alt, either side, or a Windows
+// key): it changes no text and no selection.
+pub fn modifier(vk: usize) bool {
+    return switch (vk) {
+        0x10, 0x11, 0x12, 0xA0...0xA5, 0x5B, 0x5C => true,
+        else => false,
+    };
+}
+
+test "a modifier alone is told from a key that moves the caret" {
+    for ([_]usize{ 0x10, 0xA1, 0x12, 0x5B }) |vk| try std.testing.expect(modifier(vk));
+    for ([_]usize{ 0x25, 0x41, 0x08, 0x24 }) |vk| try std.testing.expect(!modifier(vk));
+}
+
 // Whether a key-down made with Ctrl held is the app's shortcut rather than the field's: the
 // EDIT has no use for it and it types no text. The field keeps the clipboard (Ctrl+C/V/X and
 // Ctrl+Insert), the chords done here (A, Z, Y, Backspace, Left and Right) and the caret and

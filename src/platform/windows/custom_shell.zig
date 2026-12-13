@@ -1572,6 +1572,10 @@ fn edit_proc(
     const prev = g_edit_proc orelse return win32.DefWindowProcW(hwnd, msg, w, l);
     std.debug.assert(g_edit == null or g_edit.? == hwnd); // one EDIT child, reused
     if (msg == win32.WM_KEYDOWN) {
+        // A key may make or move a selection the kit did not set; EM_GETSEL loses which end is
+        // the caret, so what the kit set last no longer tells it. A modifier alone moves
+        // nothing: Shift before a Shift+press keeps it.
+        if (!field_key.modifier(w)) g_set_sel = null;
         const mods = key_mods();
         // key_mods names the primary modifier `cmd`: Ctrl on Windows.
         const held: field_key.Held = .{ .shift = mods.shift, .ctrl = mods.cmd, .alt = mods.alt };
