@@ -94,7 +94,7 @@ The real state types:
 | `select` (open panel) | `zigui.kit.select.SelectState` | you own the picked id; `on_select` reports it |
 | `scroll` | `zigui.ScrollState` | `.y` is the offset (px) |
 
-`TextField` is `buf: [256]u8`, `len: usize`; `set(text)` writes it, `slice()`
+`TextField` is `buf: [4096]u8`, `len: usize`; `set(text)` writes it, `slice()`
 reads it. `ScrollState` is `y: f32 = 0`.
 
 Stateful kit: `text_input`, `text_editable`, `textarea`, `select`, and `scroll`.

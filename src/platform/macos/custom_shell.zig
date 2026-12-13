@@ -1514,7 +1514,41 @@ fn field_command(command: Sel) bool {
 fn field_changed_imp(_: Id, _: Sel, notif: Id) callconv(.c) void {
     std.debug.assert(@intFromPtr(notif) != 0);
     const field = objc.msg_send(?Id, notif, "object", .{}) orelse return;
+    keep_field_room(field);
     wake_field_window(field);
+}
+
+// What a kit field holds, in bytes of UTF-8 (the kit's TextField.buf).
+const FIELD_BYTES: NSUInteger = @import("../../field_size.zig").BYTES;
+const HOLD_STEPS = 64;
+
+// After an edit: when the text no longer fits a field as UTF-8, what was just typed or pasted
+// (the characters before the caret) is taken out again, so the field never shows text the app
+// cannot hold. A unit of the text is at most three bytes, so taking a third of the excess in
+// units never takes more than the excess; the last steps go a character at a time.
+fn keep_field_room(field: Id) void {
+    std.debug.assert(@intFromPtr(field) != 0);
+    const editor = objc.msg_send(?Id, field, "currentEditor", .{}) orelse return;
+    const NSString = objc.get_class("NSString") orelse return;
+    const nothing = objc.msg_send(Id, NSString, "string", .{});
+    var step: u32 = 0;
+    while (step < HOLD_STEPS) : (step += 1) {
+        const text = objc.msg_send(Id, editor, "string", .{});
+        const encoding = NSUTF8StringEncoding;
+        const bytes = objc.msg_send(NSUInteger, text, "lengthOfBytesUsingEncoding:", .{encoding});
+        if (bytes <= FIELD_BYTES) return;
+        const sel: NSRange = objc.msg_send(NSRange, editor, "selectedRange", .{});
+        const caret = sel.location + sel.length;
+        if (caret == 0) return; // nothing before the caret to take back
+        const want = @min(caret, @max(1, (bytes - FIELD_BYTES) / 3));
+        const rough = NSRange{ .location = caret - want, .length = want };
+        const whole_sel = "rangeOfComposedCharacterSequencesForRange:";
+        const whole: NSRange = objc.msg_send(NSRange, text, whole_sel, .{rough});
+        if (whole.length == 0) return;
+        objc.msg_send(void, editor, "replaceCharactersInRange:withString:", .{ whole, nothing });
+        const at = NSRange{ .location = whole.location, .length = 0 };
+        objc.msg_send(void, editor, "setSelectedRange:", .{at});
+    }
 }
 
 // One frame for the window the field sits in, through the body view it was added to: that

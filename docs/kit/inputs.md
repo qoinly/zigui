@@ -73,8 +73,12 @@ zigui.col(.{ .grow = 1, .on_click = zigui.on(App, blur) }, &.{ ... })
 
 | Field | Type | Default |
 |---|---|---|
-| `buf` | `[256]u8` | `undefined` |
+| `buf` | `[4096]u8` | `undefined` |
 | `len` | `usize` | `0` |
+
+A field holds 4096 bytes of UTF-8. The platform's own field is held to the same size while it
+is typed in: a character typed or pasted past it is taken out again, so the field never shows
+text the app does not keep. A value set from code is cut to the buffer at a whole character.
 
 Methods: `slice() []const u8` (the typed value), `set(text: []const u8) void`.
 

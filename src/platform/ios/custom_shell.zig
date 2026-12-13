@@ -673,7 +673,7 @@ fn seed_field(
     objc.msg_send(void, f, "setSmartDashesType:", .{type_no});
     const kb = if (numeric) keyboard_type_number_pad else keyboard_type_default;
     objc.msg_send(void, f, "setKeyboardType:", .{kb});
-    var buf: [field_buf_max]u8 = undefined;
+    var buf: [field_buf_max + 1]u8 = undefined; // a full field and the terminator
     objc.msg_send(void, f, "setText:", .{ns_string_stack(&buf, initial)});
 }
 
