@@ -775,6 +775,7 @@ fn wnd_proc(
         => if (handle_caption_message(hwnd, msg, w)) |r| return r,
         win32.WM_ACTIVATE => handle_activate(w),
         win32.WM_SETFOCUS => if (refocus_field(hwnd)) return 0,
+        win32.WM_CAPTURECHANGED => handle_capture_changed(hwnd, l),
         win32.WM_KILLFOCUS => set_grab(false),
         win32.WM_ERASEBKGND => return 1,
         win32.WM_ENTERSIZEMOVE,
@@ -1039,10 +1040,21 @@ fn handle_mouse_message(
 ) win32.LRESULT {
     if (g_grabbed) return 0;
     switch (msg) {
-        win32.WM_MOUSEMOVE => handle_mouse_move(hwnd, l),
+        win32.WM_MOUSEMOVE => handle_mouse_move(hwnd, w, l),
         win32.WM_MOUSELEAVE => handle_mouse_leave(hwnd),
-        win32.WM_LBUTTONDOWN => handle_mouse_down(hwnd, l),
-        win32.WM_LBUTTONUP => if (g_dispatch) |d| d.on_up(dispatch_ctx(hwnd, d.ctx)),
+        win32.WM_LBUTTONDOWN => {
+            handle_mouse_down(hwnd, l);
+            // Held, the button keeps the pointer: a drag that leaves the window still reaches
+            // whatever it started on (a divider, a slider, a field's selection) until release.
+            g_left_held = true;
+            _ = win32.SetCapture(hwnd);
+        },
+        win32.WM_LBUTTONUP => {
+            const held = g_left_held;
+            g_left_held = false; // before the release: losing the capture is not a second up
+            _ = win32.ReleaseCapture();
+            if (held) if (g_dispatch) |d| d.on_up(dispatch_ctx(hwnd, d.ctx));
+        },
         win32.WM_RBUTTONDOWN => handle_mouse_right_down(hwnd, l),
         win32.WM_MBUTTONDOWN => handle_mouse_middle_down(hwnd, l),
         win32.WM_MOUSEWHEEL => handle_mouse_wheel(hwnd, w),
@@ -1055,13 +1067,30 @@ fn handle_mouse_message(
     return 0;
 }
 
-fn handle_mouse_move(hwnd: win32.HWND, l: win32.LPARAM) void {
+fn handle_mouse_move(hwnd: win32.HWND, w: win32.WPARAM, l: win32.LPARAM) void {
     clear_caption_hover(hwnd);
     if (g_dispatch) |d| {
         track_mouse_leave(hwnd);
         const p = dispatch_point(hwnd, l);
-        d.on_move(dispatch_ctx(hwnd, d.ctx), p[0], p[1]);
+        // A move with the left button held since a press here is a drag: it feeds the
+        // control the press captured. Without this a drag never moved anything on Windows.
+        if (g_left_held and w & win32.MK_LBUTTON != 0) {
+            d.on_drag(dispatch_ctx(hwnd, d.ctx), p[0], p[1]);
+        } else {
+            d.on_move(dispatch_ctx(hwnd, d.ctx), p[0], p[1]);
+        }
     }
+}
+
+// The left button went down in a window and has not come up there. A capture taken away
+// (another window activated, a system dialog) ends the drag as a release would.
+var g_left_held = false;
+
+fn handle_capture_changed(hwnd: win32.HWND, l: win32.LPARAM) void {
+    const to: ?win32.HWND = @ptrFromInt(@as(usize, @bitCast(l)));
+    if (!g_left_held or to == hwnd) return;
+    g_left_held = false;
+    if (g_dispatch) |d| d.on_up(dispatch_ctx(hwnd, d.ctx));
 }
 
 fn handle_mouse_leave(hwnd: win32.HWND) void {
