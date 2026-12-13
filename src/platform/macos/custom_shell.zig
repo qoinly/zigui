@@ -1529,26 +1529,35 @@ const HOLD_STEPS = 64;
 fn keep_field_room(field: Id) void {
     std.debug.assert(@intFromPtr(field) != 0);
     const editor = objc.msg_send(?Id, field, "currentEditor", .{}) orelse return;
+    // A composition in progress is the input method's text: it is held once it is committed.
+    if (objc.msg_send(bool, editor, "hasMarkedText", .{})) return;
     const NSString = objc.get_class("NSString") orelse return;
     const nothing = objc.msg_send(Id, NSString, "string", .{});
+    var took = false;
     var step: u32 = 0;
     while (step < HOLD_STEPS) : (step += 1) {
         const text = objc.msg_send(Id, editor, "string", .{});
         const encoding = NSUTF8StringEncoding;
         const bytes = objc.msg_send(NSUInteger, text, "lengthOfBytesUsingEncoding:", .{encoding});
-        if (bytes <= FIELD_BYTES) return;
+        if (bytes <= FIELD_BYTES) break;
         const sel: NSRange = objc.msg_send(NSRange, editor, "selectedRange", .{});
         const caret = sel.location + sel.length;
-        if (caret == 0) return; // nothing before the caret to take back
+        if (caret == 0) break; // nothing before the caret to take back
         const want = @min(caret, @max(1, (bytes - FIELD_BYTES) / 3));
         const rough = NSRange{ .location = caret - want, .length = want };
         const whole_sel = "rangeOfComposedCharacterSequencesForRange:";
         const whole: NSRange = objc.msg_send(NSRange, text, whole_sel, .{rough});
-        if (whole.length == 0) return;
+        if (whole.length == 0) break;
         objc.msg_send(void, editor, "replaceCharactersInRange:withString:", .{ whole, nothing });
         const at = NSRange{ .location = whole.location, .length = 0 };
         objc.msg_send(void, editor, "setSelectedRange:", .{at});
+        took = true;
     }
+    if (!took) return;
+    // The steps recorded for undo describe the text before it was cut: an undo of the paste
+    // would act on a range the text no longer has.
+    const undo = objc.msg_send(?Id, editor, "undoManager", .{}) orelse return;
+    objc.msg_send(void, undo, "removeAllActions", .{});
 }
 
 // One frame for the window the field sits in, through the body view it was added to: that

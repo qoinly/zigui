@@ -458,13 +458,42 @@ const control_editing_changed: objc.NSUInteger = 1 << 17; // UIControlEventEditi
 fn field_changed(self: objc.Id, _: objc.Sel, _: objc.Id) callconv(.c) void {
     std.debug.assert(@intFromPtr(self) != 0);
     std.debug.assert(g_field_delegate != null);
+    keep_field_room();
     request_redraw();
+}
+
+// A composition is let through while it is typed (field_takes), so what it commits can take
+// the field past its size: the characters before the caret, the ones just committed, are
+// taken out again. Deleting reports an edit of its own, which `g_holding` lets pass.
+var g_holding = false;
+const hold_steps: u32 = 64;
+
+fn keep_field_room() void {
+    std.debug.assert(hold_steps > 0);
+    if (g_holding) return;
+    const f = g_field orelse return;
+    if (objc.msg_send(?objc.Id, f, "markedTextRange", .{}) != null) return;
+    g_holding = true;
+    defer g_holding = false;
+    var step: u32 = 0;
+    while (step < hold_steps) : (step += 1) {
+        const text = objc.msg_send(?objc.Id, f, "text", .{}) orelse return;
+        if (utf8_bytes(text) <= field_buf_max) return;
+        objc.msg_send(void, f, "deleteBackward", .{});
+    }
+    std.debug.assert(step == hold_steps);
 }
 
 // UIKit asks before typing, a paste or a correction changes the field. An insert that would
 // take the text past the kit's field is refused whole, so the field never shows text the app
 // would read cut short.
-fn field_should_change(_: objc.Id, _: objc.Sel, f: objc.Id, range: NSRange, with: ?objc.Id) callconv(.c) bool {
+fn field_should_change(
+    _: objc.Id,
+    _: objc.Sel,
+    f: objc.Id,
+    range: NSRange,
+    with: ?objc.Id,
+) callconv(.c) bool {
     std.debug.assert(@intFromPtr(f) != 0);
     std.debug.assert(g_field_delegate != null);
     return field_takes(f, range, with);
@@ -479,16 +508,18 @@ fn field_takes(f: objc.Id, range: NSRange, with: ?objc.Id) bool {
     if (objc.msg_send(?objc.Id, f, "markedTextRange", .{}) != null) return true;
     const text = objc.msg_send(?objc.Id, f, "text", .{}) orelse return incoming <= field_buf_max;
     const units = objc.msg_send(objc.NSUInteger, text, "length", .{});
-    if (range.location > units or range.length > units - range.location) return true; // not ours to judge
+    // A range outside the text is not ours to judge.
+    if (range.location > units or range.length > units - range.location) return true;
     const leaving = utf8_bytes(objc.msg_send(objc.Id, text, "substringWithRange:", .{range}));
+    // Text with half a surrogate pair has no UTF-8 length (0): the app's read bounds it then.
     const now = utf8_bytes(text);
-    std.debug.assert(leaving <= now);
-    return now - leaving + incoming <= field_buf_max;
+    return (now -| leaving) + incoming <= field_buf_max;
 }
 
 fn utf8_bytes(string: objc.Id) usize {
     std.debug.assert(@intFromPtr(string) != 0);
-    const n = objc.msg_send(objc.NSUInteger, string, "lengthOfBytesUsingEncoding:", .{utf8_encoding});
+    const count = "lengthOfBytesUsingEncoding:";
+    const n = objc.msg_send(objc.NSUInteger, string, count, .{utf8_encoding});
     std.debug.assert(n <= std.math.maxInt(usize));
     return n;
 }

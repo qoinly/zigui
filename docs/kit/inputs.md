@@ -78,7 +78,8 @@ zigui.col(.{ .grow = 1, .on_click = zigui.on(App, blur) }, &.{ ... })
 
 A field holds 4096 bytes of UTF-8. The platform's own field is held to the same size while it
 is typed in: a character typed or pasted past it is taken out again, so the field never shows
-text the app does not keep. On iOS and Linux an insert that does not fit is refused whole. The
+text the app does not keep. On iOS and Linux an insert that does not fit is refused whole; on
+iOS and macOS an input method's composition is held when it is committed. The
 Android editor is not held: there the app reads the text cut to the buffer at a whole character.
 A value set from code is cut to the buffer at a whole character.
 
