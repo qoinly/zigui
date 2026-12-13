@@ -465,12 +465,14 @@ pub const WinTextSystem = struct {
             return error.ShapeFailed;
         }
         // A character the line's font lacks (glyph 0) is asked of the system's fonts. A joiner
-        // or selector the font lacks takes no room instead: glyph 0 would draw the font's
-        // missing-glyph box, and a fallback font may map it to a visible mark.
+        // or selector takes no room and draws nothing instead, whether the font has it or not:
+        // glyph 0 would draw the font's missing-glyph box, and a font may map it to a visible
+        // mark (Segoe UI and its siblings draw U+200D as a bar of zero advance).
         for (self.gids.items, 0..) |gid, i| {
-            if (gid != 0) continue;
             const cp = self.codepoints.items[i];
-            if (cp <= 0x10FFFF and wide_char.draws_nothing(@intCast(cp))) {
+            const blank = cp <= 0x10FFFF and wide_char.draws_nothing(@intCast(cp));
+            if (gid != 0 and !blank) continue;
+            if (blank) {
                 self.gmetrics.items[i] = std.mem.zeroes(dwrite.DWRITE_GLYPH_METRICS);
                 var space = [1]u32{' '};
                 var space_gid = [1]u16{0};
