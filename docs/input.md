@@ -136,17 +136,18 @@ editor supports.
 | `text_field_caret()` | focused field's caret byte offset (`0` off Linux) |
 | `text_field_value(buf)` | copy the focused field's live value into `buf` (empty when none) |
 | `text_field_special()` | the special key (`?FieldKey`) the field saw but did not act on |
-| `set_field_intercept(active)` | while active, the field forwards Up/Down/Tab as `text_field_special` so a popup drives its selection |
+| `set_field_intercept(active)` | while active, the field forwards Up/Down as `text_field_special` so a popup drives its selection |
 | `text_field_replace(a, b, bytes)` | replace bytes `[a, b)` of the field (accept a completion); the caret lands after |
 
-`FieldKey` is `enum { enter, shift_enter, escape, up, down, tab, dismiss }`. On iOS and
+`FieldKey` is `enum { enter, shift_enter, escape, up, down, tab, shift_tab, dismiss }`. On iOS and
 Android the field reports the keyboard's Return as `.enter` (the keyboard stays up; the app
 decides what Return does); Android's field is single-line, so Return never types a line
 break. Android also reports `.dismiss` when the user puts the keyboard away (Back) while a
 single-line field holds it, so the app can drop its focus and leave no caret behind; a
 `textarea` keeps its focus and a tap raises the keyboard again. On Linux, macOS and Windows the
-field reports Enter, Shift+Enter and Escape always, and Up, Down and Tab while intercepting; a
-Tab outside a popup is left alone. `text_field_replace` works on
+field reports Enter, Shift+Enter, Escape, Tab and Shift+Tab always, and Up and Down while
+intercepting. A one-line field does nothing with Tab itself: the app moves its focus on to the
+next field, or picks from an open popup. `text_field_replace` works on
 Linux, macOS and Android. Open the popup
 when the text before the caret matches a trigger, call `set_field_intercept(true)`,
 route `text_field_special()` to its selection, commit with `text_field_replace`,

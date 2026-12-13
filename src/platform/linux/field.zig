@@ -58,8 +58,9 @@ fn was_read(text: []const u8) bool {
     for (g_reads[0..g_reads_len]) |r| if (r == h) return true;
     return false;
 }
-var g_special: ?shell_types.FieldKey = null; // Enter/Shift+Enter/Escape (and, under intercept, up/down/tab)
-var g_intercept: bool = false; // an open completion popup: forward up/down/tab instead of ignoring them
+// Enter, Shift+Enter, Escape, Tab and Shift+Tab; under intercept, Up and Down too.
+var g_special: ?shell_types.FieldKey = null;
+var g_intercept: bool = false; // an open completion popup: forward up/down instead of ignoring them
 
 // Enter/Shift+Enter/Escape the focused field saw but does not act on; the app polls it once.
 pub fn take_special() ?shell_types.FieldKey {
@@ -250,11 +251,12 @@ pub fn apply_key(event: KeyEvent, clipboard: Clipboard) void {
             g_special = .escape;
         },
         .enter => g_special = if (event.mods.shift) .shift_enter else .enter,
-        // Inert in a single-line field (the EDIT child model), unless a completion popup is
-        // open: then Up/Down/Tab drive its selection, forwarded as specials.
+        // Up and Down are inert in a single-line field (the EDIT child model), unless a
+        // completion popup is open: then they drive its selection, forwarded as specials.
         .up => g_special = if (g_intercept) .up else null,
         .down => g_special = if (g_intercept) .down else null,
-        .tab => g_special = if (g_intercept) .tab else null,
+        // Tab is the app's: to move on to the next field, or to pick from an open popup.
+        .tab => g_special = if (event.mods.shift) .shift_tab else .tab,
         .page_up, .page_down => {},
     }
 }

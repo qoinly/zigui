@@ -1,9 +1,9 @@
 // Which keys the native EDIT child hands to the app instead of acting on them. A single-line
-// EDIT does nothing useful with Enter or Escape (it beeps), so those always go to the app; Up,
-// Down and Tab go only while a completion popup asks for them.
+// EDIT does nothing useful with Enter, Escape or Tab (it beeps), so those always go to the
+// app; Up and Down go only while a completion popup asks for them.
 const std = @import("std");
 
-pub const FieldKey = enum { enter, shift_enter, escape, up, down, tab };
+pub const FieldKey = enum { enter, shift_enter, escape, up, down, tab, shift_tab };
 
 pub const VK_TAB = 0x09;
 pub const VK_RETURN = 0x0D;
@@ -18,7 +18,7 @@ pub fn special(vk: usize, shift: bool, intercept: bool) ?FieldKey {
         VK_ESCAPE => .escape,
         VK_UP => if (intercept) .up else null,
         VK_DOWN => if (intercept) .down else null,
-        VK_TAB => if (intercept) .tab else null,
+        VK_TAB => if (shift) .shift_tab else .tab,
         else => null,
     };
 }
@@ -31,15 +31,18 @@ pub fn swallowed_char(unit: usize) bool {
 
 const testing = std.testing;
 
-test "Enter and Escape always go to the app; Up, Down and Tab only while a popup asks" {
+test "Enter, Escape and Tab always go to the app; Up and Down only while a popup asks" {
     try testing.expectEqual(@as(?FieldKey, .enter), special(VK_RETURN, false, false));
     try testing.expectEqual(@as(?FieldKey, .shift_enter), special(VK_RETURN, true, false));
     try testing.expectEqual(@as(?FieldKey, .escape), special(VK_ESCAPE, false, false));
-    for ([_]usize{ VK_UP, VK_DOWN, VK_TAB }) |vk| {
+    for ([_]usize{ VK_UP, VK_DOWN }) |vk| {
         try testing.expectEqual(@as(?FieldKey, null), special(vk, false, false));
         try testing.expect(special(vk, false, true) != null);
     }
-    try testing.expectEqual(@as(?FieldKey, .tab), special(VK_TAB, false, true));
+    for ([_]bool{ false, true }) |intercept| {
+        try testing.expectEqual(@as(?FieldKey, .tab), special(VK_TAB, false, intercept));
+        try testing.expectEqual(@as(?FieldKey, .shift_tab), special(VK_TAB, true, intercept));
+    }
     try testing.expectEqual(@as(?FieldKey, null), special('A', false, true));
     // Left stays the EDIT's.
     try testing.expectEqual(@as(?FieldKey, null), special(0x25, false, true));

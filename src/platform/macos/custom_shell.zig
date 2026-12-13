@@ -1429,9 +1429,10 @@ const NSUTF16 = struct {
     }
 };
 
-// A completion popup drives the focused field with Up/Down/Tab while open; the field
-// forwards them (plus the always-forwarded Enter/Escape) as specials the app polls once.
-pub const FieldKey = enum { enter, shift_enter, escape, up, down, tab };
+// A completion popup drives the focused field with Up/Down while open; the field forwards
+// them (plus the always-forwarded Enter, Escape, Tab and Shift+Tab) as specials the app
+// polls once.
+pub const FieldKey = enum { enter, shift_enter, escape, up, down, tab, shift_tab };
 var g_field_special: ?FieldKey = null;
 var g_field_intercept: bool = false;
 var g_field_delegate: ?Id = null;
@@ -1470,10 +1471,15 @@ fn field_command(command: Sel) bool {
             g_field_special = .down;
             return true;
         }
-        if (command == objc.sel("insertTab:")) {
-            g_field_special = .tab;
-            return true;
-        }
+    }
+    // Tab is the app's: to move on to the next field, or to pick from an open popup.
+    if (command == objc.sel("insertTab:")) {
+        g_field_special = .tab;
+        return true;
+    }
+    if (command == objc.sel("insertBacktab:")) {
+        g_field_special = .shift_tab;
+        return true;
     }
     if (command == objc.sel("insertNewline:")) {
         g_field_special = if (current_shift_down()) .shift_enter else .enter;

@@ -111,12 +111,13 @@ pub fn text_field_caret_rect() ?[4]f32 {
 }
 
 // A special key the focused native field saw but leaves for app-level UI (find bar Enter /
-// Shift+Enter / Escape; Up/Down/Tab while a completion popup intercepts). Wired on Linux,
+// Shift+Enter / Escape; Tab / Shift+Tab, which a one-line field has no use for and a form
+// moves on with; Up/Down while a completion popup intercepts). Wired on Linux,
 // macOS and Windows; iOS reports the keyboard's Return as Enter; other backends return null
 // until their native fields forward it. `dismiss`: the user put the soft keyboard away
 // (Android's Back) while the field was up, so the app can let go of its focus and leave no
 // caret behind.
-pub const FieldKey = enum { enter, shift_enter, escape, up, down, tab, dismiss };
+pub const FieldKey = enum { enter, shift_enter, escape, up, down, tab, shift_tab, dismiss };
 pub fn text_field_special() ?FieldKey {
     const has = switch (builtin.os.tag) {
         .linux, .macos, .ios, .windows => true,
@@ -133,8 +134,8 @@ pub fn text_field_special() ?FieldKey {
     return out;
 }
 
-// Forward Up/Down/Tab from a focused single-line field as specials while a completion
-// popup is open (so it can drive its selection). No-op on the phones.
+// Forward Up/Down from a focused single-line field as specials while a completion
+// popup is open (so it can drive its selection). Tab is always forwarded. No-op on the phones.
 pub fn set_field_intercept(on: bool) void {
     switch (builtin.os.tag) {
         .linux, .macos, .windows => impl.set_field_intercept(on),

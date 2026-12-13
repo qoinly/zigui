@@ -1313,8 +1313,8 @@ fn ensure_edit(parent: win32.HWND) ?win32.HWND {
     return g_edit;
 }
 
-// A key the focused field saw but leaves to the app (Enter and Escape always; Up, Down and Tab
-// while a completion popup asks for them). The app polls it once.
+// A key the focused field saw but leaves to the app (Enter, Escape, Tab and Shift+Tab always;
+// Up and Down while a completion popup asks for them). The app polls it once.
 pub const FieldKey = field_key.FieldKey;
 var g_field_special: ?FieldKey = null;
 var g_field_intercept: bool = false;
