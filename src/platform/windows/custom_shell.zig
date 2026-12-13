@@ -1573,6 +1573,9 @@ pub fn text_field_replace(a: usize, b: usize, text: []const u8) void {
     const lo = @min(a, value.len);
     const hi = @min(@max(b, lo), value.len);
     std.debug.assert(lo <= hi);
+    // A replacement that would run past what a field holds is not made at all: cut by the
+    // limits below, a completion would leave half a name behind.
+    if (!replacement_fits(value, lo, hi, text)) return;
     var wide: [512]u16 = undefined;
     // The conversion writes without checking its room: a replacement that doesn't fit is not
     // made at all, rather than made in part.
@@ -1587,10 +1590,20 @@ pub fn text_field_replace(a: usize, b: usize, text: []const u8) void {
     _ = win32.SendMessageW(edit, win32.EM_REPLACESEL, 1, @bitCast(@intFromPtr(&wide)));
 }
 
+// Whether `value` with bytes [lo, hi) replaced by `text` still fits a field: in the bytes the
+// kit stores (TextField.buf) and in the characters the control takes.
+fn replacement_fits(value: []const u8, lo: usize, hi: usize, text: []const u8) bool {
+    std.debug.assert(lo <= hi and hi <= value.len);
+    const bytes = value.len - (hi - lo) + text.len;
+    const units = wide_char.units_of(value) - wide_char.units_of(value[lo..hi]) +
+        wide_char.units_of(text);
+    return bytes <= FIELD_BYTES_MAX and units <= FIELD_UNITS_LIMIT;
+}
+
 // How many characters the EDIT child takes: a kit field's 256 bytes, less one, in ASCII.
 const FIELD_UNITS_LIMIT = 255;
-// What a kit field holds, in bytes of UTF-8. The control counts characters, so text of more
-// than a byte a character is held to this after each edit.
+// What a kit field holds, in bytes of UTF-8 (the kit's TextField.buf). The control counts
+// characters, so text of more than a byte a character is held to this after each edit.
 const FIELD_BYTES_MAX = 256;
 
 // After an edit: when the text no longer fits a field as UTF-8, what was just typed or pasted
