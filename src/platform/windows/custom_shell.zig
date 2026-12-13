@@ -994,6 +994,9 @@ fn handle_close(hwnd: win32.HWND) win32.LRESULT {
 fn handle_destroy(hwnd: win32.HWND) win32.LRESULT {
     std.debug.assert(@intFromPtr(hwnd) != 0);
     if (g_grab_hwnd == hwnd) set_grab(false);
+    // A window closed in the middle of a drag takes the drag with it: the capture change its
+    // teardown sends must not release into a window that is going away.
+    if (win32.GetCapture() == hwnd) g_left_held = false;
     if (g_main_hwnd == hwnd) g_main_hwnd = g_root_hwnd;
     if (g_root_hwnd == hwnd) {
         // Stop vsync first so WM_QUIT is not starved by paints against a dying HWND.

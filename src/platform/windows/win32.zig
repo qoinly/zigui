@@ -584,6 +584,7 @@ pub extern "user32" fn GetParent(hwnd: HWND) callconv(.winapi) ?HWND;
 pub extern "user32" fn GetFocus() callconv(.winapi) ?HWND;
 pub extern "user32" fn SetCapture(hwnd: HWND) callconv(.winapi) ?HWND;
 pub extern "user32" fn ReleaseCapture() callconv(.winapi) BOOL;
+pub extern "user32" fn GetCapture() callconv(.winapi) ?HWND;
 pub extern "user32" fn SetParent(child: HWND, parent: ?HWND) callconv(.winapi) ?HWND;
 pub extern "user32" fn GetDpiForWindow(hwnd: HWND) callconv(.winapi) UINT;
 pub extern "user32" fn SetProcessDpiAwarenessContext(value: ?*anyopaque) callconv(.winapi) BOOL;
