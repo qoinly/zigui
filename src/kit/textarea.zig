@@ -1799,6 +1799,9 @@ fn completion_key(c: *Completion, ev: custom_shell.KeyEvent) bool {
             return true;
         },
         .enter, .tab => {
+            // Enter with the primary modifier is the app's shortcut (send), as it is with no
+            // popup open: not a pick. The app decides what becomes of the popup.
+            if (ev.code == .enter and (ev.mods.cmd or ev.mods.ctrl)) return false;
             c.commit = true;
             return true;
         },
@@ -1808,6 +1811,19 @@ fn completion_key(c: *Completion, ev: custom_shell.KeyEvent) bool {
         },
         else => return false,
     }
+}
+
+test "enter picks from an open completion; with the primary modifier it is left to the app" {
+    var c: Completion = .{ .open = true, .count = 3 };
+    try std.testing.expect(completion_key(&c, .{ .code = .enter }));
+    try std.testing.expect(c.commit);
+    c.commit = false;
+    try std.testing.expect(!completion_key(&c, .{ .code = .enter, .mods = .{ .cmd = true } }));
+    try std.testing.expect(!completion_key(&c, .{ .code = .enter, .mods = .{ .ctrl = true } }));
+    try std.testing.expect(!c.commit);
+    // Tab still picks, whatever is held.
+    try std.testing.expect(completion_key(&c, .{ .code = .tab }));
+    try std.testing.expect(c.commit);
 }
 
 // While a snippet is active, Tab / Shift+Tab / Esc move between tabstops instead of indenting. The

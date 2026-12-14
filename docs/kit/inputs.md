@@ -350,7 +350,9 @@ zigui.textarea(&app.code, .{
 
 `completion` and `snippet` are caller-owned nav-state hooks. While a `Completion`
 is `open`, the editor routes Up/Down/Enter/Tab/Esc to popup navigation instead of
-the caret; you read `commit` / `dismiss` and consume them. While a `Snippet` is
+the caret; you read `commit` / `dismiss` and consume them. Enter with the primary
+modifier (Cmd or Ctrl) is not a pick: it reaches the app as its own shortcut, with the
+popup still open for the app to close. While a `Snippet` is
 `active`, Tab / Shift-Tab / Esc drive tabstops instead of indent. Anchor the popup
 with `caret_out`.
 
