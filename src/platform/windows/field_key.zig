@@ -107,6 +107,38 @@ pub fn word_right(text: []const u16, at: usize) usize {
     return words.right(u16, text, at);
 }
 
+// The caret after a key, from the selection before and after it (start first, as EM_GETSEL
+// gives them) and the caret known before. The end that moved is the caret; when both or
+// neither moved, the end that is not the old anchor is.
+pub fn moved_caret(before: [2]usize, after: [2]usize, caret_before: ?usize) usize {
+    std.debug.assert(before[0] <= before[1] and after[0] <= after[1]);
+    if (after[0] == after[1]) return after[0];
+    const start_moved = after[0] != before[0];
+    const end_moved = after[1] != before[1];
+    if (start_moved and !end_moved) return after[0];
+    if (end_moved and !start_moved) return after[1];
+    // The anchor before: the end that was not the caret (a collapsed selection is both).
+    const c = caret_before orelse before[1];
+    const anchor = if (before[0] == before[1]) before[0] else if (c == before[0]) before[1] else before[0];
+    if (anchor == after[1]) return after[0];
+    return after[1];
+}
+
+test "the end a key moved is the caret, backward selections included" {
+    // Shift+Left from a caret at 40, then four more: the start moves, the caret is the start.
+    try std.testing.expectEqual(@as(usize, 39), moved_caret(.{ 40, 40 }, .{ 39, 40 }, 40));
+    try std.testing.expectEqual(@as(usize, 35), moved_caret(.{ 36, 40 }, .{ 35, 40 }, 36));
+    // Shift+Right from a caret at 20: the end moves.
+    try std.testing.expectEqual(@as(usize, 21), moved_caret(.{ 20, 20 }, .{ 20, 21 }, 20));
+    // A key that moves nothing (Shift alone, an app chord) keeps the caret it had.
+    try std.testing.expectEqual(@as(usize, 35), moved_caret(.{ 35, 40 }, .{ 35, 40 }, 35));
+    try std.testing.expectEqual(@as(usize, 40), moved_caret(.{ 35, 40 }, .{ 35, 40 }, 40));
+    // Ctrl+Shift+Left over a whole word from a forward selection that crosses back past its anchor.
+    try std.testing.expectEqual(@as(usize, 15), moved_caret(.{ 20, 25 }, .{ 15, 20 }, 25));
+    // Collapsing: the caret is where it collapsed.
+    try std.testing.expectEqual(@as(usize, 35), moved_caret(.{ 35, 40 }, .{ 35, 35 }, 35));
+}
+
 // Whether a key-down is a modifier on its own (Shift, Ctrl, Alt, either side, or a Windows
 // key): it changes no text and no selection.
 pub fn modifier(vk: usize) bool {

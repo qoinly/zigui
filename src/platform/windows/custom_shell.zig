@@ -1571,6 +1571,17 @@ fn edit_proc(
     std.debug.assert(@intFromPtr(hwnd) != 0);
     const prev = g_edit_proc orelse return win32.DefWindowProcW(hwnd, msg, w, l);
     std.debug.assert(g_edit == null or g_edit.? == hwnd); // one EDIT child, reused
+    // EM_GETSEL gives a selection start first, so which end a key moved is the caret: noted
+    // after every key, whichever path below handles it.
+    const sel_before: ?[2]usize = if (msg == win32.WM_KEYDOWN) edit_selection(hwnd, prev) else null;
+    const id_before = g_active_id;
+    defer if (sel_before) |b| {
+        // A key that handed the control to another field compares nothing: the two
+        // selections are not of the same text.
+        if (g_active_id == id_before) {
+            g_key_caret = field_key.moved_caret(b, edit_selection(hwnd, prev), g_key_caret);
+        }
+    };
     if (msg == win32.WM_KEYDOWN) {
         // A key may make or move a selection the kit did not set; EM_GETSEL loses which end is
         // the caret, so what the kit set last no longer tells it. A modifier alone moves
@@ -1776,6 +1787,7 @@ fn seed_text_field(edit: win32.HWND, initial: []const u8, secure: bool, id: u32)
         g_word_anchor = null;
         g_redo_ready = false;
         g_set_sel = null;
+        g_key_caret = null;
     }
     _ = win32.SendMessageW(edit, win32.EM_SETPASSWORDCHAR, if (secure) 0x2022 else 0, 0);
     if (!reached) {
@@ -1852,8 +1864,9 @@ pub fn text_field_secure() bool {
 }
 
 // The caret of the focused field as a byte offset into its text: the moving end of a
-// selection. EM_GETSEL gives the two ends start first, so a backward selection the kit set
-// is known as one from the anchor and caret it set; any other selection has its caret last.
+// selection. EM_GETSEL gives the two ends start first, so a backward selection is known as
+// one from the anchor and caret the kit set, or from the end the last key moved; any other
+// selection has its caret last.
 pub fn text_field_caret() usize {
     const edit = g_edit orelse return 0;
     if (!g_field_visible) return 0;
@@ -1863,6 +1876,8 @@ pub fn text_field_caret() usize {
     var at = end;
     if (g_set_sel) |s| {
         if (@min(s[0], s[1]) == start and @max(s[0], s[1]) == end) at = s[1];
+    } else if (g_key_caret) |k| {
+        if (k == start) at = start; // a backward selection the keys made
     }
     var buf: [FIELD_UTF8_MAX]u8 = undefined;
     const value = text_field_value(&buf);
@@ -1873,6 +1888,9 @@ pub fn text_field_caret() usize {
 
 // The selection the kit set last, in UTF-16 units, anchor first and caret second.
 var g_set_sel: ?[2]win32.DWORD = null;
+
+// The caret a key left, in UTF-16 units: the end of the selection it moved.
+var g_key_caret: ?usize = null;
 
 // Select from `anchor` to `caret` (byte offsets into the field's text; the caret is the end
 // that moves, so anchor > caret is a backward selection, and equal ends place the caret).
@@ -1886,6 +1904,7 @@ pub fn text_field_set_selection(anchor: usize, caret: usize) void {
     // EM_SETSEL keeps its first end as the anchor and puts the caret at its second.
     _ = win32.SendMessageW(edit, win32.EM_SETSEL, a, @intCast(c));
     g_set_sel = .{ a, c };
+    g_key_caret = null;
 }
 
 // The caret's rect in the window (points, top-left origin), for anchoring a popup under it.
