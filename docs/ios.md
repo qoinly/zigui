@@ -63,11 +63,54 @@ high-level entry the CLI scaffolds. Its options:
 | `swift_sources` | none | the app's own Swift files (see [App Swift and frameworks](#app-swift-and-frameworks)) |
 | `frameworks` | none | system frameworks the app's own code uses beyond zigui's |
 | `include_swift_bridge` | `false` | `napi.swift`: the app's Zig calls its Swift by name |
+| `resources` | none | files copied to the bundle's root, each a `zigui.IOSResource` (`file`, `name`): the app's icon files, or anything else it reads from its bundle (see [App icon](#app-icon)) |
 
 `iosApp` returns null on a host that is not macOS, where Xcode is absent: it resolves the
 simulator SDK while `build.zig` is configured, so wiring it unconditionally would otherwise
 fail every build there. A consumer wires its iOS steps only when it gets a step back; the
 `run` dispatcher fails with "unavailable on this host" if that target is picked.
+
+## App icon
+
+An app's icon is a set of PNG files at the bundle's root that the `Info.plist` names. Pass
+the files as `resources`, each under the name iOS looks for: the base name from the plist,
+then the scale.
+
+```zig
+.resources = &.{
+    .{ .file = b.path("icons/ios/AppIcon-120.png"), .name = "AppIcon60x60@2x.png" },
+    .{ .file = b.path("icons/ios/AppIcon-180.png"), .name = "AppIcon60x60@3x.png" },
+    .{ .file = b.path("icons/ios/AppIcon-152.png"), .name = "AppIcon76x76@2x~ipad.png" },
+    .{ .file = b.path("icons/ios/AppIcon-167.png"), .name = "AppIcon83.5x83.5@2x~ipad.png" },
+},
+```
+
+```xml
+<key>CFBundleIcons</key>
+<dict>
+    <key>CFBundlePrimaryIcon</key>
+    <dict>
+        <key>CFBundleIconFiles</key>
+        <array><string>AppIcon60x60</string></array>
+    </dict>
+</dict>
+<key>CFBundleIcons~ipad</key>
+<dict>
+    <key>CFBundlePrimaryIcon</key>
+    <dict>
+        <key>CFBundleIconFiles</key>
+        <array>
+            <string>AppIcon60x60</string>
+            <string>AppIcon76x76</string>
+            <string>AppIcon83.5x83.5</string>
+        </array>
+    </dict>
+</dict>
+```
+
+The files are square PNGs with no alpha and no rounded corners; iOS masks the shape. This
+is the loose-file form, which the simulator reads. A build for the App Store carries its
+icon in an asset catalog instead, which `iosApp` does not build.
 
 ## Info.plist
 

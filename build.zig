@@ -1,6 +1,7 @@
 // zigui - library only. Consumers inherit the platform link list, so they do not
 // have to repeat it. Examples (e.g. examples/showcase) are standalone builds.
 const std = @import("std");
+const ios_resource = @import("src/ios_resource.zig");
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
@@ -845,7 +846,20 @@ pub const IOSAppOptions = struct {
     semantics: bool = true,
     // The debug overlay, dumps and lint in this build too (docs/debugging.md).
     dev_tools: bool = false,
+    // Files copied to the bundle's root under the names given: the icon files the
+    // Info.plist names, or anything else the app reads from its bundle.
+    resources: []const IOSResource = &.{},
 };
+
+// A file for the app bundle and the name it has there (an icon file's name carries its
+// scale, such as "AppIcon60x60@2x.png").
+pub const IOSResource = struct {
+    file: std.Build.LazyPath,
+    name: []const u8,
+};
+
+// More than this many resources means a runaway build.
+const ios_resources_max = 256;
 
 // Null on a non-macOS host: the simulator SDK and simctl come with Xcode, and resolving the SDK
 // path at configure time would fail every build there, not just the iOS one.
@@ -896,6 +910,16 @@ pub fn iosApp(b: *std.Build, opts: IOSAppOptions) ?*std.Build.Step {
     }
     _ = bundle.addCopyFile(exe.getEmittedBin(), b.fmt("{s}/{s}", .{ app_dir, opts.name }));
     _ = bundle.addCopyFile(opts.info_plist, b.fmt("{s}/Info.plist", .{app_dir}));
+    std.debug.assert(opts.resources.len <= ios_resources_max);
+    for (opts.resources, 0..) |res, i| {
+        if (ios_resource.refused(res.name, opts.name)) |why|
+            std.debug.panic("iosApp: resource \"{s}\": {s}", .{ res.name, why });
+        for (opts.resources[0..i]) |earlier| {
+            if (ios_resource.same(earlier.name, res.name))
+                std.debug.panic("iosApp: two resources are named \"{s}\"", .{res.name});
+        }
+        _ = bundle.addCopyFile(res.file, b.fmt("{s}/{s}", .{ app_dir, res.name }));
+    }
     const app_path = bundle.getDirectory().path(b, app_dir);
 
     const install = b.addInstallDirectory(.{
