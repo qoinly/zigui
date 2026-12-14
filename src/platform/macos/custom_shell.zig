@@ -1,5 +1,6 @@
 const std = @import("std");
 const objc = @import("objc.zig");
+const field_reach = @import("../../field_reach.zig");
 const types = @import("../../window/types.zig");
 const input = @import("../../input.zig");
 const geometry = @import("../../geometry.zig");
@@ -1377,6 +1378,14 @@ pub fn show_text_field(
                 const len = objc.msg_send(objc.NSUInteger, text, "length", .{});
                 const end = NSRange{ .location = len, .length = 0 };
                 objc.msg_send(void, editor, "setSelectedRange:", .{end});
+            }
+        } else if (field_reach.take(id)) |at| {
+            // The app gave this field back and asked for its caret where it was.
+            if (objc.msg_send(?Id, f, "currentEditor", .{})) |editor| {
+                const units = NSUTF16.units_of(initial[0..field_reach.char_start(initial, at)]);
+                const len = objc.msg_send(objc.NSUInteger, text, "length", .{});
+                const caret = NSRange{ .location = @min(units, len), .length = 0 };
+                objc.msg_send(void, editor, "setSelectedRange:", .{caret});
             }
         }
         g_visible = true;

@@ -6,6 +6,7 @@
 
 const std = @import("std");
 const shell_types = @import("shell_types.zig");
+const field_reach = @import("../../field_reach.zig");
 
 const KeyEvent = shell_types.KeyEvent;
 
@@ -93,9 +94,15 @@ pub fn show(win: *anyopaque, initial: []const u8, is_secure: bool, numeric: bool
     if (reached) {
         g_len = @min(initial.len, FIELD_BUF_MAX);
         @memcpy(g_buf[0..g_len], initial[0..g_len]);
-        // Select-all on seed, the windows EM_SETSEL behavior: typing replaces.
-        g_anchor = 0;
-        g_caret = g_len;
+        if (field_reach.take(id)) |at| {
+            // The app gave this field back and asked for its caret where it was.
+            g_caret = field_reach.char_start(g_buf[0..g_len], at);
+            g_anchor = g_caret;
+        } else {
+            // Select-all on seed, the windows EM_SETSEL behavior: typing replaces.
+            g_anchor = 0;
+            g_caret = g_len;
+        }
     } else if (!std.mem.eql(u8, initial, g_shown[0..g_shown_len]) and !was_read(initial)) {
         // The app changed the text itself since the last value it read (a Clear button,
         // a reset on Escape). Take the new text, caret at the end, or the next poll

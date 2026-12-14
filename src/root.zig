@@ -277,6 +277,18 @@ pub fn text_field_caret() usize {
     return frame_ctx.get().paint.text_field_caret();
 }
 
+// Ask that field `id`, the next time it is reached, has its caret at byte `caret` of its
+// text instead of its whole text selected. For giving a field back after the app took it
+// away for a moment (an overlay over it): read `text_field_caret()` before, ask here when
+// focusing it again. One request at a time; another field reached first ends it. Desktop
+// only: a phone's field keeps the platform's own behaviour.
+pub fn text_field_reach_caret(id: u32, caret: usize) void {
+    std.debug.assert(id != 0);
+    if (field_reach_off) return;
+    @import("field_reach.zig").ask(id, caret);
+}
+const field_reach_off = @import("builtin").abi.isAndroid() or @import("builtin").os.tag == .ios;
+
 // The focused single-line field's live value, copied into `buf`. Empty when none is focused.
 pub fn text_field_value(buf: []u8) []const u8 {
     return frame_ctx.get().paint.text_field_value(buf);
@@ -1480,6 +1492,7 @@ test {
     _ = @import("platform/windows/wide_char.zig");
     _ = @import("platform/windows/field_key.zig");
     _ = @import("text_words.zig");
+    _ = @import("field_reach.zig");
     // The Linux field is plain logic over its own buffer, so its tests run on any host.
     _ = @import("platform/linux/field.zig");
     _ = @import("frame_stats.zig");

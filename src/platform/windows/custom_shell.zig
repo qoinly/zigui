@@ -12,6 +12,7 @@ const std = @import("std");
 const debug = @import("../../debug.zig");
 const wide_char = @import("wide_char.zig");
 const field_key = @import("field_key.zig");
+const field_reach = @import("../../field_reach.zig");
 const win32 = @import("win32.zig");
 const napi_time = @import("../../napi/time.zig");
 const loop = @import("loop.zig");
@@ -1831,9 +1832,15 @@ fn seed_text_field(edit: win32.HWND, initial: []const u8, secure: bool, id: u32)
     std.debug.assert(wlen < wbuf.len);
     wbuf[wlen] = 0;
     _ = win32.SetWindowTextW(edit, @ptrCast(&wbuf));
-    // The whole text selected, as on macOS and Linux: typing into a field just reached (by
-    // Tab, or by a click on its idle text) replaces what it held.
-    _ = win32.SendMessageW(edit, win32.EM_SETSEL, 0, -1);
+    if (field_reach.take(id)) |at| {
+        // The app gave this field back and asked for its caret where it was.
+        const u = wide_char.units_of(fits[0..field_reach.char_start(fits, at)]);
+        _ = win32.SendMessageW(edit, win32.EM_SETSEL, u, @intCast(u));
+    } else {
+        // The whole text selected, as on macOS and Linux: typing into a field just reached
+        // (by Tab, or by a click on its idle text) replaces what it held.
+        _ = win32.SendMessageW(edit, win32.EM_SETSEL, 0, -1);
+    }
     _ = win32.SetFocus(edit);
     g_field_visible = true;
     g_active_secure = secure;
