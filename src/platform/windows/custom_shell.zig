@@ -1592,7 +1592,12 @@ fn edit_proc(
         // A key may make or move a selection the kit did not set; EM_GETSEL loses which end is
         // the caret, so what the kit set last no longer tells it. A modifier alone moves
         // nothing: Shift before a Shift+press keeps it.
-        if (!field_key.modifier(w)) g_set_sel = null;
+        if (!field_key.modifier(w)) {
+            // The kit's selection hands its caret on, so a key that moves nothing keeps the
+            // direction it had.
+            if (field_key.caret_handed(g_set_sel, sel_before.?)) |c| g_key_caret = c;
+            g_set_sel = null;
+        }
         const mods = key_mods();
         // key_mods names the primary modifier `cmd`: Ctrl on Windows.
         const held: field_key.Held = .{ .shift = mods.shift, .ctrl = mods.cmd, .alt = mods.alt };

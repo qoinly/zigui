@@ -141,6 +141,29 @@ test "the end a key moved is the caret, backward selections included" {
     try std.testing.expectEqual(@as(usize, 35), moved_caret(.{ 35, 40 }, .{ 35, 35 }, 35));
 }
 
+// The caret a selection the kit set hands on when a key ends its memory: its caret (`set`
+// is anchor then caret), but only while the field still has that selection (`sel`, start
+// first). A selection the keys or the user changed since hands nothing.
+pub fn caret_handed(set: ?[2]u32, sel: [2]usize) ?usize {
+    const s = set orelse return null;
+    std.debug.assert(sel[0] <= sel[1]);
+    if (@min(s[0], s[1]) != sel[0] or @max(s[0], s[1]) != sel[1]) return null;
+    return s[1];
+}
+
+test "a kit selection hands its caret on only while it is still the field's" {
+    // A drag right to left: anchor 40, caret 30; the field still shows 30-40.
+    try std.testing.expectEqual(@as(?usize, 30), caret_handed(.{ 40, 30 }, .{ 30, 40 }));
+    // Ctrl+A recorded as anchor 0, caret at the end.
+    try std.testing.expectEqual(@as(?usize, 62), caret_handed(.{ 0, 62 }, .{ 0, 62 }));
+    // The selection changed since, or there is none from the kit.
+    try std.testing.expectEqual(@as(?usize, null), caret_handed(.{ 40, 30 }, .{ 30, 41 }));
+    try std.testing.expectEqual(@as(?usize, null), caret_handed(null, .{ 30, 40 }));
+    // With it, a key that moves nothing keeps the backward direction.
+    const handed = caret_handed(.{ 40, 30 }, .{ 30, 40 });
+    try std.testing.expectEqual(@as(usize, 30), moved_caret(.{ 30, 40 }, .{ 30, 40 }, handed));
+}
+
 // Whether a key-down is a modifier on its own (Shift, Ctrl, Alt, either side, or a Windows
 // key): it changes no text and no selection.
 pub fn modifier(vk: usize) bool {
