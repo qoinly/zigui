@@ -552,6 +552,24 @@ pub const PaintContext = struct {
         self.renderer.request_redraw();
     }
 
+    // The pointer shape the topmost hitbox under the pointer asks for, unless something asked
+    // outright this frame (a resize handle). The paint tick calls it after the frame is built,
+    // before the shape is applied.
+    pub fn resolve_cursor(self: *PaintContext) void {
+        if (self.cursor != .default or !self.mouse_inside) return;
+        var i: usize = self.hitboxes.items.len;
+        while (i > 0) {
+            i -= 1;
+            const hb = self.hitboxes.items[i];
+            if (self.mouse_x >= hb.x and self.mouse_x < hb.x + hb.w and
+                self.mouse_y >= hb.y and self.mouse_y < hb.y + hb.h)
+            {
+                self.cursor = hb.cursor orelse .default;
+                return;
+            }
+        }
+    }
+
     pub fn add_hitbox(self: *PaintContext, hb: HitBox) !void {
         var h = hb;
         // Inside a scroll viewport or a clip box, only the visible part takes input.
@@ -1740,6 +1758,7 @@ fn paint_tick_thunk(p: ?*anyopaque) callconv(.c) void {
     s.paint_ctx.has_drop = false; // one-shot: the drop was drained in the callback above
     s.paint_ctx.wheel_dy = 0; // per-frame delta; consumer reads it in the callback above
     s.paint_ctx.wheel_dx = 0;
+    s.paint_ctx.resolve_cursor(); // every hitbox is registered: the topmost one decides
     custom_shell.apply_cursor(s.paint_ctx.cursor);
     const built_ns = if (timed) frame_stats.now_ns() else 0;
     const drawn = s.paint_ctx.draw_frame(frame);

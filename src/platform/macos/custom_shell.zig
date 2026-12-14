@@ -480,7 +480,7 @@ fn accepts_first_responder_yes_imp(_: Id, _: Sel) callconv(.c) bool {
     return true;
 }
 
-pub const CursorKind = enum { default, col_resize, row_resize };
+pub const CursorKind = enum { default, col_resize, row_resize, text };
 var g_cursor: CursorKind = .default;
 
 fn ns_cursor(kind: CursorKind) ?Id {
@@ -489,6 +489,7 @@ fn ns_cursor(kind: CursorKind) ?Id {
         .default => objc.msg_send(Id, NSCursor, "arrowCursor", .{}),
         .col_resize => objc.msg_send(Id, NSCursor, "resizeLeftRightCursor", .{}),
         .row_resize => objc.msg_send(Id, NSCursor, "resizeUpDownCursor", .{}),
+        .text => objc.msg_send(Id, NSCursor, "IBeamCursor", .{}),
     };
 }
 

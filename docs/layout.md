@@ -49,6 +49,7 @@ takes a `Config` and a slice of children.
 | `on_drag_cancel` | `?fn(ctx)` | `null` | touch: fires instead of `on_drag_end` when the drag ends without being the box's (the system took it, or it yielded to a scroll); undo here |
 | `yield_vertical` | `bool` | `false` | touch: a press that leaves the slop vertically in its first 0.15s, before moving across, goes to the scroll under the box (`on_drag_cancel` runs); past that the box keeps the touch |
 | `hover_id` | `[]const u8` | `""` | id recorded as hovered; the frame exposes the topmost one for reveal-on-hover without a callback |
+| `cursor` | `?Cursor` | `null` | the pointer's shape while this box is the topmost pressable thing under it, on desktop (a menu row drawn over the box shows its own). A box with a cursor is a pointer target like one with `hover_id`: a press on it does not reach a clickable box under it. `.default`, `.col_resize`, `.row_resize`, `.text` (a box pressed to edit text). The kit's `text_input` asks for `.text` itself |
 | `rect_out` | `?*[4]f32` | `null` | laid-out abs rect, written at draw; anchor an overlay to this box |
 | `backdrop_mask` | `bool` | `false` | mask body sprites behind this box so a custom overlay fill draws crisp |
 | `on_long_press` | `?ClickFn` | `null` | touch hold of about 0.45s; the release then skips `on_click` |

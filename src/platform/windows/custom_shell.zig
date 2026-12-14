@@ -65,7 +65,7 @@ pub const MouseDispatch = struct {
     ctx: *anyopaque,
 };
 
-pub const CursorKind = enum { default, col_resize, row_resize };
+pub const CursorKind = enum { default, col_resize, row_resize, text };
 
 pub const CaptionButton = enum { none, minimize, maximize, close };
 
@@ -385,6 +385,7 @@ fn set_cursor(kind: CursorKind) void {
         .default => win32.IDC_ARROW,
         .col_resize => win32.IDC_SIZEWE,
         .row_resize => win32.IDC_SIZENS,
+        .text => win32.IDC_IBEAM,
     };
     _ = win32.SetCursor(win32.LoadCursorW(null, win32.make_int_resource(id)));
 }

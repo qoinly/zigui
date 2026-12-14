@@ -363,6 +363,7 @@ pub const SM_CXPADDEDBORDER: i32 = 92;
 
 // System cursors (LoadCursorW lpCursorName via MAKEINTRESOURCE).
 pub const IDC_ARROW: u16 = 32512;
+pub const IDC_IBEAM: u16 = 32513;
 pub const IDC_SIZEWE: u16 = 32644;
 pub const IDC_SIZENS: u16 = 32645;
 

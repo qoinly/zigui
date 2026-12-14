@@ -92,7 +92,7 @@ var g_mod_alt: u32 = xkb.MOD_INVALID;
 
 // ---- cursor state (glyphs from the core cursor font, created lazily) ----
 var g_cursor_font: u32 = 0;
-var g_cursors: [3]u32 = .{ 0, 0, 0 };
+var g_cursors: [4]u32 = .{ 0, 0, 0, 0 };
 var g_applied_cursor: CursorKind = .default;
 // The cursor is a per-window attribute and there is one pointer, so one
 // (kind, window) pair is cache enough: entering a sibling window misses on
@@ -1066,11 +1066,12 @@ fn ensure_cursor(kind: CursorKind) ?u32 {
         g_cursor_font = xcb.generate_id();
         xcb.open_font(g_cursor_font, "cursor");
     }
-    // Core cursor font glyphs: left_ptr, sb_h_double_arrow, sb_v_double_arrow.
+    // Core cursor font glyphs: left_ptr, sb_h_double_arrow, sb_v_double_arrow, xterm.
     const glyph: u16 = switch (kind) {
         .default => 68,
         .col_resize => 108,
         .row_resize => 116,
+        .text => 152,
     };
     const id = xcb.generate_id();
     xcb.create_glyph_cursor(id, g_cursor_font, glyph);

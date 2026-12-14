@@ -1114,6 +1114,7 @@ fn set_cursor_image(kind: CursorKind) void {
         .default => &.{ "left_ptr", "default" },
         .col_resize => &.{ "ew-resize", "sb_h_double_arrow" },
         .row_resize => &.{ "ns-resize", "sb_v_double_arrow" },
+        .text => &.{ "text", "xterm" },
     };
     const cursor = wl_cursor.get_cursor(theme, names) orelse return;
     std.debug.assert(cursor.image_count >= 1);

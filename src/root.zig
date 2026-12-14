@@ -79,6 +79,8 @@ pub fn scroll(state: *node.ScrollState, o: node.ScrollOpts, child: *node.Node) *
     return node.scroll(frame_ctx.get().arena, state, o, child);
 }
 pub const ScrollState = node.ScrollState;
+// The pointer shapes a box can ask for (`Cfg.cursor`): default, col_resize, row_resize, text.
+pub const Cursor = node.Cursor;
 pub const ScrollOpts = node.ScrollOpts;
 pub const ScrollBar = node.ScrollBar;
 pub const VirtualListState = virtual_list_mod.VirtualListState;

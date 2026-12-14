@@ -93,6 +93,8 @@ pub fn render(b: *RenderBuilder, x: f32, y: f32, w: f32, opts: InputOptions) Ren
             .w = w,
             .h = h,
             .on_click = opts.on_focus,
+            // The text pointer over the box; its trailing buttons, added after, keep the arrow.
+            .cursor = .text,
             .ctx = opts.ctx,
         });
     }

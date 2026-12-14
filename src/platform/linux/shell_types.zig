@@ -60,7 +60,7 @@ pub const RawDispatch = struct {
     ctx: *anyopaque,
 };
 
-pub const CursorKind = enum { default, col_resize, row_resize };
+pub const CursorKind = enum { default, col_resize, row_resize, text };
 
 pub const CaptionButton = enum { none, minimize, maximize, close };
 

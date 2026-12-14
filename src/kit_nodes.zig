@@ -2284,6 +2284,7 @@ fn field_pointer_place(
         .h = h,
         .on_point = field_point,
         .on_drag_end = field_point_end,
+        .cursor = .text,
         .ctx = pc,
     });
     if (fp.window != @intFromPtr(pc)) return; // a press another window took is its own

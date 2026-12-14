@@ -261,6 +261,9 @@ pub const HitBox = struct {
     // A stable id recorded as hovered while the pointer is over this box (a view
     // reads the topmost via the frame to reveal-on-hover, no callback / stale ctx).
     hover_id: []const u8 = "",
+    // The pointer's shape while this is the topmost hitbox under it (desktop); null is the
+    // default arrow, so a menu row drawn over a text field shows the arrow.
+    cursor: ?@import("../custom_shell.zig").CursorKind = null,
     ctx: ?*anyopaque = null,
 };
 

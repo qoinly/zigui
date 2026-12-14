@@ -17,6 +17,8 @@
 // box bg/border are explicit Rgba (the caller already holds the theme).
 
 const std = @import("std");
+// The pointer shapes a box can ask for while the pointer is over it.
+pub const Cursor = @import("custom_shell.zig").CursorKind;
 const builtin = @import("builtin");
 const layout = @import("layout.zig");
 const tokens = @import("theme.zig");
@@ -149,6 +151,8 @@ pub const NodeExtra = struct {
     // A stable id recorded as "hovered" while the pointer is over this box; the
     // frame exposes the topmost one so a view can reveal-on-hover without a callback.
     hover_id: []const u8 = "",
+    // The pointer's shape while this box is the topmost hitbox under it; null is the arrow.
+    cursor: ?Cursor = null,
     // A label for the debug layout dump and overlay, so a node can be found by name.
     // Layout and drawing ignore it.
     name: []const u8 = "",
@@ -243,6 +247,9 @@ pub const Cfg = struct {
     on_long_press: ?callbacks.ClickFn = null,
     on_context: ?callbacks.PointFn = null,
     hover_id: []const u8 = "",
+    // The pointer's shape while this box is the topmost hitbox under it (desktop): `.text`
+    // for a box that is pressed to edit text. null is the default arrow.
+    cursor: ?Cursor = null,
     rect_out: ?*[4]f32 = null,
     // Crisp custom overlay: mask body text-sprites behind this box (see Node).
     backdrop_mask: bool = false,
@@ -380,13 +387,14 @@ fn own_kids(a: A, kids: []const *Node) []const *Node {
 fn box_has_extra(cfg: *const Cfg) bool {
     // A field added to either struct must be weighed here: Cfg fields that land in
     // NodeExtra need a term below, or the box drops them.
-    comptime std.debug.assert(@typeInfo(NodeExtra).@"struct".field_names.len == 22);
-    comptime std.debug.assert(@typeInfo(Cfg).@"struct".field_names.len == 39);
+    comptime std.debug.assert(@typeInfo(NodeExtra).@"struct".field_names.len == 23);
+    comptime std.debug.assert(@typeInfo(Cfg).@"struct".field_names.len == 40);
     const dash = cfg.border_dash[0] != 0 or cfg.border_dash[1] != 0;
     const drag = cfg.on_drag != null or cfg.on_drag_end != null or cfg.on_drag_cancel != null;
     const draw = cfg.radii != null or dash or cfg.shadow != null or cfg.frost or cfg.layer;
     const touch = drag or cfg.yield_vertical or cfg.on_long_press != null or cfg.on_context != null;
-    const tags = cfg.hover_id.len > 0 or cfg.name.len > 0 or cfg.rect_out != null;
+    const tags = cfg.hover_id.len > 0 or cfg.name.len > 0 or cfg.rect_out != null or
+        cfg.cursor != null;
     const read = cfg.semantics != null and semantics.building();
     return draw or touch or tags or read or cfg.backdrop_mask;
 }
@@ -419,6 +427,7 @@ fn box(a: A, dir: FlexDirection, cfg: Cfg, kids: []const *Node) *Node {
         .on_long_press = cfg.on_long_press,
         .on_context = cfg.on_context,
         .hover_id = cfg.hover_id,
+        .cursor = cfg.cursor,
         .rect_out = cfg.rect_out,
         .backdrop_mask = cfg.backdrop_mask,
         .frost = cfg.frost,
@@ -819,7 +828,7 @@ fn draw_tree(
     // Register the click target before recursing so a clickable child (added
     // later) wins over a clickable parent in the newest-first hit walk.
     const target = n.on_click != null or e.on_drag != null or e.on_long_press != null or e.on_context != null;
-    if (pc) |p| if (target or e.hover_id.len > 0) {
+    if (pc) |p| if (target or e.hover_id.len > 0 or e.cursor != null) {
         try p.add_hitbox(.{
             .x = x,
             .y = y,
@@ -835,6 +844,7 @@ fn draw_tree(
             .on_long_press = e.on_long_press,
             .on_context = e.on_context,
             .hover_id = e.hover_id,
+            .cursor = e.cursor,
             .ctx = n.click_ctx,
         });
     };
