@@ -2108,14 +2108,9 @@ const FieldPointer = struct {
     drag_x: ?f32 = null, // where a held pointer is now (window points)
     anchor: usize = 0, // the value offset a press fixed, for a drag to extend from
     clicks: u8 = 0, // 1 caret, 2 word, 3 all
-    last_t: f64 = -10,
-    last_x: f32 = -1e6,
 };
 const FieldPress = struct { x: f32, shift: bool, clicks: u8 };
 var g_field_pointer: FieldPointer = .{};
-
-const MULTI_CLICK_S: f64 = 0.5; // a press this soon after the last, close by, counts on
-const MULTI_CLICK_PT: f32 = 4;
 
 // The box's hitbox carries its window, so a press is placed only by that window's next draw.
 fn field_point(ctx: ?*anyopaque, x: f32, y: f32) void {
@@ -2126,11 +2121,9 @@ fn field_point(ctx: ?*anyopaque, x: f32, y: f32) void {
     if (pc.drag_cb == &field_point and fp.held) {
         fp.drag_x = x;
     } else {
-        const near = @abs(x - fp.last_x) <= MULTI_CLICK_PT;
-        const soon = pc.now_s - fp.last_t <= MULTI_CLICK_S;
-        fp.clicks = if (near and soon) @min(fp.clicks + 1, 3) else 1;
-        fp.last_t = pc.now_s;
-        fp.last_x = x;
+        // The window counts presses that follow one another, so the press that focused this
+        // field (it fell on the idle box, before this hitbox was there) is the first.
+        fp.clicks = @max(pc.press_run, 1);
         fp.held = true;
         fp.drag_x = null;
         fp.window = @intFromPtr(pc);
@@ -2283,7 +2276,7 @@ fn field_pointer_place(
     if (comptime !custom_shell.text_field_pointer) return;
     const fp = &g_field_pointer;
     const key = @intFromPtr(value.ptr);
-    if (fp.key != key) fp.* = .{ .key = key }; // another field: no click counts on from there
+    if (fp.key != key) fp.* = .{ .key = key };
     try pc.add_hitbox(.{
         .x = x,
         .y = y,

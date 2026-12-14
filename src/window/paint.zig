@@ -217,6 +217,9 @@ fn looks_absolute(p: []const u8) bool {
     return p.len >= 3 and std.ascii.isAlphabetic(p[0]) and p[1] == ':' and (p[2] == '\\' or p[2] == '/');
 }
 
+const MULTI_PRESS_S: f64 = 0.5; // a press this soon after the last, close by, counts on
+const MULTI_PRESS_PT: f32 = 4;
+
 pub const PaintContext = struct {
     handle: CustomShellHandle,
     allocator: std.mem.Allocator,
@@ -302,6 +305,12 @@ pub const PaintContext = struct {
     // Monotonic seconds since init, for frame-rate-independent time-based
     // animation (e.g. a caret blink).
     now_s: f64 = 0,
+    // The last mouse press, and how many came one soon after another at one place (1 to 3):
+    // what makes a press a double or a triple one for the control it lands on.
+    press_t: f64 = -10,
+    press_x: f32 = -1e6,
+    press_y: f32 = -1e6,
+    press_run: u8 = 0,
     base_s: f64 = 0, // clock value at init; now_s stays small for f64 precision
     // Touch press in flight (see touch_down): where/when it began, whether the long-press
     // delay was already evaluated, and whether it fired (then the release must not click).
@@ -437,6 +446,10 @@ pub const PaintContext = struct {
         self.kbd_scrolled_h = 0;
         self.base_s = monotonic_seconds();
         self.now_s = 0;
+        self.press_t = -10; // no press yet: nothing a first click could count on from
+        self.press_x = -1e6;
+        self.press_y = -1e6;
+        self.press_run = 0;
         self.blur_modal = false;
         self.backdrop_prims = 0;
         self.backdrop_sprites = 0;
@@ -872,6 +885,17 @@ pub const PaintContext = struct {
 
     pub fn on_mouse_down(self: *PaintContext, x: f32, y: f32) void {
         if (touch_input) return self.touch_down(x, y);
+        // A press soon after the last and close by counts on from it, wherever it lands: the
+        // press that focuses a field is the first of a double press on it. The clock is read
+        // here, since now_s is the last frame's and an idle window draws none.
+        const t = monotonic_seconds() - self.base_s;
+        const near = @abs(x - self.press_x) <= MULTI_PRESS_PT and
+            @abs(y - self.press_y) <= MULTI_PRESS_PT;
+        const soon = t - self.press_t <= MULTI_PRESS_S;
+        self.press_run = if (near and soon) @min(self.press_run + 1, 3) else 1;
+        self.press_t = t;
+        self.press_x = x;
+        self.press_y = y;
         self.press_at(x, y);
     }
 
@@ -977,6 +1001,7 @@ pub const PaintContext = struct {
     pub fn tap_at(self: *PaintContext, x: f32, y: f32) void {
         std.debug.assert(!std.math.isNan(x));
         std.debug.assert(!std.math.isNan(y));
+        self.press_run = 1; // an activation is one press, whatever the mouse did last
         self.press_at(x, y);
         self.on_mouse_up();
         self.mouse_inside = false;
