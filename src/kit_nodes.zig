@@ -2570,10 +2570,15 @@ pub fn text_input(a: A, theme: *const Theme, field: *TextField, o: TextInputOpts
     spec.* = .{ .theme = theme, .field = field, .o = o };
     const n = node.leaf(a, TextInputSpec.measure, TextInputSpec.draw, spec);
     const secret = o.kind == .password and !o.reveal;
+    // A copy: drawing pulls the editor's text into the field's buffer in place, and the tree
+    // is read after that, so a slice of the buffer would read the new text with the old
+    // text's length.
+    const kept = secret or !semantics.building();
+    const said: []const u8 = if (kept) "" else a.dupe(u8, field.slice()) catch "";
     return node.with_semantics(a, n, &.{
         .role = .text_field,
         .label = input_label(o),
-        .value = if (secret) "" else field.slice(),
+        .value = said,
         .key = @intFromPtr(field),
         .flags = .{ .focused = o.focused, .sensitive = o.kind == .password, .masked = secret },
         .emit = if (o.kind == .password and o.on_reveal_toggle != null) input_emit_eye else null,
