@@ -68,7 +68,7 @@ pub fn event_of(t: Token) custom_shell.KeyEvent {
 }
 
 // Run state: one app-wide script, read once.
-var script_buf: [256]u8 = undefined;
+var script_buf: [debug.SCRIPT_MAX]u8 = undefined;
 var script: []const u8 = "";
 var loaded = false;
 var at: usize = 0;

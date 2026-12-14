@@ -92,8 +92,10 @@ The text is typed as written, with `{enter}` `{tab}` `{backspace}` `{esc}` `{lef
 `{up}` `{down}` for those keys and `{{` for a literal `{`; a newline types Enter. Keys are
 `ZIGUI_TYPE_MS` apart (default 80, 10 to 5000), and on Android the same three settings are
 the properties `debug.zigui.type`, `debug.zigui.type_ms` and `debug.zigui.type_wait_ms`
-(a property holds at most 91 bytes); on iOS each one takes the `SIMCTL_CHILD_` prefix. The
-script is cut at 256 bytes (91 from an Android property) and typing stops at the cut. The log
+(a property holds at most 91 bytes); on iOS each one takes the `SIMCTL_CHILD_` prefix. A
+script may be 256 bytes (91 in an Android property). A longer `ZIGUI_TYPE` or `ZIGUI_PRESS` is
+not run at all, and then neither script is, since a cut script would do only its first steps;
+the log says so once. The log
 says `type: N bytes, a key every M ms` when it loads, `type: first key` when the first key goes
 in and `type: done` at the end. On Windows the keys are put in the window's own message queue,
 as the keyboard's are, so they arrive whether or not the window is in front; a Ctrl, Shift or

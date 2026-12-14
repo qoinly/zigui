@@ -821,7 +821,7 @@ pub fn end_frame(st: *State) void {
 // skipped. Its globals are dev-tools state, one app-wide script.
 const press_interval_s: f64 = 1.5;
 const press_wait_s: f64 = 4;
-var press_buf: [256]u8 = undefined;
+var press_buf: [debug.SCRIPT_MAX]u8 = undefined;
 var press_text: []const u8 = "";
 var press_loaded = false;
 var press_pos: usize = 0;

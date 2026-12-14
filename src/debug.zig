@@ -125,7 +125,80 @@ pub fn press_script(buf: []u8) []const u8 {
         const n = __system_property_get("debug.zigui.press", @ptrCast(buf.ptr));
         return if (n <= 0) "" else buf[0..@intCast(n)];
     }
+    std.debug.assert(buf.len == SCRIPT_MAX);
+    if (scripts_refused()) return "";
     return env_var(buf, "ZIGUI_PRESS");
+}
+
+// A script longer than its room is not run, and then neither script is: a cut script does
+// its first steps and stops, and a press script that goes on without the typing it was
+// written with presses things the typing was meant to set up first. Said once in the log.
+var scripts_checked = false;
+var scripts_over = false;
+
+// The room both scripts have: the size of the buffers their callers hold.
+pub const SCRIPT_MAX = 256;
+
+fn scripts_refused() bool {
+    const room: usize = SCRIPT_MAX;
+    if (comptime is_android) return false; // a property cannot be longer than its own limit
+    if (scripts_checked) return scripts_over;
+    scripts_checked = true;
+    inline for (.{ "ZIGUI_PRESS", "ZIGUI_TYPE" }) |name| {
+        const len = env_len(name);
+        if (over_room(len, room)) {
+            scripts_over = true;
+            std.log.scoped(.zigui_debug).err(
+                "{s} is {d} bytes, over the {d} a script may be: no press or type script is run",
+                .{ name, len, room },
+            );
+        }
+    }
+    return scripts_over;
+}
+
+fn over_room(len: usize, room: usize) bool {
+    return len > room;
+}
+
+test "a script fits its room up to the last byte" {
+    try std.testing.expect(!over_room(0, 256));
+    try std.testing.expect(!over_room(256, 256));
+    try std.testing.expect(over_room(257, 256));
+}
+
+// How long an environment variable's value is as UTF-8, whole, however long. 0 when unset.
+fn env_len(name: [*:0]const u8) usize {
+    if (comptime builtin.os.tag == .windows) return env_len_windows(name);
+    if (comptime builtin.link_libc) {
+        return std.mem.span(std.c.getenv(name) orelse return 0).len;
+    }
+    return 0;
+}
+
+fn env_len_windows(name: [*:0]const u8) usize {
+    const ascii = std.mem.span(name);
+    std.debug.assert(ascii.len > 0);
+    std.debug.assert(ascii.len < ENV_NAME_MAX);
+    var wide_name: [ENV_NAME_MAX:0]u16 = undefined;
+    for (ascii, 0..) |c, i| wide_name[i] = c;
+    wide_name[ascii.len] = 0;
+    var wide: [ENV_WIDE_MAX]u16 = undefined;
+    const n = GetEnvironmentVariableW(@ptrCast(&wide_name), &wide, ENV_WIDE_MAX);
+    if (n == 0) return 0;
+    // A value that does not fit reports the room it needs, in units: at least that many bytes.
+    if (n >= ENV_WIDE_MAX) return n;
+    var len: usize = 0;
+    var it = std.unicode.Utf16LeIterator.init(wide[0..n]);
+    // A unit that is no text stops the walk; what is left then counts three bytes a unit, the
+    // most one can take, so a broken value is never judged shorter than it is.
+    var units: usize = 0;
+    while (it.nextCodepoint() catch null) |cp| {
+        len += std.unicode.utf8CodepointSequenceLength(cp) catch 1;
+        units += if (cp > 0xFFFF) 2 else 1;
+    }
+    std.debug.assert(units <= n);
+    return len + (n - units) * 3;
 }
 
 // The type script (dev_type.zig): ZIGUI_TYPE, or debug.zigui.type on Android (an Android
@@ -133,6 +206,8 @@ pub fn press_script(buf: []u8) []const u8 {
 pub fn type_script(buf: []u8) []const u8 {
     if (comptime !tools) return "";
     std.debug.assert(buf.len >= 92);
+    std.debug.assert(buf.len == SCRIPT_MAX);
+    if (scripts_refused()) return "";
     const out = setting(buf, "debug.zigui.type", "ZIGUI_TYPE");
     std.debug.assert(out.len <= buf.len);
     return out;
