@@ -280,8 +280,10 @@ pub fn text_field_caret() usize {
 // Ask that field `id`, the next time it is reached, has its caret at byte `caret` of its
 // text instead of its whole text selected. For giving a field back after the app took it
 // away for a moment (an overlay over it): read `text_field_caret()` before, ask here when
-// focusing it again. One request at a time; another field reached first ends it. Desktop
-// only: a phone's field keeps the platform's own behaviour.
+// focusing it again. A field is reached when it takes the keyboard from nothing or from
+// another field; flipping its own masking is not a reach. One request at a time: another
+// field reached first ends it, and so do a few drawn frames in which nothing took it.
+// Desktop only: a phone's field keeps the platform's own behaviour.
 pub fn text_field_reach_caret(id: u32, caret: usize) void {
     std.debug.assert(id != 0);
     if (field_reach_off) return;

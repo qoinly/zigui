@@ -134,7 +134,7 @@ editor supports.
 | Fn | What it does |
 |---|---|
 | `text_field_caret()` | focused field's caret byte offset (`0` on the phones) |
-| `text_field_reach_caret(id, caret)` | the next time field `id` is reached, its caret is at byte `caret` instead of its whole text selected (desktop; nothing on the phones) |
+| `text_field_reach_caret(id, caret)` | the next time field `id` is reached, its caret is at byte `caret` instead of its whole text selected. A reach is the field taking the keyboard from nothing or from another field, not a masking flip. The request ends when any field is reached or a few frames pass (desktop; nothing on the phones) |
 | `text_field_value(buf)` | copy the focused field's live value into `buf` (empty when none) |
 | `text_field_special()` | the special key (`?FieldKey`) the field saw but did not act on |
 | `set_field_intercept(active)` | while active, the field forwards Up/Down as `text_field_special` so a popup drives its selection |

@@ -1,6 +1,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const custom_shell = @import("../custom_shell.zig");
+const field_reach = @import("../field_reach.zig");
 const types = @import("types.zig");
 const renderer = @import("../renderer.zig");
 const text_system = @import("../text_system.zig");
@@ -1328,6 +1329,7 @@ pub const PaintContext = struct {
     // False when the frame was dropped instead: an atlas was rebuilt under it.
     pub fn draw_frame(self: *PaintContext, frame: Frame) bool {
         _ = frame;
+        field_reach.age();
         const rebuilt = self.atlases_rebuilt();
         const again = !rebuilt and (self.atlases_waiting() or self.atlases_retrying());
         const fate = frame_fate(rebuilt, again);
