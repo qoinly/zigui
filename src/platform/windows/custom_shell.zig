@@ -1439,7 +1439,13 @@ var g_redo_ready = false;
 // procedure, so it is not mistaken for a new edit here).
 fn apply_chord(edit: win32.HWND, prev: win32.WNDPROC, c: field_key.Chord) void {
     switch (c) {
-        .select_all => _ = win32.CallWindowProcW(prev, edit, win32.EM_SETSEL, 0, -1),
+        .select_all => {
+            _ = win32.CallWindowProcW(prev, edit, win32.EM_SETSEL, 0, -1);
+            // All selected, the caret is the end and the anchor the start, as the EDIT has
+            // them: a Shift+press then extends from the start.
+            const all = edit_selection(edit, prev);
+            g_set_sel = .{ @intCast(all[0]), @intCast(all[1]) };
+        },
         .undo => {
             _ = win32.CallWindowProcW(prev, edit, win32.EM_UNDO, 0, 0);
             g_redo_ready = true;
