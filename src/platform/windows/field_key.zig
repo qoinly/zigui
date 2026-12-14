@@ -18,10 +18,12 @@ pub const VK_DOWN = 0x28;
 pub const Held = struct { shift: bool = false, ctrl: bool = false, alt: bool = false };
 
 // The special a key-down means, or null when the EDIT keeps the key. Ctrl+Tab is not Tab: it
-// stays out of the form's way, as on Linux.
+// stays out of the form's way, as on Linux. Ctrl+Enter is not Enter either: it is the app's
+// chord (send), forwarded by app_chord; Ctrl+Alt+Enter, which AltGr also makes, stays Enter.
 pub fn special(vk: usize, held: Held, intercept: bool) ?FieldKey {
     const shift = held.shift;
     if (vk == VK_TAB and held.ctrl) return null;
+    if (vk == VK_RETURN and held.ctrl and !held.alt) return null;
     return switch (vk) {
         VK_RETURN => if (shift) .shift_enter else .enter,
         VK_ESCAPE => .escape,
@@ -193,8 +195,9 @@ test "a modifier alone is told from a key that moves the caret" {
 // Whether a key-down made with Ctrl held is the app's shortcut rather than the field's: the
 // EDIT has no use for it and it types no text. The field keeps the clipboard (Ctrl+C/V/X and
 // Ctrl+Insert), the chords done here (A, Z, Y, Backspace, Left and Right) and the caret and
-// delete keys; Enter, Escape and Tab are specials already. `makes_text` says the layout turns
-// the key into a character (AltGr, which arrives as Ctrl+Alt): that is typing, never a chord.
+// delete keys; Escape, Tab and a plain or Shift+Enter are specials already. `makes_text` says
+// the layout turns the key into a character (AltGr, which arrives as Ctrl+Alt): that is typing,
+// never a chord.
 // The app is handed the key as it would be with no field focused, and decides; an unbound
 // chord does nothing.
 pub fn app_chord(vk: usize, held: Held, makes_text: bool) bool {
@@ -206,7 +209,10 @@ pub fn app_chord(vk: usize, held: Held, makes_text: bool) bool {
         VK_KEY_Z => held.alt,
         VK_LEFT, VK_RIGHT => held.alt, // Ctrl+arrows move by word; Ctrl+Alt+arrows are the app's
         VK_BACK, VK_DELETE, VK_INSERT, VK_HOME, VK_END, VK_PRIOR, VK_NEXT, VK_UP, VK_DOWN => false,
-        VK_TAB, VK_RETURN, VK_ESCAPE => false,
+        // Ctrl+Enter (with Shift too, for a rebound chord) is the app's, sent as Enter with its
+        // modifiers; with Alt it may be AltGr, and stays the field's Enter.
+        VK_RETURN => !held.alt,
+        VK_TAB, VK_ESCAPE => false,
         else => chord_char(vk) != null,
     };
 }
@@ -265,7 +271,6 @@ test "app chords: what the field has no use for and types no text goes to the ap
     const moves = [_]usize{ VK_BACK, VK_LEFT, VK_RIGHT, VK_DELETE, VK_INSERT, VK_HOME, VK_END };
     for (letters ++ moves) |vk| try testing.expect(!app_chord(vk, ctrl, false));
     try testing.expect(!app_chord('C', ctrl, false));
-    try testing.expect(!app_chord(VK_RETURN, ctrl, false)); // a special already
     try testing.expect(!app_chord(VK_TAB, ctrl, false));
     // No Ctrl, or AltGr typing a character: never a chord.
     try testing.expect(!app_chord('K', .{}, false));
@@ -273,6 +278,29 @@ test "app chords: what the field has no use for and types no text goes to the ap
     try testing.expect(!app_chord('N', ctrl_alt, true));
     // A key that names nothing is not forwarded.
     try testing.expect(!app_chord(0x91, ctrl, false)); // Scroll Lock
+}
+
+test "Ctrl+Enter is the app's chord, Enter and Shift+Enter the field's specials" {
+    const ctrl: Held = .{ .ctrl = true };
+    const ctrl_shift: Held = .{ .ctrl = true, .shift = true };
+    const ctrl_alt: Held = .{ .ctrl = true, .alt = true };
+    // Forwarded, Shift kept so a rebound send chord with it works; never a special.
+    for ([_]Held{ ctrl, ctrl_shift }) |h| {
+        try testing.expect(app_chord(VK_RETURN, h, false));
+        try testing.expectEqual(@as(?FieldKey, null), special(VK_RETURN, h, false));
+        try testing.expectEqual(@as(?FieldKey, null), special(VK_RETURN, h, true));
+    }
+    // Plain and Shift+Enter stay the field's.
+    try testing.expectEqual(@as(?FieldKey, .enter), special(VK_RETURN, .{}, false));
+    const shift: Held = .{ .shift = true };
+    try testing.expectEqual(@as(?FieldKey, .shift_enter), special(VK_RETURN, shift, false));
+    try testing.expect(!app_chord(VK_RETURN, .{}, false));
+    try testing.expect(!app_chord(VK_RETURN, .{ .shift = true }, false));
+    // Ctrl+Alt (AltGr) is not forwarded: it stays Enter.
+    try testing.expect(!app_chord(VK_RETURN, ctrl_alt, false));
+    try testing.expectEqual(@as(?FieldKey, .enter), special(VK_RETURN, ctrl_alt, false));
+    // Its character (LF) never reaches the EDIT.
+    try testing.expect(swallowed_char('\n'));
 }
 
 test "chord characters" {

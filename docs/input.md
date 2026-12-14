@@ -140,7 +140,10 @@ editor supports.
 | `set_field_intercept(active)` | while active, the field forwards Up/Down as `text_field_special` so a popup drives its selection |
 | `text_field_replace(a, b, bytes)` | replace bytes `[a, b)` of the field (accept a completion); the caret lands after |
 
-`FieldKey` is `enum { enter, shift_enter, escape, up, down, tab, shift_tab, dismiss }`. On iOS and
+`FieldKey` is `enum { enter, shift_enter, escape, up, down, tab, shift_tab, dismiss }`. Enter with
+the primary modifier is not one of them on Windows: Ctrl+Enter in a field arrives as a key press
+(`.enter` with `mods.cmd`), as it does with no field focused, so an app's "send" shortcut works
+from any field; on Linux the field still reports it as `.enter`. On iOS and
 Android the field reports the keyboard's Return as `.enter` (the keyboard stays up; the app
 decides what Return does); Android's field is single-line, so Return never types a line
 break. Android also reports `.dismiss` when the user puts the keyboard away (Back) while a
