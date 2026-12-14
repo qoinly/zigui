@@ -1221,12 +1221,16 @@ fn pending_char(hwnd: win32.HWND) ?u16 {
 }
 
 // Takes the queued WM_CHAR of the key-down just handled off the queue when it is a control
-// character; a printable one (a key that types) stays.
+// character; a printable one (a key that types) stays. A window filter also matches its
+// children's messages, so one queued for the field's EDIT child is left for it.
 fn drop_key_char(hwnd: win32.HWND) void {
-    const ch = pending_char(hwnd) orelse return;
-    if (!field_key.control_char(ch)) return;
     var m: win32.MSG = undefined;
-    _ = win32.PeekMessageW(&m, hwnd, win32.WM_CHAR, win32.WM_CHAR, win32.PM_REMOVE);
+    const first = win32.WM_CHAR;
+    if (win32.PeekMessageW(&m, hwnd, first, first, win32.PM_NOREMOVE) == 0) return;
+    if (m.hwnd != hwnd) return;
+    if (!field_key.control_char(@as(u16, @truncate(m.wParam)))) return;
+    _ = win32.PeekMessageW(&m, hwnd, first, first, win32.PM_REMOVE);
+    std.debug.assert(m.hwnd == hwnd);
 }
 
 // An app shortcut typed in a field, handed to the window's app as the same key event it gets
