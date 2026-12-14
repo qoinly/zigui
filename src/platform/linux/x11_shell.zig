@@ -1155,10 +1155,11 @@ fn on_key_press(ev: *const xcb.InputDeviceEvent) void {
     const event = key_translate.key_event_for(sym, keycode, xkb_state, mods) orelse return;
     // The visible editor is the windows EDIT child with focus: it consumes
     // every key; widget dispatch resumes when the field hides.
-    if (field.consumes_key(g_keyboard_focus)) {
+    // A chord the field has no use for (Ctrl+Enter, Ctrl+T, ...) goes on to the app as it does
+    // with no field focused.
+    if (field.consumes_key(g_keyboard_focus) and field.apply_key(event, field_clipboard)) {
         // The field edits its own buffer, so nothing else marks the frame dirty: ask for it,
         // as the kit no longer redraws every refresh while a field holds focus.
-        field.apply_key(event, field_clipboard);
         request_redraw();
         return;
     }
@@ -1170,8 +1171,7 @@ fn on_key_press(ev: *const xcb.InputDeviceEvent) void {
 pub fn inject_key(event: shell_types.KeyEvent) void {
     std.debug.assert(event.code != .char or event.ch != 0);
     const win = g_keyboard_focus;
-    if (field.consumes_key(win)) {
-        field.apply_key(event, field_clipboard);
+    if (field.consumes_key(win) and field.apply_key(event, field_clipboard)) {
         request_redraw();
         return;
     }

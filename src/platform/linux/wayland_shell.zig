@@ -1278,8 +1278,7 @@ fn on_keyboard_key(
 // edits it through its own editor and anything else gets the widget key event.
 pub fn inject_key(event: KeyEvent) void {
     std.debug.assert(event.code != .char or event.ch != 0);
-    if (field.consumes_key(g_keyboard_focus)) {
-        field.apply_key(event, field_clipboard);
+    if (field.consumes_key(g_keyboard_focus) and field.apply_key(event, field_clipboard)) {
         if (g_redraw) |cb| if (g_ctx) |ctx| cb(ctx);
         return;
     }
@@ -1309,10 +1308,11 @@ fn dispatch_key(key: u32) bool {
     const event = key_translate.key_event_for(sym, keycode, xkb_state, mods) orelse return false;
     // The visible editor is the windows EDIT child with focus: it consumes
     // every key; widget dispatch resumes when the field hides.
-    if (field.consumes_key(g_keyboard_focus)) {
+    // A chord the field has no use for (Ctrl+Enter, Ctrl+T, ...) goes on to the app as it does
+    // with no field focused.
+    if (field.consumes_key(g_keyboard_focus) and field.apply_key(event, field_clipboard)) {
         // The field edits its own buffer, so nothing else marks the frame dirty: ask for it,
         // as the kit no longer redraws every refresh while a field holds focus.
-        field.apply_key(event, field_clipboard);
         if (g_redraw) |cb| if (g_ctx) |ctx| cb(ctx);
         return true;
     }

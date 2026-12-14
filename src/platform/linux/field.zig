@@ -9,6 +9,7 @@ const shell_types = @import("shell_types.zig");
 const field_reach = @import("../../field_reach.zig");
 
 const KeyEvent = shell_types.KeyEvent;
+const KeyMods = shell_types.KeyMods;
 
 pub const FIELD_BUF_MAX: usize = @import("../../field_size.zig").BYTES; // the kit's TextField
 
@@ -231,20 +232,22 @@ fn insert(bytes: []const u8) void {
     g_anchor = g_caret;
 }
 
-pub fn apply_key(event: KeyEvent, clipboard: Clipboard) void {
+// False when the key is not the field's: a chord with the primary modifier that the field has
+// no use for (Ctrl+Enter, Ctrl+T, ...), which the backend hands to the app as it would with no
+// field focused, so the app's shortcuts work from a field too.
+pub fn apply_key(event: KeyEvent, clipboard: Clipboard) bool {
     std.debug.assert(g_visible);
     if (event.mods.cmd) {
-        // A held primary modifier still forwards Enter/Escape as a field-special so app shortcuts
-        // (Cmd/Ctrl+Enter to send) fire; other cmd-combos are the field's own edit shortcuts.
+        if (!field_chord(event)) return false;
         switch (event.code) {
-            .enter => g_special = if (event.mods.shift) .shift_enter else .enter,
             .escape => {
                 g_anchor = g_caret;
                 g_special = .escape;
             },
-            else => apply_shortcut(event.ch, clipboard),
+            .char => apply_shortcut(event.ch, clipboard),
+            else => {}, // the caret and delete keys with Ctrl: the field's, and nothing yet
         }
-        return;
+        return true;
     }
     switch (event.code) {
         .char => apply_char(event.ch),
@@ -285,6 +288,7 @@ pub fn apply_key(event: KeyEvent, clipboard: Clipboard) void {
         .tab => g_special = if (event.mods.shift) .shift_tab else .tab,
         .page_up, .page_down => {},
     }
+    return true;
 }
 
 fn apply_char(ch: u21) void {
@@ -295,6 +299,33 @@ fn apply_char(ch: u21) void {
     std.debug.assert(n >= 1);
     std.debug.assert(n <= utf8.len);
     insert(utf8[0..n]);
+}
+
+// Whether a key held with the primary modifier is the field's: its edit chords (select all, copy,
+// cut, paste), Escape, and the caret and delete keys. Enter and every other chord are the app's.
+fn field_chord(event: KeyEvent) bool {
+    std.debug.assert(event.mods.cmd);
+    return switch (event.code) {
+        .enter => false,
+        .char => switch (event.ch) {
+            'a', 'A', 'c', 'C', 'x', 'X', 'v', 'V' => true,
+            else => false,
+        },
+        else => true,
+    };
+}
+
+test "with the primary modifier, enter and app chords are the app's; edit chords the field's" {
+    const t = std.testing;
+    const cmd: KeyMods = .{ .cmd = true };
+    try t.expect(!field_chord(.{ .code = .enter, .mods = cmd }));
+    try t.expect(!field_chord(.{ .code = .enter, .mods = .{ .cmd = true, .shift = true } }));
+    try t.expect(!field_chord(.{ .code = .char, .ch = 't', .mods = cmd }));
+    try t.expect(!field_chord(.{ .code = .char, .ch = 'L', .mods = cmd }));
+    try t.expect(field_chord(.{ .code = .char, .ch = 'c', .mods = cmd }));
+    try t.expect(field_chord(.{ .code = .char, .ch = 'V', .mods = cmd }));
+    try t.expect(field_chord(.{ .code = .escape, .mods = cmd }));
+    try t.expect(field_chord(.{ .code = .left, .mods = cmd }));
 }
 
 fn apply_shortcut(ch: u21, clipboard: Clipboard) void {
@@ -350,14 +381,14 @@ test "a field just reached has its text selected; flipping its masking mid-typin
     var buf: [FIELD_BUF_MAX]u8 = undefined;
     show(win, "hunter2", true, false, 52);
     try std.testing.expectEqual([2]usize{ 0, 7 }, selection()); // reached: typing replaces
-    apply_key(.{ .code = .char, .ch = 'a', .mods = .{} }, none);
+    _ = apply_key(.{ .code = .char, .ch = 'a', .mods = .{} }, none);
     try std.testing.expectEqualStrings("a", value(&buf)); // the app's pull, a frame ago
-    apply_key(.{ .code = .char, .ch = 'b', .mods = .{} }, none);
+    _ = apply_key(.{ .code = .char, .ch = 'b', .mods = .{} }, none);
     // The show-password button, with the app's copy still a key behind.
     show(win, "a", false, false, 52);
     try std.testing.expectEqualStrings("ab", value(&buf));
     try std.testing.expectEqual([2]usize{ 2, 2 }, selection()); // still typing: caret at the end
-    apply_key(.{ .code = .char, .ch = 'c', .mods = .{} }, none);
+    _ = apply_key(.{ .code = .char, .ch = 'c', .mods = .{} }, none);
     try std.testing.expectEqualStrings("abc", value(&buf));
     show(win, "other", false, false, 51); // on to another field
     try std.testing.expectEqual([2]usize{ 0, 5 }, selection());
@@ -375,12 +406,12 @@ test "Tab and Shift+Tab are handed to the app from the field, with or without a 
     }.f };
     defer hide(win);
     show(win, "abc", false, false, 40);
-    apply_key(.{ .code = .tab, .mods = .{} }, none);
+    _ = apply_key(.{ .code = .tab, .mods = .{} }, none);
     try std.testing.expectEqual(@as(?shell_types.FieldKey, .tab), g_special);
-    apply_key(.{ .code = .tab, .mods = .{ .shift = true } }, none);
+    _ = apply_key(.{ .code = .tab, .mods = .{ .shift = true } }, none);
     try std.testing.expectEqual(@as(?shell_types.FieldKey, .shift_tab), g_special);
     g_special = null;
-    apply_key(.{ .code = .up, .mods = .{} }, none); // no popup: Up stays inert
+    _ = apply_key(.{ .code = .up, .mods = .{} }, none); // no popup: Up stays inert
     try std.testing.expectEqual(@as(?shell_types.FieldKey, null), g_special);
 }
 
@@ -398,8 +429,8 @@ test "typing survives an app peeking at the live text before its field catches u
     var buf: [FIELD_BUF_MAX]u8 = undefined;
     show(win, "https://api/posts", false, false, 40);
     try std.testing.expectEqualStrings("https://api/posts", value(&buf)); // the kit's pull
-    apply_key(.{ .code = .end, .mods = .{} }, none);
-    apply_key(.{ .code = .char, .ch = 'x', .mods = .{} }, none);
+    _ = apply_key(.{ .code = .end, .mods = .{} }, none);
+    _ = apply_key(.{ .code = .char, .ch = 'x', .mods = .{} }, none);
     // The app reads the live text while building its view (a completion popup)...
     try std.testing.expectEqualStrings("https://api/postsx", value(&buf));
     // ...and its field still holds the old text at the next show: the typing stays.
@@ -409,10 +440,10 @@ test "typing survives an app peeking at the live text before its field catches u
     try std.testing.expectEqualStrings("https://api/postsx", value(&buf));
     // Keys typed between the kit's read and the next show: the app holds the read value, one
     // key behind, and the newer key stays.
-    apply_key(.{ .code = .char, .ch = 'y', .mods = .{} }, none);
+    _ = apply_key(.{ .code = .char, .ch = 'y', .mods = .{} }, none);
     show(win, "https://api/postsx", false, false, 40);
     try std.testing.expectEqualStrings("https://api/postsxy", value(&buf));
-    apply_key(.{ .code = .char, .ch = 'z', .mods = .{} }, none);
+    _ = apply_key(.{ .code = .char, .ch = 'z', .mods = .{} }, none);
     try std.testing.expectEqualStrings("https://api/postsxyz", value(&buf)); // a peek
     show(win, "https://api/postsxy", false, false, 40); // the app holds the last pull
     try std.testing.expectEqualStrings("https://api/postsxyz", value(&buf));
@@ -434,10 +465,10 @@ test "reading the same text many times keeps an earlier read the app may still h
     defer hide(win);
     var buf: [FIELD_BUF_MAX]u8 = undefined;
     show(win, "a", false, false, 7);
-    apply_key(.{ .code = .end, .mods = .{} }, none);
-    apply_key(.{ .code = .char, .ch = 'b', .mods = .{} }, none);
+    _ = apply_key(.{ .code = .end, .mods = .{} }, none);
+    _ = apply_key(.{ .code = .char, .ch = 'b', .mods = .{} }, none);
     try std.testing.expectEqualStrings("ab", value(&buf)); // the kit's pull: the app holds "ab"
-    apply_key(.{ .code = .char, .ch = 'c', .mods = .{} }, none);
+    _ = apply_key(.{ .code = .char, .ch = 'c', .mods = .{} }, none);
     var i: usize = 0;
     while (i < 20) : (i += 1) _ = value(&buf); // the app peeks "abc" once per row
     show(win, "ab", false, false, 7);
