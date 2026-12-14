@@ -44,6 +44,18 @@ pub fn swallowed_char(unit: usize) bool {
     };
 }
 
+// Whether a WM_CHAR unit is a control character: what Enter, Backspace, Tab and Escape make,
+// with or without Ctrl, rather than text.
+pub fn control_char(unit: usize) bool {
+    return unit < 0x20 or unit == DEL;
+}
+
+test "a key's control character is told from text" {
+    try std.testing.expect(control_char('\n') and control_char('\r') and control_char(0x1B));
+    try std.testing.expect(control_char(0x08) and control_char('\t') and control_char(DEL));
+    try std.testing.expect(!control_char(' ') and !control_char('j') and !control_char(0xE9));
+}
+
 const CTRL_A = 0x01;
 const CTRL_Y = 0x19;
 const CTRL_Z = 0x1A;

@@ -1185,6 +1185,9 @@ fn handle_key_down(hwnd: win32.HWND, w: win32.WPARAM) ?win32.LRESULT {
     if (g_dispatch) |d| {
         if (key_code_for_vk(w)) |code| {
             d.on_key(dispatch_ctx(hwnd, d.ctx), .{ .code = code, .ch = 0, .mods = key_mods() });
+            // The control character the layout makes of this key (Ctrl+Enter's LF, which
+            // WM_CHAR would read as Ctrl+J) is the key just handed over, not a second one.
+            drop_key_char(hwnd);
             return 0;
         }
         // A Ctrl chord the layout makes no character for (Ctrl+digit, Ctrl+Alt+letter,
@@ -1215,6 +1218,15 @@ fn pending_char(hwnd: win32.HWND) ?u16 {
     const last = win32.WM_DEADCHAR;
     if (win32.PeekMessageW(&m, hwnd, first, last, win32.PM_NOREMOVE) == 0) return null;
     return @truncate(m.wParam);
+}
+
+// Takes the queued WM_CHAR of the key-down just handled off the queue when it is a control
+// character; a printable one (a key that types) stays.
+fn drop_key_char(hwnd: win32.HWND) void {
+    const ch = pending_char(hwnd) orelse return;
+    if (!field_key.control_char(ch)) return;
+    var m: win32.MSG = undefined;
+    _ = win32.PeekMessageW(&m, hwnd, win32.WM_CHAR, win32.WM_CHAR, win32.PM_REMOVE);
 }
 
 // An app shortcut typed in a field, handed to the window's app as the same key event it gets
