@@ -1303,6 +1303,10 @@ fn ensure_field(content_view: Id, secure: bool) ?Id {
 // (x,y,w,h) are content-view flipped coords = renderer points. Re-seeds the text
 // only when the active field changes (id / secure), so live typing isn't
 // clobbered each frame.
+// The line fragment padding of a text field's cell: how far inside its frame its text starts
+// and ends.
+const FIELD_TEXT_INSET: CGFloat = 2;
+
 pub fn show_text_field(
     handle: CustomShellHandle,
     x: f32,
@@ -1324,9 +1328,11 @@ pub fn show_text_field(
     // request fall through so it never steals the field from the focused window.
     if (!handle.is_key()) return false;
     const f = ensure_field(handle.content_view, secure) orelse return false;
+    // The field's cell starts its text FIELD_TEXT_INSET in from its frame, so the frame
+    // starts that much before `x`: the editor's text is then where the kit draws the idle text.
     objc.msg_send(void, f, "setFrame:", .{NSRect{
-        .origin = .{ .x = x, .y = y },
-        .size = .{ .width = w, .height = h },
+        .origin = .{ .x = x - FIELD_TEXT_INSET, .y = y },
+        .size = .{ .width = w + FIELD_TEXT_INSET * 2, .height = h },
     }});
     const owner_moved = g_field_owner == null or
         @intFromPtr(g_field_owner.?) != @intFromPtr(handle.content_view);
