@@ -111,7 +111,8 @@ pub fn word_right(text: []const u16, at: usize) usize {
 // gives them) and the caret known before. The end that moved is the caret; when both or
 // neither moved, the end that is not the old anchor is.
 pub fn moved_caret(before: [2]usize, after: [2]usize, caret_before: ?usize) usize {
-    std.debug.assert(before[0] <= before[1] and after[0] <= after[1]);
+    std.debug.assert(before[0] <= before[1]);
+    std.debug.assert(after[0] <= after[1]);
     if (after[0] == after[1]) return after[0];
     const start_moved = after[0] != before[0];
     const end_moved = after[1] != before[1];
@@ -119,7 +120,8 @@ pub fn moved_caret(before: [2]usize, after: [2]usize, caret_before: ?usize) usiz
     if (end_moved and !start_moved) return after[1];
     // The anchor before: the end that was not the caret (a collapsed selection is both).
     const c = caret_before orelse before[1];
-    const anchor = if (before[0] == before[1]) before[0] else if (c == before[0]) before[1] else before[0];
+    const collapsed = before[0] == before[1];
+    const anchor = if (collapsed or c != before[0]) before[0] else before[1];
     if (anchor == after[1]) return after[0];
     return after[1];
 }
