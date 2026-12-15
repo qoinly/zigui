@@ -46,6 +46,11 @@ pub fn show_keyboard(
 ) void {
     std.debug.assert(initial.len <= FIELD_BUF_MAX); // a field value never exceeds the buffer
     std.debug.assert(g_len <= g_buf.len); // the editor state the kit polls stays consistent
+    // The editor reports its text back from the UI thread a frame or more later; until then the
+    // kit reads the new field's own value, not what the field before it left here.
+    g_len = utf8.floor(initial, @min(initial.len, g_buf.len));
+    @memcpy(g_buf[0..g_len], initial[0..g_len]);
+    g_caret = g_len;
     const env = jni.thread_env() orelse return;
     const activity = jni.thread_activity() orelse return;
     const table = env.*;
