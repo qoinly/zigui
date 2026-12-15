@@ -228,13 +228,15 @@ pub fn caret() usize {
     return g_caret;
 }
 
-// A null-terminated Java String from a UTF-8 slice (BMP, the supported range).
+// A Java String from a field's UTF-8, passed in the modified UTF-8 NewStringUTF reads: a
+// character past U+FFFF goes as its surrogate pair, which CheckJNI wants. When there is no
+// string an OutOfMemoryError is pending; it is cleared and the caller gives up.
 fn jstring(env: jni.JNIEnv, s: []const u8) ?jni.jobject {
     std.debug.assert(s.len <= FIELD_BUF_MAX); // callers seed from a field value, which fits
-    var buf: [FIELD_BUF_MAX + 1]u8 = undefined; // + 1 for the NUL the JNI string needs
-    const n = @min(s.len, FIELD_BUF_MAX);
-    std.debug.assert(n < buf.len);
-    @memcpy(buf[0..n], s[0..n]);
-    buf[n] = 0;
-    return env.*.NewStringUTF(env, @ptrCast(&buf));
+    var buf: [2 * FIELD_BUF_MAX + 1]u8 = undefined; // utf8.modified_cap of a full field
+    std.debug.assert(buf.len >= utf8.modified_cap(s.len));
+    const z = utf8.to_modified(s, &buf) orelse return null;
+    const str = env.*.NewStringUTF(env, z.ptr);
+    if (str == null) env.*.ExceptionClear(env);
+    return str;
 }
