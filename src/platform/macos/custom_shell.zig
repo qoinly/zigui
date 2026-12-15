@@ -1650,6 +1650,7 @@ pub fn text_field_caret() usize {
     const sel_range: NSRange = objc.msg_send(NSRange, editor, "selectedRange", .{});
     const caret_u16 = sel_range.location + sel_range.length;
     var buf: [MAX_NSSTRING_BYTES]u8 = undefined;
+    defer std.crypto.secureZero(u8, &buf); // may hold a password
     const value = text_field_value(&buf);
     const off = NSUTF16.byte_at(value, caret_u16);
     std.debug.assert(off <= value.len);
@@ -1696,6 +1697,7 @@ pub fn text_field_replace(a: usize, b: usize, text: []const u8) void {
     // text_field_value caps at MAX_NSSTRING_BYTES; the kit's completion field is far
     // shorter, so a and b always land inside the copied prefix.
     var buf: [MAX_NSSTRING_BYTES]u8 = undefined;
+    defer std.crypto.secureZero(u8, &buf); // may hold a password
     const value = text_field_value(&buf);
     const lo = @min(a, value.len);
     const hi = @min(@max(b, lo), value.len);

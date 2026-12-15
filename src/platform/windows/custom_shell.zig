@@ -1914,6 +1914,7 @@ pub fn text_field_caret() usize {
         if (k == start) at = start; // a backward selection the keys made
     }
     var buf: [FIELD_UTF8_MAX]u8 = undefined;
+    defer std.crypto.secureZero(u8, &buf); // may hold a password
     const value = text_field_value(&buf);
     const off = wide_char.byte_at(value, at);
     std.debug.assert(off <= value.len);
@@ -1932,6 +1933,7 @@ pub fn text_field_set_selection(anchor: usize, caret: usize) void {
     const edit = g_edit orelse return;
     if (!g_field_visible) return;
     var buf: [FIELD_UTF8_MAX]u8 = undefined;
+    defer std.crypto.secureZero(u8, &buf); // may hold a password
     const value = text_field_value(&buf);
     const a: win32.DWORD = @intCast(wide_char.units_of(value[0..@min(anchor, value.len)]));
     const c: win32.DWORD = @intCast(wide_char.units_of(value[0..@min(caret, value.len)]));
@@ -1962,6 +1964,7 @@ pub fn text_field_replace(a: usize, b: usize, text: []const u8) void {
     const edit = g_edit orelse return;
     if (!g_field_visible) return;
     var buf: [FIELD_UTF8_MAX]u8 = undefined;
+    defer std.crypto.secureZero(u8, &buf); // may hold a password
     const value = text_field_value(&buf);
     const lo = @min(a, value.len);
     const hi = @min(@max(b, lo), value.len);
@@ -1970,6 +1973,7 @@ pub fn text_field_replace(a: usize, b: usize, text: []const u8) void {
     // limits below, a completion would leave half a name behind.
     if (!replacement_fits(value, lo, hi, text)) return;
     var wide: [FIELD_UNITS_BUF]u16 = undefined;
+    defer std.crypto.secureZero(u16, &wide); // may hold a password
     // The conversion writes without checking its room: a replacement that doesn't fit is not
     // made at all, rather than made in part.
     if (wide_char.units_of(text) > wide.len - 1) return;
@@ -2006,6 +2010,7 @@ const FIELD_BYTES_MAX = @import("../../field_size.zig").BYTES;
 // cannot hold. Straight to the control's own procedure: this is no edit of the person's.
 fn keep_field_room(edit: win32.HWND, own: win32.WNDPROC) void {
     var wide: [FIELD_UNITS_BUF]u16 = undefined;
+    defer std.crypto.secureZero(u16, &wide); // may hold a password
     const got = win32.GetWindowTextW(edit, @ptrCast(&wide), @intCast(wide.len));
     if (got <= 0) return;
     const text = wide[0..@intCast(got)];
@@ -2031,6 +2036,7 @@ const FIELD_UTF8_MAX = FIELD_BYTES_MAX;
 pub fn text_field_value(buf: []u8) []const u8 {
     const edit = g_edit orelse return "";
     var wbuf: [FIELD_UNITS_BUF]u16 = undefined;
+    defer std.crypto.secureZero(u16, &wbuf); // may hold a password
     const wlen = win32.GetWindowTextW(edit, @ptrCast(&wbuf), @intCast(wbuf.len));
     if (wlen <= 0) return "";
     // The EDIT can hold more than the caller has room for: what fits, cut at a character.
