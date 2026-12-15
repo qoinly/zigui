@@ -11,13 +11,13 @@ zigui.line_chart(.{ .theme = f.theme, .series = &series }, 168)
 ```
 
 Charts are immediate-mode leaves: they draw straight into the frame's render
-buffer at the size layout gives them. You own the options - including the
+buffer at the size layout gives them. You own the options, including the
 theme and the data slices. The facade injects `paint` for you, so hover
 tooltips work without wiring; leave the `paint` field default.
 
 The first argument of every option struct is `theme: *const Theme`. Pass
 `f.theme` from the frame. Data slices (`series`, `slices`, `labels`) are
-borrowed for the frame - keep them alive in your state.
+borrowed for the frame; keep them alive in your state.
 
 Limits: up to 8 series (`ch.MAX_SERIES`), 64 points per series
 (`ch.MAX_POINTS`), 16 donut slices (`ch.MAX_SLICES`).
@@ -200,7 +200,7 @@ returns the hovered slice index; feed it back as `.active` to pop that slice.
 
 ## Hover
 
-All three charts draw a tooltip when the pointer is over them - the facade
+All three charts draw a tooltip when the pointer is over them: the facade
 wires `paint` from the frame, so you get it for free. The tooltip shows the
 category label as a header and one row per series (`Series.name` plus its
 value); the donut shows the slice label, value, and percent. A pointer move

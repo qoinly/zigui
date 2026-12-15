@@ -285,7 +285,6 @@ zigui.layers(&.{ page, zigui.adaptive.tab_bar(f, .{
   the safe area's bottom: a page under the bar ends its scroll with the clearance plus the
   system inset. `material.nav_pill_color(theme)` is the active pill's color, for an M3 rail.
 
-
 ## Buttons
 
 The platform's own button: a capsule on both. `zigui.button` stays the desktop's (shadcn) button;
@@ -312,7 +311,7 @@ note; iOS opens one with a card instead (compose it from `cupertino.list_section
 
 ```zig
 zigui.material.main_switch(.{ .title = "Auto-sync", .on = on, .on_click = flip, .ctx = app })
-zigui.material.footer_note("Your workspaces are end-to-end encrypted.")
+zigui.material.footer_note("Your notes are end-to-end encrypted.")
 ```
 
 - `material.main_switch`: a bar 24dp in from each side with 16dp above and below; its fill
@@ -575,8 +574,8 @@ row around it takes the tap and keeps the selection.
 
 ```zig
 zigui.row(.{ .pad = .{ .px = 16 }, .gap = .{ .px = 14 }, .cross = .center, .on_click = pick }, &.{
-    zigui.adaptive.choice(.{ .selected = app.plan == .solo }),
-    zigui.text("Solo", .{ .size = 17, .weight = .semi_bold }),
+    zigui.adaptive.choice(.{ .selected = app.plan == .monthly }),
+    zigui.text("Monthly", .{ .size = 17, .weight = .semi_bold }),
 })
 ```
 

@@ -2,7 +2,7 @@
 
 Buttons that trigger something: `button` for a one-shot action, `toggle_button`
 for a two-state on/off button. Both return `*zigui.Node` and nest in `col` /
-`row` / `grid` like any node. Both are stateless - pass options, get a node.
+`row` / `grid` like any node. Both are stateless: pass options, get a node.
 
 ## button
 
@@ -27,7 +27,7 @@ fn button(label: []const u8, o: ButtonOpts) *Node
 | `icon` | `?Icon` | `null` | Leading glyph. Sole content under `.size = .icon`. |
 | `a11y_label` | `[]const u8` | `""` | What a screen reader says for a button with no text (an icon-only one). Without it the glyph's name is read. |
 | `loading` | `bool` | `false` | Swaps a spinner in for the glyph and goes inert (no click). |
-| `spin_phase` | `f32` | `0` | Caller-owned spinner rotation in cycles. The widget reads it, never advances it - see Loading. |
+| `spin_phase` | `f32` | `0` | Caller-owned spinner rotation in cycles. The widget reads it, never advances it; see Loading. |
 | `on_click` | `?ClickFn` | `null` | Fires on press with a mouse, on release for a touch tap. Wrap with `zigui.on`. |
 | `ctx` | `?*anyopaque` | `null` | Passed to `on_click`. Null means your run state. See [A context per item](../app-window.md#a-context-per-item). |
 | `rect_out` | `?*[4]f32` | `null` | Laid-out `{x, y, w, h}` written at draw, to anchor an overlay to the button. |
@@ -67,7 +67,7 @@ zigui.button("Large", .{ .size = .lg }),
 zigui.button("", .{ .size = .icon, .icon = .plus, .a11y_label = "Add" }),
 ```
 
-`.icon` and `.icon_sm` measure square and draw only the glyph - text is ignored.
+`.icon` and `.icon_sm` measure square and draw only the glyph; text is ignored.
 
 ### Icon
 
@@ -83,7 +83,7 @@ zigui.button("", .{ .size = .icon, .icon = .plus, .a11y_label = "Add" }),
 ### Loading
 
 `loading` shows a spinner and makes the button inert. The spinner does not turn
-on its own - you own its phase and advance it each frame, then call
+on its own: you own its phase and advance it each frame, then call
 `zigui.animate()` so the loop keeps ticking:
 
 ```zig
@@ -113,7 +113,7 @@ zigui.button("Outline", .{ .variant = .outline, .disabled = true }),
 
 ## Callbacks
 
-`on_click` takes a `ClickFn`. Don't pass a bare function - wrap it with
+`on_click` takes a `ClickFn`. Don't pass a bare function; wrap it with
 `zigui.on(State, f)`, where `State` is the type you handed to `run` and `f` is
 `fn (*State) void`:
 
@@ -151,7 +151,7 @@ fn toggle_button(label: []const u8, o: ToggleButtonOpts) *Node
 
 | Option | Type | Default | Meaning |
 |---|---|---|---|
-| `on` | `bool` | `false` | Pressed state. Caller-owned - flip it in `on_toggle`. |
+| `on` | `bool` | `false` | Pressed state. Caller-owned; flip it in `on_toggle`. |
 | `variant` | `ToggleVariant` | `.default` | `default` or `outline` (a border ring). |
 | `size` | `Size` | `.default` | Height + padding. `.icon` for icon-only. |
 | `icon` | `?Icon` | `null` | Leading glyph; icon-only when the label is `""`. |

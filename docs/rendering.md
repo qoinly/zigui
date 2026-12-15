@@ -2,8 +2,8 @@
 
 zigui has no retained widget tree. Every frame you build a fresh `*Node` tree
 from your state; zigui lays it out, draws it on the GPU, and throws the tree
-away. The UI is always a pure function of your state - mutate state in a
-callback, the next frame's tree reflects it.
+away. The UI is always a pure function of your state: mutate state in a
+callback, and the next frame's tree reflects it.
 
 ## The frame model
 
@@ -22,7 +22,7 @@ fn inc(app: *App) void { app.count += 1; }
 - Builders (`col`, `text`, `button`, ...) take no allocator, theme, or context.
   The frame supplies all three; you pass options and children.
 - The tree is built into a per-frame arena that resets after the draw. Never
-  retain a `*Node` or a `*Frame` past the call - both die with the frame.
+  retain a `*Node` or a `*Frame` past the call; both die with the frame.
 - A `Node` holds the fields most nodes use. The rest (drag and long-press
   handlers, `rect_out`, `name`, `hover_id`, shadow, corner radii, scroll, slide,
   frost, layer, font family) sit in a `NodeExtra` allocated with the node only
@@ -30,7 +30,7 @@ fn inc(app: *App) void { app.count += 1; }
 
 There is no diff and no reconciliation. Rebuilding is the update. Identity for
 stateful widgets is the state pointer you keep in your own struct (see
-[Kit](kit/overview.md)), not a tree position - reorder freely.
+[Kit](kit/overview.md)), not a tree position, so reorder freely.
 
 ## The Frame
 
@@ -51,14 +51,14 @@ Each view fn receives a `*Frame`. Read it for layout; do not store it.
 For each region `render_at` runs three passes over the tree; shaping happens inside the
 walk that registers the tree with the layout engine:
 
-1. **Shape / measure** - as each node is registered with the layout engine, text
+1. **Shape / measure**: as each node is registered with the layout engine, text
    resolves its font and registers the measure hook that layout sizes it through,
    and a kit leaf pins its measured extent (a measured 0 on an axis means "fill
    this axis" and stays auto for stretch). `layout_rects` registers without a
    builder, so text keeps approximate metrics and leaves aren't measured.
-2. **Layout** - the flex engine computes bounds for the whole tree against the
+2. **Layout**: the flex engine computes bounds for the whole tree against the
    region rect. Within one pass a node is measured once per distinct proposal: the
-   engine keeps each measurement, so nested rows and columns no longer re-measure their
+   engine keeps each measurement, so nested rows and columns do not re-measure their
    text at every level. When a region's styles, tree, text (its string, font, size and
    scale) and rect all equal last frame's, compared in full rather than by hash, the pass
    is skipped and last frame's bounds stand: a hover or a caret blink re-lays out nothing.
@@ -70,7 +70,7 @@ walk that registers the tree with the layout engine:
    hold: when the width changes (a resize) and a text still has room for its line, its
    size comes from that instead of a new measure. A custom measure that likewise stops
    changing at its max-content width can opt in with `add_width_bounded_node`.
-3. **Draw** - walk top-down (parent before child, so z-order is correct),
+3. **Draw**: walk top-down (parent before child, so z-order is correct),
    emitting quads, text, and sprites, and registering click hitboxes.
 
 Shaping is cached per string, size and font, under an 8 MiB budget that counts the lines
@@ -107,12 +107,12 @@ try app.run(&state, .{
 Build and draw order per frame: the overlay is built first to decide modality,
 then titlebar, then body, then the overlay is drawn, then the hud last.
 
-- **overlay** is modal. A non-null overlay covers the body and makes it inert -
+- **overlay** is modal. A non-null overlay covers the body and makes it inert:
   the body keeps rendering but stops taking hover/clicks. Use it for dialogs,
   open dropdowns (`select_overlay`, `menu_overlay`), popovers, and the modal
   `sheet`. Return `null` when nothing is up so the body stays live.
 - **hud** is non-modal and drawn last over everything. It never blocks body
-  hover - a tooltip needs its trigger to stay hovered to remain visible. Use it
+  hover, since a tooltip needs its trigger to stay hovered to remain visible. Use it
   for `toasts` and `tooltip_overlay`.
 
 Anchored overlays attach to a body widget through its laid-out rect. Give the
@@ -173,8 +173,8 @@ A pointer move or click already triggers a redraw, so input-driven feedback
 if (s.t != target) zigui.animate(); // tick only while sliding
 ```
 
-For a *slow* periodic refresh - a clock that reads once a second, a meter that
-re-polls - `animate()` (which redraws every vsync) is wasteful. Call
+For a *slow* periodic refresh (a clock that reads once a second, a meter that
+re-polls), `animate()` (which redraws every vsync) is wasteful. Call
 `zigui.request_redraw_after(seconds)` to schedule a single redraw that far out
 and re-arm it each frame; the loop parks in between. Pair it with
 `zigui.window_occluded()` to stop re-arming while the window is hidden.
@@ -282,8 +282,8 @@ if (!app.palette_warmed and f.time > 0.25) {
 
 Draw output is batched: all quads draw together, all text draws together, as
 separate GPU passes. Within a region this is invisible. Across the body/overlay
-split it has one consequence worth knowing - a region's quads do not occlude an
-earlier region's text per-node. That is exactly why a modal overlay scrims and
+split it has one consequence: a region's quads do not occlude an
+earlier region's text per-node. That is why a modal overlay scrims and
 frosts the whole backdrop (one covering layer) instead of relying on its own
 boxes to hide the body's glyphs underneath.
 
@@ -295,6 +295,6 @@ that a mark is dropped and earlier text may show through again.
 
 ## See also
 
-- [App & window](app-window.md) - `App.init`, `App.run`, the `Views` struct.
-- [Layout](layout.md) - the flex/grid engine the layout pass runs.
-- [Kit](kit/overview.md) - components as `*Node` leaves, callbacks, state.
+- [App & window](app-window.md): `App.init`, `App.run`, the `Views` struct.
+- [Layout](layout.md): the flex/grid engine the layout pass runs.
+- [Kit](kit/overview.md): components as `*Node` leaves, callbacks, state.

@@ -1,8 +1,8 @@
 # External frames
 
-A `frame` node draws a GPU texture you own - a decoded video frame, a remote
-screen, a camera feed - and fits it into the layout like any other node. zigui
-imports the texture as NV12, does the YUV->RGB in the shader, and never reads the
+A `frame` node draws a GPU texture you own (a decoded video frame, a remote
+screen, a camera feed) and fits it into the layout like any other node. zigui
+imports the texture as NV12, does the YUV to RGB conversion in the shader, and never reads the
 pixels itself.
 
 You bring the decoder, the network, and the buffer pool; zigui just draws what you
@@ -27,7 +27,7 @@ defer source.deinit();
 | `deinit()` | render | release the source and its textures |
 
 `renderer_handle()` returns the backend renderer, and only works inside a render
-pass. `pixel_buffer` is the platform texture your decoder fills - a `CVPixelBuffer`
+pass. `pixel_buffer` is the platform texture your decoder fills: a `CVPixelBuffer`
 (IOSurface-backed NV12) on macOS, a `zigui.FrameSurface` on Windows and Linux. All
 three import a producer's GPU texture zero-copy (IOSurface on macOS, dmabuf on
 Linux, a same-device or shared NT-handle texture on Windows); a Windows
@@ -55,10 +55,10 @@ fn render(f: *zigui.Frame, app: *App) *zigui.Node {
 
 ## Static images
 
-A `frame` is for *live* pixels. For a decoded still - a PNG or baseline JPEG
-bundled with the app, an avatar, an icon sheet - use an `ImageSource` and the
+A `frame` is for *live* pixels. For a decoded still (a PNG or baseline JPEG
+bundled with the app, an avatar, an icon sheet), use an `ImageSource` and the
 `image` node. It uploads one texture once, drops the CPU copy, and (unlike
-`frame`) does **not** keep the render loop animating - a still needs no repaint.
+`frame`) does **not** keep the render loop animating; a still needs no repaint.
 
 ```zig
 const App = struct { logo: zigui.ImageSource };
@@ -83,12 +83,12 @@ The decoders are pure Zig, no C dependency (PNG and baseline JPEG).
 `image(source, opts)` takes the same `FrameOpts` (`fit`, `opacity`) and `FrameFit`
 values as `frame` above; it fills its cell (`grow` 1) and letterboxes per `fit`
 (default `.contain`). The texture is owned by `source`; the node only references
-it. Already have raw pixels from your own decoder? Skip `decode` and hand them to
+it. With raw pixels from your own decoder, skip `decode` and hand them to
 `init_rgba`.
 
 ## Colorspace
 
-`submit_surface` takes a `FrameMeta` so the YUV->RGB matrix is built once per format
+`submit_surface` takes a `FrameMeta` so the YUV to RGB matrix is built once per format
 change, not per pixel.
 
 ```zig
@@ -104,4 +104,4 @@ source.submit_surface(pixel_buffer, .{ .colorspace = .bt709, .range = .limited }
 
 The decode thread calls `submit_surface` as fast as it decodes; the render thread
 calls `acquire` once a frame. A slow display never backs up the decoder, and a fast
-decoder never starves the display - the extra frames are just dropped.
+decoder never starves the display; the extra frames are dropped.

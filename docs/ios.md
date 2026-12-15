@@ -4,7 +4,7 @@ zigui runs on iOS through the same node-tree API as desktop. The backend draws w
 Metal (the same renderer as macOS), takes touch input, and reaches the platform
 (notifications, clipboard, Face ID, and the rest) through a native-API surface.
 
-It writes **no Swift and no `.m`** of its own - the backend builds its UIKit objects (the app
+It writes **no Swift and no `.m`** of its own: the backend builds its UIKit objects (the app
 delegate, the scene delegate, the view controller, the Metal view) at runtime through
 the shared Objective-C runtime, the same bridge the macOS backend uses. You supply
 Zig, an `Info.plist`, and one call to `zigui.app` (or the low-level `zigui.iosApp`).
@@ -114,8 +114,8 @@ icon in an asset catalog instead, which `iosApp` does not build.
 
 ## Info.plist
 
-A minimal plist names the executable and the bundle, declares the orientations, and -
-importantly - opts into scenes:
+A minimal plist names the executable and the bundle, declares the orientations, and
+opts into scenes:
 
 ```xml
 <key>UIApplicationSceneManifest</key>
@@ -142,7 +142,7 @@ permission you request.
 
 The view API is identical to desktop; the lifecycle differences are in
 [app-window.md](app-window.md#on-ios). `UIApplicationMain` owns the loop and never
-returns from `app.run`, so the app state can not be a `main` stack local - give it a
+returns from `app.run`, so the app state can not be a `main` stack local; give it a
 lifetime that outlives `main`:
 
 ```zig
@@ -170,7 +170,7 @@ fn on_tap(app: *App) void {
 ```
 
 `f.body` is already inset past the status bar, the notch / Dynamic Island, and the home
-indicator - and the insets follow the orientation (in landscape they move to the side).
+indicator, and the insets follow the orientation (in landscape they move to the side).
 A view that wants its content to clear the notch lays out within `f.body`; the top inset
 alone is not enough in landscape. There is one fullscreen surface: no extra windows, no
 custom chrome.
@@ -244,7 +244,7 @@ dark one, solid with Reduce Transparency on (see
 `display.orientation(.landscape \| .portrait \| .auto)` locks the interface; because the
 window is scene-managed it rotates and reflows the surface immediately. `.auto` allows every
 orientation the `Info.plist` lists for the device. The caller owns the policy (per page or
-whole app) - zigui provides the mechanism. An iPad app that supports multitasking can not be
+whole app); zigui provides the mechanism. An iPad app that supports multitasking can not be
 locked: the system refuses the request and the interface keeps turning with the device.
 
 The async results (a picked file, a biometric outcome) are read once per frame through a
@@ -350,7 +350,7 @@ from `semantics_bridge.zig` changes nothing else. A field being edited is the re
 
 ## Limitations
 
-- Simulator only - no real-device build (code signing + `devicectl`) yet.
+- Simulator only: no real-device build (code signing + `devicectl`) yet.
 - `sms.read` is impossible (the iOS inbox is private); `accessibility`,
   `notification_listener`, `broadcast`, and headless background events have no iOS
   equivalent and report unsupported.

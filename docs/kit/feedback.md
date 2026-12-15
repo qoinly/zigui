@@ -2,12 +2,12 @@
 
 Surfaces that talk back to the user: a callout (`alert`), a brief floating
 notice (`toast`), and a hover hint (`tooltip`). Toast and tooltip do not nest
-in the body - they ride the non-modal `hud` region so they float over
+in the body; they ride the non-modal `hud` region so they float over
 everything without ever blocking body hover. Alert is a plain inline node.
 
 ## alert
 
-A callout card. Inline node - nest it in `col` / `row` like any other.
+A callout card. Inline node: nest it in `col` / `row` like any other.
 
 ```zig
 zigui.alert("Heads up!", .{ .description = "Add components with the CLI.", .icon = .info })
@@ -42,7 +42,7 @@ zigui.col(.{ .gap = .md, .max_width = 520 }, &.{
 ## toast
 
 A brief, auto-dismissing notice. It floats bottom-right and self-expires off
-the frame clock - no dismiss button, no hitboxes. The `toasts` node draws the
+the frame clock: no dismiss button, no hitboxes. The `toasts` node draws the
 whole stack; you own the slot array and push into it from a callback.
 
 `toasts(o: ToastsOpts) -> *Node`
@@ -63,7 +63,7 @@ ellipsized. Each toast in the stack takes its own height.
 | `active` | `bool` | `false` | Slot is live; the node draws it and times it out |
 | `started` | `bool` | `false` | Stamped on first render (a click has no frame clock) |
 | `start_s` | `f64` | `0` | Wall-clock start, set when `started` flips |
-| `text` | `[]const u8` | `""` | The line shown; a static literal - the slot borrows it across frames |
+| `text` | `[]const u8` | `""` | The line shown; a static literal, since the slot borrows it across frames |
 | `variant` | `ToastVariant` | `.default` | `default`, `success`, or `destructive` (sets accent + leading icon) |
 | `action` | `[]const u8` | `""` | A text button at the right edge, such as `"Undo"`; borrowed like `text` |
 | `on_action` | `?ClickFn` | `null` | Fires when the action is tapped; the toast then dismisses itself |
@@ -119,7 +119,7 @@ fn show_error(app: *App)   void { app.toast("Something went wrong", .destructive
 zigui.button("Show toast", .{ .on_click = zigui.on(App, show_default) })
 ```
 
-Draw the stack in the `hud` view (the non-modal top layer - see
+Draw the stack in the `hud` view (the non-modal top layer; see
 [App & window](../app-window.md)). Only emit the node while a slot is live, so
 the layer is empty otherwise:
 
@@ -193,8 +193,8 @@ tooltip skips a zero-width trigger and shows once the rect lands.
 
 ## See also
 
-- [App & window](../app-window.md) - the `overlay` and `hud` regions on `run`.
-- [Containers](containers.md) - `dialog`, `popover`, `menu`, `sheet` (the modal
+- [App & window](../app-window.md): the `overlay` and `hud` regions on `run`.
+- [Containers](containers.md): `dialog`, `popover`, `menu`, `sheet` (the modal
   `overlay` region).
-- [Display](display.md) - `progress`, `spinner` (inline status, not feedback
+- [Display](display.md): `progress`, `spinner` (inline status, not feedback
   surfaces).

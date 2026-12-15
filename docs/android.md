@@ -97,7 +97,7 @@ common fields (`name`, `manifest`, `package_name`, `out_name`, `activity`, the
 | `pg_confs` | `&.{}` | the app's R8 rule files; only with `shrink` |
 
 The seven `include_*` options are the capability opt-in. Each off (the default) means the
-app compiles **neither** the Java **nor** the native code for that capability - a
+app compiles **neither** the Java **nor** the native code for that capability; a
 minimal app carries zero accessibility / notification-listener / broadcast / biometric /
 secure-store / QR-scanner / Java-bridge code. The matching `napi.*` calls degrade to a safe no-op when the
 capability is not opted in.
@@ -179,7 +179,7 @@ makes a new key, so what the old key sealed no longer opens after a downgrade.
 The view API is identical to desktop; the lifecycle differences are in
 [app-window.md](app-window.md#on-android). The main one: `run` does not block on
 Android (the framework owns the loop and the surface arrives later), so the app
-state can not be a `main` stack local - give it a lifetime that outlives `main`:
+state can not be a `main` stack local; give it a lifetime that outlives `main`:
 
 ```zig
 const zigui = @import("zigui");
@@ -299,7 +299,7 @@ decoded to `address`/`body` pairs, and the data URI rides as `data`.
 ## Background work
 
 Run a heavy job off the UI thread so it never holds a frame. The result rides the
-same poll the napi sinks use - a worker writes it into a caller-owned `Task`, and a
+same poll the napi sinks use: a worker writes it into a caller-owned `Task`, and a
 view reads it once with `poll`:
 
 ```zig
@@ -320,14 +320,14 @@ fn render(f: *zigui.Frame, app: *App) *zigui.Node {
 A job runs on its own thread (concurrency is capped; past the cap it runs inline),
 and a finished job nudges the loop to render so the poll fires. `request_cancel`
 sets a cooperative flag the job checks. The contract: a job is pure Zig / syscalls /
-sockets - it must NOT call `napi.*`. Off the UI thread napi refuses the call (a
+sockets, and it must NOT call `napi.*`. Off the UI thread napi refuses the call (a
 one-time logcat warning and a no-op), so a stray call degrades safely instead of
 touching a wrong-thread JNIEnv. A finished job also wakes the vsync loop when it is
 paused while idle, through an eventfd on the main looper.
 
 ## Background events (headless)
 
-Android delivers some events even when the app is not foreground - a posted
+Android delivers some events even when the app is not foreground: a posted
 notification, or a broadcast the app declares in its manifest (the system
 cold-starts the process to deliver). Define `on_background_event` in your root and
 zigui calls it with the decoded event, on the delivering thread, with no render loop:
@@ -345,8 +345,8 @@ pub fn on_background_event(ev: zigui.BackgroundEvent) void {
 ```
 
 The entry is comptime-discovered (the same bridge as `main`), so it resolves whether
-or not `main` ran - the cold-start case where no runtime registration could have
-happened. The handler is pure Zig over a decoded, borrowed payload (copy what you
+or not `main` ran (the cold-start case where no runtime registration could have
+happened). The handler is pure Zig over a decoded, borrowed payload (copy what you
 keep); like a background job it must not call `napi.*`.
 
 Notifications arrive once the listener is enabled. A broadcast runs headless only
@@ -368,13 +368,13 @@ zigui.androidApk(b, .{ .include_broadcast_receiver = true /* ... */ });
 
 Since API 26 only an allowlist of broadcasts may start a manifest receiver
 (`SMS_RECEIVED`, `BOOT_COMPLETED`, ...). A cold start reaches a naturally-killed /
-cached process, but NOT one the user force-stopped - Android's stopped-state rule
+cached process, but NOT one the user force-stopped: Android's stopped-state rule
 withholds broadcasts from it until the user relaunches.
 
 ## Optional services
 
 The accessibility service and the notification listener are system-bound services
-that call back into native code. They are off by default - off means neither the
+that call back into native code. They are off by default; off means neither the
 Java nor the native code is compiled in, so a minimal app ships none of it. Turn one
 on at the build (the `include_*` option above) and declare it in the manifest; until
 then the matching `napi.*` calls are no-ops.

@@ -1,7 +1,7 @@
 # Display
 
 Read-only widgets: a label, a status chip, a glyph, a divider, a loading
-placeholder, a key cap, a progress bar, a spinner, a QR code. All stateless - pass values,
+placeholder, a key cap, a progress bar, a spinner, a QR code. All stateless: pass values,
 get a `*Node`. No allocator, no theme, no context; the frame supplies them.
 
 - [badge](#badge)
@@ -41,7 +41,7 @@ fn badge(label: []const u8, variant: zigui.kit.Variant) *Node
 
 ## avatar
 
-A user's initials in a circle - a text fallback when there is no image.
+A user's initials in a circle, a text fallback when there is no image.
 
 ```zig
 zigui.avatar("OM", 36)
@@ -56,7 +56,7 @@ them and sizes the text to the circle.
 
 ## image
 
-A decoded PNG or baseline JPEG, drawn as a node - a real avatar photo, a logo, an
+A decoded PNG or baseline JPEG, drawn as a node: a real avatar photo, a logo, an
 illustration. Decode once into an App-owned `ImageSource`, then reference it; the
 texture uploads lazily and a still image never re-renders on its own.
 
@@ -74,7 +74,7 @@ fn image(source: *zigui.ImageSource, opts: zigui.FrameOpts) *Node
 ```
 
 It fills its cell and fits per `opts.fit` (`.contain` default). `image` shares
-`FrameOpts` / `FrameFit` with live frames - see [External frames](../frames.md)
+`FrameOpts` / `FrameFit` with live frames; see [External frames](../frames.md)
 for the `ImageSource` methods, the decode/upload details, and the fit table.
 
 ## icon
@@ -90,7 +90,7 @@ zigui.icon(.trash, .{ .size = 22, .color = t.destructive })
 fn icon(ic: zigui.Icon, opts: zigui.IconOpts) *Node
 ```
 
-`Icon` is an enum - the only way to name an icon. It maps to a per-platform glyph.
+`Icon` is an enum, the only way to name an icon. It maps to a per-platform glyph.
 Some members:
 
 ```zig
@@ -142,7 +142,7 @@ zigui.separator(.vertical)
 fn separator(orientation: zigui.kit.separator.Orientation) *Node
 ```
 
-`Orientation` is `.horizontal` or `.vertical`. The hairline is 0 on its long axis -
+`Orientation` is `.horizontal` or `.vertical`. The hairline is 0 on its long axis;
 it fills the container's cross axis via stretch (horizontal in a `col`, vertical in
 a `row`). Put it in a sized parent or it has nothing to fill.
 
@@ -185,7 +185,7 @@ instead of a hardcoded glyph so the combo reads right on each OS:
 | `zigui.key_option` | the Option sign | `Alt` |
 | `zigui.key_return` | the Return sign | `Enter` |
 
-The key strings are borrowed by pointer and must outlive the frame - string
+The key strings are borrowed by pointer and must outlive the frame. String
 literals are static, so a `&.{ ... }` call site is safe.
 
 ## progress
@@ -203,12 +203,12 @@ fn progress_indeterminate(height: f32) *Node
 ```
 
 `value` is `0..1`; `height` is the bar thickness in points. The track is 0 wide and
-fills its parent via cross-stretch - put it in a `col` or a width-sized box.
+fills its parent via cross-stretch; put it in a `col` or a width-sized box.
 `progress_indeterminate` runs a sweeping bar (it self-drives the redraw loop).
 
 ## spinner
 
-An indeterminate loading indicator. Self-animates - it keeps the frame loop
+An indeterminate loading indicator. Self-animates: it keeps the frame loop
 ticking on its own, no `animate()` needed.
 
 ```zig

@@ -2,15 +2,15 @@
 
 Containers group and stack content (`card`), switch between views (`tabs`,
 `sidebar`, `tabbar`), and float above the page (`dialog`, `sheet`, `menu`,
-`popover`). The floating ones are *overlay-region* nodes - see [Overlays](#overlays).
+`popover`). The floating ones are *overlay-region* nodes; see [Overlays](#overlays).
 
-- [Card](#card) - a styled surface (no facade fn; build it from `col`)
-- [Tabs](#tabs) - switch between related views
-- [Sidebar](#sidebar) - a nav tree with disclosure + resize
-- [Tab bar](#tab-bar) - closeable, reorderable page tabs
-- [Bottom bar](#bottom-bar) - a mobile bottom navigation bar
-- [Resize handle](#resize-handle) - a draggable divider between two panes
-- [Overlays](#overlays) - dialog, sheet, menu, popover, `modal_backdrop`
+- [Card](#card): a styled surface (no facade fn; build it from `col`)
+- [Tabs](#tabs): switch between related views
+- [Sidebar](#sidebar): a nav tree with disclosure + resize
+- [Tab bar](#tab-bar): closeable, reorderable page tabs
+- [Bottom bar](#bottom-bar): a mobile bottom navigation bar
+- [Resize handle](#resize-handle): a draggable divider between two panes
+- [Overlays](#overlays): dialog, sheet, menu, popover, `modal_backdrop`
 
 Scrolling (`scroll`) and z-stacking (`layers`) are core layout nodes, documented
 in [Layout](../layout.md).
@@ -66,7 +66,7 @@ zigui.tabs(&LABELS, &app.state, .{
 })
 ```
 
-`tabs(labels, state, o)` - `labels` is the strip, `state` is a
+`tabs(labels, state, o)`: `labels` is the strip, `state` is a
 `*kit.tabs.TabsState`, `o` is:
 
 | Option | Type | Default | Meaning |
@@ -157,7 +157,7 @@ zigui.sidebar(.{
 | `expanded` | `bool` | `true` | initial open state for a parent / collapsible group |
 
 `SidebarState` holds `selected_id` (read it back to know the current page). The
-state and the entry slices' children must outlive the frame - store entry
+state and the entry slices' children must outlive the frame: store entry
 arrays as module-level constants, drive `expanded` off your own bools.
 Re-exported: `SidebarState`, `SidebarEntry`, `SidebarKind`.
 
@@ -165,7 +165,7 @@ Re-exported: `SidebarState`, `SidebarEntry`, `SidebarKind`.
 
 A Postman/Insomnia-style strip of open pages: closeable, reorderable, pinnable,
 with an optional trailing + button. You own the `TabBarState` (it must keep a
-stable address - hitboxes back-point into it), the horizontal scroll, and the
+stable address; hitboxes back-point into it), the horizontal scroll, and the
 active index.
 
 ```zig
@@ -206,7 +206,7 @@ zigui.tabbar(.{
 | `on_select` | `?TabSelectFn` | `null` | wrap with `zigui.on_index(State, f)` (`fn(*State, usize)`) |
 | `on_close` | `?TabCloseFn` | `null` | wrap with `zigui.on_index(State, f)` |
 | `on_new` | `?TabNewFn` | `null` | wrap with `zigui.on(State, f)`; `null` = no + button |
-| `on_move` | `?TabMoveFn` | `null` | wrap with `zigui.on_move2(State, f)` (`fn(*State, usize, usize)`) - enables drag-reorder |
+| `on_move` | `?TabMoveFn` | `null` | wrap with `zigui.on_move2(State, f)` (`fn(*State, usize, usize)`); enables drag-reorder |
 | `on_pin` | `?TabPinFn` | `null` | wrap with `zigui.on_index(State, f)` |
 | `on_context` | `?TabContextFn` | `null` | wrap with `zigui.on_index(State, f)`; fires on right-click so you can anchor a menu at that tab |
 | `label_size` | `f32` | `0` | tab label font size; `0` = the theme font size |
@@ -225,7 +225,7 @@ zigui.tabbar(.{
 | `dirty` | `bool` | `false` | unsaved dot that swaps to a close x on hover |
 | `pinned` | `bool` | `false` | shows a pin glyph; fires `on_pin`, not `on_close` |
 
-The kit reports a proposed move/close/pin index - you mutate your own list. Keep
+The kit reports a proposed move/close/pin index; you mutate your own list. Keep
 pinned tabs grouped at the front and clamp `on_move` so they stay grouped.
 Re-exported: `TabItem`, `TabBarState`.
 
@@ -238,11 +238,11 @@ one tab bar, the floating capsule measured on iOS 27: use `zigui.adaptive.tab_ba
 there (see [Design languages](../design-languages.md#tab-bars)), which on Android is
 the M3 navigation bar docked to the bottom edge; `bottom_bar` is a compile error on iOS so
 an app cannot ship a second, unmeasured one. You own the selected index and a
-`BottomBarState` (it must keep a stable address - hitboxes back-point into it).
+`BottomBarState` (it must keep a stable address; hitboxes back-point into it).
 Two layouts:
 
-- `.standard` - a full-width bar flush at the bottom edge.
-- `.floating` - a detached, rounded bar inset from the edges, lifted on a shadow.
+- `.standard`: a full-width bar flush at the bottom edge.
+- `.floating`: a detached, rounded bar inset from the edges, lifted on a shadow.
 
 ```zig
 const App = struct {
@@ -271,7 +271,7 @@ zigui.bottom_bar(&ITEMS, &app.nav, .{
 })
 ```
 
-`bottom_bar(items, state, o)` - `items` is the destinations (borrowed for the
+`bottom_bar(items, state, o)`: `items` is the destinations (borrowed for the
 frame; keep it static), `state` is a `*BottomBarState`, `o` is:
 
 | Option | Type | Default | Meaning |
@@ -289,13 +289,13 @@ frame; keep it static), `state` is a `*BottomBarState`, `o` is:
 `BottomBarItem`: `icon: Icon`, `label: []const u8`.
 
 `safe_bottom` is the bottom system-nav inset, derived from the frame, not
-hardcoded - so it adapts to any device. The `.standard` bar's *surface* fills
+hardcoded, so it adapts to any device. The `.standard` bar's *surface* fills
 down through it to the physical screen edge (behind the gesture handle) while
 the icons + labels stay in the safe area above it; `.floating` floats clear of
 the nav and ignores it. The default `surface` is `theme.secondary` (a distinct
 elevated tone) because some themes set `card == background`; override any color
-to match your palette. `bottom_bar` only draws the bar - render the body per
-`active` yourself. The `state` and the `items` slice must outlive the frame -
+to match your palette. `bottom_bar` only draws the bar; render the body per
+`active` yourself. The `state` and the `items` slice must outlive the frame:
 store `items` as a module-level constant. Re-exported: `BottomBarItem`,
 `BottomBarState`, `BottomBarStyle`, `BottomBarOpts`.
 
@@ -331,7 +331,7 @@ zigui.row(.{ .grow = 1 }, &.{
 ## Overlays
 
 `dialog`, `sheet`, `menu_overlay`, and `popover_overlay` are not placed in the
-body. They go in the window's **overlay region** - a modal/anchored layer that
+body. They go in the window's **overlay region**, a modal/anchored layer that
 draws on top of and blocks the body when present.
 
 `app.run` takes a `Views` struct with an `overlay` view (`fn(*Frame, State)
@@ -351,7 +351,7 @@ fn overlay(f: *zigui.Frame, app: *App) ?*zigui.Node {
 }
 ```
 
-When several overlays can be open, chain them - first non-null wins:
+When several overlays can be open, chain them; the first non-null wins:
 
 ```zig
 fn overlay(f: *zigui.Frame, app: *App) ?*zigui.Node {
@@ -362,7 +362,7 @@ fn overlay(f: *zigui.Frame, app: *App) ?*zigui.Node {
 }
 ```
 
-The facade injects `paint`, `ctx`, and `theme` - leave those option fields
+The facade injects `paint`, `ctx`, and `theme`; leave those option fields
 unset.
 
 ### rect_out anchoring
@@ -557,8 +557,8 @@ A panel that would cross the window's right edge, or the content's bottom, moves
 | `children` | `[]const MenuEntry` | `&.{}` | submenu rows (with `kind = .submenu`) |
 
 `on_select` fires with the row's `id`; close the menu yourself (a `.checkbox`
-row typically stays open). The top-level `items` may be a stack array - it's
-copied into the arena - but submenu `children` slices must be static.
+row typically stays open). The top-level `items` may be a stack array (it's
+copied into the arena), but submenu `children` slices must be static.
 Re-exported: `MenuEntry`, `MenuState`.
 
 ### popover_overlay
@@ -645,7 +645,7 @@ The card uses a mixed shade rather than `t.card`, because the default themes mak
 
 ## See also
 
-- [Overview](overview.md) - stateless vs stateful, callbacks
-- [Layout](../layout.md) - `col` / `row` / `grid` and `Config`
-- [App & window](../app-window.md) - `App.run`, the `Views` struct, regions
-- [Feedback](feedback.md) - `toasts` and `tooltip_overlay` (hud region)
+- [Overview](overview.md): stateless vs stateful, callbacks
+- [Layout](../layout.md): `col` / `row` / `grid` and `Config`
+- [App & window](../app-window.md): `App.run`, the `Views` struct, regions
+- [Feedback](feedback.md): `toasts` and `tooltip_overlay` (hud region)

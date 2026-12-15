@@ -53,7 +53,7 @@ that starts under the band starts at `y = 37`.
 
 zigui draws the window chrome (the title band, traffic-light gutter, the rest);
 you style the content in your tree. `feel` is `.liquid_glass` (a translucent,
-blurred bar - the default), `.flat` (an opaque bar), or `.transparent` (no chrome
+blurred bar; the default), `.flat` (an opaque bar), or `.transparent` (no chrome
 fill; content runs to the edges). Pass `theme` for the starting palette and
 `titlebar_height` to size the band; swap the theme later with `zigui.set_theme`.
 
@@ -74,8 +74,8 @@ fn render(f: *zigui.Frame, state: *State) *zigui.Node { ... }
 
 Blocks until the window closes. The view fn returns the UI tree for this frame;
 the same `state` pointer you passed to `run` comes back on every call and is
-what callbacks receive. (On Android and iOS `run` does not block - the framework owns
-the loop - so the state must outlive `main`; see [On Android](#on-android).)
+what callbacks receive. (On Android and iOS `run` does not block (the framework owns
+the loop), so the state must outlive `main`; see [On Android](#on-android).)
 
 On Linux, if the compositor or X server goes away while the app runs (it crashed or
 restarted, the session ended), `run` logs it and returns `error.DisplayLost` instead of
@@ -102,7 +102,7 @@ builds a node tree for its region.
 
 `overlay` and `hud` return an optional node: return `null` for "nothing this
 frame". A non-null `overlay` makes the body inert (no hover, covered) while it is
-up - that is what dialogs, sheets, and dropdowns use. `hud` renders last over
+up; that is what dialogs, sheets, and dropdowns use. `hud` renders last over
 everything (toasts, hover tooltips) and leaves body hover alone.
 
 ```zig
@@ -116,7 +116,7 @@ try app.run(&state, .{
 
 ### Frame
 
-Passed to every view fn. Read it for layout; do not retain it - the arena resets
+Passed to every view fn. Read it for layout; do not retain it, the arena resets
 next frame.
 
 | Field | Type | Meaning |
@@ -155,7 +155,7 @@ fn hello(f: *zigui.Frame, _: void) *zigui.Node {
 ## Callbacks
 
 Interactive options do not take a bare fn. Wrap a typed `fn(*State, ...)` with a
-helper - the helper generates the one cast and hands the kit the state pointer
+helper. The helper generates the one cast and hands the kit the state pointer
 you passed to `run`.
 
 ```zig
@@ -243,7 +243,7 @@ Act on the window drawing the current frame:
 | `minimize()` | iconify the window, as its caption button does |
 | `hide()` | hide the app (macOS); elsewhere minimizes |
 | `window_occluded()` | whether the window is fully hidden (covered, minimized, or on another Space) |
-| `set_theme(t)` | swap the window's theme - content and chrome - at runtime; see [Theming](theming.md) |
+| `set_theme(t)` | swap the window's theme (content and chrome) at runtime; see [Theming](theming.md) |
 | `system_dark()` | the system's light/dark mode where reported (iOS), else null; see [Theming](theming.md) |
 
 Fullscreen and display enumeration live in [System](system.md).
@@ -252,7 +252,7 @@ itself while hidden and re-arms on the reveal.
 
 ## Multiple windows
 
-Desktop only - Android and iOS are single-surface, so `open_window` and the
+Desktop only. Android and iOS are single-surface, so `open_window` and the
 per-window helpers below do not apply there (see [On Android](#on-android), [On
 iOS](#on-ios)).
 
@@ -313,18 +313,18 @@ loop-side facts:
 
 - `run` does not block. A NativeActivity hands its loop to the framework, and the
   drawing surface arrives asynchronously after `run` returns. So the app state can
-  not be a `main` stack local - give it a lifetime that outlives `main` (a global,
+  not be a `main` stack local; give it a lifetime that outlives `main` (a global,
   or heap), and do not `defer app.deinit()` to tear it down at the end of `main`.
 - One surface. There is no `open_window`, no extra windows, and no `window_id` /
-  `window_is_key` routing - the activity is the whole UI.
+  `window_is_key` routing: the activity is the whole UI.
 - No window chrome. There is no title band or traffic-light gutter to fill; the
   `titlebar` view is unused. `body`, `overlay`, and `hud` work as on desktop, and
   `f.body` already accounts for the system bar insets.
 
 ## On iOS
 
-iOS behaves like [On Android](#on-android) - `run` does not return (`UIApplicationMain`
-owns the loop), one fullscreen surface, no window chrome - so the same module-scope-state
+iOS behaves like [On Android](#on-android): `run` does not return (`UIApplicationMain`
+owns the loop), one fullscreen surface, no window chrome. So the same module-scope-state
 rule applies. The window is scene-managed, so a rotation reflows the surface and `f.body`'s
 safe-area insets follow (in landscape they move to the side). `App.init` takes the same
 `Options` as the other platforms: the `theme` and `feel` given there (or a theme set later at

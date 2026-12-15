@@ -75,7 +75,7 @@ focused field gets it through its field editor and anything else as a key-down. 
 the press script to finish, so a press can focus the field first, then for
 `ZIGUI_TYPE_WAIT_MS` (default 1000) before the first key. A `{type}` step in the press script
 hands over early: typing starts there, and the presses after it run once the last key is typed
-(`Orders|Pre-request script|{type}|Send` focuses an editor, types, then sends). A `{next}` in
+(`Orders|Notes|{type}|Save` focuses an editor, types, then saves). A `{next}` in
 the type script ends a part: typing stops there and goes on at the press script's next `{type}`
 step, so one run can type, press and type again (`ZIGUI_PRESS="Password|{type}|Show
 password|{type}"` with `ZIGUI_TYPE="abc{next}def"`). Two `{type}` steps in a row type two parts

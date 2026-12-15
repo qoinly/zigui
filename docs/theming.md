@@ -91,7 +91,7 @@ t.radius = 10;
 
 ## Fonts
 
-The theme's `font_family` - and a per-text `font_family` override on `TextOpts` -
+The theme's `font_family` (and a per-text `font_family` override on `TextOpts`)
 selects a font by family name. The system UI font is the default (`""`). To use a
 bundled or custom font, register the file once at startup, then name its family:
 
@@ -102,12 +102,12 @@ t.font_family = "Inter";
 ```
 
 `zigui.set_ligatures(false)` turns off ligatures and contextual alternates for all
-text shaping. A code or mono grid wants it off - a `=>` ligature would desync a
+text shaping. A code or mono grid wants it off: a `=>` ligature would desync a
 fixed-width caret.
 
 ## Swapping the theme
 
-`zigui.set_theme(new)` swaps the whole window's theme at runtime - safe from a
+`zigui.set_theme(new)` swaps the whole window's theme at runtime. It is safe from a
 click handler; it applies at the top of the next frame. It also retints the window
 chrome (title band, separators, caption buttons), so a light/dark toggle flips
 content and frame together.
@@ -269,7 +269,7 @@ stands out from it.
 
 A `text` node resolves its color at draw time: an explicit `.color` override
 wins, else `muted_foreground` when `.muted = true`, else `foreground`. So text
-stays theme-light - you usually pass `.muted` or nothing.
+stays theme-light; you usually pass `.muted` or nothing.
 
 ```zig
 zigui.text("Caption", .{ .muted = true })       // muted_foreground
@@ -278,7 +278,7 @@ zigui.text("Hot", .{ .color = t.destructive })  // explicit override
 
 A box (`col` / `row` / `grid`) is the opposite: `bg`, `border`, and `hover_bg`
 are explicit `Rgba`, because the view already holds the theme. A box with neither
-`bg` nor `border` draws nothing - it is layout only.
+`bg` nor `border` draws nothing; it is layout only.
 
 ```zig
 zigui.col(.{

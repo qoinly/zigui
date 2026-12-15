@@ -3,7 +3,7 @@
 Build structure with `col`, `row`, `grid`, and `grid_cols`; leaves are `text`,
 `spacer`, and kit components. Everything returns `*zigui.Node` and nests freely.
 The facade reads the per-frame context, so the builders take no allocator, theme,
-or paint - just config and children.
+or paint: just config and children.
 
 ## Containers
 
@@ -65,7 +65,7 @@ takes a `Config` and a slice of children.
 exact value. Use the token, not a bare number: `.pad = .lg`, not `.pad = 16`. See
 [Theming](theming.md).
 
-A box draws nothing unless it has `bg` or `border` - it is layout-only otherwise.
+A box draws nothing unless it has `bg` or `border`; it is layout-only otherwise.
 A clickable box (`on_click` set) gets your run state as the callback context, so
 `.on_click = zigui.on(App, f)` works the same as on a button:
 
@@ -144,8 +144,8 @@ zigui.scroll(&app.body, .{ .grow = 1 }, content)
 | `bg` | `?Rgba` | `null` | viewport background |
 | `bar` | `ScrollBar` | `.hidden` | `.hidden` = wheel only; `.auto` = thumb when overflowing |
 
-`ScrollState` also carries `viewport_h: f32` - the viewport height laid out last
-frame (`0` until the first draw). Building thousands of uniform rows? Use
+`ScrollState` also carries `viewport_h: f32`, the viewport height laid out last
+frame (`0` until the first draw). For thousands of uniform rows, use
 `virtual_list` below, which windows them to that slice for you.
 
 ### virtual_list
@@ -166,8 +166,8 @@ zigui.virtual_list(&app.list, .{ .count = app.items.len, .row_height = 32 }, app
 The row builder is called during the build with your context and the row's index; it
 returns that row's node, which is held to `row_height` and clipped. Keep per-row state
 (selection, expansion) in your own struct by index or key, never in the node: a row
-scrolled away is simply not built. A row that must stay alive off screen - a focused
-field, a menu anchored to it - goes in `keep`; it is built at its place between split
+scrolled away is not built. A row that must stay alive off screen (a focused
+field, a menu anchored to it) goes in `keep`; it is built at its place between split
 spacers. Indices in `keep` past `count` or repeated are ignored.
 
 | Field | Type | Default | Meaning |
@@ -295,7 +295,7 @@ The engine follows CSS flexbox, including the parts of it that surprise people.
 
 ## Grids
 
-Two ways to lay children out in a grid - both are wrap rows.
+Two ways to lay children out in a grid; both are wrap rows.
 
 ### Greedy: `grid`
 
@@ -316,7 +316,7 @@ breakpoint, not greedy.
 zigui.grid_cols(.{ .base = 1, .sm = 2, .md = 4 }, .{ .gap = .md }, &.{ a, b, c, d })
 ```
 
-`GridCols` cascades like Tailwind - the widest matching breakpoint wins, floored
+`GridCols` cascades like Tailwind: the widest matching breakpoint wins, floored
 at 1 column:
 
 | Field | Type | Default |

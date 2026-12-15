@@ -62,22 +62,22 @@ Variants exist for callbacks that carry an argument: `zigui.on_id` (an id),
   Escape to an exact value with `.{ .px = 24 }`. The scale is `.none .xs .sm
   .md .lg .xl .xxl`.
 - Components: `button`, `input`, `select`, and the rest of the kit.
-- Everything returns `*Node` and nests. A sidebar or toolbar is just nodes -
+- Everything returns `*Node` and nests. A sidebar or toolbar is just nodes;
   rebuild the tree to change it.
 
 ## Docs
 
-- [App & window](app-window.md) - windows, views, callbacks, multi-window
+- [App & window](app-window.md): windows, views, callbacks, multi-window
 - [Layout](layout.md)
 - [Theming](theming.md)
 - [Kit](kit/overview.md)
-- [Design languages](design-languages.md) - cupertino, material, adaptive; the navigation bars
+- [Design languages](design-languages.md): cupertino, material, adaptive; the navigation bars
 - [Rendering](rendering.md)
 - [Debugging layout](debugging.md): see where every node landed, drawn on screen or as numbers
-- [Screen readers](semantics.md) - VoiceOver and TalkBack: roles, labels, state, the dump and lint
-- [External frames](frames.md) - draw a decoded video / remote screen, or a static image
-- [Input](input.md) - raw grab, keyboard shortcuts, file drop, field completion
-- [System integration](system.md) - clipboard, fullscreen, displays, the `napi` platform surface
-- [Android](android.md) - the Vulkan backend, the APK build, the native-API surface
-- [iOS](ios.md) - the Metal backend, the Simulator build, the native-API surface
-- [CLI](cli.md) - scaffold a project, check the mobile toolchains
+- [Screen readers](semantics.md): VoiceOver and TalkBack (roles, labels, state, the dump and lint)
+- [External frames](frames.md): draw a decoded video / remote screen, or a static image
+- [Input](input.md): raw grab, keyboard shortcuts, file drop, field completion
+- [System integration](system.md): clipboard, fullscreen, displays, the `napi` platform surface
+- [Android](android.md): the Vulkan backend, the APK build, the native-API surface
+- [iOS](ios.md): the Metal backend, the Simulator build, the native-API surface
+- [CLI](cli.md): scaffold a project, check the mobile toolchains

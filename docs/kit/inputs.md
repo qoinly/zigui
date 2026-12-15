@@ -3,11 +3,11 @@
 Form controls: `input` / `text_input` / `text_editable`, `textarea`, `code_input`, `checkbox`,
 `radio`, `toggle`, `toggle_group`, `slider`, `select`. They return `*zigui.Node`,
 so they nest in `col` / `row` / `grid` like any node. No allocator, theme, or paint
-to pass - the frame supplies them.
+to pass; the frame supplies them.
 
 Most are stateful: the cursor, focus, drag geometry, and open/closed state live in
 a struct you own. Keep it in your app struct, pass a pointer, and read the value
-back. The pointer is the identity - reorder widgets freely.
+back. The pointer is the identity, so reorder widgets freely.
 
 Callbacks are wrapped, never bare. `.on_change = zigui.on(App, f)` for a plain
 click, `.on_id(App, f)` for an id, `.on_at(App, f)` for a slider's index+value,
@@ -61,7 +61,7 @@ fn view(f: *zigui.Frame, app: *App) *zigui.Node {
 | `spans` | `[]const TextSpan` | `&.{}` | inline token colouring of the value while editing (e.g. `{{var}}` in a URL); overlay backends |
 
 The field is one editor across the app, so each `text_input` needs its own `id`.
-A click that misses every field should blur - wire it on the enclosing container:
+A click that misses every field should blur; wire it on the enclosing container:
 
 ```zig
 fn blur(app: *App) void { app.focused = false; }
@@ -105,7 +105,7 @@ suggestions, nothing corrected). Desktop backends ignore it.
 
 `kind` switches the field's behaviour:
 
-- `.password` masks the value - bullets when idle, a secure native editor when
+- `.password` masks the value: bullets when idle, a secure native editor when
   focused (`NSSecureTextField` on macOS), and it never reaches the clipboard. Add
   a show/hide eye by passing `on_reveal_toggle` and driving `reveal` (caller-owned):
 
@@ -137,7 +137,7 @@ For a `{{var}}` / autocomplete popup anchored at the caret, set `caret_out` (a
 window-abs caret rect `[x, y, w, h]`) and `caret_index_out` (the caret's byte
 offset). Both are written every focused frame on overlay backends (Linux);
 native-painted fields (macOS / Windows) leave them until their native side reports
-the caret. Read them the next frame - like a node's `rect_out` - and drive the
+the caret. Read them the next frame (like a node's `rect_out`) and drive the
 popup through the [text-field completion seam](../input.md#text-field-completion).
 
 ### Editable text
@@ -277,7 +277,7 @@ On Android and iOS a focused, editable textarea raises the soft keyboard by itse
 [android.md](../android.md#typing) and [ios.md](../ios.md#typing).
 
 `TextBuffer`: `bytes: []u8` (your backing store), `len: usize`, `edit_seq: u64`
-(bumps on every edit - gate a re-tokenise on it). Methods: `slice()`,
+(bumps on every edit; gate a re-tokenise on it). Methods: `slice()`,
 `insert_bytes(at, text)`, `delete_range(start, end)`, and `changed_since(seq) ?usize`:
 the lowest byte offset any edit since `seq` changed (text before it is as it was then),
 `maxInt(usize)` when nothing changed, or null when that is no longer known (more than
@@ -331,7 +331,7 @@ gutter and `folding` to collapse multi-line `{...}` / `[...]` blocks. Word and
 document caret jumps work regardless (Cmd/Option+arrow on macOS, Ctrl+arrow /
 Ctrl+Home/End elsewhere).
 
-There is no built-in find UI - you drive it. Highlight matches by handing byte
+There is no built-in find UI; you drive it. Highlight matches by handing byte
 ranges to `match_ranges` and the current one to `active_match`; jump to a match or
 a line with `state.goto(offset)`; do a find/replace with `state.replace_range`.
 
@@ -427,12 +427,12 @@ Signatures:
 | `on_change` | `?ClickFn` | `null` | fires on toggle; flip your bool here |
 | `a11y_label` | `[]const u8` | `""` | what a screen reader announces when the control has no drawn label (a row's checkbox beside the row's own text); never drawn |
 
-Radio is a group by convention - one `bool` per option, derived from one selected
+Radio is a group by convention: one `bool` per option, derived from one selected
 index. There's no group widget; you write `selected = app.pick == i`.
 
 ## Toggle group
 
-A row of two-state buttons - a segmented single-select (alignment) or an
+A row of two-state buttons: a segmented single-select (alignment) or an
 independent multi-select (bold / italic / underline). Each item owns its pressed
 flag and toggle handler; the group only styles them.
 
@@ -471,7 +471,7 @@ zigui.toggle_group(&.{
 ## Slider
 
 Drag or click to pick values in `[0, 1]`. You own two things: a value slice (the
-positions) and a `SliderState` (a per-frame geometry snapshot the drag reads -
+positions) and a `SliderState` (a per-frame geometry snapshot the drag reads,
 one per slider so two never clobber each other). The kit maps the hit to the
 nearest thumb and reports `(index, value)`; you store `values[index] = value`.
 
@@ -503,7 +503,7 @@ fn view(f: *zigui.Frame, app: *App) *zigui.Node {
 | `step` | `f32` | `0` | `0` = continuous; `> 0` snaps to the nearest multiple |
 | `disabled` | `bool` | `false` | dims and removes the drag hitbox |
 | `height` | `f32` | `22` | row height; the thumb band centers in it |
-| `on_change` | `?ChangeAtFn` | `null` | wrap with `zigui.on_at(State, f)` - `fn(*State, usize, f32)` |
+| `on_change` | `?ChangeAtFn` | `null` | wrap with `zigui.on_at(State, f)`: `fn(*State, usize, f32)` |
 
 A 0-width leaf: it fills its parent's cross axis, so put it in a `col` or a
 width-sized box. Stepped + range are just option/value changes:
@@ -575,8 +575,8 @@ pub fn overlay(f: *zigui.Frame, app: *App) ?*zigui.Node {
 | `max_height` | `f32` | `280` | panel cap before it scrolls |
 | `search` | `bool` | `false` | combobox: show a search field |
 | `search_field` | `?*TextField` | `null` | the field backing the search, non-null only when `search` |
-| `on_select` | `?SelectIdFn` | `null` | wrap with `zigui.on_id(State, f)` - `fn(*State, []const u8)` |
-| `on_scroll` | `?ScrollDeltaFn` | `null` | wrap with `zigui.on_delta(State, f)` - chevron-band scroll step |
+| `on_select` | `?SelectIdFn` | `null` | wrap with `zigui.on_id(State, f)`: `fn(*State, []const u8)` |
+| `on_scroll` | `?ScrollDeltaFn` | `null` | wrap with `zigui.on_delta(State, f)`; chevron-band scroll step |
 | `on_dismiss` | `?ClickFn` | `null` | outside-click close |
 
 Items and groups:
@@ -606,6 +606,6 @@ fn on_pick(app: *App, id: []const u8) void {
 
 ## See also
 
-- [Actions](actions.md) - `button`, `toggle_button`
-- [Kit overview](overview.md) - the stateful pattern, callback wrapping
-- [Containers](containers.md) - `tabs`, `sidebar`, `dialog`, and other overlays
+- [Actions](actions.md): `button`, `toggle_button`
+- [Kit overview](overview.md): the stateful pattern, callback wrapping
+- [Containers](containers.md): `tabs`, `sidebar`, `dialog`, and other overlays

@@ -1,21 +1,21 @@
 # Input
 
-Most input drives the widgets for you - clicks, typing, scroll, drag. This page
+Most input (clicks, typing, scroll, drag) drives the widgets for you. This page
 covers the frame-level input you read directly: raw capture under a *grab*,
 app-wide keyboard shortcuts, OS file drops, a hover query, draggable nodes, and
 the text-field completion seams.
 
 ## Grab
 
-While a window is *grabbed*, zigui hides the cursor and reports raw input -
-relative motion, physical key scancodes, buttons, wheel - instead of sending it to
+While a window is *grabbed*, zigui hides the cursor and reports raw input
+(relative motion, physical key scancodes, buttons, wheel) instead of sending it to
 the UI. A remote-control loop forwards this over a wire; a game uses it for
 mouselook. You get the raw events; what you send and how is up to you. No special
 permission is needed. See `examples/input_demo.zig`.
 
 > This raw-capture path is for desktop pointer + keyboard. On Android and iOS, touch
 > drives the widgets directly (taps, drags, scroll) and the soft keyboard feeds text
-> through the platform editor - there is no `grab`. See [docs/android.md](android.md),
+> through the platform editor; there is no `grab`. See [docs/android.md](android.md),
 > [docs/ios.md](ios.md).
 
 ```zig
@@ -47,13 +47,13 @@ for (zigui.input_events()) |ev| switch (ev) {
 
 | `InputEvent` arm | Fields |
 |---|---|
-| `motion` | `dx`, `dy` - a delta, not a position |
+| `motion` | `dx`, `dy`: a delta, not a position |
 | `key` | `scancode: u16`, `down: bool`, `repeat: bool`, `mods: Mods` |
 | `button` | `button: Button`, `down: bool`, `mods: Mods` |
 | `wheel` | `dx`, `dy` |
 
 `Button` is `left` \| `right` \| `middle` \| `other`. Scancodes are physical, so
-they don't depend on the keyboard layout - the far end maps them to its own.
+they don't depend on the keyboard layout; the far end maps them to its own.
 
 `Mods` is a packed `u16` that keeps left and right modifiers apart, since a remote
 needs to know which Shift or Control went down:
@@ -74,7 +74,7 @@ for (zigui.key_presses()) |k| {
 }
 ```
 
-`key_presses()` returns this frame's `[]const KeyEvent`. It is the shortcut path -
+`key_presses()` returns this frame's `[]const KeyEvent`. It is the shortcut path;
 a focused text field still gets its own typing. (`input_events()` only fills under
 `grab()`.)
 
@@ -85,7 +85,7 @@ a focused text field still gets its own typing. (`input_events()` only fills und
 | `mods` | `KeyMods` | `cmd`, `shift`, `alt`, `ctrl` (semantic, not left/right) |
 
 `KeyCode` is `char`, `left`, `right`, `up`, `down`, `backspace`, `delete_fwd`,
-`enter`, `tab`, `escape`, `home`, `end`, `page_up`, `page_down` - logical keys,
+`enter`, `tab`, `escape`, `home`, `end`, `page_up`, `page_down`: logical keys,
 unlike the physical `scancode` on the grab path.
 
 ## File drop
@@ -99,12 +99,12 @@ if (zigui.dropped_files()) |drop| {
 }
 ```
 
-`FileDrop` is `{ paths: []const []const u8, x: f32, y: f32 }` - decoded absolute
+`FileDrop` is `{ paths: []const []const u8, x: f32, y: f32 }`: decoded absolute
 paths (valid this frame only) and the window-space drop point.
 
 ## Hover query
 
-`rect_hovered(rect)` asks whether the pointer is over a rect this frame - a
+`rect_hovered(rect)` asks whether the pointer is over a rect this frame, a
 build-time query for gating a hover popover or HUD without a callback. Pass a
 node's `rect_out` from the last frame; it respects overlay hover-blocking.
 
@@ -125,8 +125,8 @@ a ready-made divider between panes, reach for `zigui.resize_handle` (see
 
 ## Text-field completion
 
-A focused single-line field (`text_input`) can drive an inline completion popup -
-a `{{var}}` menu, an autocomplete. The field owns typing; these seams let app UI
+A focused single-line field (`text_input`) can drive an inline completion popup
+(a `{{var}}` menu, an autocomplete). The field owns typing; these seams let app UI
 read around the caret and inject an accepted completion. Overlay backends (Linux)
 report the caret; native-painted fields (macOS / Windows) fill what their native
 editor supports.
@@ -157,4 +157,4 @@ Linux, macOS, Windows and Android. Open the popup
 when the text before the caret matches a trigger, call `set_field_intercept(true)`,
 route `text_field_special()` to its selection, commit with `text_field_replace`,
 and turn intercept off when it closes. The multiline `textarea` has its own
-`Completion` / `Snippet` hooks - see [kit/inputs](kit/inputs.md).
+`Completion` / `Snippet` hooks; see [kit/inputs](kit/inputs.md).

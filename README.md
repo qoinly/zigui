@@ -35,7 +35,7 @@ exe.root_module.addImport("zigui", zigui.module("zigui"));
 const zigui = @import("zigui");
 ```
 
-Or scaffold a fresh project (desktop, android, ios, or a mix) with the CLI - it writes
+Or scaffold a fresh project (desktop, android, ios, or a mix) with the CLI; it writes
 the build files and a starter `main.zig` for you:
 
 ```sh
@@ -48,13 +48,13 @@ See [docs/cli.md](docs/cli.md).
 A consumer `build.zig` declares its targets with one `zigui.app` call; the engine wires
 a build step per platform (`zig build desktop|android|ios`) and one run dispatcher
 (`zig build run -- <platform> [device]`). Android packages a signed APK (the app writes
-no Java - zigui ships its own activity under `io.qoinly.zigui`); iOS assembles a `.app`
+no Java; zigui ships its own activity under `io.qoinly.zigui`); iOS assembles a `.app`
 for the Simulator. See [docs/android.md](docs/android.md) and [docs/ios.md](docs/ios.md)
 for each toolchain.
 
 ## Docs
 
-The API docs live in [docs/](docs/README.md) - app & window, layout, theming, the
+The API docs live in [docs/](docs/README.md): app & window, layout, theming, the
 kit, rendering, plus external frames, input capture, and system integration
 (clipboard, fullscreen, displays). [docs/android.md](docs/android.md) and
 [docs/ios.md](docs/ios.md) cover the mobile backends, and [docs/cli.md](docs/cli.md)
@@ -70,28 +70,28 @@ cd examples/showcase && zig build run   # the demo app
 ```
 
 The desktop demo doubles as the visual reference. `examples/android-app` and
-`examples/ios-app` are the mobile counterparts - `zig build android` / `zig build ios`
+`examples/ios-app` are the mobile counterparts; `zig build android` / `zig build ios`
 build them (see [docs/android.md](docs/android.md), [docs/ios.md](docs/ios.md)).
 
 ## Components
 
 Everything returns `*Node` and nests. Full APIs in [docs/kit](docs/kit/overview.md).
 
-- **Structure** - `col`, `row`, `grid` (greedy wrap), `grid_cols` (responsive
+- **Structure**: `col`, `row`, `grid` (greedy wrap), `grid_cols` (responsive
   column tracks), `text`, `spacer`, `scroll`
-- **Actions** - `button` (variants, sizes, icon, loading), `toggle_button`
-- **Inputs** - `input`, `text_input` (native editor), `text_editable`,
+- **Actions**: `button` (variants, sizes, icon, loading), `toggle_button`
+- **Inputs**: `input`, `text_input` (native editor), `text_editable`,
   `textarea` (soft-wrap, syntax spans), `checkbox`, `radio`, `toggle`,
   `toggle_group`, `slider` (multi-thumb), `select` (+ `select_overlay` with
   search and groups), `tabs`
-- **Display** - `badge`, `avatar`, `icon`, `separator`, `skeleton`, `kbd`,
+- **Display**: `badge`, `avatar`, `icon`, `separator`, `skeleton`, `kbd`,
   `progress` (+ indeterminate), `spinner`
-- **Feedback** - `alert`, `toasts` (auto-dismiss stack), `tooltip_overlay`
-- **Containers / overlays** - `dialog`, `sheet` (edge slide),
+- **Feedback**: `alert`, `toasts` (auto-dismiss stack), `tooltip_overlay`
+- **Containers / overlays**: `dialog`, `sheet` (edge slide),
   `popover_overlay`, `menu_overlay` (submenus), `sidebar` (disclosure tree,
   resize), `tabbar` (closeable, reorderable, pinnable), `bottom_bar` (Material
   and desktop nav, standard + floating; iOS uses `adaptive.tab_bar`)
-- **Charts** - `line_chart` (curve, fill, gradient, stacked, dots),
+- **Charts**: `line_chart` (curve, fill, gradient, stacked, dots),
   `bar_chart` (grouped, stacked), `donut`
 
 ## Status
@@ -118,12 +118,12 @@ What works:
 - Wheel scrolling, auto-hide scrollbars, and per-region scroll state.
 - Four render regions (body, titlebar, modal overlay, non-modal hud) with
   depth-ordered hit-testing and drag capture.
-- Overlays - dialog, sheet, popover, nested menus - drawn over a blurred backdrop.
+- Overlays (dialog, sheet, popover, nested menus) drawn over a blurred backdrop.
 - Custom window chrome: painted title band, native traffic lights on macOS,
   caption buttons on Windows and Linux, drag-to-move, double-click zoom.
 - Multiple windows, each with its own state, render loop, and input routing.
 - External frames: draw a decoded video / remote screen as a node (NV12,
-  YUV->RGB on the GPU; zero-copy import on macOS, Windows, and Linux).
+  YUV to RGB on the GPU; zero-copy import on macOS, Windows, and Linux).
 - Input capture: grab the mouse and keyboard for raw relative motion + scancodes.
 - System integration: clipboard read/write + change-notify, native fullscreen, and
   display enumeration.
@@ -133,14 +133,14 @@ What works:
   keyboard, and a native-API surface (notifications, toasts, clipboard, haptics,
   battery and connectivity, brightness and orientation, links and share, file
   picker, biometric prompt, accessibility, notification listener, broadcasts, and
-  SMS) reaches the platform through a shipped Java shell - the app writes no Java.
+  SMS) reaches the platform through a shipped Java shell; the app writes no Java.
   Plus off-UI-thread background work and headless background events (a Zig handler
   runs on a notification or a manifest broadcast even when the app is closed).
 - iOS: the same kit renders through Metal with touch input and a native-API surface
   (notifications + toasts, clipboard, haptics, battery and connectivity, status-bar
   style, immersive mode, orientation lock, brightness, links and share, file picker,
   Face ID, runtime permissions, SMS compose), reached through the shared Objective-C
-  runtime - no Swift, no `.m`. The window is scene-managed, so a rotation reflows the
+  runtime (no Swift, no `.m`). The window is scene-managed, so a rotation reflows the
   surface and the safe area.
 
 ## Limitations
@@ -153,8 +153,9 @@ What works:
   [docs/ios.md](docs/ios.md).
 - iOS ships for the Simulator only; a real-device build (code signing + `devicectl`)
   is not wired up yet.
-- No accessibility. Nothing wires up VoiceOver or NSAccessibility roles and
-  labels.
+- Screen readers work on iOS (VoiceOver) and Android (TalkBack) through the
+  semantics tree ([docs/semantics.md](docs/semantics.md)). macOS, Windows and Linux
+  screen readers see nothing yet.
 - Text is BMP only. No IME composition (so no CJK input), no emoji or colour
   glyphs, no bidi/RTL.
 - No absolute positioning, `inset`, `overflow` clipping in layout or `margin` (use
@@ -168,14 +169,14 @@ What works:
 
 Thanks to the projects zigui learned from:
 
-- [GPUI](https://www.gpui.rs/) and [GPUI Component](https://github.com/longbridge/gpui-component) -
+- [GPUI](https://www.gpui.rs/) and [GPUI Component](https://github.com/longbridge/gpui-component):
   the GPU rendering approach and the component kit.
-- [shadcn/ui](https://ui.shadcn.com/) - the design we based ours on.
-- [Clay](https://github.com/nicbarker/clay) - the inspiration for the
+- [shadcn/ui](https://ui.shadcn.com/): the design we based ours on.
+- [Clay](https://github.com/nicbarker/clay): the inspiration for the
   immediate-mode layout.
-- [Lucide](https://lucide.dev/) - the bundled icons, used under the
+- [Lucide](https://lucide.dev/): the bundled icons, used under the
   [ISC license](https://github.com/lucide-icons/lucide/blob/main/LICENSE).
 
 ## License
 
-[MIT](LICENSE). Bundled Lucide icons are ISC - see Acknowledgments.
+[MIT](LICENSE). Bundled Lucide icons are ISC (see Acknowledgments).

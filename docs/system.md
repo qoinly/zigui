@@ -1,8 +1,8 @@
 # System integration
 
 Clipboard, fullscreen, and display enumeration act on the window drawing the
-current frame - call them from a view fn. Everything else the OS exposes -
-notifications, haptics, battery, links, the file picker, biometrics, and more -
+current frame; call them from a view fn. Everything else the OS exposes
+(notifications, haptics, battery, links, the file picker, biometrics, and more)
 lives under the native-API namespace `zigui.napi.*`, covered in [Native APIs](#native-apis-napi)
 below.
 
@@ -98,7 +98,7 @@ See `examples/display_demo.zig`.
 `zigui.napi.*` wraps the platform's own APIs. It is a **namespace**, not a set of
 flat wrappers, so each call is analyzed lazily: an API a target lacks is a compile
 error only where a caller actually uses it. That means you can call
-`napi.haptics.vibrate` freely in shared code - it only needs to exist on the
+`napi.haptics.vibrate` freely in shared code; it only needs to exist on the
 targets you build for.
 
 Availability below: **desktop** = macOS / Windows / Linux, **A** = Android,
@@ -190,7 +190,7 @@ How each platform saves:
   its mode. A failed write removes the file. On Linux a missing `zenity` reads as
   cancelled.
 
-Other desktop file dialogs are separate - see `zigui.Window.open_file` / `save_file`,
+Other desktop file dialogs are separate: see `zigui.Window.open_file` / `save_file`,
 or read OS drag-and-drop with `zigui.dropped_files()` ([Input](input.md#file-drop)).
 
 ### Display & device (A, i)
@@ -294,8 +294,8 @@ These need the user to enable the service in system settings; see
 
 ## Background work
 
-Run a heavy job off the UI thread and read its result back in a view with a poll -
-cross-platform (`std.Thread`).
+Run a heavy job off the UI thread and read its result back in a view with a poll
+(cross-platform, `std.Thread`).
 
 ```zig
 const App = struct { job: zigui.Task(Report) = .{} };
@@ -317,7 +317,7 @@ thread). On Android a finished job nudges the vsync loop so the poll runs.
 
 ## Background events (headless)
 
-Android can deliver a notification or broadcast to the app with no foreground - no
+Android can deliver a notification or broadcast to the app with no foreground: no
 window, maybe no running process. Handle it by defining a root-level function:
 
 ```zig

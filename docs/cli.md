@@ -11,7 +11,7 @@ Put `zig-out/bin/zigui` on your `PATH`, or call it directly.
 
 ## `zigui create [name]`
 
-Scaffolds a new project. On a terminal it is interactive - it asks for the project
+Scaffolds a new project. On a terminal it is interactive: it asks for the project
 name, the package id, and which targets to build (pick one or more with space):
 
 ```
@@ -40,8 +40,8 @@ zigui create myapp --target desktop,ios --package com.example.myapp
 
 It writes `build.zig`, `build.zig.zon`, `src/main.zig`, and, per target, the platform
 files: `android/AndroidManifest.xml` for android, `ios/Info.plist` for ios. The
-generated `build.zig` is a single `zigui.app` call declaring the chosen targets - see
-[android.md](android.md) and [ios.md](ios.md) for the per-platform build. It prints
+generated `build.zig` is a single `zigui.app` call declaring the chosen targets (see
+[android.md](android.md) and [ios.md](ios.md) for the per-platform build). It prints
 each path created and the next commands to run, and is non-destructive: an existing
 file is skipped (reported) unless `--force`, so re-running only fills in what is
 missing.
@@ -60,8 +60,8 @@ argument it runs the first declared target. Run `zigui doctor` to check the tool
 
 ## `zigui doctor`
 
-Checks the toolchains a scaffolded app needs - the Android SDK/NDK/JDK to package an
-APK, and Xcode's command-line tools to build for the iOS Simulator - and reports each
+Checks the toolchains a scaffolded app needs (the Android SDK/NDK/JDK to package an
+APK, and Xcode's command-line tools to build for the iOS Simulator) and reports each
 piece. It exits non-zero when a *configured* toolchain is missing a required tool.
 
 ```
@@ -85,7 +85,7 @@ ready - a scaffolded app can build for its configured target(s).
 Android section requires `ANDROID_HOME`, `JAVA_HOME`, `javac`, the NDK, `aapt2` /
 `zipalign` / `apksigner` / `d8`, and the platform `android.jar` (the versions checked
 match the `androidApk` defaults; see [android.md](android.md)). The iOS section needs
-macOS + `xcrun`. A toolchain that is simply not configured is reported `[--]`, not
+macOS + `xcrun`. A toolchain that is not configured is reported `[--]`, not
 counted as broken.
 
 ## Other commands

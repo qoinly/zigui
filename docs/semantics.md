@@ -21,7 +21,7 @@ Most of an app reads correctly from its tree alone:
   if it really is one.
 - **A text node** outside a clickable box is a text element.
 - **A check, switch or choice mark** inside a clickable box lends the box its role and state:
-  a card holding a selected choice mark reads "Solo, 1 device, $4, selected, radio button".
+  a card holding a selected choice mark reads "Monthly, $4 a month, selected, radio button".
 - **An icon** is decorative unless it has a `label`. A button holding only an unlabeled icon
   reads the icon's name (`trash`); the lint reports it.
 - **A scroll** is a scroll area. Content scrolled up to one viewport past its edges is still
@@ -316,10 +316,10 @@ typed into a revealed secret (with their text) follow the same rule.
 A bridge lives in `src/platform/<os>/semantics_bridge.zig` and is picked in `semantics.zig`
 (`const bridge`). Everything runs on the UI thread. It exports three functions:
 
-- `attach(st: *State)` - called on a window's first frame. Register for the platform's
+- `attach(st: *State)`: called on a window's first frame. Register for the platform's
   screen-reader status and call `set_signal(st, on)` now and on every change. Keep `st`
   (one per window; `st.bridge_ctx` is yours for a per-window object).
-- `publish(st: *State, change: *const Change)` - called at the end of a collecting frame when
+- `publish(st: *State, change: *const Change)`: called at the end of a collecting frame when
   something changed, at most every 100 ms. Map it to the platform's notifications:
   - `structure`: elements came, went or reordered;
   - `screen`: a modal opened or closed, or the navigation page changed; `focus` is the element
@@ -329,7 +329,7 @@ A bridge lives in `src/platform/<os>/semantics_bridge.zig` and is picked in `sem
   - `live[0..live_count]`: live elements to read out;
   - `announce`: speak `st.announcement()`.
   Structure and screen changes are held while a navigation transition is mid-way.
-- `detach(st: *State)` - the window is closing.
+- `detach(st: *State)`: the window is closing.
 
 To answer the system's queries:
 
