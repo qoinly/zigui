@@ -60,6 +60,111 @@ fn was_read(text: []const u8) bool {
     for (g_reads[0..g_reads_len]) |r| if (r == h) return true;
     return false;
 }
+
+// Undo and redo keep whole snapshots of the field: it holds at most FIELD_BUF_MAX bytes, so a
+// copy is cheap and can't drift from the text the way a list of edits could. A run of typed
+// characters, or of deletions, at one spot is one step, as in the native fields elsewhere.
+const HISTORY_MAX = 32;
+const Snapshot = struct {
+    len: usize,
+    caret: usize,
+    anchor: usize,
+    buf: [FIELD_BUF_MAX]u8,
+};
+const EditKind = enum { none, typing, deleting, other };
+var g_undo: [HISTORY_MAX]Snapshot = undefined;
+var g_undo_len: usize = 0;
+var g_redo: [HISTORY_MAX]Snapshot = undefined;
+var g_redo_len: usize = 0;
+var g_last_kind: EditKind = .none;
+var g_last_end: usize = 0; // the caret after the last edit; a run only continues from there
+var g_moved: bool = false; // the caret was moved since the last edit, even if it came back
+
+fn snapshot_into(s: *Snapshot) void {
+    std.debug.assert(g_len <= FIELD_BUF_MAX);
+    s.len = g_len;
+    s.caret = g_caret;
+    s.anchor = g_anchor;
+    @memcpy(s.buf[0..g_len], g_buf[0..g_len]);
+}
+
+fn restore(s: *const Snapshot) void {
+    std.debug.assert(s.len <= FIELD_BUF_MAX);
+    std.debug.assert(s.caret <= s.len);
+    std.debug.assert(s.anchor <= s.len);
+    g_len = s.len;
+    @memcpy(g_buf[0..g_len], s.buf[0..g_len]);
+    g_caret = s.caret;
+    g_anchor = s.anchor;
+}
+
+// The oldest step goes when the history is full.
+fn push_undo() void {
+    if (g_undo_len == HISTORY_MAX) {
+        std.mem.copyForwards(Snapshot, g_undo[0 .. HISTORY_MAX - 1], g_undo[1..HISTORY_MAX]);
+        g_undo_len -= 1;
+    }
+    snapshot_into(&g_undo[g_undo_len]);
+    g_undo_len += 1;
+    std.debug.assert(g_undo_len <= HISTORY_MAX);
+}
+
+// The snapshots may hold a password, so the used ones are wiped, not only forgotten.
+fn clear_history() void {
+    for (g_undo[0..g_undo_len]) |*u| std.crypto.secureZero(u8, u.buf[0..u.len]);
+    for (g_redo[0..g_redo_len]) |*r| std.crypto.secureZero(u8, r.buf[0..r.len]);
+    g_undo_len = 0;
+    g_redo_len = 0;
+    g_last_kind = .none;
+}
+
+// Called before an edit. Returns whether it opened a new step, so `end_edit` can drop that step
+// again when the edit changed nothing (a backspace at the start, a paste into a full field).
+fn begin_edit(kind: EditKind) bool {
+    std.debug.assert(kind != .none);
+    const continues = kind != .other and kind == g_last_kind and !g_moved and
+        g_caret == g_last_end and g_anchor == g_caret;
+    if (!continues) push_undo();
+    return !continues;
+}
+
+fn end_edit(kind: EditKind, opened: bool) void {
+    std.debug.assert(kind != .none);
+    if (opened) {
+        std.debug.assert(g_undo_len > 0);
+        const top = &g_undo[g_undo_len - 1];
+        if (top.len == g_len and std.mem.eql(u8, top.buf[0..g_len], g_buf[0..g_len])) {
+            g_undo_len -= 1;
+            return;
+        }
+    }
+    g_redo_len = 0;
+    g_last_kind = kind;
+    g_last_end = g_caret;
+    g_moved = false;
+}
+
+fn undo() void {
+    if (g_undo_len == 0) return;
+    std.debug.assert(g_redo_len <= HISTORY_MAX);
+    if (g_redo_len == HISTORY_MAX) {
+        std.mem.copyForwards(Snapshot, g_redo[0 .. HISTORY_MAX - 1], g_redo[1..HISTORY_MAX]);
+        g_redo_len -= 1;
+    }
+    snapshot_into(&g_redo[g_redo_len]);
+    g_redo_len += 1;
+    g_undo_len -= 1;
+    restore(&g_undo[g_undo_len]);
+    g_last_kind = .none;
+}
+
+fn redo() void {
+    if (g_redo_len == 0) return;
+    push_undo();
+    g_redo_len -= 1;
+    restore(&g_redo[g_redo_len]);
+    g_last_kind = .none;
+}
 // Enter, Shift+Enter, Escape, Tab and Shift+Tab; under intercept, Up and Down too.
 var g_special: ?shell_types.FieldKey = null;
 var g_intercept: bool = false; // an open completion popup: forward up/down instead of ignoring them
@@ -82,8 +187,10 @@ pub fn replace_range(a: usize, b: usize, text: []const u8) void {
     if (!g_visible) return;
     const lo = @min(a, g_len);
     const hi = @min(@max(b, lo), g_len);
+    const opened = begin_edit(.other);
     delete_range(lo, hi); // caret + anchor collapse to lo, so insert has no selection to drop
     insert(text);
+    end_edit(.other, opened);
 }
 
 pub fn show(win: *anyopaque, initial: []const u8, is_secure: bool, numeric: bool, id: u32) void {
@@ -93,6 +200,7 @@ pub fn show(win: *anyopaque, initial: []const u8, is_secure: bool, numeric: bool
     // the app's copy may be a key behind and a reselect would let the next key wipe it.
     const reached = !g_visible or g_id != id or g_win != win;
     if (reached) {
+        clear_history();
         g_len = @min(initial.len, FIELD_BUF_MAX);
         @memcpy(g_buf[0..g_len], initial[0..g_len]);
         if (field_reach.take(id)) |at| {
@@ -107,7 +215,8 @@ pub fn show(win: *anyopaque, initial: []const u8, is_secure: bool, numeric: bool
     } else if (!std.mem.eql(u8, initial, g_shown[0..g_shown_len]) and !was_read(initial)) {
         // The app changed the text itself since the last value it read (a Clear button,
         // a reset on Escape). Take the new text, caret at the end, or the next poll
-        // would hand the old text straight back.
+        // would hand the old text straight back. Its undo steps were for the old text.
+        clear_history();
         g_len = @min(initial.len, FIELD_BUF_MAX);
         @memcpy(g_buf[0..g_len], initial[0..g_len]);
         g_anchor = g_len;
@@ -127,6 +236,7 @@ pub fn show(win: *anyopaque, initial: []const u8, is_secure: bool, numeric: bool
 
 pub fn hide(win: *anyopaque) void {
     if (g_win != win) return;
+    if (g_secure) clear_history();
     g_visible = false;
     g_win = null;
     g_id = 0;
@@ -174,6 +284,7 @@ pub fn set_selection(anchor: usize, caret_at: usize) void {
     if (!g_visible) return;
     g_anchor = char_start(@min(anchor, g_len));
     g_caret = char_start(@min(caret_at, g_len));
+    g_moved = true;
     std.debug.assert(g_anchor <= g_len and g_caret <= g_len);
 }
 
@@ -244,34 +355,46 @@ pub fn apply_key(event: KeyEvent, clipboard: Clipboard) bool {
                 g_anchor = g_caret;
                 g_special = .escape;
             },
-            .char => apply_shortcut(event.ch, clipboard),
+            .char => apply_shortcut(event.ch, event.mods.shift, clipboard),
             else => {}, // the caret and delete keys with Ctrl: the field's, and nothing yet
         }
         return true;
     }
     switch (event.code) {
         .char => apply_char(event.ch),
-        .backspace => if (sel_range()) |sel|
-            delete_range(sel[0], sel[1])
-        else
-            delete_range(prev_boundary(g_caret), g_caret),
-        .delete_fwd => if (sel_range()) |sel|
-            delete_range(sel[0], sel[1])
-        else
-            delete_range(g_caret, next_boundary(g_caret)),
+        .backspace => {
+            const opened = begin_edit(.deleting);
+            if (sel_range()) |sel|
+                delete_range(sel[0], sel[1])
+            else
+                delete_range(prev_boundary(g_caret), g_caret);
+            end_edit(.deleting, opened);
+        },
+        .delete_fwd => {
+            const opened = begin_edit(.deleting);
+            if (sel_range()) |sel|
+                delete_range(sel[0], sel[1])
+            else
+                delete_range(g_caret, next_boundary(g_caret));
+            end_edit(.deleting, opened);
+        },
         .left => {
+            g_moved = true;
             g_caret = prev_boundary(g_caret);
             if (!event.mods.shift) g_anchor = g_caret;
         },
         .right => {
+            g_moved = true;
             g_caret = next_boundary(g_caret);
             if (!event.mods.shift) g_anchor = g_caret;
         },
         .home => {
+            g_moved = true;
             g_caret = 0;
             if (!event.mods.shift) g_anchor = 0;
         },
         .end => {
+            g_moved = true;
             g_caret = g_len;
             if (!event.mods.shift) g_anchor = g_caret;
         },
@@ -298,13 +421,15 @@ fn apply_char(ch: u21) void {
     const n = std.unicode.utf8Encode(ch, &utf8) catch return;
     std.debug.assert(n >= 1);
     std.debug.assert(n <= utf8.len);
+    const opened = begin_edit(.typing);
     insert(utf8[0..n]);
+    end_edit(.typing, opened);
 }
 
 // Whether a key held with the primary modifier is the field's: its edit chords (select all, copy,
 // cut, paste, undo, redo), Escape, and the caret and delete keys. Enter and every other chord are
-// the app's. Undo and redo do nothing yet, but they stay the field's, as on Windows, so an
-// app's own undo never fires while the user is typing.
+// the app's. Undo and redo stay the field's, so an app's own undo never fires while the user is
+// typing.
 fn field_chord(event: KeyEvent) bool {
     std.debug.assert(event.mods.cmd);
     return switch (event.code) {
@@ -360,22 +485,32 @@ test "Ctrl+Enter and an app chord leave the field untouched and report no specia
     try std.testing.expectEqualStrings("abc", g_buf[0..g_len]);
 }
 
-fn apply_shortcut(ch: u21, clipboard: Clipboard) void {
+fn apply_shortcut(ch: u21, shift: bool, clipboard: Clipboard) void {
     switch (ch) {
         'a', 'A' => {
+            g_moved = true;
             g_anchor = 0;
             g_caret = g_len;
         },
         'c', 'C' => copy_selection(clipboard),
         'x', 'X' => {
             copy_selection(clipboard);
-            if (sel_range()) |sel| delete_range(sel[0], sel[1]);
+            const sel = sel_range() orelse return;
+            const opened = begin_edit(.other);
+            delete_range(sel[0], sel[1]);
+            end_edit(.other, opened);
         },
         'v', 'V' => {
             var tmp: [FIELD_BUF_MAX]u8 = undefined;
             const pasted = clipboard.read_into(&tmp);
-            if (paste_ok(pasted)) insert(pasted);
+            if (!paste_ok(pasted)) return;
+            const opened = begin_edit(.other);
+            insert(pasted);
+            end_edit(.other, opened);
         },
+        // Ctrl+Z undoes; Ctrl+Shift+Z and Ctrl+Y redo.
+        'z', 'Z' => if (shift) redo() else undo(),
+        'y', 'Y' => redo(),
         else => {},
     }
 }
@@ -520,4 +655,134 @@ test "the kit sets a selection, a backward one too, with both ends on whole char
     try std.testing.expectEqual([2]usize{ 0, 7 }, selection());
     set_selection(99, 99); // past the end: kept inside
     try std.testing.expectEqual(@as(usize, 7), caret());
+}
+
+test "Ctrl+Z undoes a run of typing in one step, and Ctrl+Y or Ctrl+Shift+Z redoes it" {
+    var owner: u8 = 0;
+    const win: *anyopaque = &owner;
+    const none: Clipboard = .{ .read_into = struct {
+        fn f(b: []u8) []const u8 {
+            return b[0..0];
+        }
+    }.f, .write_string = struct {
+        fn f(_: []const u8) void {}
+    }.f };
+    defer hide(win);
+    var buf: [FIELD_BUF_MAX]u8 = undefined;
+    const cmd: KeyMods = .{ .cmd = true };
+    show(win, "ab", false, false, 60);
+    _ = apply_key(.{ .code = .end, .mods = .{} }, none);
+    for ("cde") |ch| _ = apply_key(.{ .code = .char, .ch = ch, .mods = .{} }, none);
+    try std.testing.expectEqualStrings("abcde", value(&buf));
+    _ = apply_key(.{ .code = .char, .ch = 'z', .mods = cmd }, none);
+    try std.testing.expectEqualStrings("ab", value(&buf));
+    try std.testing.expectEqual(@as(usize, 2), caret());
+    _ = apply_key(.{ .code = .char, .ch = 'y', .mods = cmd }, none);
+    try std.testing.expectEqualStrings("abcde", value(&buf));
+    _ = apply_key(.{ .code = .char, .ch = 'z', .mods = cmd }, none);
+    _ = apply_key(.{ .code = .char, .ch = 'Z', .mods = .{ .cmd = true, .shift = true } }, none);
+    try std.testing.expectEqualStrings("abcde", value(&buf));
+    _ = apply_key(.{ .code = .char, .ch = 'z', .mods = cmd }, none);
+    _ = apply_key(.{ .code = .char, .ch = 'z', .mods = cmd }, none); // nothing older: stays
+    try std.testing.expectEqualStrings("ab", value(&buf));
+}
+
+test "deleting, a caret move and a paste each start a new undo step; a new edit drops redo" {
+    var owner: u8 = 0;
+    const win: *anyopaque = &owner;
+    const clip: Clipboard = .{ .read_into = struct {
+        fn f(b: []u8) []const u8 {
+            @memcpy(b[0..3], "XYZ");
+            return b[0..3];
+        }
+    }.f, .write_string = struct {
+        fn f(_: []const u8) void {}
+    }.f };
+    defer hide(win);
+    var buf: [FIELD_BUF_MAX]u8 = undefined;
+    const cmd: KeyMods = .{ .cmd = true };
+    show(win, "", false, false, 61);
+    for ("abc") |ch| _ = apply_key(.{ .code = .char, .ch = ch, .mods = .{} }, clip);
+    _ = apply_key(.{ .code = .backspace, .mods = .{} }, clip);
+    _ = apply_key(.{ .code = .backspace, .mods = .{} }, clip);
+    try std.testing.expectEqualStrings("a", value(&buf));
+    _ = apply_key(.{ .code = .char, .ch = 'v', .mods = cmd }, clip);
+    try std.testing.expectEqualStrings("aXYZ", value(&buf));
+    _ = apply_key(.{ .code = .home, .mods = .{} }, clip);
+    _ = apply_key(.{ .code = .char, .ch = 'q', .mods = .{} }, clip);
+    try std.testing.expectEqualStrings("qaXYZ", value(&buf));
+    _ = apply_key(.{ .code = .char, .ch = 'z', .mods = cmd }, clip);
+    try std.testing.expectEqualStrings("aXYZ", value(&buf)); // the typing after the move
+    _ = apply_key(.{ .code = .char, .ch = 'z', .mods = cmd }, clip);
+    try std.testing.expectEqualStrings("a", value(&buf)); // the paste
+    _ = apply_key(.{ .code = .char, .ch = 'z', .mods = cmd }, clip);
+    try std.testing.expectEqualStrings("abc", value(&buf)); // both backspaces at once
+    _ = apply_key(.{ .code = .char, .ch = 'w', .mods = .{} }, clip);
+    _ = apply_key(.{ .code = .char, .ch = 'y', .mods = cmd }, clip); // redo was dropped
+    try std.testing.expectEqualStrings("abcw", value(&buf));
+}
+
+test "an edit that changes nothing leaves no undo step, and a new field starts with none" {
+    var owner: u8 = 0;
+    const win: *anyopaque = &owner;
+    const none: Clipboard = .{ .read_into = struct {
+        fn f(b: []u8) []const u8 {
+            return b[0..0];
+        }
+    }.f, .write_string = struct {
+        fn f(_: []const u8) void {}
+    }.f };
+    defer hide(win);
+    var buf: [FIELD_BUF_MAX]u8 = undefined;
+    const cmd: KeyMods = .{ .cmd = true };
+    show(win, "x", false, false, 62);
+    _ = apply_key(.{ .code = .home, .mods = .{} }, none);
+    _ = apply_key(.{ .code = .backspace, .mods = .{} }, none); // at the start: nothing to delete
+    try std.testing.expectEqual(@as(usize, 0), g_undo_len);
+    _ = apply_key(.{ .code = .end, .mods = .{} }, none);
+    _ = apply_key(.{ .code = .char, .ch = 'y', .mods = .{} }, none);
+    show(win, "other", false, false, 63); // on to another field
+    _ = apply_key(.{ .code = .char, .ch = 'z', .mods = cmd }, none);
+    try std.testing.expectEqualStrings("other", value(&buf));
+}
+
+test "moving the caret away and back still starts a new undo step" {
+    var owner: u8 = 0;
+    const win: *anyopaque = &owner;
+    const none: Clipboard = .{ .read_into = struct {
+        fn f(b: []u8) []const u8 {
+            return b[0..0];
+        }
+    }.f, .write_string = struct {
+        fn f(_: []const u8) void {}
+    }.f };
+    defer hide(win);
+    var buf: [FIELD_BUF_MAX]u8 = undefined;
+    show(win, "", false, false, 64);
+    _ = apply_key(.{ .code = .char, .ch = 'a', .mods = .{} }, none);
+    _ = apply_key(.{ .code = .left, .mods = .{} }, none);
+    _ = apply_key(.{ .code = .right, .mods = .{} }, none);
+    _ = apply_key(.{ .code = .char, .ch = 'b', .mods = .{} }, none);
+    _ = apply_key(.{ .code = .char, .ch = 'z', .mods = .{ .cmd = true } }, none);
+    try std.testing.expectEqualStrings("a", value(&buf));
+}
+
+test "leaving a password field wipes its undo history" {
+    var owner: u8 = 0;
+    const win: *anyopaque = &owner;
+    const none: Clipboard = .{ .read_into = struct {
+        fn f(b: []u8) []const u8 {
+            return b[0..0];
+        }
+    }.f, .write_string = struct {
+        fn f(_: []const u8) void {}
+    }.f };
+    show(win, "", true, false, 65);
+    for ("pw") |ch| _ = apply_key(.{ .code = .char, .ch = ch, .mods = .{} }, none);
+    _ = apply_key(.{ .code = .backspace, .mods = .{} }, none);
+    try std.testing.expectEqual(@as(usize, 2), g_undo_len); // "" before typing, "pw" before deleting
+    try std.testing.expectEqualStrings("pw", g_undo[1].buf[0..g_undo[1].len]);
+    hide(win);
+    try std.testing.expectEqual(@as(usize, 0), g_undo_len);
+    try std.testing.expect(std.mem.allEqual(u8, g_undo[1].buf[0..2], 0));
 }

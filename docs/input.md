@@ -144,7 +144,8 @@ editor supports.
 the primary modifier is not one of them on Windows or Linux: Ctrl+Enter in a field arrives as a key
 press (`.enter` with `mods.cmd`), as it does with no field focused, so an app's "send" shortcut
 works from any field. Other Ctrl chords a field has no use for arrive the same way; the field
-keeps select all, copy, cut, paste, undo and redo. On iOS and
+keeps select all, copy, cut, paste, undo (Ctrl+Z) and redo (Ctrl+Y or Ctrl+Shift+Z). On Linux a
+run of typing or of deletions at one spot undoes in one step. On iOS and
 Android the field reports the keyboard's Return as `.enter` (the keyboard stays up; the app
 decides what Return does); Android's field is single-line, so Return never types a line
 break. Android also reports `.dismiss` when the user puts the keyboard away (Back) while a
