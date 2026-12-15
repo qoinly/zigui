@@ -1,8 +1,8 @@
 // The custom-chrome Win32 window: a borderless HWND (the native frame is removed
 // in WM_NCCALCSIZE) backing a D3D11 swapchain, with one unified title bar (the
 // painted band) that hosts both the consumer's titlebar components and the
-// window controls (minimize / maximize / close) drawn on the right. The window buttons are routed to native behavior via
-// WM_NCHITTEST (HTMINBUTTON/HTMAXBUTTON/HTCLOSE); empty band areas drag the
+// window controls (minimize / maximize / close) drawn on the right. The window buttons are
+// routed to native behavior via WM_NCHITTEST (HTMINBUTTON/HTMAXBUTTON/HTCLOSE); empty band areas drag the
 // window (HTCAPTION); the consumer's interactive components stay clickable
 // (HTCLIENT) via a hitbox query. Mirrors the macOS custom_shell contract the
 // cross-platform paint loop drives.

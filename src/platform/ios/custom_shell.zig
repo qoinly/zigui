@@ -440,7 +440,7 @@ fn ensure_field_delegate() ?objc.Id {
     const sel = objc.sel("textFieldShouldReturn:");
     _ = objc.class_addMethod(cls, sel, @ptrCast(&field_should_return), "B@:@");
     // An edit or a caret move wakes the loop: the kit reads the field only on a frame, and
-    // a focused field no longer keeps frames coming at full rate to poll it.
+    // a focused field does not redraw at full rate to poll it.
     const changed = objc.sel("textFieldDidChangeSelection:");
     _ = objc.class_addMethod(cls, changed, @ptrCast(&field_changed), "v@:@");
     _ = objc.class_addMethod(cls, objc.sel("fieldEdited:"), @ptrCast(&field_changed), "v@:@");

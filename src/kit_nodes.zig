@@ -1,6 +1,6 @@
 // Kit components as Node-tree builders: each returns a *Node leaf carrying a
 // measure + draw adapter and an arena-stored Options payload. The
-// @ptrCast(@alignCast(ctx)) back to the real Spec type lives ONLY in these
+// @ptrCast(@alignCast(ctx)) back to the real Spec type lives only in these
 // adapters - the single bridge between the type-erased leaf and the typed kit
 // render.
 
@@ -1684,7 +1684,7 @@ const DialogSpec = struct {
     }
 };
 
-// A zero-size leaf that lifts everything drawn AFTER it into the modal top layer:
+// A zero-size leaf that lifts everything drawn after it into the modal top layer:
 // it records the current backdrop counts (so the renderer frosts the body+scrim
 // drawn before it and draws the following content crisp on top): the same
 // mechanism kit.dialog uses internally, exposed so a facade-composed modal (with

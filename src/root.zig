@@ -1413,7 +1413,7 @@ pub fn register_font_file(path: []const u8) bool {
     return text_system.register_app_font(path);
 }
 
-// Enable or disable ligatures + contextual alternates for ALL text shaping. A
+// Enable or disable ligatures + contextual alternates for all text shaping. A
 // code editor / monospace grid wants them off (a "=>" ligature collapses two
 // cells into one glyph and desyncs the caret). Text measures again the next frame.
 // UI thread only: the switch and the backends' own flags are plain globals.

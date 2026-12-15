@@ -64,7 +64,7 @@ const Kind = enum { box, text, leaf };
 // A kit component as a tree leaf. measure() sizes it (it carries `b` already, so
 // no engine MeasureFunc needed); draw() paints it at the laid-out rect. ctx is the
 // component's Options payload, arena-owned; the @ptrCast back to its real type
-// lives ONLY in the per-component adapter that paired these fns with it.
+// lives only in the per-component adapter that paired these fns with it.
 const LeafMeasure = *const fn (b: *RenderBuilder, ctx: *anyopaque) SizeF;
 const LeafDraw = *const fn (b: *RenderBuilder, ctx: *anyopaque, r: BoundsF) RenderError!void;
 
@@ -186,7 +186,7 @@ pub const NodeExtra = struct {
 };
 
 // Wrap a kit component as a leaf node. The component's adapter passes its measure
-// + draw thunks + the arena-stored Options pointer; this is the ONLY bridge.
+// + draw thunks + the arena-stored Options pointer; this is the only bridge.
 pub fn leaf(a: A, m: LeafMeasure, d: LeafDraw, ctx: *anyopaque) *Node {
     return make(a, .{ .kind = .leaf, .leaf_measure = m, .leaf_draw = d, .leaf_ctx = ctx });
 }
@@ -376,7 +376,7 @@ pub fn with_semantics(a: A, n: *Node, s: *const semantics.Semantics) *Node {
     return n;
 }
 
-// A `&.{...}` children literal is a STACK temporary that dies with the caller's
+// A `&.{...}` children literal is a stack temporary that dies with the caller's
 // expression; dupe into the arena so the returned node owns it (else it dangles).
 fn own_kids(a: A, kids: []const *Node) []const *Node {
     return a.dupe(*Node, kids) catch @panic("node arena oom");

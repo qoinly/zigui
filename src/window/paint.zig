@@ -1192,7 +1192,7 @@ pub const PaintContext = struct {
         const pane_h: f32 = @floatCast(size.height);
 
         // The scale is dynamic on non-macOS: Wayland learns it from a surface
-        // enter AFTER init, and a Windows window dragged onto a different-DPI
+        // enter after init, and a Windows window dragged onto a different-DPI
         // monitor changes scale mid-run.
         if (builtin.os.tag != .macos) {
             const live_scale = self.handle.backing_scale_factor();
@@ -1637,7 +1637,7 @@ pub const PaintContext = struct {
                 }
             },
             .close => {
-                // The quad transform rotates in unit space BEFORE the bounds
+                // The quad transform rotates in unit space before the bounds
                 // scale, so a true diagonal needs square bounds with the bar
                 // thinned via scale_y, not an elongated quad rotated.
                 const angles = [_]f32{ std.math.pi / 4.0, -std.math.pi / 4.0 };
@@ -1725,7 +1725,7 @@ fn paint_tick_thunk(p: ?*anyopaque) callconv(.c) void {
         wants_fast_poll = false;
         soonest_deadline_ms = -1;
     }
-    // Publish on every exit: the dirty-gated early return IS the idle path. A
+    // Publish on every exit: the dirty-gated early return is the idle path. A
     // still-dirty renderer (keyed follow-up) or an animation keeps vsync pacing;
     // otherwise the nearest scheduled redraw (or full idle) sizes the wait. Read
     // after the build, as the display-link path below does: a redraw the view

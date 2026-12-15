@@ -264,8 +264,9 @@ fn add_example(
 // this via `@import("zigui")` and calls androidApk once: it cross-compiles the native .so
 // for both device ABIs, dexes zigui's shipped Java shell (the activity, plus the
 // accessibility service when asked), and packages a signed, installable APK, so the app
-// writes zero Java. SDK/NDK/JDK paths come from the environment; the app supplies a manifest that points its launch activity
-// at io.qoinly.zigui.ZiguiActivity and sets android.app.lib_name to `name`.
+// writes zero Java. SDK/NDK/JDK paths come from the environment; the app supplies a manifest
+// that points its launch activity at io.qoinly.zigui.ZiguiActivity and sets
+// android.app.lib_name to `name`.
 pub const AndroidApkOptions = struct {
     // The output library + APK base name; the manifest's android.app.lib_name.
     name: []const u8,
@@ -813,8 +814,8 @@ fn android_cap(b: *std.Build, o: *std.Build.Step.Options, name: []const u8, flag
 // iOS bundling, part of the consumer build-time API. A consumer's build.zig reaches this
 // via `@import("zigui")` and calls iosApp once: it cross-compiles the app for the iOS
 // Simulator, assembles a .app from the executable plus the app's Info.plist, and (on
-// `zig build run`) installs and launches it on the booted simulator. The simulator needs no code signing; a
-// real device build + signing is a separate path. Mirrors androidApk.
+// `zig build run`) installs and launches it on the booted simulator. The simulator needs no code
+// signing; a real device build + signing is a separate path. Mirrors androidApk.
 pub const IOSAppOptions = struct {
     // The bundle + executable base name; must match Info.plist CFBundleExecutable.
     name: []const u8,

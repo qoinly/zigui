@@ -235,7 +235,7 @@ fn fit(at: f32, size: f32, start: f32, len: f32) f32 {
 }
 
 test "a menu that would cross the window's edge keeps a gap from it" {
-    try std.testing.expectEqual(@as(f32, 1200 - 200 - EDGE_GAP), fit(1150, 200, 0, 1200)); // near the right edge
+    try std.testing.expectEqual(@as(f32, 1200 - 200 - EDGE_GAP), fit(1150, 200, 0, 1200)); // near the edge
     try std.testing.expectEqual(@as(f32, 300), fit(300, 200, 0, 1200)); // room: where it was put
     try std.testing.expectEqual(@as(f32, 0), fit(50, 1300, 0, 1200)); // wider than the window
     try std.testing.expectEqual(@as(f32, 44), fit(10, 100, 44, 800)); // never above the body

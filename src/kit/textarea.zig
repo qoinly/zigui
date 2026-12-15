@@ -1706,7 +1706,8 @@ fn apply_key(st: *TextAreaState, ev: custom_shell.KeyEvent, read_only: bool, cod
             return false;
         },
         .up => {
-            if (is_mac and ev.mods.cmd) move_doc(st, ev, false) else move_vert(st, ev, false); // macOS Cmd+Up: doc start
+            // macOS Cmd+Up: document start.
+            if (is_mac and ev.mods.cmd) move_doc(st, ev, false) else move_vert(st, ev, false);
             return false;
         },
         .down => {

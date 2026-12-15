@@ -590,7 +590,7 @@ pub const LayoutEngine = struct {
         }
 
         // Auto axes (root/subtree path) collapse to the laid-out content extent
-        // (shrink-wrap). EXCEPT a grow>0 node's main axis: grow means "fill the
+        // (shrink-wrap). Except a grow>0 node's main axis: grow means "fill the
         // available space", so it keeps `available` even at the root (a full-window
         // overlay scrim fills the window; a grow=0 menu still shrink-wraps to content).
         const fill_main = style.flex_grow > 0;
@@ -752,7 +752,7 @@ pub const LayoutEngine = struct {
                 .center => child_cross_offset = cross_offset + (cross_size - actual_cross) / 2,
                 .stretch => {
                     // Fill the cross axis exactly when the child pins no explicit
-                    // cross size: enlarge a small child AND shrink an oversized one.
+                    // cross size: enlarge a small child and shrink an oversized one.
                     // The shrink is what lets a nested flex-wrap row reflow - its
                     // single-line intrinsic width is capped to the parent so it
                     // breaks into lines.
@@ -1567,7 +1567,7 @@ pub const LayoutEngine = struct {
         // every child the full width (they stack), so this narrowing is row-only and never
         // enlarges the estimate.
         var used_main: f32 = 0;
-        // A growing child also shares the row with the fixed siblings AFTER it (a label before
+        // A growing child also shares the row with the fixed siblings after it (a label before
         // a trailing button), so reserve their widths too when measuring it.
         var fixed_after: f32 = 0;
         if (is_row) {
@@ -1955,7 +1955,7 @@ test "flex grow accounts for a min-clamped sibling, no overflow" {
 
     // A grows from its min floor (200), not its small basis (50): that floor must
     // count in the free space so B's grow can't overrun the 300px row. Clamping A
-    // up to 200 AFTER distributing grow would overflow the row by 50.
+    // up to 200 after distributing grow would overflow the row by 50.
     const row = try eng.add_node(.{
         .flex_direction = .row,
         .flex_wrap = .wrap,
@@ -1988,7 +1988,7 @@ test "flex grow is capped by max_width" {
     defer eng.deinit();
 
     // A bare grow child in a 200px row would fill to 200, but max_width=80 caps
-    // it: the box AND its child-layout track stay 80 (a lone wrapped card whose
+    // it: the box and its child-layout track stay 80 (a lone wrapped card whose
     // header row must not spill its icon past the clamped width).
     const row = try eng.add_node(.{
         .flex_direction = .row,

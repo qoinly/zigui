@@ -69,7 +69,7 @@ pub fn Views(comptime State: type) type {
         titlebar: ?*const fn (*Frame, State) *node.Node = null,
         // null return = nothing floating this frame (so the body stays interactive).
         overlay: ?*const fn (*Frame, State) ?*node.Node = null,
-        // Non-modal top layer above the overlay (toasts, hover tooltips). NEVER
+        // Non-modal top layer above the overlay (toasts, hover tooltips). Never
         // blocks body hover - it renders last and leaves block_hover untouched.
         hud: ?*const fn (*Frame, State) ?*node.Node = null,
     };
