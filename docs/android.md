@@ -508,8 +508,8 @@ _ = zigui.androidApk(b, .{
   `pg_confs` (a class native code loads with `load_app_class`, a method it calls), as do
   each library's `proguard.txt` and `-dontwarn` for classes a library names but doesn't
   ship. R8 renames what it may, so a release stack trace needs its mapping: it is
-  installed beside the APK as `<out_name without .apk>.mapping.txt` (for `dover.apk`,
-  `zig-out/bin/dover.mapping.txt`); `retrace` from the SDK's cmdline-tools reads it.
+  installed beside the APK as `<out_name without .apk>.mapping.txt` (for `app.apk`,
+  `zig-out/bin/app.mapping.txt`); `retrace` from the SDK's cmdline-tools reads it.
 
 ### Calling the app's Java
 

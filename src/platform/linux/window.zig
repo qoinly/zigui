@@ -246,7 +246,7 @@ pub fn save_file(opts: types.FilePickerOptions, out_buf: []u8) []const u8 {
 }
 
 // 0.16's std has no process.run over the blocking Io and no posix fork/exec, so shell
-// out with a direct libc fork/exec (Dover links libc). The child only calls
+// out with a direct libc fork/exec (the app links libc). The child only calls
 // async-signal-safe dup2/close/execvp before exec, so it is safe after GPU init.
 extern "c" fn fork() std.c.pid_t;
 extern "c" fn execvp(file: [*:0]const u8, argv: [*:null]const ?[*:0]const u8) c_int;

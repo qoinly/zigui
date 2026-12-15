@@ -83,8 +83,8 @@ one after the other. With no `{type}` step left to reach, the rest is never type
 says so:
 
 ```sh
-ZIGUI_TYPE_WAIT_MS=5000 ZIGUI_TYPE='const id = dover.uu{enter}.v4();{enter}' ./app
-adb shell "setprop debug.zigui.type 'dover.uu{enter}.v4();'"   # Android, before launch
+ZIGUI_TYPE_WAIT_MS=5000 ZIGUI_TYPE='const id = lib.uu{enter}.v4();{enter}' ./app
+adb shell "setprop debug.zigui.type 'lib.uu{enter}.v4();'"   # Android, before launch
 SIMCTL_CHILD_ZIGUI_TYPE='...' xcrun simctl launch ...          # iOS
 ```
 

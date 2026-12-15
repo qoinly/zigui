@@ -448,8 +448,8 @@ fn wm_class_value(app_id: []const u8, buf: *[2 * (types.MAX_APP_ID + 1)]u8) []co
 
 test "WM_CLASS holds the app id as instance and class, each NUL-terminated" {
     var buf: [2 * (types.MAX_APP_ID + 1)]u8 = undefined;
-    const named = wm_class_value("app.usedover.dover", &buf);
-    try std.testing.expectEqualStrings("app.usedover.dover\x00app.usedover.dover\x00", named);
+    const named = wm_class_value("com.example.app", &buf);
+    try std.testing.expectEqualStrings("com.example.app\x00com.example.app\x00", named);
     try std.testing.expectEqualStrings("zigui\x00zigui\x00", wm_class_value("", &buf));
     const long: [types.MAX_APP_ID + 9]u8 = @splat('y');
     try std.testing.expectEqual(2 * types.MAX_APP_ID + 2, wm_class_value(&long, &buf).len);

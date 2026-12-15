@@ -264,7 +264,7 @@ test "read: whatever the encoder writes reads back, at every level and many size
 
 test "read: flipped modules up to what the level corrects still read" {
     var m: Matrix = .{};
-    const text = "dover:join:AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdEfGhIjKlMnOpQr";
+    const text = "myapp:join:AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdEfGhIjKlMnOpQr";
     try encode.encode(text, .{ .ecl = .m }, &m);
     var prng = std.Random.DefaultPrng.init(3);
     const r = prng.random();

@@ -260,7 +260,7 @@ test "material list: tiles, a section and both switches build" {
         const t = &th;
         const plain = tile(a, t, .{ .title = "Theme", .icon = .eclipse, .value = "Dark" });
         const on = toggle(a, t, true);
-        const two = tile(a, t, .{ .title = "Dover Dark", .subtitle = "Dark", .trailing = on });
+        const two = tile(a, t, .{ .title = "Night Mode", .subtitle = "Dark", .trailing = on });
         const off = tile(a, t, .{ .title = "Send cookies", .trailing = toggle(a, t, false) });
         try std.testing.expect(plain.style.height.px == ROW_H);
         try std.testing.expect(two.style.height == .auto);

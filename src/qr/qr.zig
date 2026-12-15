@@ -149,7 +149,7 @@ fn reads(text: []const u8, s: Scene, seed: u64) !void {
     std.debug.assert(got.len == text.len);
 }
 
-const payload = "dover:join:v1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygp" ++
+const payload = "myapp:join:v1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygp" ++
     "KissLS4vMDEyMzQ1Njc4OTo7PD0-P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2Rl";
 
 test "decode: upright symbols of every size read" {

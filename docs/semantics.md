@@ -296,7 +296,7 @@ Access, `uiautomator`, the Accessibility Scanner. So does a service that is no r
 on and reads the screen now and then (an automation app, say): each read keeps the tree on for
 30 s, and it stays on while the reads keep coming. On the phone emulator that costs the frames
 that draw 23 to 33 µs each (median; 54 µs at the 95th percentile), building and diffing 8 to 16
-elements in a ReleaseSmall Dover; an idle window draws nothing and pays nothing.
+elements in a ReleaseSmall app; an idle window draws nothing and pays nothing.
 `adb shell uiautomator dump --compressed /sdcard/u.xml` lists what TalkBack gets; the first call
 turns the tree on, so run it twice.
 

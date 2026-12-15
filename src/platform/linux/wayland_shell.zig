@@ -2193,8 +2193,8 @@ fn app_id_z(id: []const u8, buf: *[types.MAX_APP_ID + 1]u8) [*:0]const u8 {
 
 test "the app id reaches the protocol NUL-terminated, cut to the cap, never empty" {
     var buf: [types.MAX_APP_ID + 1]u8 = undefined;
-    const named = std.mem.span(app_id_z("app.usedover.dover", &buf));
-    try std.testing.expectEqualStrings("app.usedover.dover", named);
+    const named = std.mem.span(app_id_z("com.example.app", &buf));
+    try std.testing.expectEqualStrings("com.example.app", named);
     try std.testing.expectEqualStrings("zigui", std.mem.span(app_id_z("", &buf)));
     const long: [types.MAX_APP_ID + 10]u8 = @splat('x');
     try std.testing.expectEqual(types.MAX_APP_ID, std.mem.span(app_id_z(&long, &buf)).len);
