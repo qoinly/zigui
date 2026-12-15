@@ -1,7 +1,7 @@
 // Window-level display properties: keep-screen-on, the status-bar icon tint, and
 // immersive (hide the system bars). All three live only on the Java window /
 // insets controller, reached through JNI on the activity (the safe_insets pattern).
-// Calls run on the paint thread, which for a NativeActivity IS the UI thread, so
+// Calls run on the paint thread, which for a NativeActivity is the UI thread, so
 // the window mutations are on the thread the framework requires. Each setter caches
 // its last applied value and hops into JNI only on a real change.
 
@@ -10,8 +10,8 @@ const jni = @import("../jni.zig");
 
 // WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON.
 const FLAG_KEEP_SCREEN_ON: jni.jint = 0x00000080;
-// WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS - a LIGHT status-bar
-// background, i.e. DARK icons (for a light app); cleared = light icons (dark app).
+// WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS: a light status-bar
+// background, so dark icons (for a light app); cleared = light icons (dark app).
 const APPEARANCE_LIGHT_STATUS_BARS: jni.jint = 0x00000008;
 // WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE - hidden bars peek
 // back on an edge swipe, the standard immersive gesture.

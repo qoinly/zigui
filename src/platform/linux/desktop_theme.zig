@@ -33,7 +33,7 @@ var g_accent: ?color.Rgba = null;
 var g_layout_resolved = false;
 var g_layout: CaptionLayout = default_layout;
 
-// kinds[0..count] in VISUAL left-to-right order on the band's right cluster.
+// kinds[0..count] in visual left-to-right order on the band's right cluster.
 pub const CaptionKind = enum { minimize, maximize, close };
 pub const CaptionLayout = struct { kinds: [3]CaptionKind, count: u8 };
 

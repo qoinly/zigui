@@ -1,4 +1,4 @@
-// run_forever owns a poll loop over the display fd: protocol listeners AND the
+// run_forever owns a poll loop over the display fd: protocol listeners and the
 // display-link ticks all run on this one thread, so rendering stays
 // single-threaded - the same contract the Windows message loop keeps.
 
@@ -21,7 +21,7 @@ const POLLNVAL: i16 = 32;
 
 // Set when the display server went away under the running app (the compositor or X server
 // exited or crashed): run_forever then returns instead of polling a dead socket, which reports
-// readable at once forever and spun a core at 100%. App.run turns it into error.DisplayLost.
+// readable at once forever and would spin a core. App.run turns it into error.DisplayLost.
 pub var display_lost: bool = false;
 
 fn lose_display(server: []const u8, code: i32, revents: i16) void {
@@ -43,13 +43,12 @@ fn hung_up(fd: pollfd) bool {
 const TICK_MS: c_int = 8;
 
 // Adaptive idle poll (X11 and Wayland). When enabled (default) the loop sleeps up to
-// `g_idle_cap_ms` between wakeups while nothing animates, instead of the fixed
-// TICK_MS — cutting idle wakeups from ~125/s to a few/s. An active animation still
-// polls at TICK_MS for vsync-rate frames, and a scheduled redraw (caret blink,
-// resource meter) is honoured within the cap. X11 autorepeat is server-side, so a
-// held key still wakes the poll via its fd; Wayland's is the client's, so the
-// sleep is cut short at the next repeat (wayland_timeout). Runtime-settable via set_idle_poll; the
-// interval is floored so it can never be tuned into a busy-spin.
+// `g_idle_cap_ms` between wakeups while nothing animates instead of the fixed TICK_MS,
+// so an idle window wakes a few times a second rather than ~125. An animation still
+// polls at TICK_MS, and a scheduled redraw (caret blink) is honoured within the cap.
+// X11 autorepeat is server-side, so a held key still wakes the poll via its fd;
+// Wayland's is the client's, so the sleep is cut short at the next repeat
+// (wayland_timeout). The interval is floored so it can never become a busy-spin.
 const IDLE_CAP_FLOOR_MS: c_int = 32;
 const IDLE_CAP_CEIL_MS: c_int = 10_000;
 var g_adaptive_poll: bool = true;

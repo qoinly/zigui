@@ -74,7 +74,7 @@ fn vsync_loop(token: usize) void {
         // During the modal resize/move loop, WM_SIZE drives paint synchronously
         // on the GUI thread; a posted WM_VSYNC outranks input in GetMessage and
         // would starve the mouse-moves the resize depends on. So instead of
-        // posting, keep pacing on DwmFlush and PUBLISH each vblank's timestamp:
+        // posting, keep pacing on DwmFlush and publish each vblank's timestamp:
         // the WM_SIZE handler gates its paints on it (at most one per vblank),
         // which locks the resize cadence to the compositor clock at any refresh
         // rate. Resume normal posting once the drag ends.

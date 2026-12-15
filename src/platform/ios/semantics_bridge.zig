@@ -47,8 +47,8 @@ extern "c" var UIAccessibilityTraitSearchField: u64;
 extern "c" fn dlsym(handle: ?*anyopaque, symbol: [*:0]const u8) ?*anyopaque;
 
 // UIKit has no public trait for a text field that is not a UITextField. This bit is UIKit's own
-// text-entry trait (WebKit sets it on its fields); VoiceOver then says "text field" (verified:
-// the simulator's accessibility tree reports AXTextField for it).
+// text-entry trait (WebKit sets it on its fields); VoiceOver then says "text field" (the
+// simulator's accessibility tree reports AXTextField for it).
 const trait_text_entry: u64 = 1 << 18;
 
 // RTLD_DEFAULT on Darwin.
@@ -86,7 +86,7 @@ var g_pool_ids: [semantics.max_elements]u32 = undefined;
 var g_pool_objects: [semantics.max_elements]Id = undefined;
 var g_pool_len: u16 = 0;
 
-// ---- the contract semantics.zig calls ----------------------------------------------------
+// The contract semantics.zig calls.
 
 pub fn attach(st: *State) void {
     std.debug.assert(st.paint != null);
@@ -146,7 +146,7 @@ fn publish_field() void {
     UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, target);
 }
 
-// ---- installed on the Metal view ---------------------------------------------------------
+// Installed on the Metal view.
 
 pub fn add_view_methods(cls: objc.Class) void {
     const elements = objc.sel("accessibilityElements");
@@ -269,7 +269,7 @@ fn element_object(id: u32) ?Id {
     return null;
 }
 
-// ---- ZiguiSemanticsElement ---------------------------------------------------------------
+// ZiguiSemanticsElement.
 
 fn make_element(view: Id, e: *const Element) ?Id {
     std.debug.assert(e.id != 0);
@@ -494,7 +494,7 @@ fn did_focus(self: Id, _: Sel) callconv(.c) void {
     if (!e.visible()) _ = act(self, .show);
 }
 
-// ---- status and helpers ------------------------------------------------------------------
+// Status and helpers.
 
 fn assistive_running() bool {
     return UIAccessibilityIsVoiceOverRunning() or UIAccessibilityIsSwitchControlRunning();

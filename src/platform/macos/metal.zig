@@ -128,7 +128,7 @@ const MTLRegion = extern struct {
 };
 
 // Quads and glyphs a frame starts with room for. A frame that needs more grows its buffer to
-// the next power of two, up to the ceiling, instead of skipping a batch (which blanked a
+// the next power of two, up to the ceiling, instead of skipping a batch (which would blank a
 // large view); only past the ceiling does a batch still drop for the frame.
 const MAX_QUADS: u32 = 1024;
 const MAX_SPRITES: u32 = 4096;
@@ -286,7 +286,7 @@ fn frame_completed(block: *const objc.Block, command_buffer: Id) callconv(.c) vo
 
 // After a second or so with nothing presented, the compositor can drop the next frames
 // (presentedTime 0) for about 50 ms. With nothing drawn after them, what they showed (a typed key)
-// stayed off screen until the next input, so a window whose present was dropped draws again, at
+// would stay off screen until the next input, so a window whose present was dropped draws again, at
 // most present_retries_max times in a row without one of its own shown: a hidden window that
 // shows none stops soon. Each window counts in a slot of its own, which its drawables carry as a
 // tag: a present landing after its window closed bumps a free slot, never freed memory.
@@ -562,8 +562,7 @@ pub const Renderer = struct {
 
     // The device is objc.Id, erased to *anyopaque only because the cross-platform
     // renderer facade forces one get_device signature (Windows returns an
-    // ID3D11Device here). device_from_opaque is the sanctioned inverse - the one
-    // way to round-trip the handle back to its real type.
+    // ID3D11Device here). device_from_opaque turns it back into its real type.
     pub fn get_device(self: *Renderer) *anyopaque {
         return @ptrCast(self.device);
     }
@@ -988,7 +987,7 @@ pub const Renderer = struct {
                 self.backdrop(command_buffer, off, scene, split3, atlas2, clear_color, key) orelse
                 return;
             drawn_key = key;
-            // Top strip re-blits the UNBLURRED backdrop so the title bar stays
+            // Top strip re-blits the unblurred backdrop so the title bar stays
             // crisp above the modal (scissor is pixels, top-left origin).
             const enc2 = self.begin_pass(command_buffer, texture, clear_color) orelse return;
             self.encode_blit(enc2, blurred);
@@ -1348,7 +1347,7 @@ pub const Renderer = struct {
     }
 
     // The scene past the backdrop split, each frost drawn where it fell in the draw order:
-    // a menu's glass covers a bar drawn before it, where drawing every frost up front let
+    // a menu's glass covers a bar drawn before it, where drawing every frost up front would let
     // the bar's items show through.
     fn encode_with_frosts(
         self: *Renderer,

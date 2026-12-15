@@ -64,7 +64,7 @@ const EFD_NONBLOCK: c_int = 0o4000;
 var g_wake_fd = std.atomic.Value(c_int).init(-1);
 
 // The loop's wake fd, made on first use by the loop's own thread; -1 when eventfd failed,
-// and the loop then picks completions up at its idle interval as before.
+// and the loop then picks completions up at its idle interval.
 pub fn wake_fd() c_int {
     const have = g_wake_fd.load(.acquire);
     if (have >= 0) return have;

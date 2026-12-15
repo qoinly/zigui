@@ -1,5 +1,5 @@
 // AccessibilityService control: inject gestures and read the foreground node tree.
-// The service (ZiguiAccessibilityService) is OPTIONAL: native calls its static methods
+// The service (ZiguiAccessibilityService) is optional: native calls its static methods
 // directly, so an app that does not bundle the service carries none of this code and
 // every call here no-ops. request_enable opens the system settings where the user
 // toggles the service on - an app cannot enable it itself.

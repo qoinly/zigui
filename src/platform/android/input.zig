@@ -97,8 +97,7 @@ fn dispatch(event: *native.AInputEvent) bool {
     const etype = native.AInputEvent_getType(event);
     std.debug.assert(etype > 0);
     // Keys stay unhandled so Back reaches the activity's back callback exactly once, on its
-    // key up. Taking the key down here as well popped two routes for one press whenever
-    // this queue saw it.
+    // key up. Taking the key down here as well would pop two routes for one press.
     if (etype != native.AINPUT_EVENT_TYPE_MOTION) return false;
     const d = custom_shell.mouse_dispatch() orelse return false;
     const scale = custom_shell.surface_scale();

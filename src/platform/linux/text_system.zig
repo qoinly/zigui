@@ -23,7 +23,7 @@ pub fn set_ligatures(on: bool) void {
     hb.disable_liga = !on;
 }
 
-// Register a bundled font FILE (process-global) so it matches by its family name.
+// Register a bundled font file (process-global) so it matches by its family name.
 pub fn register_app_font(path: []const u8) bool {
     var buf: [4096]u8 = undefined;
     if (path.len >= buf.len) return false;

@@ -1,5 +1,5 @@
 // The shell vocabulary shared by the Wayland and X11 backends and the
-// dispatcher that fronts them: callback structs must be ONE type across all
+// dispatcher that fronts them: callback structs must be one type across all
 // three or every registration would need a per-call conversion.
 
 const input = @import("../../input.zig");

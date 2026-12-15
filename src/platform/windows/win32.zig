@@ -695,7 +695,7 @@ pub const DWMWA_WINDOW_CORNER_PREFERENCE: DWORD = 33;
 pub const DWMWA_BORDER_COLOR: DWORD = 34;
 pub const DWMWCP_ROUND: u32 = 2;
 
-// COLORREF byte order is BGR (0x00BBGGRR), not RGB - the surprising part.
+// COLORREF byte order is BGR (0x00BBGGRR), not RGB.
 pub fn rgb_to_colorref(r: f32, g: f32, b: f32) COLORREF {
     const ri: u32 = @intFromFloat(@max(0.0, @min(1.0, r)) * 255.0);
     const gi: u32 = @intFromFloat(@max(0.0, @min(1.0, g)) * 255.0);
@@ -713,7 +713,7 @@ pub fn make_int_resource(id: u16) ResourceName {
     return @ptrFromInt(@as(usize, id));
 }
 
-// Comptime UTF-8 -> UTF-16LE literal for class/window names passed to the W APIs.
+// Comptime UTF-8 to UTF-16LE literal for class/window names passed to the W APIs.
 pub fn L(comptime s: []const u8) LPCWSTR {
     return std.unicode.utf8ToUtf16LeStringLiteral(s);
 }

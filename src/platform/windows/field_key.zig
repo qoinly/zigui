@@ -366,7 +366,7 @@ test "words stop at URL punctuation and spaces" {
     try testing.expectEqual(@as(usize, 19), word_left(s, 25)); // "alpha"
     try testing.expectEqual(@as(usize, 0), word_left(s, 3));
     try testing.expectEqual(@as(usize, 8), word_right(s, 0)); // past "https://"
-    try testing.expectEqual(@as(usize, 25), word_right(s, 19)); // "alpha=" -> "one"
+    try testing.expectEqual(@as(usize, 25), word_right(s, 19)); // "alpha=" to "one"
     try testing.expectEqual(s.len, word_right(s, 29));
     try testing.expectEqual(@as(usize, 0), word_left(s, 0));
 }

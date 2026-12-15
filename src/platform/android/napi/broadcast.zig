@@ -1,7 +1,7 @@
 // Broadcast subscription: receive system/app broadcasts the app subscribes to. The
 // shipped receivers forward each onReceive (the action + the intent extras as a Java
 // String[] of alternating key, value, with SMS decoded to address/body and the data
-// URI under "data") here. A context-registered receiver delivers on the app's MAIN
+// URI under "data") here. A context-registered receiver delivers on the app's main
 // thread (the paint thread), so the foreground store is single-threaded and needs no
 // atomic publish; the static receiver runs headless and only dispatches.
 

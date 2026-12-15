@@ -290,7 +290,7 @@ fn custom_body_mouse_down_imp(self: Id, _: Sel, event: Id) callconv(.c) void {
     const lx: f32 = @floatCast(loc.x);
     const ly: f32 = @floatCast(loc.y);
     // A press on the title-band background (not over a titlebar control) belongs to
-    // AppKit: it owns window drag AND the double-click zoom/minimize the system
+    // AppKit: it owns window drag and the double-click zoom/minimize the system
     // preference selects. Our full-size body view would otherwise swallow both.
     // Fullscreen has no window to drag or zoom: a kept band is plain app content there.
     if (g_titlebar_band_h > 0 and ly < g_titlebar_band_h and !window_is_fullscreen(self)) {
@@ -1301,13 +1301,13 @@ fn ensure_field(content_view: Id, secure: bool) ?Id {
     return f;
 }
 
-// (x,y,w,h) are content-view flipped coords = renderer points. Re-seeds the text
-// only when the active field changes (id / secure), so live typing isn't
-// clobbered each frame.
 // The line fragment padding of a text field's cell: how far inside its frame its text starts
 // and ends.
 const FIELD_TEXT_INSET: CGFloat = 2;
 
+// (x,y,w,h) are content-view flipped coords = renderer points. Re-seeds the text
+// only when the active field changes (id / secure), so live typing isn't
+// clobbered each frame.
 pub fn show_text_field(
     handle: CustomShellHandle,
     x: f32,
@@ -1488,7 +1488,7 @@ pub fn set_field_intercept(on: bool) void {
 fn field_do_command_imp(_: Id, _: Sel, control: Id, _: Id, command: Sel) callconv(.c) bool {
     std.debug.assert(@intFromPtr(command) != 0);
     const taken = field_command(command);
-    // The app reads the key on its next frame, and a focused field no longer redraws every
+    // The app reads the key on its next frame, and a focused field does not redraw every
     // frame: wake its window now, or the key waits for the backstop and a fast repeat is lost.
     if (taken) wake_field_window(control);
     return taken;
@@ -1658,7 +1658,7 @@ pub fn text_field_caret() usize {
 
 // The caret's window-abs rect (renderer points, top-left origin) for anchoring a popup.
 // firstRectForCharacterRange: is in screen coords; convert through the window into the
-// flipped content view, whose coordinate system IS renderer points.
+// flipped content view, whose coordinate system is renderer points.
 pub fn text_field_caret_rect() ?[4]f32 {
     const f = (if (g_active_secure) g_secure_field else g_field) orelse return null;
     const editor = objc.msg_send(?Id, f, "currentEditor", .{}) orelse return null;
@@ -1715,7 +1715,7 @@ var g_recolor_hash: u64 = 0;
 
 // Live per-token coloring for the focused (non-secure) native editor: recolors the
 // field editor's textStorage each frame and applies a mono font, so a single-line
-// input highlights its {{var}} tokens WHILE the user types (the NSTextField draws
+// input highlights its {{var}} tokens while the user types (the NSTextField draws
 // the text itself, so the kit's overlay path can't reach it). Everything allocated
 // here is autoreleased and drained by a per-frame pool, so nothing is cached across
 // frames (a cached NSColor/NSFont without an explicit retain would be a UAF).

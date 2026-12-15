@@ -1,5 +1,5 @@
 // Keysym-to-KeyEvent translation shared by the Wayland and X11 arms. Both
-// feed xkbcommon the same way (keycode = evdev + 8, which IS the X11 core
+// feed xkbcommon the same way (keycode = evdev + 8, which is the X11 core
 // keycode), so the navigation table and the ctrl-folding rule live once.
 
 const std = @import("std");
@@ -24,7 +24,7 @@ pub const KEY_LEFTMETA: u32 = 125;
 pub const KEY_RIGHTMETA: u32 = 126;
 
 // Left/right modifiers tracked from the raw evdev stream itself; xkb only
-// folds them, and the remote needs the sides apart (the input.Mods contract).
+// folds them, and raw input capture needs the sides apart (the input.Mods contract).
 pub fn update_raw_mods(
     mods: *input.Mods,
     key: u32,

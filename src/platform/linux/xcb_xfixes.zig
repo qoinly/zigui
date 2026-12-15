@@ -1,5 +1,5 @@
 // libxcb-xfixes binding for selection-owner notifications: the only way an
-// X11 client hears about ANOTHER client taking the clipboard (the core
+// X11 client hears about another client taking the clipboard (the core
 // protocol only tells the previous owner). dlopen like the other bindings.
 
 const std = @import("std");

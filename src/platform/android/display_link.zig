@@ -1,6 +1,5 @@
 // Android vsync source: AChoreographer posts a frame callback that fires once
-// on the next display refresh, so re-posting from inside it is the run loop -
-// the same shape the standalone vsync example proved (12b8066). It fronts the
+// on the next display refresh, so re-posting from inside it is the run loop. It fronts the
 // cross-platform DisplayLink surface (init/start/stop/deinit) so start_paint_loop
 // drives Android exactly as it drives the desktop links.
 //

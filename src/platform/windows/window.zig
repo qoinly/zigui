@@ -294,7 +294,7 @@ fn run_file_dialog(opts: types.FilePickerOptions, out_buf: []u8, save: bool) []c
 
     const ok = if (save) win32.GetSaveFileNameW(&ofn) else win32.GetOpenFileNameW(&ofn);
     // FALSE covers both a cancel and a dialog error (CommDlgExtendedError() != 0);
-    // either way there is no path, which is exactly the "" contract.
+    // either way there is no path, so the result is "".
     if (ok == 0) return "";
     const len = std.mem.indexOfScalar(u16, &file_w, 0) orelse return "";
     if (len == 0) return "";

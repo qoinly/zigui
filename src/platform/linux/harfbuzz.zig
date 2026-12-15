@@ -70,7 +70,7 @@ pub const METRICS_TAG_X_HEIGHT: u32 = tag('x', 'h', 'g', 't');
 
 pub const Feature = extern struct { tag: u32, value: u32, start: c_uint, end: c_uint };
 
-// Turn OFF ligatures + contextual alternates when set. A monospace editor lays
+// Turn off ligatures + contextual alternates when set. A monospace editor lays
 // text on a fixed column grid, so a "=>" ligature would collapse two cells into
 // one glyph and desync the caret. Switching it moves text_system.shaping_epoch,
 // so cached lines and layouts shape again. Default false = HarfBuzz's normal (ligatures on).

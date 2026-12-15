@@ -1,6 +1,5 @@
-// libwayland-client binding (the objc.zig / win32.zig analogue). The library is
-// loaded with dlopen at runtime - the d3dcompiler_47 precedent - so consumers
-// need the distro runtime .so.0 only, never the -dev package. Interface tables
+// libwayland-client binding. The library is loaded with dlopen at runtime, so
+// consumers need the distro runtime .so.0 only, never the -dev package. Interface tables
 // are hand-built static data instead of wayland-scanner output: libwayland only
 // reads them to marshal requests and demarshal events, so exact copies of the
 // XML message lists work and keep the build free of codegen.
@@ -94,8 +93,6 @@ fn load() Error!void {
     g_loaded = true;
     std.debug.assert(g_loaded);
 }
-
-// ---- interface tables (request/event lists copied from the protocol XML) ----
 
 // Eight null slots cover the widest all-scalar message below; libwayland reads
 // one entry per argument, so a shared oversized row is safe.
@@ -494,9 +491,8 @@ pub const xdg_toplevel_interface: wl_interface = .{
     },
 };
 
-// ---- connection (process singleton: one Wayland display per process, the
-// windows loop.zig pattern; callbacks have no instance to thread state through) ----
-
+// A process singleton: one Wayland display per process, and the callbacks have
+// no instance to thread state through.
 pub const Connection = struct {
     display: ?*wl_display = null,
     compositor: ?*wl_proxy = null,
@@ -512,7 +508,7 @@ pub const Connection = struct {
 
 pub var conn: Connection = .{};
 var g_registry: ?*wl_proxy = null;
-// Mirrors windows loop.zig quitting: set by the close path, read by run_forever.
+// Set by the close path, read by run_forever.
 pub var quit_requested: bool = false;
 
 pub const WL_SHM_FORMAT_XRGB8888: u32 = 1;
@@ -554,8 +550,6 @@ const SHM_BIND_VERSION: u32 = 1;
 const WM_BASE_BIND_VERSION: u32 = 1;
 const SEAT_BIND_VERSION: u32 = 5;
 const OUTPUT_BIND_VERSION: u32 = 4;
-
-// ---- outputs (display enumeration) ----
 
 pub const MAX_OUTPUTS: u32 = 16;
 const WL_OUTPUT_MODE_CURRENT: u32 = 1;
@@ -893,8 +887,6 @@ fn on_wm_base_ping(data: ?*anyopaque, wm_base: ?*wl_proxy, serial: u32) callconv
     marshal(wm_base.?, XDG_WM_BASE_PONG, &args);
 }
 
-// ---- typed request wrappers ----
-
 pub fn compositor_create_surface() ?*wl_proxy {
     std.debug.assert(g_loaded);
     const compositor = conn.compositor orelse return null;
@@ -1090,11 +1082,10 @@ pub fn display_fd() i32 {
     return @intCast(fns.wl_display_get_fd(conn.display.?));
 }
 
-// The poll-loop read protocol: prepare_read fails while events are queued, so
-// drain first; the caller then polls the fd and finishes with read or cancel.
-// Prepares to read the display fd, first dispatching what is already queued: events another
-// reader (Vulkan WSI, a clipboard roundtrip) pulled off the socket. Returns how many it
-// dispatched, so the loop can tick before it sleeps; null when the compositor hung up.
+// prepare_read fails while events are queued, so this first dispatches what another reader
+// (Vulkan WSI, a clipboard roundtrip) pulled off the socket; the caller then polls the fd and
+// finishes with read or cancel. Returns how many it dispatched, so the loop can tick before it
+// sleeps; null when the compositor hung up.
 pub fn prepare_read() ?u32 {
     std.debug.assert(g_loaded);
     const display = conn.display.?;
@@ -1126,8 +1117,6 @@ pub fn cancel_read() void {
     std.debug.assert(g_loaded);
     fns.wl_display_cancel_read(conn.display.?);
 }
-
-// ---- pointer constraints + relative pointer (grab) ----
 
 pub const zwp_locked_pointer_v1_interface: wl_interface = .{
     .name = "zwp_locked_pointer_v1",
@@ -1268,8 +1257,6 @@ pub fn relative_pointer_destroy(relative: *wl_proxy) void {
     std.debug.assert(g_loaded);
     marshal_destructor(relative, ZWP_RELATIVE_POINTER_DESTROY);
 }
-
-// ---- data device (clipboard) ----
 
 pub const wl_data_offer_interface: wl_interface = .{
     .name = "wl_data_offer",

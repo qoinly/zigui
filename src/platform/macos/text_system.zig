@@ -30,7 +30,7 @@ const CFRange = c.CFRange;
 
 const MAX_GLYPHS_PER_RUN: usize = 256;
 
-// Register a bundled font FILE (process scope) so CTFontCreateWithName resolves it
+// Register a bundled font file (process scope) so CTFontCreateWithName resolves it
 // by the family name in its name table.
 pub fn register_app_font(path: []const u8) bool {
     const url = c.CFURLCreateFromFileSystemRepresentation(null, path.ptr, @intCast(path.len), 0) orelse
@@ -224,7 +224,7 @@ pub const MacTextSystem = struct {
         const run_count = c.CFArrayGetCount(glyph_runs);
         std.debug.assert(run_count >= 0);
 
-        // Each run stores a slice INTO glyph_buffer, so a later run's append must
+        // Each run stores a slice into glyph_buffer, so a later run's append must
         // not realloc and dangle an earlier run's slice (multi-run = font-fallback
         // lines). Reserve the whole line's glyphs up front so no append moves it.
         var total_glyphs: usize = 0;
@@ -322,7 +322,7 @@ pub const MacTextSystem = struct {
     fn get_or_register_font(self: *Self, font: CTFontRef) FontId {
         // PostScript name is size-independent, so dedup off the original font and
         // only pay the normalized CTFontCreateCopyWithAttributes copy on a miss.
-        // (The old pointer-equality loop never matched - the copy was fresh each call.)
+        // Pointer equality would never match: the copy is fresh each call.
         const font_name = c.CTFontCopyPostScriptName(font);
         if (font_name != null) {
             defer c.CFRelease(font_name);

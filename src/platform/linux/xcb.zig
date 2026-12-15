@@ -457,10 +457,8 @@ pub fn create_window(id: u32, width: u16, height: u16, back_pixel: u32) void {
     std.debug.assert(width > 0);
     std.debug.assert(height > 0);
     // Value order follows the mask's bit order: BACK_PIXEL, BIT_GRAVITY, EVENT_MASK.
-    // NorthWest bit gravity keeps the drawn pixels in place when the window is resized; the
-    // default (Forget) has the server clear the whole window to back_pixel on every resize step,
-    // so a live resize showed an empty window until the next frame landed. Now only newly
-    // exposed edges get back_pixel.
+    // NorthWest bit gravity keeps the drawn pixels in place on resize, so only newly exposed
+    // edges get back_pixel; the default (Forget) clears the whole window on every resize step.
     const values = [_]u32{
         back_pixel,
         GRAVITY_NORTH_WEST,

@@ -36,7 +36,7 @@ fn wake_reply(_: *objc.Block, _: usize) callconv(.c) void {
     cs.request_redraw();
 }
 
-// --- camera / microphone (AVCaptureDevice) ---
+// Camera and microphone (AVCaptureDevice).
 
 fn av_media(k: Kind) []const u8 {
     return if (k == .camera) "vide" else "soun";
@@ -66,7 +66,7 @@ fn av_request(k: Kind) void {
     objc.msg_send(void, cls, "requestAccessForMediaType:completionHandler:", .{ m, &g_wake_block });
 }
 
-// --- photos (PHPhotoLibrary) ---
+// Photos (PHPhotoLibrary).
 
 // PHAuthorizationStatus 0 notDetermined / 1 restricted / 2 denied / 3 authorized / 4 limited.
 fn map_ph(s: objc.NSInteger) u8 {
@@ -88,7 +88,7 @@ fn photo_request() void {
     objc.msg_send(void, cls, "requestAuthorization:", .{&g_wake_block});
 }
 
-// --- notifications (UNUserNotificationCenter) ---
+// Notifications (UNUserNotificationCenter).
 
 // UNAuthorizationStatus 0 notDetermined / 1 denied / 2 authorized / 3 provisional / 4 ephemeral.
 fn map_un(s: objc.NSInteger) u8 {
@@ -136,7 +136,7 @@ fn notif_request() void {
     objc.msg_send(void, c, sel, .{ opts, &g_nr_block });
 }
 
-// --- location (CLLocationManager) ---
+// Location (CLLocationManager).
 
 var g_loc_mgr: ?Id = null;
 var g_loc_delegate: ?Id = null;
@@ -182,7 +182,7 @@ fn loc_request() void {
     objc.msg_send(void, m, "requestWhenInUseAuthorization", .{});
 }
 
-// --- facade ---
+// The facade's entry points.
 
 pub fn status_code(name: []const u8) u8 {
     return switch (kind_of(name)) {

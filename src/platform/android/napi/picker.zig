@@ -114,10 +114,9 @@ pub fn on_native_cancel() void {
     background.nudge();
 }
 
-// --- save (ACTION_CREATE_DOCUMENT) ---------------------------------------------------
-// save_file hands over a path the app wrote; save_bytes hands over the bytes themselves.
-// ZiguiActivity writes either to the user-chosen location (a content:// the native side
-// can't open), then reports the outcome through on_native_save.
+// Saving (ACTION_CREATE_DOCUMENT): save_file hands over a path the app wrote; save_bytes
+// hands over the bytes themselves. ZiguiActivity writes either to the user-chosen location
+// (a content:// the native side can't open), then reports the outcome through on_native_save.
 var g_save_pending: bool = false;
 var g_save_outcome: ?SaveOutcome = null;
 

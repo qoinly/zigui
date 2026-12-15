@@ -68,7 +68,7 @@ void main() {
     float border_blend = smoothstep(-0.5, 0.5, inner_dist);
 
     // Dashed border: drop the border in the dash gaps. The dash coordinate is a
-    // CONTINUOUS clockwise arc length around the whole perimeter (top-centre = 0),
+    // continuous clockwise arc length around the whole perimeter (top-centre = 0),
     // so dashes flow through the corners instead of each edge phasing on its own.
     if (v_border_dash.x > 0.0) {
         float hw = half_size.x;

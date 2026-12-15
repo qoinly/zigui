@@ -72,7 +72,6 @@ var g_titlebar_height: f32 = 37;
 var g_cursor: CursorKind = .default;
 pub var quit_requested: bool = false;
 
-// ---- pointer state ----
 var g_pointer_focus: ?*X11Window = null;
 var g_keyboard_focus: ?*X11Window = null;
 var g_pointer_x: f32 = 0;
@@ -82,7 +81,6 @@ var g_shift_down: bool = false;
 var g_hover_caption: CaptionButton = .none;
 var g_pressed_caption: CaptionButton = .none;
 
-// ---- keyboard state (xkbcommon over core keycodes) ----
 var g_xkb_context: ?*xkb.Context = null;
 var g_xkb_keymap: ?*xkb.Keymap = null;
 var g_xkb_state: ?*xkb.State = null;
@@ -90,7 +88,7 @@ var g_mod_shift: u32 = xkb.MOD_INVALID;
 var g_mod_ctrl: u32 = xkb.MOD_INVALID;
 var g_mod_alt: u32 = xkb.MOD_INVALID;
 
-// ---- cursor state (glyphs from the core cursor font, created lazily) ----
+// Glyphs from the core cursor font, created lazily.
 var g_cursor_font: u32 = 0;
 var g_cursors: [4]u32 = .{ 0, 0, 0, 0 };
 var g_applied_cursor: CursorKind = .default;
@@ -123,7 +121,7 @@ var g_atom_text: u32 = 0;
 var g_atom_password_hint: u32 = 0;
 var g_atom_clip_prop: u32 = 0;
 
-// ---- XDND (drag-and-drop of files onto the window) ----
+// XDND: files dragged onto the window.
 var g_atom_xdnd_aware: u32 = 0;
 var g_atom_xdnd_enter: u32 = 0;
 var g_atom_xdnd_position: u32 = 0;
@@ -144,7 +142,6 @@ var g_xdnd_x: f32 = 0;
 var g_xdnd_y: f32 = 0;
 var g_xdnd_scratch: [16384]u8 = undefined; // the dropped uri-list (own buffer, not the clipboard's)
 
-// ---- clipboard state (the X CLIPBOARD selection) ----
 const MAX_CLIPBOARD_BYTES: usize = 64 * 1024;
 const CLIPBOARD_POLL_MS: c_int = 10;
 const CLIPBOARD_POLL_MAX: u32 = 50;
@@ -167,7 +164,6 @@ var g_incr_chunk_ready: bool = false;
 // (g_clip_reading guards reentry) and two stack copies would cost 128KiB.
 var g_clip_scratch: [MAX_CLIPBOARD_BYTES]u8 = undefined;
 
-// ---- grab state (raw capture, the windows RegisterRawInputDevices model) ----
 var g_grabbed: bool = false;
 var g_grab_win: ?*X11Window = null;
 var g_raw_mods: input.Mods = .{};
@@ -322,7 +318,7 @@ fn resolve_scale() void {
     const screen = xcb.screen orelse return;
     const value = xcb.read_property(screen.root, RESOURCE_MANAGER, false, &buf) orelse return;
     const parsed = parse_xft_dpi(value.bytes) orelse return;
-    // The property is writable by any client: bound the value BEFORE the
+    // The property is writable by any client: bound the value before the
     // rounding arithmetic so a hostile dpi cannot overflow it.
     const dpi = std.math.clamp(parsed, 1, 960);
     g_scale = std.math.clamp(@divTrunc(dpi + 48, 96), 1, 4);
@@ -664,8 +660,6 @@ pub fn renderer_takeover(win: *X11Window) void {
     win.renderer_owned = true;
 }
 
-// ---- pointer ----
-
 fn ctx_for(win: ?*X11Window, fallback: *anyopaque) *anyopaque {
     if (win) |w| {
         if (w.surface_ctx) |ctx| return ctx;
@@ -891,8 +885,8 @@ fn perform_caption_action(win: *X11Window, button: CaptionButton) void {
     std.debug.assert(button != .none);
     switch (button) {
         .minimize => {
-            // ICCCM WM_CHANGE_STATE with IconicState(3); EWMH kept it as
-            // THE iconify request.
+            // ICCCM WM_CHANGE_STATE with IconicState(3), still the EWMH
+            // iconify request.
             if (g_atom_change_state == 0) return;
             send_net_message(win.window, g_atom_change_state, .{ 3, 0, 0, 0, 0 });
             xcb.flush();
@@ -964,8 +958,6 @@ fn send_net_message(window: u32, message_type: u32, data: [5]u32) void {
     message.data32 = data;
     xcb.send_event_to_root(@ptrCast(&buf));
 }
-
-// ---- XDND target: receive a file drop (advertised via apply_xdnd_aware) ----
 
 fn xdnd_enter(m: *const xcb.ClientMessageEvent) void {
     g_xdnd_source = m.data32[0];
@@ -1045,8 +1037,6 @@ fn send_client_message(dest: u32, message_type: u32, data: [5]u32) void {
     xcb.flush();
 }
 
-// ---- cursor ----
-
 fn set_cursor_image(win: *X11Window, kind: CursorKind) void {
     std.debug.assert(win.in_use);
     if (kind == g_applied_cursor and win.window == g_cursor_window) return;
@@ -1079,11 +1069,9 @@ fn ensure_cursor(kind: CursorKind) ?u32 {
     return id;
 }
 
-// ---- keyboard ----
-
 // No compositor hands X11 clients a keymap; compile one from the server's
 // _XKB_RULES_NAMES root property (RMLVO), falling back to xkbcommon's
-// defaults when the property is missing. Core keycodes ARE xkb keycodes.
+// defaults when the property is missing. Core keycodes are xkb keycodes.
 fn rebuild_keymap() void {
     xkb.load() catch return; // without xkbcommon key input degrades to none
     if (g_xkb_context == null) g_xkb_context = xkb.context_new();
@@ -1144,7 +1132,7 @@ fn on_key_press(ev: *const xcb.InputDeviceEvent) void {
     std.debug.assert(keycode >= 8);
     const sym = xkb.key_sym(xkb_state, keycode);
     const mods = KeyMods{
-        // Ctrl IS the command modifier here (the windows mapping): cmd alone,
+        // Ctrl is the command modifier here (the windows mapping): cmd alone,
         // ctrl left false - the kit's cmd-keyed shortcuts gate on !ctrl, so
         // setting both would suppress copy/cut/paste everywhere.
         .cmd = xkb.mod_active(xkb_state, g_mod_ctrl),
@@ -1158,8 +1146,8 @@ fn on_key_press(ev: *const xcb.InputDeviceEvent) void {
     // A chord the field has no use for (Ctrl+Enter, Ctrl+T, ...) goes on to the app as it does
     // with no field focused.
     if (field.consumes_key(g_keyboard_focus) and field.apply_key(event, field_clipboard)) {
-        // The field edits its own buffer, so nothing else marks the frame dirty: ask for it,
-        // as the kit no longer redraws every refresh while a field holds focus.
+        // The field edits its own buffer and the kit does not redraw every refresh while a
+        // field holds focus, so ask for the frame here.
         request_redraw();
         return;
     }
@@ -1202,8 +1190,6 @@ fn raw_key_event(key: u32, down: bool) void {
         .mods = g_raw_mods,
     } });
 }
-
-// ---- focus + window state ----
 
 fn on_focus(ev: *const xcb.FocusEvent, gained: bool) void {
     // Grab transients (mode 1/2) bracket every WM drag; only real focus
@@ -1339,8 +1325,6 @@ pub fn current_shift_down() bool {
     return g_shift_down;
 }
 
-// ---- pointer grab (remote-control capture) ----
-
 // Confine + hide the pointer with a core grab and stream raw input through
 // the registered RawDispatch; relative motion rides XInput2 raw events (the
 // channel that skips pointer acceleration). Without the XInput extension
@@ -1390,8 +1374,6 @@ fn ensure_blank_cursor() u32 {
     std.debug.assert(g_blank_cursor != 0);
     return g_blank_cursor;
 }
-
-// ---- clipboard (the X CLIPBOARD selection) ----
 
 // Serves a selection request from the owned local copy: TARGETS, the text targets,
 // and a secret's password-manager hint; anything else is refused with property None.
@@ -1481,7 +1463,7 @@ pub fn pasteboard_read_into(buf: []u8) []const u8 {
     if (buf.len == 0) return "";
     if (g_atom_clipboard == 0 or g_atom_clip_prop == 0) return "";
     // Our own selection reads back from the local copy: a conversion would
-    // route to OUR request handler, which cannot answer while this thread
+    // route to our request handler, which cannot answer while this thread
     // waits on the reply (one thread owns both ends of that dance).
     if (g_own_active) {
         const n = @min(g_own_len, buf.len);
@@ -1587,8 +1569,6 @@ pub fn clipboard_changed_external() bool {
     g_clipboard_seen = g_clipboard_seq;
     return g_clipboard_seq != g_clipboard_own_seq;
 }
-
-// ---- text field (the singleton editor) ----
 
 // The editing engine lives in field.zig (shared with the Wayland arm); this
 // arm contributes the key-window gate and its selection-based clipboard.

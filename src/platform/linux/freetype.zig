@@ -1,5 +1,5 @@
 // FreeType binding: glyph rasterization only - shaping is HarfBuzz's job. The
-// FaceRec/GlyphSlotRec/SizeRec layouts are PREFIXES of the real structs: every
+// FaceRec/GlyphSlotRec/SizeRec layouts are prefixes of the real structs: every
 // field up to the last one read is declared in ABI order, and the structs are
 // only ever used behind pointers FreeType owns, so the omitted private tail is
 // never touched. That layout has been frozen public ABI for decades.

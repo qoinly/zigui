@@ -1,6 +1,6 @@
 // The singleton text-field editing engine shared by the Wayland and X11
 // arms: neither has a native text widget to overlay, so the platform owns
-// the editing STATE (buffer, caret, selection, key handling - the windows
+// the editing state (buffer, caret, selection, key handling - the windows
 // EDIT child's job) and the kit draws it (gated on text_field_native_paint).
 // The owning window is erased to *anyopaque so the engine stays arm-neutral.
 
@@ -511,9 +511,9 @@ test "the kit sets a selection, a backward one too, with both ends on whole char
     var owner: u8 = 0;
     const win: *anyopaque = &owner;
     defer hide(win);
-    show(win, "ab\u{4E2D}cd", false, false, 53); // "ab中cd": 中 is bytes 2..5
+    show(win, "ab\u{4E2D}cd", false, false, 53); // U+4E2D is bytes 2..5
     set_selection(1, 4);
-    try std.testing.expectEqual(@as(usize, 2), caret()); // inside 中: moved back to its start
+    try std.testing.expectEqual(@as(usize, 2), caret()); // inside U+4E2D: moved back to its start
     try std.testing.expectEqual([2]usize{ 1, 2 }, selection());
     set_selection(7, 0); // backward: the caret is the moving end
     try std.testing.expectEqual(@as(usize, 0), caret());

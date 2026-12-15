@@ -54,7 +54,7 @@ pub fn app_version(buf: []u8) []const u8 {
     return util.read_nsstring(val, buf);
 }
 
-// --- network reachability via NWPathMonitor (Network framework, a plain C API) ---
+// Network reachability via NWPathMonitor (Network framework, a plain C API).
 
 const NwMonitor = *opaque {};
 const NwPath = *opaque {};
@@ -121,11 +121,10 @@ pub fn network_code() u8 {
     return @atomicLoad(u8, &g_net, .acquire);
 }
 
-// --- a secret kept from capture ---
-//
-// iOS gives an app no way to refuse a screenshot. What it can do is not be in the picture
-// where one is taken without the user looking at the app: the app switcher's snapshot, taken
-// as the app stops being active, and a recording or a mirror of the screen. While the app
+// A secret kept from capture. iOS gives an app no way to refuse a screenshot. What it can do
+// is not be in the picture where one is taken without the user looking at the app: the app
+// switcher's snapshot, taken as the app stops being active, and a recording or a mirror of
+// the screen. While the app
 // asks for it and either holds, an opaque view lies over the window.
 
 var g_secure: bool = false;

@@ -151,7 +151,7 @@ fragment float4 quad_fragment(QuadFragmentIn in [[stage_in]]) {
     float border_blend = smoothstep(-0.5, 0.5, inner_dist);
 
     // Dashed border: drop the border in the dash gaps. The dash coordinate is a
-    // CONTINUOUS clockwise arc length around the whole perimeter (top-centre = 0),
+    // continuous clockwise arc length around the whole perimeter (top-centre = 0),
     // so dashes flow through the corners instead of each edge phasing on its own.
     if (in.border_dash.x > 0.0) {
         float hw = half_size.x;
@@ -439,12 +439,8 @@ fragment float4 ring_chart_fragment(RingFragmentIn in [[stage_in]]) {
     return col;
 }
 
-// ----------------------------------------------------------------
-// Polychrome sprite (RGBA atlas). Used for app icons baked from
-// NSImage. The fragment samples the atlas directly; alpha already
-// premultiplied by the bake step so the renderer's premultiplied
-// blend equation just works.
-// ----------------------------------------------------------------
+// Polychrome sprite (RGBA atlas), for app icons baked from NSImage. Alpha is
+// premultiplied by the bake step, matching the renderer's blend equation.
 
 struct ColorSpriteInstance {
     float2 position;

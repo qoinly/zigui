@@ -1336,7 +1336,7 @@ fn row_draw_rect_imp(self: Id, _: Sel, _: NSRect) callconv(.c) void {
 
             // alignmentRect is in image-bottom-up coords. The flipped-
             // context-aware respectFlipped:hints: draw still maps the
-            // image's TOP-LEFT to the draw_rect.origin in row coords,
+            // image's top-left to the draw_rect.origin in row coords,
             // so subtract (a_x, ss.height - a_y - a_h) * scale from the
             // backplate's top-left to align the rect's content center.
             const align_cx_from_left = a_x + a_w / 2;

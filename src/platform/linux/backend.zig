@@ -24,8 +24,8 @@ pub fn resolve() shell_types.Error!void {
     active = .x11;
 }
 
-// ---- the renderer's window accessors (it must not import either shell:
-// the window behind metal_layer is whichever backend opened it) ----
+// The renderer's window accessors. It must not import either shell: the
+// window behind metal_layer is whichever backend opened it.
 
 fn wl_win(target: *anyopaque) *wayland_shell.ShellWindow {
     std.debug.assert(active == .wayland);
@@ -73,7 +73,7 @@ pub fn renderer_takeover(target: *anyopaque) void {
 }
 
 // Declares the buffer scale on the surface; X11 has no such double-buffered
-// state (the buffer simply IS its pixel size), so only Wayland acts.
+// state (the buffer is its pixel size), so only Wayland acts.
 pub fn apply_buffer_scale(target: *anyopaque, scale: i32) void {
     std.debug.assert(scale >= 1);
     switch (active) {

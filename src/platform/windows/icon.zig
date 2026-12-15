@@ -154,21 +154,21 @@ pub const WinIconSystem = struct {
             .grip_vertical => "\u{E784}", // GripperBarVertical
             .pencil => "\u{E70F}", // Edit
             .star => "\u{E734}", // FavoriteStar
-            .corner_down_left => "", // no clean Segoe match -> bundled Lucide
-            .braces => "", // -> bundled Lucide
+            .corner_down_left => "", // no clean Segoe match, bundled Lucide
+            .braces => "", // bundled Lucide
             .code => "\u{E943}", // Code
-            .file_code => "", // -> bundled Lucide
-            .markdown => "", // -> bundled Lucide
+            .file_code => "", // bundled Lucide
+            .markdown => "", // bundled Lucide
             .image => "\u{EB9F}", // Photo2
-            .network => "", // -> bundled Lucide
-            .toy_brick => "", // -> bundled Lucide
+            .network => "", // bundled Lucide
+            .toy_brick => "", // bundled Lucide
             .keyboard => "\u{E144}", // KeyboardClassic
-            .laptop => "", // -> bundled Lucide
+            .laptop => "", // bundled Lucide
             .download => "\u{E896}", // Download
-            .database => "", // -> bundled Lucide
-            .folder_plus => "", // -> bundled Lucide
-            .file_plus => "", // -> bundled Lucide
-            .file_up => "", // -> bundled Lucide
+            .database => "", // bundled Lucide
+            .folder_plus => "", // bundled Lucide
+            .file_plus => "", // bundled Lucide
+            .file_up => "", // bundled Lucide
             .eclipse => "", // bundled Lucide
             .dog => "", // bundled Lucide
             .telescope => "", // bundled Lucide
@@ -196,7 +196,7 @@ pub const WinIconSystem = struct {
         if (params.name.len == 0) return null;
 
         // name_for hands back one Segoe glyph as UTF-8 (1-4 bytes); decode that
-        // leading codepoint. An unmapped icon yields glyph 0 -> null below.
+        // leading codepoint. An unmapped icon yields glyph 0, which returns null below.
         const seq_len = std.unicode.utf8ByteSequenceLength(params.name[0]) catch return null;
         if (params.name.len < seq_len) return null;
         const cp = std.unicode.utf8Decode(params.name[0..seq_len]) catch return null;

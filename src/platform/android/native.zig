@@ -1,5 +1,5 @@
-// The NDK surface vocabulary, hand-declared (the house pattern; @cImport
-// chokes on bionic nullability attributes). ANativeWindow is the surface the
+// The NDK surface vocabulary, hand-declared (@cImport chokes on bionic
+// nullability attributes). ANativeWindow is the surface the
 // framework hands a NativeActivity; AndroidWindow is the per-window state the
 // renderer's backend accessors read - the Android analogue of the wayland/x11
 // ShellWindow slab entry.
@@ -156,8 +156,8 @@ pub const AndroidWindow = struct {
     disp_h: i32 = 0,
 
     // Refresh the cached point extent from the live surface. Android has no
-    // buffer-scale negotiation - the surface simply IS its pixel size - so
-    // points equal pixels until the density scale lands with input.
+    // buffer-scale negotiation (the surface is its pixel size), so points are
+    // pixels divided by the density scale.
     pub fn sync_extent(self: *AndroidWindow) void {
         const native = self.native orelse return;
         std.debug.assert(self.scale >= 1);

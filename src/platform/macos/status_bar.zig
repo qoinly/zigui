@@ -307,7 +307,7 @@ pub fn set_button_action(
     objc.msg_send(void, btn, "sendActionOn:", .{NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp});
 }
 
-// Must be called AFTER set_button_action; routes through the same delegate.
+// Must be called after set_button_action; routes through the same delegate.
 pub fn set_right_click_menu(status_item: *anyopaque, items: []const MenuItem) void {
     const allocator = allocator_ref orelse return;
     const ns_status_item: Id = @ptrCast(status_item);

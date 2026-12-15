@@ -60,8 +60,8 @@ pub fn alloc_vsync_slot(callback: VsyncCallback, context: ?*anyopaque) ?usize {
         slot.callback = callback;
         slot.context = context;
         slot.demand_ms.store(0, .seq_cst);
-        // A null event just disables the idle wait for this slot (pure vsync
-        // pacing), so creation failure degrades to the old behavior.
+        // A null event disables the idle wait for this slot (pure vsync
+        // pacing), so a creation failure costs only the idle savings.
         if (slot.wake_event == null) slot.wake_event = win32.CreateEventW(null, win32.FALSE, win32.FALSE, null);
         if (slot.published_event == null) {
             slot.published_event = win32.CreateEventW(null, win32.FALSE, win32.FALSE, null);

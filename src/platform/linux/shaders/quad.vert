@@ -1,7 +1,7 @@
 // GLSL port of the quad vertex stage (see shaders.hlsl). Instance data comes
 // from a storage buffer indexed by gl_InstanceIndex; the unit square from a
-// const array indexed by gl_VertexIndex. Vulkan NDC is y-DOWN over a top-left
-// framebuffer, so the Metal/HLSL `ndc.y = -ndc.y` flip must NOT be ported -
+// const array indexed by gl_VertexIndex. Vulkan NDC is y-down over a top-left
+// framebuffer, so the Metal/HLSL `ndc.y = -ndc.y` flip must not be ported:
 // top-left pixel coordinates map to NDC directly.
 #version 450
 

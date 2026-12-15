@@ -102,8 +102,8 @@ const FrameSurfaceState = struct {
 // instead of staging CPU pixels: the decoder's GPU frame is sampled directly.
 const SurfaceFormat = enum { bgra, nv12, shared_nv12, imported_nv12 };
 const Plane = enum { luma, chroma };
-// Shared-handle surfaces never read CPU pixels, but the legacy field stays
-// non-null so old pointer-shape checks cannot trip over this format.
+// Shared-handle surfaces never read CPU pixels; their pixel pointer aims here so
+// it is never null.
 const shared_frame_pixel: u8 = 0;
 
 // External frame surface. CPU-backed surfaces reuse upload textures; shared
@@ -369,7 +369,7 @@ pub const Renderer = struct {
 
         // DirectComposition first: DWM composes the swapchain visual atomically
         // with the window frame, so a live resize never shows the previous frame
-        // stretched to the new size (the Zed / macOS feel). The plain HWND
+        // stretched to the new size, as on macOS. The plain HWND
         // swapchain stays as the fallback when dcomp.dll is unavailable.
         const parts = create_composition_parts(hwnd, w, h) orelse
             try create_hwnd_parts(hwnd, w, h);
@@ -508,8 +508,8 @@ pub const Renderer = struct {
         visual: ?*anyopaque,
     };
 
-    // Wire hwnd -> DComp target -> visual -> composition swapchain and commit
-    // the tree once; afterwards plain Present() publishes frames through it.
+    // Wire the hwnd to a DComp target, its visual and the composition swapchain,
+    // and commit the tree once; afterwards plain Present() publishes frames through it.
     fn compose(
         hwnd: win32.HWND,
         w: u32,
@@ -1051,7 +1051,7 @@ pub const Renderer = struct {
 
     // True when the device exposes ID3D11Device1 (Windows 8+): the prerequisite for
     // opening an NT-handle shared frame (create_imported_nv12_surface with .handle).
-    // The same-device .texture path needs no such probe. False -> use CPU staging.
+    // The same-device .texture path needs no such probe. When false, use CPU staging.
     pub fn imported_nv12_handle_supported(self: *const Renderer) bool {
         return self.device1 != null;
     }
@@ -1073,8 +1073,8 @@ pub const Renderer = struct {
 
     // Wraps a producer's NV12 frame as a sampled surface: a shader-readable single
     // texture is sampled directly (zero copy), a decoder-only array is copied
-    // GPU->GPU into a sampleable texture. desc.handle is ALWAYS consumed - closed
-    // on success and on failure - so the caller dups it first if it still needs it
+    // on the GPU into a sampleable texture. desc.handle is always consumed (closed
+    // on success and on failure), so the caller dups it first if it still needs it
     // and never closes it afterward (the dmabuf-fd contract).
     pub fn create_imported_nv12_surface(self: *Renderer, desc: ImportedNv12Desc) ?FrameSurface {
         std.debug.assert(desc.width > 0);
@@ -1096,7 +1096,7 @@ pub const Renderer = struct {
         );
         // The setup stores every owned ref (the opened source, the copy target,
         // an add-ref'd borrowed source) onto the surface, so out.deinit frees them
-        // on its own failure too - there is no separate cleanup path to forget.
+        // on its own failure too; there is no separate cleanup path.
         const ok = if (imported_is_sampleable(source, desc))
             self.setup_imported_direct(&out, source, from_handle)
         else
@@ -1108,7 +1108,7 @@ pub const Renderer = struct {
         return out;
     }
 
-    // Resolves the producer's NV12 texture and ALWAYS consumes desc.handle: an NT
+    // Resolves the producer's NV12 texture and always consumes desc.handle: an NT
     // handle is closed right after the open takes its own reference, and also on
     // failure. The close happens here once, so no later branch must remember to.
     // The returned texture is an owned ref only when from_handle is set.
@@ -1279,7 +1279,7 @@ pub const Renderer = struct {
     }
 
     // Copy tier samples our own texture, so it holds the producer's keyed mutex
-    // only across the GPU->GPU copy (released here, not across the ring). The keyed
+    // only across the GPU copy (released here, not across the ring). The keyed
     // mutex orders the copy before the producer's next write; with none, same-device
     // command order plus the caller's pool keep the source stable during the copy.
     fn copy_imported_frame(self: *Renderer, surface: *FrameSurface, src: *anyopaque) bool {
@@ -1481,7 +1481,7 @@ pub const Renderer = struct {
         self.offscreen_idle_frames = 0;
     }
 
-    // Render backdrop -> offscreen, separable-blur it, composite onto the
+    // Render the backdrop offscreen, separable-blur it, composite onto the
     // backbuffer, re-blit the crisp top strip, then draw the modal crisp on top.
     // Returns false (caller falls back to a plain crisp frame) if the offscreen
     // targets could not be set up.
@@ -1534,7 +1534,7 @@ pub const Renderer = struct {
         const qh = @max(h / BLUR_DOWNSAMPLE, 1);
         self.set_viewport(qw, qh);
 
-        // Down: plain blit scene -> a.
+        // Down: plain blit of the scene into a.
         var d_rtvs = [_]?*anyopaque{a_rtv};
         self.context.om_set_render_targets(1, &d_rtvs, null);
         self.fullscreen_pass(self.blit_pipeline, scene_srv);
@@ -1544,12 +1544,12 @@ pub const Renderer = struct {
         var blur_cbs = [_]?*anyopaque{self.blur_cb};
         self.context.ps_set_constant_buffers(1, 1, &blur_cbs);
 
-        // Pass H: horizontal blur a -> b.
+        // Pass H: horizontal blur of a into b.
         var h_rtvs = [_]?*anyopaque{b_rtv};
         self.context.om_set_render_targets(1, &h_rtvs, null);
         self.fullscreen_pass(self.blur_h_pipeline, a_srv);
 
-        // Pass V: vertical blur b -> a. Unbind a's SRV before it becomes the RTV.
+        // Pass V: vertical blur of b into a. Unbind a's SRV before it becomes the RTV.
         self.context.ps_set_shader_resources(0, 1, &null_srv);
         var v_rtvs = [_]?*anyopaque{a_rtv};
         self.context.om_set_render_targets(1, &v_rtvs, null);
@@ -2175,8 +2175,8 @@ pub const Renderer = struct {
 // texture for each tier: same-device direct, decoder-array GPU copy, and a shared
 // NT-handle. A synthetic producer fills a known pattern; the import is read back
 // and compared byte-for-byte. Skips when no D3D11 device is available (headless
-// CI). Plane-SRV sampling and CSC are the existing shared_nv12 path, verified
-// separately, so this isolates the new open/copy/handle/keyed-mutex logic.
+// CI). Plane-SRV sampling and CSC are the shared_nv12 path, tested separately,
+// so this covers only the open/copy/handle/keyed-mutex logic.
 test "imported nv12 import delivers the producer pixels per tier" {
     const V = struct {
         const w: u32 = 64;
@@ -2386,7 +2386,7 @@ test "imported nv12 import delivers the producer pixels per tier" {
         try t.expect(surf.available());
     }
 
-    // Tier 3: a decoder-style array slice copied GPU->GPU into a sampleable target.
+    // Tier 3: a decoder-style array slice copied on the GPU into a sampleable target.
     {
         var source: ?*anyopaque = V.make_source(trio.device, 2, 0) orelse return;
         defer com.release(&source);

@@ -50,8 +50,6 @@ float pick_border_width(float2 center_pos, float4 widths) {
     return center_pos.x > 0.0 ? widths.y : widths.w;
 }
 
-// ---- Quad ------------------------------------------------------------------
-
 struct Quad {
     float4 bounds;
     float4 background;
@@ -144,7 +142,7 @@ float4 quad_fragment(QuadOut input) : SV_Target {
     float border_blend = smoothstep(-0.5, 0.5, inner_dist);
 
     // Dashed border: drop the border in the dash gaps. The dash coordinate is a
-    // CONTINUOUS clockwise arc length around the whole perimeter (top-centre = 0),
+    // continuous clockwise arc length around the whole perimeter (top-centre = 0),
     // so dashes flow through the corners instead of each edge phasing on its own.
     if (input.border_dash.x > 0.0) {
         float hw = half_size.x;
@@ -174,8 +172,7 @@ float4 quad_fragment(QuadOut input) : SV_Target {
     return float4(color.rgb, color.a * outer_alpha);
 }
 
-// ---- Text (monochrome sprite) ---------------------------------------------
-
+// Text: monochrome glyph sprites.
 struct GlyphInstance {
     float2 position;
     float2 size;
@@ -214,8 +211,7 @@ float4 text_fragment(TextOut input) : SV_Target {
     return float4(input.color.rgb, input.color.a * alpha);
 }
 
-// ---- Color sprite (RGBA atlas) --------------------------------------------
-
+// Color sprites from the RGBA atlas.
 struct ColorSpriteInstance {
     float2 position;
     float2 size;
@@ -249,8 +245,7 @@ float4 color_sprite_fragment(ColorSpriteOut input) : SV_Target {
     return color_atlas.Sample(atlas_sampler, input.uv);
 }
 
-// ---- Polyline (filled area) -----------------------------------------------
-
+// Polyline: a filled area under a line.
 struct Polyline {
     float2 pos_a;
     float2 pos_b;
@@ -289,8 +284,6 @@ PolylineOut polyline_vertex(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
 float4 polyline_fragment(PolylineOut input) : SV_Target {
     return input.fill_color;
 }
-
-// ---- Line segment ----------------------------------------------------------
 
 struct LineSegment {
     float2 pos_a;
@@ -335,8 +328,6 @@ LineOut line_segment_vertex(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
 float4 line_segment_fragment(LineOut input) : SV_Target {
     return input.color;
 }
-
-// ---- Ring chart ------------------------------------------------------------
 
 struct RingChart {
     float4 fill_color;
@@ -409,8 +400,7 @@ float4 ring_chart_fragment(RingOut input) : SV_Target {
     return col;
 }
 
-// ---- External frame --------------------------------------------------------
-
+// External frames: BGRA, or NV12 through a color-space matrix.
 cbuffer FrameParams : register(b1) {
     float4 frame_bounds;
     float4 frame_clip_bounds;
@@ -459,8 +449,7 @@ float4 frame_nv12_fragment(FrameOut input) : SV_Target {
     return float4(saturate(rgb), input.opacity);
 }
 
-// ---- Fullscreen blit (modal backdrop composite) ---------------------------
-
+// Fullscreen blit for the modal backdrop composite.
 Texture2D blit_tex : register(t0);
 
 struct BlitOut {

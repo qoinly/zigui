@@ -160,7 +160,7 @@ pub const DisplayLink = struct {
         if (self.cv_display_link) |dl| if (slot_of(dl)) |slot| {
             slot.* = .{};
         };
-        // Do NOT CVDisplayLinkRelease: the CV background thread may still
+        // No CVDisplayLinkRelease: the CV background thread may still
         // be in flight and releasing under that race crashes. Accept the
         // leak - DisplayLink.deinit runs at process exit.
         self.cv_display_link = null;

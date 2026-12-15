@@ -220,7 +220,7 @@ fn call_host(
     if (t.ExceptionCheck(env) != 0) t.ExceptionClear(env);
 }
 
-// ---- What the view calls ----
+// What the view calls.
 
 var g_any = false; // some accessibility service runs
 
@@ -367,10 +367,8 @@ comptime {
     }
 }
 
-// ---- The record ----
-//
-// i32 slots in native byte order, then the class name, label, value and hint as UTF-8, read by
-// ZiguiA11y.node with the same slot numbers.
+// The record: i32 slots in native byte order, then the class name, label, value and hint as
+// UTF-8, read by ZiguiA11y.node with the same slot numbers.
 pub const slot = struct {
     pub const bits = 0;
     pub const actions = 1;
@@ -710,8 +708,6 @@ pub fn class_name(role: Role) []const u8 {
         .none, .dialog, .group => "android.view.ViewGroup",
     };
 }
-
-// ---- Held identities ----
 
 // What each node was when the service last read it, by id: perform gets the held value, never
 // the table's current one, so an id that moved onto another control is refused.
@@ -1075,7 +1071,7 @@ test "the announcer is a node only while it has something to say, and a full buf
     var small: [record_min + 3]u8 align(4) = undefined;
     var cut = Record{ .buf = &small };
     cut.len = record_min;
-    try std.testing.expectEqual(@as(usize, 2), cut.put_str("ab\u{e9}cd")); // never half an é
+    try std.testing.expectEqual(@as(usize, 2), cut.put_str("ab\u{e9}cd")); // never half of U+00E9
 }
 
 test "an action runs with the identity read, so an id taken by another control is refused" {

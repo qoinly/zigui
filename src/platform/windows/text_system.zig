@@ -57,7 +57,7 @@ var g_app_collection: ?*dwrite.IDWriteFontCollection = null;
 var g_app_files: [16]?*anyopaque = @splat(null); // IDWriteFontFile refs, kept for rebuilds
 var g_app_file_count: usize = 0;
 
-// Register a bundled font FILE so it resolves by family name. Requires
+// Register a bundled font file so it resolves by family name. Requires
 // IDWriteFactory5 (Win10 1703+); on older runtimes this reports unsupported
 // and text falls back to the system families.
 pub fn register_app_font(path: []const u8) bool {

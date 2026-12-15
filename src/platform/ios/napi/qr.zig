@@ -61,12 +61,12 @@ pub fn scan(prompt: []const u8) void {
     scan_with(prompt, false);
 }
 
-// `secret`: what the camera will show is a secret (a recovery kit's code), so while the
+// `secret`: what the camera will show is a secret (a recovery code), so while the
 // scanner is up the window is covered where napi.device.secure_screen covers it.
 pub fn scan_with(prompt: []const u8, secret: bool) void {
     std.debug.assert(prompt.len <= PROMPT_MAX);
     std.debug.assert(std.unicode.utf8ValidateSlice(prompt));
-    // A scanner already up takes the secret too: the person may show it the kit.
+    // A scanner already up takes the secret too: the next code it sees may be one.
     if (g_open and !stuck()) return if (secret) screen.secure_scanner(true);
     if (g_open) close(CANCELLED);
     g_code = 0;

@@ -1,5 +1,5 @@
 // Fullscreen pass vertex (the HLSL blit_vertex): NDC corners straight through.
-// Vulkan NDC is y-down, so (-1,-1) IS the top-left and uv needs no flip,
+// Vulkan NDC is y-down, so (-1,-1) is the top-left and uv needs no flip,
 // unlike the HLSL original.
 #version 450
 

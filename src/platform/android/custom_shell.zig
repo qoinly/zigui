@@ -167,7 +167,7 @@ pub const CustomShellHandle = struct {
 
     // No window manager on a single-surface activity, so the focus/state queries
     // are constants: the one surface is always the key, never min/max/fullscreen
-    // in the desktop sense (it simply fills the screen).
+    // in the desktop sense (it fills the screen).
     pub fn focus(self: CustomShellHandle) void {
         _ = self;
     }

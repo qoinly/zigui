@@ -234,7 +234,7 @@ pub fn safe_insets(env_ptr: ?*anyopaque, activity: jobject) ?Insets {
         "getRootWindowInsets",
         "()Landroid/view/WindowInsets;",
     ) orelse return null;
-    // Null before the first layout pass: the view simply has no insets to report.
+    // Null before the first layout pass: the view has no insets to report.
     const wi = t.CallObjectMethodA(env, decor, get_root, null) orelse return null;
     defer t.DeleteLocalRef(env, wi);
 

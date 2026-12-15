@@ -52,8 +52,8 @@ pub const App = struct {
                 // Skip a residual vsync tick once the window is going away.
                 if (!loop.quitting) {
                     pump_input();
-                    // pump_input can dispatch a caption close (WM_NCLBUTTONUP ->
-                    // DestroyWindow -> WM_DESTROY), which sets quitting; re-check so
+                    // pump_input can dispatch a caption close (WM_NCLBUTTONUP, then
+                    // DestroyWindow, then WM_DESTROY), which sets quitting; re-check so
                     // a tick never paints a window that is already going away.
                     if (!loop.quitting) {
                         const token: usize = @intCast(msg.wParam);

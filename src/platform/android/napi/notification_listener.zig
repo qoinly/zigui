@@ -1,6 +1,6 @@
 // Notification listening: observe notifications posted by any app. The shipped
-// ZiguiNotificationListenerService forwards each posted notification here (the
-// layer-2 event shape: Java calls INTO native); the app reads the latest via take.
+// ZiguiNotificationListenerService forwards each posted notification here (Java
+// calls into native); the app reads the latest via take.
 // The service is user-enabled in system settings - request_enable opens that screen,
 // enabled() reports whether it is connected.
 

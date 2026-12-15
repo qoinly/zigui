@@ -11,7 +11,7 @@ import android.service.notification.StatusBarNotification;
 // zigui's shipped notification-listener shell: a system-bound NotificationListener
 // Service that forwards every posted notification (package, title, text) to native
 // for the app to read in Zig. The shell forwards, never decides. Unlike the
-// accessibility service this one calls INTO native, so it must ensure the app's .so
+// accessibility service this one calls into native, so it must ensure the app's .so
 // is loaded - the system may bind it before ZiguiActivity has run.
 public class ZiguiNotificationListenerService extends NotificationListenerService {
     private static boolean sConnected;

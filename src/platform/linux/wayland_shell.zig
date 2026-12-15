@@ -1,12 +1,12 @@
 // The Wayland arm of the linux custom shell (custom_shell.zig dispatches
 // here): a wl_surface + xdg_toplevel with client-side
 // decorations, mirroring the macOS/Windows custom_shell contract. The paint
-// layer draws ONE unified title bar with the window controls (the Windows
+// layer draws one unified title bar with the window controls (the Windows
 // model); this file routes wl_seat input to the registered dispatch, hands
 // empty-band drags and edge resizes to the compositor (xdg_toplevel move/
 // resize), and answers caption clicks. Before a renderer takes over, the
 // surface shows a wl_shm buffer filled with the theme background - a window
-// must attach SOME buffer or the compositor never maps it. The system glue
+// must attach some buffer or the compositor never maps it. The system glue
 // lives here too: clipboard over wl_data_device, pointer grab over
 // pointer-constraints + relative-pointer, display enumeration over wl_output,
 // client-side key repeat, and the text-field editor (state-only: the kit
@@ -40,7 +40,7 @@ pub const Error = shell_types.Error;
 pub const ContentSize = shell_types.ContentSize;
 
 const MAX_WINDOWS: u32 = 16;
-// The shm pool maps 2 slots x 64MiB of VIRTUAL space once; resident memory
+// The shm pool maps 2 slots x 64MiB of virtual space once; resident memory
 // stays at the touched pages (~width*height*4 per slot).
 const POOL_DIM_MAX: i32 = 4096;
 const POOL_DIM_MAX_USIZE: usize = @intCast(POOL_DIM_MAX);
@@ -499,8 +499,6 @@ fn destroy_window(win: *ShellWindow) void {
     std.debug.assert(!win.in_use);
 }
 
-// ---- protocol listeners ----
-
 const XdgSurfaceListener = extern struct {
     configure: *const fn (?*anyopaque, ?*wl.wl_proxy, u32) callconv(.c) void,
 };
@@ -744,8 +742,6 @@ fn on_buffer_release(data: ?*anyopaque, buffer: ?*wl.wl_proxy) callconv(.c) void
     }
 }
 
-// ---- wl_seat input ----
-
 fn ensure_input() void {
     if (g_seat_bound) return;
     const seat = wl.conn.seat orelse return;
@@ -805,8 +801,6 @@ fn on_seat_name(data: ?*anyopaque, seat: ?*wl.wl_proxy, name: ?[*:0]const u8) ca
     _ = name;
     std.debug.assert(seat != null);
 }
-
-// ---- pointer ----
 
 const PointerListener = extern struct {
     enter: *const fn (?*anyopaque, ?*wl.wl_proxy, u32, ?*wl.wl_proxy, i32, i32) callconv(.c) void,
@@ -1100,8 +1094,6 @@ fn on_pointer_axis_discrete(
     }
 }
 
-// ---- cursor image ----
-
 fn set_cursor_image(kind: CursorKind) void {
     const pointer = g_pointer orelse return;
     if (g_grabbed) return; // the cursor stays hidden for the whole grab
@@ -1140,8 +1132,6 @@ fn ensure_cursor_theme() void {
     g_cursor_theme = wl_cursor.theme_load(CURSOR_SIZE, shm);
     g_cursor_surface = wl.compositor_create_surface();
 }
-
-// ---- keyboard ----
 
 const KeyboardListener = extern struct {
     keymap: *const fn (?*anyopaque, ?*wl.wl_proxy, u32, i32, u32) callconv(.c) void,
@@ -1297,7 +1287,7 @@ fn dispatch_key(key: u32) bool {
     const keycode = key + 8; // evdev to xkb keycode offset
     const sym = xkb.key_sym(xkb_state, keycode);
     const mods = KeyMods{
-        // Ctrl IS the command modifier here (the windows mapping): cmd alone,
+        // Ctrl is the command modifier here (the windows mapping): cmd alone,
         // ctrl left false - the kit's cmd-keyed shortcuts gate on !ctrl, so
         // setting both would suppress copy/cut/paste everywhere.
         .cmd = xkb.mod_active(xkb_state, g_mod_ctrl),
@@ -1311,8 +1301,8 @@ fn dispatch_key(key: u32) bool {
     // A chord the field has no use for (Ctrl+Enter, Ctrl+T, ...) goes on to the app as it does
     // with no field focused.
     if (field.consumes_key(g_keyboard_focus) and field.apply_key(event, field_clipboard)) {
-        // The field edits its own buffer, so nothing else marks the frame dirty: ask for it,
-        // as the kit no longer redraws every refresh while a field holds focus.
+        // The field edits its own buffer and the kit does not redraw every refresh while a
+        // field holds focus, so ask for the frame here.
         if (g_redraw) |cb| if (g_ctx) |ctx| cb(ctx);
         return true;
     }
@@ -1348,8 +1338,6 @@ fn on_keyboard_repeat_info(
     g_repeat_rate = rate; // chars per second; 0 disables repeat
     g_repeat_delay = delay;
 }
-
-// ---- key repeat ----
 
 // wl_keyboard sends each key once; holding a key repeats only if the client
 // runs its own timer off the advertised rate/delay. Ticked from the poll
@@ -1486,8 +1474,6 @@ pub fn tick_key_repeat() void {
     // backlog instead of bursting stale repeats.
     if (now >= g_repeat_next_ms) g_repeat_next_ms = now + @max(interval, 1);
 }
-
-// ---- pointer grab (remote-control capture) ----
 
 // Lock the pointer to the focused surface and stream raw input through the
 // registered RawDispatch (the windows RegisterRawInputDevices model). Both
@@ -1648,8 +1634,6 @@ fn show_cursor() void {
     g_applied_cursor = if (g_cursor == .default) .col_resize else .default;
     set_cursor_image(g_cursor);
 }
-
-// ---- clipboard (wl_data_device) ----
 
 const MAX_CLIPBOARD_BYTES: usize = 64 * 1024;
 const CLIPBOARD_POLL_MS: c_int = 10;
@@ -1971,8 +1955,6 @@ fn on_source_action(data: ?*anyopaque, source: ?*wl.wl_proxy, action: u32) callc
     std.debug.assert(source != null);
 }
 
-// ---- unimplemented API-parity surface ----
-
 pub fn register_hit_test(hit_test_cb: HitTestFn, redraw_cb: RedrawFn, ctx: *anyopaque) void {
     std.debug.assert(@intFromPtr(ctx) != 0);
     g_hit_test = hit_test_cb;
@@ -1996,8 +1978,6 @@ pub fn apply_cursor(kind: CursorKind) void {
 pub fn current_shift_down() bool {
     return g_shift_down;
 }
-
-// ---- text field (the singleton editor) ----
 
 // The editing engine lives in field.zig (shared with the X11 arm); this arm
 // contributes the key-window gate and its clipboard entry points.
@@ -2065,7 +2045,7 @@ pub fn text_field_secure() bool {
 pub fn pasteboard_read_into(buf: []u8) []const u8 {
     if (buf.len == 0) return "";
     // Our own selection reads back from the local copy: receive() would route
-    // to OUR send handler, which cannot run while this thread blocks on the
+    // to our send handler, which cannot run while this thread blocks on the
     // pipe (one thread owns both ends of that dance).
     if (g_own_source != null) {
         const n = @min(g_own_len, buf.len);

@@ -58,7 +58,7 @@ pub fn post(title: []const u8, body: []const u8) void {
     objc.msg_send(void, c, "addNotificationRequest:withCompletionHandler:", .{ req, no_comp });
 }
 
-// --- toast: a transient bottom overlay (iOS has no system toast) ---
+// Toast: a transient bottom overlay (iOS has no system toast).
 
 extern "c" var _dispatch_main_q: anyopaque;
 extern "c" fn dispatch_time(when: u64, delta: i64) u64;

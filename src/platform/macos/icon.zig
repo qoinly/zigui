@@ -259,7 +259,7 @@ pub const MacIconSystem = struct {
     }
 };
 
-// NSFont.Weight is CGFloat, NOT NSInteger - passing an int crashes.
+// NSFont.Weight is CGFloat, not NSInteger - passing an int crashes.
 // Values mirror AppKit's NSFontWeight globals.
 fn weight_to_ns_font_weight(weight: IconWeight) CGFloat {
     return switch (weight) {

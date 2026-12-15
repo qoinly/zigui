@@ -1,6 +1,6 @@
 // Vulkan glyph/icon atlas (the WinAtlas analogue): one device-local image,
 // shelf-packed, filled through a persistently mapped staging buffer with a
-// synchronous one-shot copy per NEW glyph - a cold path; hits come from the
+// synchronous one-shot copy per new glyph - a cold path; hits come from the
 // tiles map. The `device` handed to init is the renderer's DeviceContext
 // (what get_device() returns on this backend), not a bare VkDevice.
 // Where tiles go, and growing or clearing when they no longer fit, is
@@ -46,7 +46,7 @@ pub fn LinuxAtlas(comptime format: u32, comptime bpp: u32) type {
         pub const MAX_SIZE: u32 = if (bpp == 1) 4096 else 2048;
         pub const BYTES_PER_PIXEL: u32 = bpp;
         pub const MAKE_RETRIES: u8 = 8;
-        // Staging covers the first atlas size (1 MiB mono / 4 MiB color of VIRTUAL
+        // Staging covers the first atlas size (1 MiB mono / 4 MiB color of virtual
         // host-visible memory, mapped once); the pack takes no tile larger than that.
         const STAGING_BYTES: usize = @as(usize, INITIAL_SIZE) * INITIAL_SIZE * bpp;
 

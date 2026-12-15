@@ -1,6 +1,6 @@
 // The Android app entry and lifecycle. There is no main() that owns the loop:
 // the framework calls the exported ANativeActivity_onCreate, which runs the
-// app's own main() (the @import("root").main bridge) so the SAME example main
+// app's own main() (the @import("root").main bridge) so the same example main
 // drives desktop and Android. main() calls App.init/run, which defer the real
 // setup - the surface arrives asynchronously via onNativeWindowCreated, after
 // onCreate returns. So App.init/run_forever here are parity no-ops (the
@@ -138,7 +138,7 @@ extern fn AConfiguration_fromAssetManager(config: *AConfiguration, am: *anyopaqu
 extern fn AConfiguration_getDensity(config: *AConfiguration) i32;
 
 // The display's density scale (points -> pixels): densityDpi / 160, so a point is exactly
-// an Android dp. Rounding it to an integer (420dpi -> 3 instead of 2.625) shrank the
+// an Android dp. Rounding it to an integer (420dpi -> 3 instead of 2.625) would shrink the
 // logical width by up to 12%, enough to drop an unfolded foldable into the compact class.
 fn density_scale() f32 {
     const act = g_activity orelse return 1;
@@ -189,9 +189,9 @@ fn on_window_resized(activity: *Activity, window: *Window) callconv(.c) void {
 }
 
 // The renderer caches the extent of the swapchain it built and compares against it, so
-// the cache alone can never see a resize. Rotation still recovered (present reports the
-// swapchain suboptimal), but folding or unfolding a foldable did not: drop the cache so
-// the live window size is read, differs, and the swapchain is rebuilt at the new size.
+// the cache alone can never see a resize. Rotation recovers anyway (present reports the
+// swapchain suboptimal), folding or unfolding a foldable does not: drop the cache so the
+// live window size is read, differs, and the swapchain is rebuilt at the new size.
 fn forget_display_extent() void {
     g_window.disp_w = 0;
     g_window.disp_h = 0;

@@ -889,7 +889,7 @@ public class ZiguiActivity extends NativeActivity {
 
     // Forward the soft-keyboard (IME) bottom inset to native whenever window insets change,
     // so a scroll can keep the focused field above the keyboard. API 30+ (the ime() type);
-    // older devices simply never report it. The default inset handling is preserved.
+    // older devices never report it. The default inset handling is preserved.
     private void setupImeInsetListener() {
         if (Build.VERSION.SDK_INT < 30) {
             return;

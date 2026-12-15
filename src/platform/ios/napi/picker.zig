@@ -108,10 +108,9 @@ fn present(picker: Id) bool {
     return true;
 }
 
-// --- save from memory ------------------------------------------------------------------
-// The export picker only takes file URLs, so it would need the bytes staged on our own
-// disk. Instead the user picks a folder (the document picker in open mode for
-// public.folder) and the bytes are written straight from memory into it, under the
+// Saving from memory. The export picker only takes file URLs, so it would need the
+// bytes staged on our own disk. Instead the user picks a folder (the document picker in
+// open mode for public.folder) and the bytes are written straight from memory into it, under the
 // security scope the pick grants, through a file coordinator (the folder may belong to a
 // file provider such as iCloud Drive). The bytes are held in an NSMutableData copy that
 // is zeroed and released once the save is over.
@@ -122,7 +121,7 @@ var g_write_ok: bool = false;
 var g_write_desc: objc.BlockDescriptor = .{ .size = @sizeOf(objc.Block) };
 var g_write_block: objc.Block = undefined;
 
-// Another name tried when one is taken ("Kit 2.pdf" ... "Kit 99.pdf"), as Files does.
+// Another name tried when one is taken ("Report 2.pdf" ... "Report 99.pdf"), as Files does.
 const save_name_tries_max: u32 = 99;
 
 // Save `bytes` where the user picks, under `name`, without writing them to the app's own

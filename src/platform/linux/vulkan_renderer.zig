@@ -32,7 +32,7 @@ pub const max_frames_in_flight: u32 = 3;
 const FENCE_WAIT_NS: u64 = 250 * std.time.ns_per_ms;
 
 // Quads and glyphs a frame starts with room for. A frame that needs more grows its buffer to
-// the next power of two, up to the ceiling, instead of skipping a batch (which blanked a
+// the next power of two, up to the ceiling, instead of skipping a batch (which would blank a
 // large view); only past the ceiling does a batch still drop for the frame.
 const MAX_QUADS: u32 = 1024;
 const MAX_SPRITES: u32 = 4096;
@@ -133,8 +133,8 @@ const FramePush = extern struct {
 
 const SurfaceFormat = enum { bgra, nv12, shared_nv12, dmabuf_nv12, ahb_nv12 };
 
-// "Shared" surfaces own no CPU pixels; the legacy field stays non-null so old
-// pointer-shape checks cannot trip over this format (the d3d11 convention).
+// "Shared" surfaces own no CPU pixels; the pixel field still points somewhere
+// non-null so pointer-shape checks cannot trip over this format (the d3d11 convention).
 const shared_frame_pixel: u8 = 0;
 
 const FramePlane = struct {
@@ -282,8 +282,8 @@ const Offscreen = struct {
     extent: vk.Extent2D = .{ .width = 0, .height = 0 },
 };
 
-// --- Vulkan ICD filter (Linux desktop) -----------------------------------
-// The loader dlopen()s *every* installed ICD at vkCreateInstance to enumerate
+// Vulkan ICD filter (Linux desktop).
+// The loader dlopen()s every installed ICD at vkCreateInstance to enumerate
 // devices. On Mesa systems that drags in the software lavapipe/RADV drivers and
 // their ~40 MB libLLVM even though rendering runs on the hardware ICD. When
 // exactly one HW vendor is present across the DRM render nodes we pin
@@ -457,7 +457,7 @@ pub const Renderer = struct {
     ycbcr_pipeline: vk.Pipeline = vk.NULL_HANDLE,
     ycbcr_dsets: [MAX_FRAMES]vk.DescriptorSet = @splat(vk.NULL_HANDLE),
     // AHardwareBuffer zero-copy import (the Android dmabuf analogue). Its ycbcr
-    // pipeline shares the fields above, but is built LAZILY on the first import:
+    // pipeline shares the fields above, but is built lazily on the first import:
     // the buffer's pixel format (often an opaque external one) is unknown until a
     // real buffer arrives, so the conversion is created from its reported props.
     ahb_capable: bool = false,
@@ -504,7 +504,7 @@ pub const Renderer = struct {
         self.pick_device() catch |err| {
             // The pinned ICD produced no usable device (mis-probe / unusual setup);
             // drop the filter and retry with the full loader set so rendering is
-            // never lost. If we never filtered, the failure is real — propagate it.
+            // never lost. Without a filter the failure is real and propagates.
             if (!icd_filtered) return err;
             clear_icd_filter();
             self.destroy_pre_device();
@@ -1157,8 +1157,8 @@ pub const Renderer = struct {
         return null;
     }
 
-    // One persistently mapped host-visible buffer; 1024 quads x 112B = 112KiB,
-    // allocated once at init, written in place each frame.
+    // One persistently mapped host-visible buffer of quad_cap quads, written in
+    // place each frame.
     fn build_quad_buffer(self: *Renderer) Error!void {
         std.debug.assert(self.device != null);
         std.debug.assert(self.quad_buffer == vk.NULL_HANDLE);
@@ -1492,7 +1492,7 @@ pub const Renderer = struct {
     }
 
     // The dmabuf pipeline differs from the staging pair in one structural
-    // way: ycbcr conversion lives in an IMMUTABLE sampler baked into the
+    // way: ycbcr conversion lives in an immutable sampler baked into the
     // descriptor layout (the spec forbids a mutable one), so it needs its
     // own DSL, layout, and descriptor sets - the push block stays shared.
     fn build_ycbcr_pipeline(
@@ -3053,7 +3053,7 @@ pub const Renderer = struct {
 
     // Wraps a decoder's dmabuf as a sampled multiplanar image: no copy is
     // made, the image aliases the producer's memory for the surface's whole
-    // lifetime. The fd is ALWAYS consumed - by the allocation on success, by
+    // lifetime. The fd is always consumed - by the allocation on success, by
     // an explicit close on failure - so the caller dups it first if it still
     // needs it and never closes it afterward.
     pub fn create_dmabuf_nv12_surface(self: *Renderer, desc: DmabufNv12Desc) ?FrameSurface {
@@ -3151,7 +3151,7 @@ pub const Renderer = struct {
             return null;
         }
         // The producer is no Vulkan queue: ownership is acquired from the
-        // FOREIGN family while the layout moves to shader-read, before any
+        // foreign family while the layout moves to shader-read, before any
         // draw samples the planes.
         if (!self.acquire_dmabuf_image(image)) {
             self.dfns.vkDestroyImageView(device, view, null);
@@ -3300,7 +3300,7 @@ pub const Renderer = struct {
             self.dfns.vkFreeMemory(device, memory, null);
             return null;
         }
-        // The producer is no Vulkan queue: ownership moves from the FOREIGN
+        // The producer is no Vulkan queue: ownership moves from the foreign
         // family to ours and the layout to shader-read before any draw samples it.
         if (!self.acquire_dmabuf_image(image)) {
             self.dfns.vkDestroyImageView(device, view, null);
@@ -3446,7 +3446,7 @@ pub const Renderer = struct {
         };
     }
 
-    // --- static RGBA image textures (the ImageSource path) -----------------
+    // Static RGBA image textures (the ImageSource path).
     // Reuses the bgra frame plane + staging upload, but as a one-shot texture with no
     // video ring / refcount: create once, sample forever, destroy on drop.
 

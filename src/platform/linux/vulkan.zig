@@ -105,7 +105,7 @@ pub const ACCESS_TRANSFER_WRITE_BIT: u32 = 0x1000;
 pub const ACCESS_SHADER_READ_BIT: u32 = 0x20;
 pub const QUEUE_FAMILY_IGNORED: u32 = 0xFFFFFFFF;
 // The acquire side of a dmabuf import: the producer is no Vulkan queue, so
-// ownership transfers from the FOREIGN family (VK_EXT_queue_family_foreign).
+// ownership transfers from the foreign family (VK_EXT_queue_family_foreign).
 pub const QUEUE_FAMILY_FOREIGN_EXT: u32 = 0xFFFFFFFD;
 pub const FILTER_LINEAR: u32 = 1;
 pub const SAMPLER_MIPMAP_MODE_NEAREST: u32 = 0;
@@ -349,7 +349,7 @@ pub const CreateAndroidSurfaceFn = *const fn (
     *SurfaceKHR,
 ) callconv(.c) Result;
 
-// ---- dmabuf zero-copy NV12 import (the IOSurface analogue) ----
+// Dmabuf zero-copy NV12 import (the IOSurface analogue).
 // A decoder's dmabuf fd becomes a multiplanar VkImage sampled through a
 // ycbcr-conversion sampler. Everything here is Vulkan 1.1 core or device
 // extensions resolved by name at runtime - none of it may sit in the strict
@@ -467,7 +467,7 @@ pub const GetMemoryFdPropertiesFn = *const fn (
     *MemoryFdPropertiesKHR,
 ) callconv(.c) Result;
 
-// ---- AHardwareBuffer zero-copy NV12 import (the Android dmabuf analogue) ----
+// AHardwareBuffer zero-copy NV12 import (the Android dmabuf analogue).
 // A decoder's AHardwareBuffer becomes a multiplanar VkImage sampled through a
 // ycbcr-conversion sampler, exactly like the dmabuf fd path but importing through
 // VK_ANDROID_external_memory_android_hardware_buffer. The buffer handle is the
@@ -1404,7 +1404,7 @@ pub fn load() Error!void {
     std.debug.assert(g_loaded);
 }
 
-// 1.0 loaders predate vkEnumerateInstanceVersion, so its absence IS the
+// 1.0 loaders predate vkEnumerateInstanceVersion, so its absence is the
 // version answer; the probe must run before vkCreateInstance because a 1.0
 // loader rejects an apiVersion above what it speaks.
 pub fn instance_api_version() u32 {

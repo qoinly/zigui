@@ -17,8 +17,8 @@ pub fn read(buf: []u8) []const u8 {
     return util.read_nsstring(s, buf);
 }
 
-// The string is made from the bytes as they are: a copied response body runs far past any
-// stack buffer, and one that did not fit used to leave the clipboard unchanged. The app's own
+// The string is made from the bytes as they are, not through a stack buffer: a copied
+// response body runs far past one. The app's own
 // write moves the change baseline, so changed() reports only other apps' writes.
 pub fn write(text: []const u8) void {
     std.debug.assert(text.len < std.math.maxInt(u32));

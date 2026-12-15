@@ -1,8 +1,7 @@
 // The custom-chrome Win32 window: a borderless HWND (the native frame is removed
-// in WM_NCCALCSIZE) backing a D3D11 swapchain, with ONE unified title bar (the
+// in WM_NCCALCSIZE) backing a D3D11 swapchain, with one unified title bar (the
 // painted band) that hosts both the consumer's titlebar components and the
-// window controls (minimize / maximize / close) drawn on the right - the Zed /
-// VS Code model. The window buttons are routed to native behavior via
+// window controls (minimize / maximize / close) drawn on the right. The window buttons are routed to native behavior via
 // WM_NCHITTEST (HTMINBUTTON/HTMAXBUTTON/HTCLOSE); empty band areas drag the
 // window (HTCAPTION); the consumer's interactive components stay clickable
 // (HTCLIENT) via a hitbox query. Mirrors the macOS custom_shell contract the
@@ -70,7 +69,7 @@ pub const CursorKind = enum { default, col_resize, row_resize, text };
 pub const CaptionButton = enum { none, minimize, maximize, close };
 
 // Returns true if the point (in points) is over an interactive titlebar
-// component CONTAINED within the band (height band_h, in points), so
+// component contained within the band (height band_h, in points), so
 // WM_NCHITTEST yields HTCLIENT there instead of a drag. Band-containment
 // excludes any full-window backstop hitbox the consumer may register, so empty
 // band area still drags.
@@ -327,14 +326,14 @@ pub fn dialog_owner_hwnd() ?win32.HWND {
 }
 
 // Windows-only: lets WM_NCHITTEST ask the paint layer whether a band point hits
-// an interactive component (-> HTCLIENT) and lets caption hover request a redraw.
+// an interactive component (HTCLIENT) and lets caption hover request a redraw.
 pub fn register_hit_test(hit_test_cb: HitTestFn, redraw_cb: RedrawFn, ctx: *anyopaque) void {
     g_hit_test = hit_test_cb;
     g_redraw = redraw_cb;
     g_ctx = ctx;
 }
 
-// A SYNCHRONOUS repaint, used inside the modal resize loop where the vsync thread
+// A synchronous repaint, used inside the modal resize loop where the vsync thread
 // message is dropped: without it the swapchain stretches until the drag ends.
 pub fn register_paint_now(cb: RedrawFn) void {
     g_paint_now = cb;
@@ -442,7 +441,7 @@ pub fn open(opts: types.NativeShellOptions) Error!CustomShellHandle {
     g_main_hwnd = hwnd;
     try register_raw_devices(hwnd);
     // Native Explorer drops: WM_DROPFILES lands in wnd_proc and feeds the shared
-    // file-drop dispatch (the XDND / Finder counterpart). Note for an elevated
+    // file-drop dispatch (the XDND / Finder counterpart). For an elevated
     // process: UIPI filters drops from a non-elevated Explorer; allowing them
     // needs ChangeWindowMessageFilterEx(WM_DROPFILES + WM_COPYDATA + 0x0049).
     win32.DragAcceptFiles(hwnd, win32.TRUE);
@@ -606,7 +605,7 @@ fn key_mods() KeyMods {
             return (@as(u16, @bitCast(win32.GetKeyState(@intCast(vk)))) & win32.KEY_DOWN_MASK) != 0;
         }
     }.f;
-    // Windows has no separate command key: Ctrl IS the command modifier, so it
+    // Windows has no separate command key: Ctrl is the command modifier, so it
     // maps to cmd alone. The kit's shortcuts are keyed on cmd (macOS heritage)
     // and gate on !ctrl, so leaving ctrl set here would suppress copy/cut/paste.
     const ctrl = down(win32.VK_CONTROL);
@@ -962,7 +961,7 @@ fn resize_paint_step(hwnd: win32.HWND) void {
     }
     g_resize_last_qpc = now;
     g_resize_paint_due = false;
-    paint_now(hwnd); // paints the CURRENT client rect, so coalescing stays correct
+    paint_now(hwnd); // paints the current client rect, so coalescing stays correct
 }
 
 fn handle_resize_timer(hwnd: win32.HWND, w: win32.WPARAM) ?win32.LRESULT {
@@ -1078,7 +1077,7 @@ fn handle_mouse_move(hwnd: win32.HWND, w: win32.WPARAM, l: win32.LPARAM) void {
         track_mouse_leave(hwnd);
         const p = dispatch_point(hwnd, l);
         // A move with the left button held since a press here is a drag: it feeds the
-        // control the press captured. Without this a drag never moved anything on Windows.
+        // control the press captured.
         if (g_left_held and w & win32.MK_LBUTTON != 0) {
             d.on_drag(dispatch_ctx(hwnd, d.ctx), p[0], p[1]);
         } else {
@@ -2054,7 +2053,7 @@ pub fn pasteboard_write_string(text: []const u8) void {
     write_text(text, false);
 }
 
-// A secret (a recovery phrase, an invite): the text plus the formats Windows and clipboard
+// A secret (a password, a token): the text plus the formats Windows and clipboard
 // managers read as "keep this out": no clipboard history (Win+V), no cloud clipboard, and
 // excluded from monitoring apps.
 pub fn pasteboard_write_sensitive(text: []const u8) void {

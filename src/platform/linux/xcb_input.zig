@@ -20,7 +20,7 @@ const EventMask = extern struct {
 
 // Fixed head of xcb_input_raw_motion_event_t (a GE_GENERIC event); the
 // valuator mask words, accelerated values, then raw values trail it.
-// full_sequence is NOT wire data: libxcb inserts it at the 32-byte mark of
+// full_sequence is not wire data: libxcb inserts it at the 32-byte mark of
 // every generic event, shifting the payload by 4.
 const RawEventHead = extern struct {
     response_type: u8,
@@ -77,7 +77,7 @@ pub fn load() Error!void {
     std.debug.assert(opcode != 0);
 }
 
-// Raw events are delivered to selections on the ROOT window only.
+// Raw events are delivered to selections on the root window only.
 pub fn select_raw_motion(root: u32) void {
     std.debug.assert(g_loaded);
     std.debug.assert(root != 0);
