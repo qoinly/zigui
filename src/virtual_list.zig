@@ -3,7 +3,7 @@
 // is the fixed row height mode: which rows show is index math on the scroll offset.
 //
 // Rows are built by a callback with the caller's context, so per-row state stays the
-// caller's (by index), never in a node: a row scrolled away is simply not built. A row
+// caller's (by index), never in a node: a row scrolled away is not built. A row
 // that must stay alive off screen (a focused field, a menu anchored to it) is named in
 // `keep`, and is built at its place between split spacers.
 const std = @import("std");
@@ -302,7 +302,7 @@ test "a long step up still builds the rows in the viewport" {
     var out: std.ArrayList(usize) = .empty;
     defer out.deinit(std.testing.allocator);
     const o: VirtualListOpts = .{ .count = 100_000, .row_height = 20 };
-    // The audit's case: row 5000 at the top of a 100 view, the wheel 30000 up.
+    // Row 5000 at the top of a 100 view, the wheel 30000 up.
     try plan(std.testing.allocator, &o, 100_000, 100, -30_000, &out);
     try std.testing.expect(std.mem.indexOfScalar(usize, out.items, 5000) != null);
     try std.testing.expect(std.mem.indexOfScalar(usize, out.items, 5004) != null);

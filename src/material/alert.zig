@@ -149,7 +149,7 @@ fn ink(c: Rgba, v: f32) Rgba {
 }
 
 // The message, a paragraph per line, as the platform's TextView breaks it: text wraps only at
-// spaces, so a line break drawn as one run joined a host to a path and clipped the path.
+// spaces, so a line break drawn as one run would join a host to a path and clip the path.
 fn paragraphs(m: []const u8, ink_c: Rgba) *Node {
     const fc = frame_ctx.get();
     std.debug.assert(m.len > 0);

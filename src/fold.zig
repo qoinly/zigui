@@ -2,8 +2,8 @@
 // extension (androidx.window.extensions) - the same source the androidx.window library
 // reads, present on foldables and the foldable emulator - reached by reflection, so no
 // library is bundled. A view uses it to adapt layout to the fold: `flat` is open/normal,
-// `half` is propped open (tabletop / book posture). Non-foldables and desktop stay `flat`,
-// so they behave exactly as before. Dependency-free: only the android bridge writes it.
+// `half` is propped open (tabletop / book posture). Non-foldables and desktop stay `flat`.
+// Dependency-free: only the android bridge writes it.
 const std = @import("std");
 const builtin = @import("builtin");
 

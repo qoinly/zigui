@@ -500,7 +500,7 @@ const FrameSpec = struct {
         const self: *FrameSpec = @ptrCast(@alignCast(ctx));
         std.debug.assert(r.size.width >= 0);
         std.debug.assert(r.size.height >= 0);
-        const cur = self.source.acquire() orelse return; // no frame yet -> draw nothing
+        const cur = self.source.acquire() orelse return; // no frame yet: draw nothing
         const box = fit_rect(r, cur.width, cur.height, self.opts.fit);
         try b.append_frame(.{
             .bounds = box,
@@ -513,7 +513,7 @@ const FrameSpec = struct {
     }
 };
 
-// Map a source-sized frame into rect r per Fit -> {x, y, w, h} in points.
+// Map a source-sized frame into rect r per Fit, as {x, y, w, h} in points.
 fn fit_rect(r: BoundsF, src_w: f32, src_h: f32, fit: frame_mod.Fit) [4]f32 {
     const rw = r.size.width;
     const rh = r.size.height;
@@ -838,9 +838,10 @@ pub const Ta = struct {
     label: []const u8 = "",
     on_focus: ?callbacks.FocusFn = null,
     // Fired on a fresh click with the clicked byte offset (a read-only viewer can act on the token
-    // under the cursor, e.g. a JSON value -> add an assertion). ctx is the same one on_focus gets.
+    // under the cursor, e.g. turn a JSON value into an assertion). ctx is the one on_focus gets.
     on_pick: ?*const fn (ctx: ?*anyopaque, offset: usize) void = null,
-    // Byte offset under the pointer -> the [start,end) range to hover-highlight (a clickable token), or null.
+    // Maps the byte offset under the pointer to the [start,end) range to hover-highlight (a
+    // clickable token), or null.
     hover_span_fn: ?*const fn (ctx: ?*anyopaque, offset: usize) ?[2]u32 = null,
     ctx: ?*anyopaque = null,
     caret_out: ?*[4]f32 = null, // window-abs caret rect, for anchoring a completion popup
@@ -895,7 +896,7 @@ const TextareaSpec = struct {
         // No animating here: the editor schedules a frame at each caret blink edge itself, and
         // a key or a click wakes the loop, so a focused editor at rest draws twice a second.
         // The laid-out extent, not o.height: identical for a pinned height, but for a
-        // grown editor it is the space flex just handed us — correct on the first frame.
+        // grown editor it is the space flex just handed us, correct on the first frame.
         _ = try textarea_kit.render(
             b,
             r.origin.x,
@@ -1685,7 +1686,7 @@ const DialogSpec = struct {
 
 // A zero-size leaf that lifts everything drawn AFTER it into the modal top layer:
 // it records the current backdrop counts (so the renderer frosts the body+scrim
-// drawn before it and draws the following content crisp on top) — the same
+// drawn before it and draws the following content crisp on top): the same
 // mechanism kit.dialog uses internally, exposed so a facade-composed modal (with
 // arbitrary children) can render above the body instead of losing the z-order to
 // deeply-nested body nodes. Place it as the first child of the modal's root, after
@@ -2633,7 +2634,7 @@ pub fn sidebar(a: A, theme: *const Theme, o: Sidebar) *Node {
     return node.leaf(a, SidebarSpec.measure, SidebarSpec.draw, spec);
 }
 
-// A horizontal tab strip (Postman/Insomnia style): closeable, reorderable tabs
+// A horizontal tab strip: closeable, reorderable tabs
 // with an optional trailing + button. state is caller-owned and must keep a stable
 // address (hitbox shims back-point into it); scroll_x is caller-owned too - the
 // leaf clamps it and pans on a wheel-over.
@@ -2932,7 +2933,7 @@ const ResizableDemoSpec = struct {
             .set_border_color(theme.border)
             .set_border_width(1);
         try b.append_quad(card);
-        // Stash the area so the drag thunks can map a cursor point -> split.
+        // Stash the area so the drag thunks can map a cursor point to a split.
         o.snap.* = .{ .h_x = ax, .h_w = aw, .v_y = ay, .v_h = ah };
         const sx = ax + aw * o.h.*;
         const rw = ax + aw - sx;
@@ -3066,7 +3067,7 @@ const ToastsSpec = struct {
         std.debug.assert(r.size.width >= 0);
         // Glyphs flush over every quad, so body text behind a toast bleeds through
         // its panel. Snapshot the body sprite count, then mask those glyphs per
-        // toast rect (same fix as select/tooltip); toast glyphs land after body_end.
+        // toast rect (as select and tooltip do); toast glyphs land after body_end.
         const body_end = b.sprites.items.len;
         var stack: f32 = 0;
         var any = false;
@@ -3337,7 +3338,7 @@ test "toast_end_s holds for start times across the clock's range" {
         // Up to 1 s, 10 s, ... 10^7 s (about four months).
         const start = rng.float(f64) * std.math.pow(f64, 10, @floatFromInt(i % 8));
         var t: ToastSlot = .{ .active = true, .started = true, .start_s = start, .text = "Saved" };
-        if (i % 2 == 0) t.on_action = fire_toast_action; // the 6 s toasts the auditor saw fail
+        if (i % 2 == 0) t.on_action = fire_toast_action; // the 6 s action toasts
         const end = toast_end_s(&t).?;
         try std.testing.expect(end > start);
         const slack = end * std.math.floatEps(f64) * 4; // three roundings, each half an ulp of end

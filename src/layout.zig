@@ -74,14 +74,14 @@ pub const LayoutEngine = struct {
     // layout allocation after warm-up. LayoutId.index < live.
     nodes: std.ArrayListUnmanaged(LayoutNode) = .empty,
     // Every node's children, one contiguous run a node, in one array. A list of its own
-    // per node cost an allocation each (33,000 of them at 3,000 table rows, each a page
-    // under the page allocator) and kept its high-water capacity in every pool slot.
+    // per node costs an allocation each (33,000 of them at 3,000 table rows, each a page
+    // under the page allocator) and keeps its high-water capacity in every pool slot.
     kids: std.ArrayListUnmanaged(LayoutId) = .empty,
     live: usize = 0,
     root: LayoutId = LayoutId.nil,
     // Measurements taken during one compute(), by node index, kept beside `nodes`. A flex
     // level measures each child for its intrinsic size and again to lay it out, so without
-    // them a node's measure ran once per proposal per ancestor level: 129 text measures a
+    // them a node's measure runs once per proposal per ancestor level: 129 text measures a
     // node a frame in a 3000-row table, 4 with them. Entries of an older compute are stale by
     // their generation, so nothing is cleared between frames.
     memo: std.ArrayListUnmanaged(MeasureMemo) = .empty, // one entry a node, leaf or box
@@ -589,14 +589,14 @@ pub const LayoutEngine = struct {
             );
         }
 
-        // Auto axes (root/subtree path) collapse to the laid-out content extent —
-        // shrink-wrap. EXCEPT a grow>0 node's main axis: grow means "fill the
+        // Auto axes (root/subtree path) collapse to the laid-out content extent
+        // (shrink-wrap). EXCEPT a grow>0 node's main axis: grow means "fill the
         // available space", so it keeps `available` even at the root (a full-window
         // overlay scrim fills the window; a grow=0 menu still shrink-wraps to content).
         const fill_main = style.flex_grow > 0;
         const main_is_row = style.flex_direction.is_row();
-        const keep_w = fill_main and main_is_row; // row -> main axis is width
-        const keep_h = fill_main and !main_is_row; // column -> main axis is height
+        const keep_w = fill_main and main_is_row; // row: main axis is width
+        const keep_h = fill_main and !main_is_row; // column: main axis is height
         if (w_auto and children_size.width > 0 and !keep_w) final_width = children_size.width;
         if (h_auto and children_size.height > 0 and !keep_h) final_height = children_size.height;
 
@@ -1332,10 +1332,10 @@ pub const LayoutEngine = struct {
         return line_cross;
     }
 
-    // A new compute: older measurements no longer hold. The memo holds one entry a node, sized
+    // A new compute: measurements from older ones are stale. The memo holds one entry a node, sized
     // exactly (no doubling slack) and given back with the node pool (note_frame_use): a skipped
     // compute never gets here, so counting computes here would never see a quiet window.
-    // Without the room the memo is off for this compute and layout measures as before.
+    // Without the room the memo is off for this compute and layout measures without it.
     fn begin_memo(self: *LayoutEngine) void {
         self.memo_gen +%= 1;
         if (self.memo_gen == 0) self.memo_gen = 1; // 0 marks an entry never written
@@ -1677,14 +1677,14 @@ pub const LayoutEngine = struct {
         return @max(mn, 0);
     }
 
-    // Min-content extent of a subtree along the main axis (is_row => width): the
+    // Min-content extent of a subtree along the main axis (width when is_row): the
     // smallest it can be without breaking unbreakable content. A leaf measures at
-    // main=0 (text => its widest word); a container sums children on its own main
+    // main=0 (for text, its widest word); a container sums children on its own main
     // axis (no_wrap), else takes the max (cross axis or wrap). Feeds the CSS flex
     // auto-min shrink floor in child_base, which caps it at the child's base extent.
     // A node's min-content main size, once per axis per compute: every flex level above a
     // node asks for it, and each answer walks the node's whole subtree, so without the memo a
-    // node deep in a table was walked once per ancestor level.
+    // node deep in a table would be walked once per ancestor level.
     fn min_content_main(self: *LayoutEngine, child_id: LayoutId, is_row: bool, depth: u32) f32 {
         std.debug.assert(child_id.index < self.nodes.items.len);
         const off = !self.memo_enabled or child_id.index >= self.memo.items.len;
@@ -1882,8 +1882,8 @@ test "percent width resolves once, not per nesting level" {
     var eng = LayoutEngine.init(std.testing.allocator);
     defer eng.deinit();
 
-    // A 50%-wide child in a 200px row is 100, not 50 (the old double-resolve
-    // halved it: 50% of the already-50%-resolved 100).
+    // A 50%-wide child in a 200px row is 100, not 50 (resolving the percent twice
+    // would give 50% of the already-resolved 100).
     const root = try eng.add_node(.{
         .flex_direction = .row,
         .width = .{ .px = 200 },
@@ -1923,7 +1923,7 @@ test "flex grow stacks on top of a base size" {
     defer eng.deinit();
 
     // Two 50px children that each grow=1 in a 200px row: remaining 100 splits
-    // 50/50, so each ends at 100. The old path dropped grow when a base existed.
+    // 50/50, so each ends at 100.
     const row = try eng.add_node(.{
         .flex_direction = .row,
         .width = .{ .px = 200 },
@@ -1954,9 +1954,8 @@ test "flex grow accounts for a min-clamped sibling, no overflow" {
     defer eng.deinit();
 
     // A grows from its min floor (200), not its small basis (50): that floor must
-    // count in the free space so B's grow can't overrun the 300px row. The old
-    // path clamped A up to 200 AFTER distributing grow, overflowing the row by 50
-    // (the dashboard's overview/sales cards ran off the edge this way).
+    // count in the free space so B's grow can't overrun the 300px row. Clamping A
+    // up to 200 AFTER distributing grow would overflow the row by 50.
     const row = try eng.add_node(.{
         .flex_direction = .row,
         .flex_wrap = .wrap,
@@ -2058,8 +2057,8 @@ test "wrap row reports stacked height so a sibling below doesn't overlap" {
 
     // A 250px column holding a wrapping grid then a footer. The grid has three
     // 120px boxes, 10px gaps: two fit on line 1 (120+10+120=250), the third
-    // wraps -> grid height = 30 + 10 + 30 = 70. The footer must sit at y=70, not
-    // overlap at the single-line height of 30 (the height-for-width bug).
+    // wraps, so grid height = 30 + 10 + 30 = 70. The footer must sit at y=70, not
+    // overlap at the single-line height of 30.
     const col = try eng.add_node(.{
         .flex_direction = .column,
         .width = .{ .px = 250 },
@@ -2123,7 +2122,7 @@ test "grid_cols packs exactly N equal tracks per row" {
     defer eng.deinit();
 
     // grid_cols base=2 in a 410px row, 10px gaps: track = (410-10)/2 = 200. Four
-    // children -> two rows of two; the third wraps below at row_gap 10 (y=60).
+    // children make two rows of two; the third wraps below at row_gap 10 (y=60).
     const row = try eng.add_node(.{
         .flex_direction = .row,
         .flex_wrap = .wrap,
@@ -2180,7 +2179,7 @@ test "max_width clamps a node's resolved size" {
     var eng = LayoutEngine.init(std.testing.allocator);
     defer eng.deinit();
 
-    // width 300 but max_width 120 -> clamps to 120.
+    // width 300 but max_width 120: clamps to 120.
     const root = try eng.add_node(.{
         .width = .{ .px = 300 },
         .height = .{ .px = 40 },
@@ -2214,7 +2213,7 @@ test "flex_shrink distributes negative free space" {
     defer eng.deinit();
 
     // Two 100px children (shrink 1 each) in a 120px row: 80px overflow shrinks by
-    // shrink*base weight (equal here) -> 40px off each -> 60px each.
+    // shrink*base weight (equal here): 40px off each, 60px each.
     const row = try eng.add_node(.{
         .flex_direction = .row,
         .width = .{ .px = 120 },
@@ -2395,8 +2394,8 @@ test "flex_basis seeds the main size before grow" {
     var eng = LayoutEngine.init(std.testing.allocator);
     defer eng.deinit();
 
-    // No width, flex_basis 60 in a row: the child starts at 60 on the main axis
-    // (the old path resolved a basis-only child to 0).
+    // No width, flex_basis 60 in a row: the child starts at 60 on the main axis,
+    // not 0.
     const row = try eng.add_node(.{
         .flex_direction = .row,
         .width = .{ .px = 200 },
@@ -2432,9 +2431,6 @@ test "flex_basis overrides width as the main base" {
     try std.testing.expect(eng.get_bounds(a).size.width == 90);
 }
 
-// One node's measurements this compute, by packed proposal (pack_key). Four slots: on a 3000-row
-// dashboard a box's slots 0-3 caught 114k, 29, 210k and 90k repeats and slots 4-7 together
-// 155; a leaf needs three (108k, 30k, 18k; then 40). Past the last slot the newest replaces it.
 // A node's own extent while sizing it from its children (see intrinsic_box).
 const IntrinsicBox = struct {
     explicit_w: ?f32,
@@ -2516,6 +2512,9 @@ const Natural = struct {
     measure: ?MeasureFunc = null, // the measure the size came from
 };
 
+// One node's measurements this compute, by packed proposal (pack_key). Four slots: on a 3000-row
+// dashboard a box's slots 0-3 caught 114k, 29, 210k and 90k repeats and slots 4-7 together
+// 155; a leaf needs three (108k, 30k, 18k; then 40). Past the last slot the newest replaces it.
 // With the min-content pair, 80 bytes a node.
 const MeasureMemo = struct {
     gen: u32 = 0,
@@ -2918,7 +2917,7 @@ test "the same input bytes split differently between two nodes are other inputs"
 
 test "a node's style and its engine slot hold the flex fields only" {
     // Every slot copies and compares its style each frame (see reuse_or_append): 3,000 rows
-    // are 69,000 slots. 304 and 368 bytes before the unread fields went.
+    // are 69,000 slots.
     try std.testing.expect(@sizeOf(Style) <= 136);
     try std.testing.expect(@sizeOf(LayoutNode) <= 184);
 }

@@ -216,7 +216,7 @@ pub const SizeProposal = struct {
     width: ?f32 = null,
     height: ?f32 = null,
     // The layout's min-content probe: report the smallest extent the component can
-    // take (text => its widest word), independent of width/height. A real 0 offer
+    // take (for text, its widest word), independent of width/height. A real 0 offer
     // still means "0 space", so the floor query can't be confused with it.
     min_content: bool = false,
 };

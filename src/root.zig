@@ -491,7 +491,7 @@ pub fn text_input(field: *kit_nodes.TextField, o: kit_nodes.TextInputOpts) *node
     var oo = o;
     oo.paint = fc.paint;
     // Default the focus ctx to the app state (what nearly every field wants), but
-    // let a caller pass its own — a grid of fields (KV cells) needs a per-cell ctx
+    // let a caller pass its own: a grid of fields (KV cells) needs a per-cell ctx
     // so one shared on_focus can tell which cell was clicked.
     oo.ctx = o.ctx orelse fc.state;
     return kit_nodes.text_input(fc.arena, fc.theme, field, oo);
@@ -643,15 +643,15 @@ pub fn dialog(o: kit_nodes.Dialog) *node.Node {
     return kit_nodes.dialog(fc.arena, fc.theme, oo);
 }
 
-// A zero-size leaf that lifts the sibling(s) drawn after it into the modal top
-// layer (crisp, over a frosted backdrop). Place it as the first child of a
-// facade-composed modal's root — right after the scrim — so an arbitrary card
-// renders above the body instead of being z-ordered behind deep body nodes.
 // Crossfade the region under it toward `color` (see kit_nodes.fade_veil). Put it last in a
 // `layers` stack over the content to fade.
 pub fn fade_veil(c: Rgba, amount: f32) *node.Node {
     return kit_nodes.fade_veil(frame_ctx.get().arena, c, amount);
 }
+// A zero-size leaf that lifts the sibling(s) drawn after it into the modal top
+// layer (crisp, over a frosted backdrop). Place it as the first child of a
+// facade-composed modal's root, right after the scrim, so an arbitrary card
+// renders above the body instead of being z-ordered behind deep body nodes.
 pub fn modal_backdrop() *node.Node {
     const fc = frame_ctx.get();
     return kit_nodes.modal_backdrop(fc.arena, fc.paint);
@@ -680,7 +680,7 @@ pub const TabItem = kit.tabbar.TabItem;
 pub const TabBarState = kit.tabbar.TabBarState;
 
 // Page-route navigation (cross-platform, Flutter-feel). The route stack is plain
-// app state; the app owns the route->view dispatch. NavStack.push/pop/go drive
+// app state; the app owns the route-to-view dispatch. NavStack.push/pop/go drive
 // it; a bar's back button (material.app_bar, cupertino.nav_bar, adaptive.page) raises
 // the back request, and handle_back pops on it, on Esc, and on the Android Back button
 // (and publishes the depth so Android Back backgrounds the app at the root instead of
@@ -711,7 +711,7 @@ pub fn handle_back(stack: *NavStack) void {
 
 // The navigator's animated page slot: builds the current page, or - during a brief
 // push/pop transition - slides the leaving and arriving pages past each other (the
-// native page feel). The app hands its route->view dispatch; pages read the nav state
+// native page feel). The app hands its route-to-view dispatch; pages read the nav state
 // normally (the stack flips which entry is "current" while it builds the leaving
 // page). A drop-in for "dispatch the current route to a page node". Allocation-free
 // beyond the per-frame arena; the loop idles again once the slide settles. `dispatch`
@@ -923,7 +923,7 @@ pub fn push_slide(
     st.width = f.size.width; // the gesture handlers map a raw drag against this
     const w = st.width;
     if (st.dragging) {
-        // Follow the finger: dragging right toward the page width pops it (anim -> 0).
+        // Follow the finger: dragging right toward the page width pops it (anim toward 0).
         st.anim = std.math.clamp(1 - st.drag_x / w, 0, 1);
     } else {
         if (st.releasing) {
@@ -1137,8 +1137,8 @@ const ResizeHandleSpec = struct {
     fn measure(b: *render.RenderBuilder, c: *anyopaque) SizeF {
         _ = b;
         const self: *ResizeHandleSpec = @ptrCast(@alignCast(c));
-        // horizontal = panels side by side => a vertical 1px line that fills height;
-        // vertical = stacked panels => a horizontal 1px line that fills width. (0 fills.)
+        // horizontal (panels side by side): a vertical 1px line that fills height;
+        // vertical (stacked panels): a horizontal 1px line that fills width. (0 fills.)
         return if (self.orientation == .horizontal) SizeF.init(1, 0) else SizeF.init(0, 1);
     }
 
@@ -1295,7 +1295,7 @@ pub const app = @import("app.zig");
 // Android's high-level App owns a different lifecycle (the surface arrives async
 // via onNativeWindowCreated, the framework owns the run loop), so it gets a
 // parallel App that reuses the render bridge + paint machinery but forks the
-// loop ownership. The desktop App.init/run stays byte-for-byte. Select the
+// loop ownership. Select the
 // module first (the app.zig facade pattern) so the Android file stays out of
 // non-Android analysis - its NativeActivity export must never reach a desktop
 // binary.

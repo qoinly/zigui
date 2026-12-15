@@ -98,8 +98,8 @@ pub fn Edges(comptime T: type) type {
 
 // What the flex engine lays a node out by; a node's paint (fill, border, radius, shadow)
 // is on the Node. Fields marked NYI are honored only as their comment says. Every field is
-// copied into the engine and compared each frame, so position, overflow, margin, inset and a
-// second set of paint fields, which nothing read, went.
+// copied into the engine and compared each frame, so a field nothing reads does not belong
+// here.
 pub const Style = struct {
     display: Display = .flex,
     // Z-stack: lay out every child at this node's full content box (overlapping),

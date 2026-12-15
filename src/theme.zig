@@ -1,4 +1,4 @@
-// Breakpoints key on a CONTAINER width (container-query semantics), for the
+// Breakpoints key on a container width (container-query semantics), for the
 // three reflows flexbox can't derive from width alone: axis flip, child count,
 // show/hide.
 
@@ -57,7 +57,7 @@ pub const Width = struct {
 };
 
 // Responsive column count for a wrap-grid, resolved per frame against the
-// CONTAINER width (a true container query) so one tree reflows with no caller
+// container width (a true container query) so one tree reflows with no caller
 // branching. Tailwind-style cascade: widest matching breakpoint wins.
 pub const GridCols = struct {
     base: u8 = 1,
@@ -128,7 +128,7 @@ test "GridCols cascades like Tailwind and holds undefined breakpoints" {
     const g = GridCols{ .base = 1, .sm = 2, .xl = 4 };
     try std.testing.expect(g.resolve(500) == 1); // below sm
     try std.testing.expect(g.resolve(700) == 2); // >= sm
-    try std.testing.expect(g.resolve(1024) == 2); // lg undefined -> holds sm's 2
+    try std.testing.expect(g.resolve(1024) == 2); // lg undefined: holds sm's 2
     try std.testing.expect(g.resolve(1300) == 4); // >= xl
     // base 0 would divide by zero downstream; resolve floors at 1.
     try std.testing.expect((GridCols{ .base = 0 }).resolve(99) == 1);

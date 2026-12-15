@@ -176,7 +176,7 @@ pub const Frame = struct {
     height: f32,
     // Content area below the titlebar band. With the titlebar enabled,
     // origin.y = band height and size.height = height - band. Titlebar
-    // disabled => body == {0,0,width,height}.
+    // disabled: body == {0,0,width,height}.
     body: BoundsF,
     // Titlebar content region: the band minus the traffic-light gutter on the
     // left. The library paints the band chrome (bg + separator) itself; the
@@ -268,7 +268,7 @@ pub const PaintContext = struct {
     // first), so an exit while a touch drags marks the up that follows as a cancel.
     touch_cancelled: bool = false,
     // Vertical scroll offset (points). The consumer sets max_scroll_y each
-    // frame from its content height; onScroll accumulates + clamps here.
+    // frame from its content height; on_scroll accumulates + clamps here.
     scroll_y: f32 = 0,
     max_scroll_y: f32 = 0,
     // Raw wheel delta since the consumer last read it; lets the app route the
@@ -296,7 +296,7 @@ pub const PaintContext = struct {
     // while hovering a resize edge etc). Applied after the paint callback.
     cursor: custom_shell.CursorKind = .default,
     // Set by the consumer each frame: keep redrawing at vsync while true
-    // (drives time-based animation; drawFrame otherwise clears dirty and the
+    // (drives time-based animation; draw_frame otherwise clears dirty and the
     // loop idles until the next input event).
     animating: bool = false,
     // Set by the consumer each frame: lay the body out to the surface's bottom edge, under
@@ -681,9 +681,6 @@ pub const PaintContext = struct {
         return self.key_events[0..self.key_len];
     }
 
-    // Whether a back-navigation was requested this frame: Esc on desktop (through
-    // the key queue) or the platform Back button (the back_pressed flag, cleared
-    // here). The navigator calls it once per frame to pop the route stack.
     // Mark a frosted region (x, y, w, h, corner, strength in points). The frame's first one
     // sets the backdrop split: everything drawn so far blurs under every region, and what
     // draws after stays crisp on top.
@@ -719,6 +716,9 @@ pub const PaintContext = struct {
         self.layer_count += 1;
     }
 
+    // Whether a back-navigation was requested this frame: Esc on desktop (through
+    // the key queue) or the platform Back button (the back_pressed flag, cleared
+    // here). The navigator calls it once per frame to pop the route stack.
     pub fn take_back(self: *PaintContext) bool {
         var requested = self.back_pressed;
         self.back_pressed = false;
@@ -1459,7 +1459,7 @@ pub const PaintContext = struct {
 
     // Draws the minimize / maximize / close controls right-aligned in the band
     // (Windows + Linux custom chrome). Clicks route through the platform shell
-    // (WM_NCHITTEST / the wl_pointer handler); here we only draw the glyphs +
+    // (WM_NCHITTEST / the wl_pointer handler); this only draws the glyphs +
     // hover highlight.
     fn draw_caption_buttons(self: *PaintContext, pane_w: f32, top: f32) void {
         const fg = self.handle.theme.foreground;
@@ -1703,8 +1703,8 @@ pub const RunState = struct {
     user_cb: PaintCallback,
 };
 
-// Fallback for the old single-window Windows path before an HWND has bound its
-// paint context. Normal Windows WM_SIZE now arrives with the per-window context.
+// Fallback for a Windows resize before an HWND has bound its paint context; WM_SIZE
+// normally arrives with the per-window context.
 var g_resize_state: ?*RunState = null;
 
 // The Windows vsync thread paces on the demand each tick publishes (the X11

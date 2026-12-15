@@ -202,7 +202,7 @@ pub fn leaf_pure(a: A, m: LeafMeasure, d: LeafDraw, ctx: *anyopaque) *Node {
     return n;
 }
 
-// Terse container config -> engine Style. `align` is a keyword, so the cross-axis
+// Terse container config, turned into an engine Style. `align` is a keyword, so the cross-axis
 // field is `cross`. Spacing tokens (.gap = .md) read intent; `.px = N` escapes to
 // an exact value. min/max_width feed the engine clamp (a fluid cell: .width=null
 // + .min_width/.max_width to bound a flex/wrap track between two widths).
@@ -449,7 +449,7 @@ pub fn row(a: A, cfg: Cfg, kids: []const *Node) *Node {
 }
 
 // Z-stack: children overlap at the same full box, drawn in order (last on top).
-// For layered overlays — e.g. a dropdown menu above an open modal.
+// For layered overlays, e.g. a dropdown menu above an open modal.
 pub fn layers(a: A, kids: []const *Node) *Node {
     return make(a, .{
         .kind = .box,
@@ -545,7 +545,7 @@ pub fn scroll(a: A, state: *ScrollState, o: ScrollOpts, child: *Node) *Node {
     const cfg = Cfg{ .grow = o.grow, .width = o.width, .height = o.height };
     var style = style_of(cfg, .column);
     // A scroll viewport clips its child, so it may shrink below the child's height
-    // (CSS overflow:scroll => min-size:0 on the scroll axis). Without this its
+    // (CSS overflow:scroll implies min-size:0 on the scroll axis). Without this its
     // min-content height is the tall child, so a fixed-height ancestor can't bound
     // it and the content overflows the container instead of scrolling within it.
     style.min_height = .{ .px = 0 };
@@ -608,9 +608,9 @@ pub fn parallax(a: A, width: f32, t: f32, base: *Node, pushed: *Node) *Node {
     });
 }
 
-// ---- passes: register (shapes each node, builds the engine tree) -> draw ----
-// Both recurse over children; each carries a depth bounded by the engine's
-// own cap (release-safe return), single-sourced from layout.MAX_LAYOUT_DEPTH.
+// Two passes, register (shapes each node, builds the engine tree) then draw. Both recurse
+// over children; each carries a depth bounded by the engine's own cap (release-safe
+// return), single-sourced from layout.MAX_LAYOUT_DEPTH.
 
 // Resolves a text node's font and pins a measured leaf's size, for this node only:
 // register_tree runs it on the way down, so one walk of the tree shapes and registers.
@@ -931,7 +931,7 @@ fn draw_tree(
     }
     if (n.clip) {
         // Draw children with the normal layout (no scroll offset), then clip everything they emitted
-        // to this box — a plain overflow:hidden. Unlike scroll, layout is untouched, so a flex_grow
+        // to this box: a plain overflow:hidden. Unlike scroll, layout is untouched, so a flex_grow
         // child fills the box; only what spills past the box edges is clipped.
         const view = [4]f32{ x, y, r.size.width, r.size.height };
         const prim0 = b.prims.items.len;
@@ -958,7 +958,7 @@ fn draw_tree(
 // top rounded less than the screen's corners it follows) gets two frosts, the top part with
 // the top radius and the bottom part with the bottom one, overlapping in the middle: both
 // sample the same backdrop, so the overlap reads as one. One frost with the larger radius
-// left the smaller corners' edges unfrosted. The bottom part goes first: the top part then
+// would leave the smaller corners' edges unfrosted. The bottom part goes first: the top part then
 // covers the glass highlight a frost draws along its top edge, which would otherwise show as
 // a line across the box where the bottom part starts.
 fn frost(p: *paint.PaintContext, b: *const RenderBuilder, n: *const Node, rect: [4]f32) void {
@@ -968,7 +968,7 @@ fn frost(p: *paint.PaintContext, b: *const RenderBuilder, n: *const Node, rect: 
     const cr = n.ext().corner_radii orelse return p.add_frost(b, one);
     const top = @max(cr[0], cr[1]);
     const bottom = @max(cr[2], cr[3]);
-    // Too short for two to cover its sides between the corners: the larger radius, as before.
+    // Too short for two to cover its sides between the corners: one frost, the larger radius.
     if (top == bottom or rect[3] <= 2 * (top + bottom)) {
         return p.add_frost(b, .{ rect[0], rect[1], rect[2], rect[3], @max(top, bottom), 1 });
     }
@@ -992,7 +992,7 @@ fn draw_shadow(b: *RenderBuilder, n: *const Node, sh: Shadow, rect: [4]f32) Rend
 }
 
 // Hide (clip to nothing) the text-sprites in b.sprites[0..count] that fall under
-// `rect` — the body sprites drawn before a backdrop_mask box — so the box's fill
+// `rect` (the body sprites drawn before a backdrop_mask box), so the box's fill
 // renders crisp over them without the full-window frost a modal backdrop adds. The
 // same mask the menu/select overlays apply to their own panels.
 fn mask_backdrop(b: *RenderBuilder, count: usize, rect: [4]f32) void {
@@ -1206,7 +1206,7 @@ fn kbd_line(p: *const paint.PaintContext) f32 {
 }
 
 // Culling: a scroll (or slide) draws only the children its viewport shows. Its content can
-// be thousands of rows; drawing them all and clipping on the GPU emitted every quad and glyph
+// be thousands of rows; drawing them all and clipping on the GPU emits every quad and glyph
 // each frame (15k quads and 100k glyphs for 3000 table rows, past the renderer's per-frame
 // budget). The rect is the viewport, intersected through nested scrolls.
 var g_cull: ?[4]f32 = null;

@@ -176,8 +176,6 @@ fn eq(a: *const [4]u8, comptime b: *const [4:0]u8) bool {
     return std.mem.eql(u8, a, b);
 }
 
-// --- tests ----------------------------------------------------------------
-
 const testing = std.testing;
 
 test "png: decode an 8-bit RGB image written by PIL matches the source pixels" {

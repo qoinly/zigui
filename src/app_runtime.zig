@@ -17,8 +17,6 @@ const background = @import("background.zig");
 const custom_shell = @import("custom_shell.zig");
 const fold_mod = @import("fold.zig");
 
-// What `render` receives each frame. Read it for layout; do not retain it - the
-// arena is reset on the next frame.
 // Material-style window width buckets (in logical points), for responsive layout: a phone
 // (or a folded/narrow window) is compact; an unfolded foldable / small tablet is medium; a
 // tablet / desktop / unfolded-landscape is expanded. A view switches layout on these
@@ -27,6 +25,8 @@ const fold_mod = @import("fold.zig");
 pub const SizeClass = enum { compact, medium, expanded };
 pub const FoldPosture = fold_mod.Posture;
 
+// What `render` receives each frame. Read it for layout; do not retain it - the
+// arena is reset on the next frame.
 pub const Frame = struct {
     size: geometry.SizeF,
     body: geometry.BoundsF, // content rect below the title band
@@ -159,7 +159,7 @@ pub var pending_theme: ?types.Theme = null;
 pub var applied_theme: ?types.Theme = null;
 
 // The allocator of every window's layout engine, frame arena and text system. The page
-// allocator gave each small block (a node's children list, a shaped line) a page of its own and
+// allocator gives each small block (a node's children list, a shaped line) a page of its own and
 // an mmap call: 136 MB of children lists and 26 MB of shaped lines at 3,000 table rows, where the
 // data is a tenth of that. Pure Zig and thread-safe, so the same on every OS, Windows included.
 pub const gpa = std.heap.smp_allocator;
@@ -216,7 +216,7 @@ pub fn WindowRunner(comptime State: type, comptime views: Views(State)) type {
             const w: *Window = @ptrCast(@alignCast(ctx));
             // Apply a runtime theme swap before the frame reads it. Update BOTH the
             // window theme (view content, via f.theme) and the shell handle theme
-            // (the chrome: titlebar band, separator, caption buttons) — the renderer
+            // (the chrome: titlebar band, separator, caption buttons): the renderer
             // paints the band from pc.handle.theme, a separate copy.
             if (pending_theme) |th| {
                 w.theme = th;
@@ -333,7 +333,7 @@ pub fn WindowRunner(comptime State: type, comptime views: Views(State)) type {
                 try node.render_at(&w.eng, &builder, &w.theme, hud_root, full, pc);
             };
             if (fc.warm) |root| try render_warm(w, &builder, pc, root, fc.warm_size);
-            // No focused input claimed the singleton editor this frame -> hide it.
+            // No focused input claimed the singleton editor this frame: hide it.
             if (!pc.text_field_active) pc.hide_text_field();
             // Every hitbox is registered now; record the hovered id for next frame.
             pc.refresh_hover();

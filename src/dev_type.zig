@@ -146,8 +146,9 @@ pub fn step(pc: *paint.PaintContext, press_pending: bool, type_step: ?usize) voi
 }
 
 // When the next key is due, or -1 while a press script runs. The wait before the first key
-// starts when the presses end: a frame drawn before the press script loaded already set it, and
-// counted from launch it ran out mid-script, so the first key beat the press focusing its field.
+// starts when the presses end: a frame drawn before the press script loaded has already set it,
+// and counted from launch it would run out mid-script, so the first key would beat the press
+// focusing its field.
 pub fn due_s(next_s_now: f64, now_s: f64, press_pending: bool, wait: f64) f64 {
     std.debug.assert(wait >= 0);
     std.debug.assert(now_s >= 0);

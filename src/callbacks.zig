@@ -5,9 +5,9 @@
 pub const ClickFn = *const fn (ctx: ?*anyopaque) void; // momentary press
 // boolean flip: checkbox, switch, toggle button
 pub const ToggleFn = *const fn (ctx: ?*anyopaque) void;
-// pick one from a FLAT list: radio, tabs, tabbar
+// pick one from a flat list: radio, tabs, tabbar
 pub const SelectFn = *const fn (ctx: ?*anyopaque, index: usize) void;
-// pick one KEYED item: menu, select, sidebar, toolbar
+// pick one keyed item: menu, select, sidebar, toolbar
 pub const SelectIdFn = *const fn (ctx: ?*anyopaque, id: []const u8) void;
 pub const ChangeFn = *const fn (ctx: ?*anyopaque, value: f32) void; // continuous value: slider
 // drag with the live point: resizable

@@ -167,7 +167,8 @@ pub fn section(a: A, t: *const Theme, o: Section, tiles: []const *Node) *Node {
     const card = node.col(a, card_cfg, tiles);
     var kids: Kids(4) = .{};
     // The first section sits the M3 list's 16dp below the page's top edge; the 20dp
-    // section gap above it as well left 36dp under the app bar, over twice what Android uses.
+    // section gap above it as well would leave 36dp under the app bar, over twice what
+    // Android uses.
     kids.add(vgap(a, if (o.first and o.flush) 0 else if (o.first) EDGE else LABEL_ABOVE));
     if (o.header) |h| {
         const sty = node.Txt{

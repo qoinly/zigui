@@ -30,7 +30,7 @@ pub const IconScale = enum(u8) {
 };
 
 // Where an Icon's glyph comes from. native = the OS icon set (SF Symbols on
-// macOS, ...). bundled = a set zigui ships (not built yet). The caller picks per
+// macOS, ...). bundled = the Lucide set zigui embeds. The caller picks per
 // call (or a default); the same Icon resolves through whichever is active.
 pub const IconSource = enum { native, bundled };
 

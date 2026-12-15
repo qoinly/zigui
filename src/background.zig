@@ -40,7 +40,7 @@ fn wake_render_loop() void {
 pub const Status = enum(u8) { idle, queued, running, done, cancelled };
 
 // A cooperative cancel signal a job polls at safe points. Cancelling never kills a
-// thread mid-work; the job sees the flag and returns null (-> Status.cancelled).
+// thread mid-work; the job sees the flag and returns null (Status.cancelled).
 pub const Cancel = struct {
     flag: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
 

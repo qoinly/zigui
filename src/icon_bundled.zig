@@ -10,7 +10,7 @@ const IconParams = icon.IconParams;
 // Lucide source space: a 24-unit viewBox, 2-unit stroke, round cap + round
 // join. The rasterizer reproduces that look with a signed-distance field: a
 // pixel's coverage is its distance to the path polyline, so round caps and
-// joins fall out for free (distance to a segment endpoint IS a round cap).
+// joins fall out for free (distance to a segment endpoint is a round cap).
 const VIEWBOX: f32 = 24.0;
 const STROKE: f32 = 2.0;
 // Chords per cubic. Fixed (not px-adaptive): 16 is visually smooth across the

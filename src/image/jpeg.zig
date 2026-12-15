@@ -1,6 +1,6 @@
 const std = @import("std");
 
-// A baseline (sequential, Huffman) JPEG decoder — no external deps. Handles grayscale
+// A baseline (sequential, Huffman) JPEG decoder with no external deps. Handles grayscale
 // and YCbCr with 4:4:4 / 4:2:2 / 4:2:0 subsampling and restart markers. Progressive and
 // arithmetic-coded JPEGs are reported Unsupported.
 
@@ -435,8 +435,6 @@ fn ceil_div(a: u32, b: u32) u32 {
     return (a + b - 1) / b;
 }
 
-// --- tests ----------------------------------------------------------------
-
 const testing = std.testing;
 
 test "jpeg: decode a baseline JPEG written by PIL is approximately the source colors" {
@@ -444,7 +442,7 @@ test "jpeg: decode a baseline JPEG written by PIL is approximately the source co
     defer img.deinit(testing.allocator);
     try testing.expectEqual(@as(u32, 16), img.width);
     try testing.expectEqual(@as(u32, 16), img.height);
-    // top-left block is red, top-right is green, bottom-left blue (JPEG is lossy → tolerance).
+    // top-left block is red, top-right is green, bottom-left blue (JPEG is lossy, so near).
     try near(img.pixels, img.width, 2, 2, .{ 255, 0, 0 });
     try near(img.pixels, img.width, 13, 2, .{ 0, 255, 0 });
     try near(img.pixels, img.width, 2, 13, .{ 0, 0, 255 });

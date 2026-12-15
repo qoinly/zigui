@@ -64,7 +64,7 @@ fn transpose(m: *Matrix) void {
     std.debug.assert(m.size >= 21);
 }
 
-// --- tests: symbols drawn into synthetic frames -------------------------------------
+// Tests: symbols drawn into synthetic frames.
 
 const testing = std.testing;
 const W = 640;

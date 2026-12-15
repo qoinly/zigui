@@ -127,8 +127,8 @@ pub const GlyphBitmap = struct {
 };
 
 // Hashed as raw bytes, so the layout is fixed and the padding a named zero: an undefined pad
-// byte made the same glyph hash differently from one call site to the next, and it was
-// rasterized and uploaded again.
+// byte would make the same glyph hash differently from one call site to the next, so it
+// would be rasterized and uploaded again.
 pub const GlyphKey = extern struct {
     font_id: FontId,
     glyph_id: GlyphId,
@@ -196,7 +196,7 @@ pub const NoInk = struct {
         const b = bitmap orelse return false;
         if (b.width > 0 and b.height > 0) return false;
         if (self.keys.count() >= LIMIT) self.keys.clearRetainingCapacity();
-        // Not kept when there is no memory: it is rasterised again, as before.
+        // Not kept when there is no memory: it is rasterised again next time.
         self.keys.put(allocator, key, {}) catch {};
         std.debug.assert(self.keys.count() <= LIMIT);
         return true;
@@ -407,9 +407,9 @@ const ShapeCache = std.HashMap(
 // Past it, a line not read for EVICT_IDLE_FRAMES goes first, then any not read this frame;
 // a frame whose own lines fill the budget shapes the rest without keeping them. Measured on
 // a dashboard of real rows: 300 rows held 1,030 lines in 0.31 MB of slabs, 3,000 rows 6,430
-// lines in 1.95 MB; 8 MiB leaves about three times that with the map's slots. It replaced a
-// clear-all at 4,096 lines, past which such a view re-shaped every string every frame
-// (layout 1.3 s a frame at 3,000 rows, 0.28 s after).
+// lines in 1.95 MB; 8 MiB leaves about three times that with the map's slots. A clear-all
+// at 4,096 lines instead re-shapes every string every frame in such a view (layout 1.3 s a
+// frame at 3,000 rows, against 0.28 s with this budget).
 pub const SHAPE_CACHE_BYTES: usize = 8 * 1024 * 1024;
 const EVICT_IDLE_FRAMES: u32 = 120;
 const SLAB_ALIGN = @max(@alignOf(ShapedRun), @alignOf(ShapedGlyph));
