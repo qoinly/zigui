@@ -12,7 +12,7 @@ const page = @import("../scaffold/page.zig");
 // folder - pure Zig (std.posix), no napi, no Java. Pull it with no UI:
 //   adb pull /sdcard/Download/zigui-headless.log
 //
-// The in-memory count/last below is only for the page when the app IS open; the file
+// The in-memory count/last below is only for the page when the app is open; the file
 // is what shows the handler ran when the app was closed.
 
 const LOG_PATH = "/storage/emulated/0/Download/zigui-headless.log";

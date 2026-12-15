@@ -1,6 +1,6 @@
 // The cross-platform navigator on the desktop: the same NavStack + material.app_bar the
 // mobile shell uses, with Esc standing in for the Android Back button. The home
-// page pushes a detail route WITH a payload (startActivity extras); the detail page
+// page pushes a detail route with a payload (startActivity extras); the detail page
 // reads it, and a "Save" button stages a result that pop hands back (setResult).
 // The app-bar grows a back-chevron at depth > 1; Esc / the chevron pop it.
 const std = @import("std");

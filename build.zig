@@ -260,12 +260,11 @@ fn add_example(
     example_step.dependOn(&example_run.step);
 }
 
-// ---- Android packaging helper (consumer build-time API) ----
-// A consumer's build.zig reaches this via `@import("zigui")` and calls androidApk
-// once: it cross-compiles the native .so for both device ABIs, dexes zigui's shipped
-// Java shell (the activity, plus the accessibility service when asked), and packages
-// a signed, installable APK - so the app writes zero Java. SDK/NDK/JDK paths come
-// from the environment; the app supplies a manifest that points its launch activity
+// Android packaging, part of the consumer build-time API. A consumer's build.zig reaches
+// this via `@import("zigui")` and calls androidApk once: it cross-compiles the native .so
+// for both device ABIs, dexes zigui's shipped Java shell (the activity, plus the
+// accessibility service when asked), and packages a signed, installable APK, so the app
+// writes zero Java. SDK/NDK/JDK paths come from the environment; the app supplies a manifest that points its launch activity
 // at io.qoinly.zigui.ZiguiActivity and sets android.app.lib_name to `name`.
 pub const AndroidApkOptions = struct {
     // The output library + APK base name; the manifest's android.app.lib_name.
@@ -811,11 +810,10 @@ fn android_cap(b: *std.Build, o: *std.Build.Step.Options, name: []const u8, flag
     o.addOption(bool, name, on);
 }
 
-// ---- iOS bundle helper (consumer build-time API) ----
-// A consumer's build.zig reaches this via `@import("zigui")` and calls iosApp
-// once: it cross-compiles the app for the iOS Simulator, assembles a .app from
-// the executable plus the app's Info.plist, and (on `zig build run`) installs and
-// launches it on the booted simulator. The simulator needs no code signing; a
+// iOS bundling, part of the consumer build-time API. A consumer's build.zig reaches this
+// via `@import("zigui")` and calls iosApp once: it cross-compiles the app for the iOS
+// Simulator, assembles a .app from the executable plus the app's Info.plist, and (on
+// `zig build run`) installs and launches it on the booted simulator. The simulator needs no code signing; a
 // real device build + signing is a separate path. Mirrors androidApk.
 pub const IOSAppOptions = struct {
     // The bundle + executable base name; must match Info.plist CFBundleExecutable.
@@ -1013,7 +1011,7 @@ const IOS_SWIFTC =
     \\exec xcrun --sdk iphonesimulator swiftc -target "$arch-apple-ios$v-simulator" "$@"
 ;
 
-// ---- run dispatcher (consumer build-time API) ----
+// The `run` dispatcher, part of the consumer build-time API.
 pub const RunTarget = struct {
     name: []const u8,
     // The platform's launch step; null when this host can not build the target (androidApk
@@ -1041,7 +1039,7 @@ pub fn runStep(b: *std.Build, targets: []const RunTarget) void {
     run.dependOn(&b.addFail(b.fmt("run: unknown target '{s}'", .{which})).step);
 }
 
-// ---- high-level app() (the consumer build-time API the CLI scaffolds) ----
+// The high-level app() API, which the CLI scaffolds.
 pub const DesktopTarget = struct { name: []const u8 };
 pub const AndroidTarget = struct {
     name: []const u8,

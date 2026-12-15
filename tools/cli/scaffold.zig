@@ -139,7 +139,7 @@ fn lookup(subs: []const Sub, key: []const u8) ?[]const u8 {
 }
 
 // Zig's package fingerprint is { id: u32, checksum: u32 } packed into u64: the checksum
-// (high half) MUST be Crc32 of the name, the id (low half) is ours to pick. Derive the
+// (high half) must be Crc32 of the name, the id (low half) is ours to pick. Derive the
 // id from the package so it is stable yet distinct, dodging the two reserved ids.
 fn fingerprint(ctx: cli.Ctx, ident: []const u8, package: []const u8) ![]const u8 {
     std.debug.assert(ident.len > 0);
@@ -183,7 +183,7 @@ fn deps_block(cfg: create.Config) []const u8 {
         ".{}";
 }
 
-// Pins the scaffolded app to THIS CLI's zigui release: runs `zig fetch --save` in the new
+// Pins the scaffolded app to this CLI's zigui release: runs `zig fetch --save` in the new
 // project so its build.zig.zon gets the tag's url + hash (Zig computes the hash locally, so
 // no hash is baked into the CLI). Non-fatal on failure (offline, no zig, tag missing): the
 // dependency stays empty and we print the command to finish it by hand.

@@ -3,7 +3,7 @@ const zigui = @import("zigui");
 
 // Shows the clipboard change-notify path: copy something in another app and the
 // external-change counter ticks and the text updates; clicking "Write own" sets the
-// clipboard from here and does NOT count as an external change (no echo loop).
+// clipboard from here and does not count as an external change (no echo loop).
 const App = struct {
     ext_changes: u32 = 0,
     text_len: usize = 0,

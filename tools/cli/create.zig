@@ -144,7 +144,7 @@ fn gather_flags(
     };
 }
 
-// "com.example.<ident>" from the project name - a sensible editable default.
+// "com.example.<ident>" from the project name, as an editable default.
 fn default_package(ctx: cli.Ctx, name: []const u8) ![]const u8 {
     return std.fmt.allocPrint(ctx.gpa, "com.example.{s}", .{try ident(ctx, name)});
 }

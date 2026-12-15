@@ -1,10 +1,10 @@
-// Build-time converter: Lucide SVG -> embedded path data for the bundled icon
+// Build-time converter from Lucide SVGs to embedded path data for the bundled icon
 // provider. Parses the SVG `d` attribute (+ <circle>/<line>/<rect>/<polyline>)
-// and NORMALISES every command to move/line/cubic/close, so the runtime
+// and normalises every command to move/line/cubic/close, so the runtime
 // rasterizer (src/icon_bundled.zig) stays minimal. Run offline; the generated
 // Zig file is committed.
 //
-//   zig run tools/icongen.zig -- <name>=<file.svg> ...  > src/icon_lucide_data.zig
+//   zig run tools/icongen.zig -- <svg_dir> src/icon_lucide_data.zig
 //   zig test tools/icongen.zig                          (parser tests)
 const std = @import("std");
 
@@ -292,7 +292,6 @@ pub fn parse_path(alloc: std.mem.Allocator, d: []const u8) ![]Cmd {
     return out.toOwnedSlice(alloc);
 }
 
-// --- SVG element extraction -------------------------------------------------
 // Lucide draws with <path>, <circle>, <line>, <rect>, <polyline>, <polygon>,
 // <ellipse>. Each non-path element is turned into an equivalent `d` string and
 // fed through the same parser, so the normaliser has one code path.
@@ -393,11 +392,9 @@ fn extract_svg(alloc: std.mem.Allocator, src: []const u8) ![]Cmd {
     return list.toOwnedSlice(alloc);
 }
 
-// --- codegen ----------------------------------------------------------------
-
 const Map = struct { icon: []const u8, lucide: []const u8 };
 
-// Icon enum member -> Lucide icon name. Empty lucide = no clean Lucide match
+// Icon enum member to Lucide icon name. An empty lucide means no clean Lucide match
 // (Lucide is stroke-only, so the *_fill members stay native-only).
 const MAP = [_]Map{
     .{ .icon = "close", .lucide = "x" },
@@ -548,7 +545,7 @@ pub fn main(init: std.process.Init) !void {
         \\
     );
 
-    // MAP-driven: read exactly the Lucide SVGs the Icon enum names - the enum is
+    // Read exactly the Lucide SVGs the Icon enum names in MAP: the enum is
     // the only key, so the generated file carries those icons and nothing more
     // (no by_name table). Sorted by name so the output is deterministic across
     // hosts regardless of MAP order.
