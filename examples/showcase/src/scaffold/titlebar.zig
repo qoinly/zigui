@@ -12,7 +12,7 @@ const SEARCH_RADIUS_INSET: f32 = 2; // tighter corner than the theme card radius
 const SEARCH_MIN_WIN: f32 = 860;
 
 fn on_collapse(app: *App) void {
-    app.sidebar_collapsed = !app.sidebar_collapsed; // the hide IS the feedback
+    app.sidebar_collapsed = !app.sidebar_collapsed; // the hide is the feedback
 }
 fn on_settings(app: *App) void {
     app.toast("Settings", .default);
@@ -27,8 +27,8 @@ fn on_avatar(app: *App) void {
 // and the dropdown items so they can't drift. [0] is the default selection.
 const Ws = struct { id: []const u8, label: []const u8, icon: zigui.Icon };
 const WORKSPACES = [_]Ws{
-    .{ .id = "community", .label = "Qoinly Community", .icon = .people },
-    .{ .id = "team", .label = "Qoinly Team", .icon = .people },
+    .{ .id = "community", .label = "Personal", .icon = .people },
+    .{ .id = "team", .label = "Team", .icon = .people },
     .{ .id = "personal", .label = "Personal", .icon = .person },
 };
 
@@ -150,8 +150,8 @@ fn right_group(t: *const Theme) *Node {
 }
 
 // Fills the band past the traffic-light gutter. The fixed-width left group pins the
-// search to true window-centre; narrow
-// windows drop the search and let both groups share the band.
+// search to true window-centre; narrow windows drop the search and let both groups share
+// the band.
 pub fn view(f: *Frame, app: *App) *Node {
     const t = f.theme;
     if (f.size.width >= SEARCH_MIN_WIN) {

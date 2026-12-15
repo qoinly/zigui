@@ -39,12 +39,12 @@ fn panel(f: *zigui.Frame, app: *App, t: *const zigui.Theme, i: usize) *zigui.Nod
         zigui.text("Choose a plan", .{ .size = 22, .weight = .semi_bold, .color = t.foreground }),
         zigui.adaptive.segmented(f, .{
             .state = &app.seg[i],
-            .items = &.{ .{ .label = "Monthly" }, .{ .label = "Yearly, save 16%" } },
+            .items = &.{ .{ .label = "Monthly" }, .{ .label = "Yearly" } },
             .selected = app.period,
             .on_select = pick_period,
         }),
-        card(f, "Solo", "For you, on all your devices", app.plan == 0, false, zigui.on(App, solo)),
-        card(f, "Team 5", "For up to 5 people", app.plan == 1, false, zigui.on(App, team)),
+        card(f, "Personal", "For you, on all your devices", app.plan == 0, false, zigui.on(App, solo)),
+        card(f, "Team", "For a small team", app.plan == 1, false, zigui.on(App, team)),
         card(f, "Enterprise", "Not offered here", false, true, null),
     });
 }

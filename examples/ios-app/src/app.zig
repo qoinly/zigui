@@ -189,7 +189,7 @@ fn section(title: []const u8) *Node {
     return zigui.text(title, .{ .size = 13, .weight = .semi_bold, .color = muted });
 }
 
-// ---- Home: a feed of feature cards ----
+// Home: a feed of feature cards.
 fn home_page(f: *Frame, app: *App, safe_top: f32) *Node {
     const items = f.arena.alloc(*Node, features.len + 1) catch return zigui.text("oom", .{});
     items[0] = zigui.text("A native iOS UI toolkit, in Zig.", .{ .size = 17, .color = muted });
@@ -214,7 +214,7 @@ fn feature_card(ft: Feature) *Node {
     });
 }
 
-// ---- Nav: a list of articles that push a detail page ----
+// Nav: a list of articles that push a detail page.
 fn nav_page(f: *Frame, app: *App, safe_top: f32) *Node {
     const rows = f.arena.alloc(*Node, articles.len) catch return zigui.text("oom", .{});
     for (articles, 0..) |art, i| {
@@ -244,7 +244,7 @@ fn article_row(art: Article, ctx: *ItemCtx) *Node {
     });
 }
 
-// ---- Native: the napi device features ----
+// Native: the napi device features.
 fn native_page(f: *Frame, app: *App, safe_top: f32) *Node {
     const lvl = zigui.napi.device.battery_level();
     const chg: []const u8 = if (zigui.napi.device.charging()) " - charging" else "";
@@ -343,7 +343,7 @@ fn native_page(f: *Frame, app: *App, safe_top: f32) *Node {
     return page(&app.scrolls[2], f, "Native", content);
 }
 
-// ---- Kit: a sampling of the widget kit ----
+// Kit: a sampling of the widget kit.
 fn kit_page(f: *Frame, app: *App, safe_top: f32) *Node {
     // The page-level click blurs the native text editor when a tap misses every field.
     const body = zigui.col(.{ .pad = .lg, .gap = .md, .on_click = zigui.on(App, blur_input) }, &.{
@@ -400,7 +400,7 @@ fn kit_page(f: *Frame, app: *App, safe_top: f32) *Node {
     return page(&app.scrolls[3], f, "Kit", content);
 }
 
-// ---- About: who + where ----
+// About: who and where.
 fn about_page(f: *Frame, app: *App, safe_top: f32) *Node {
     const vbuf = f.arena.alloc(u8, 32) catch return zigui.text("oom", .{});
     const v = zigui.napi.device.app_version(vbuf); // the iOS app's bundle version
@@ -425,7 +425,7 @@ fn about_page(f: *Frame, app: *App, safe_top: f32) *Node {
     return page(&app.scrolls[4], f, "About", content);
 }
 
-// ---- the pushed detail page (an article) ----
+// The pushed detail page (an article).
 fn detail_body(f: *Frame, app: *App, safe_top: f32) *Node {
     const art = articles[@min(app.detail_idx, articles.len - 1)];
     const content = zigui.col(.{}, &.{
@@ -604,12 +604,12 @@ fn plan_picker(f: *Frame, app: *App, dark: bool) *Node {
     return zigui.col(.{ .pad = .md, .gap = .md, .radius = 20, .bg = zigui.adaptive.list_background() }, &.{
         zigui.adaptive.segmented(f, .{
             .state = &app.plan_seg[@intFromBool(dark)],
-            .items = &.{ .{ .label = "Monthly" }, .{ .label = "Yearly, save 16%" } },
+            .items = &.{ .{ .label = "Monthly" }, .{ .label = "Yearly" } },
             .selected = app.plan_period,
             .on_select = zigui.on_index(App, pick_period),
         }),
-        plan_card(f, app, "Solo", "For you, on all your devices", 0),
-        plan_card(f, app, "Team 5", "For up to 5 people", 1),
+        plan_card(f, app, "Personal", "For you, on all your devices", 0),
+        plan_card(f, app, "Team", "For a small team", 1),
     });
 }
 fn plan_card(f: *Frame, app: *App, name: []const u8, who: []const u8, i: usize) *Node {

@@ -275,7 +275,7 @@ pub const Snapshot = struct {
 
 const Tables = struct {
     snapshot: Snapshot,
-    maps: [2]IdMap, // this frame's and the last frame's id -> index
+    maps: [2]IdMap, // this frame's and the last frame's id to index
     current_map: u1 = 0,
     prev_hashes: [max_elements]u32,
     prev_count: u16 = 0,
@@ -816,7 +816,7 @@ pub fn end_frame(st: *State) void {
 }
 
 // Dev tools: a press script drives the app through its semantics tree, the way a screen reader
-// would, with no touch injection (the iOS simulator offers none to an agent). One step a second,
+// would, with no touch injection (the iOS simulator offers none). One step a second,
 // each by exact label among the exposed elements; a step not found within press_wait_s is
 // skipped. Its globals are dev-tools state, one app-wide script.
 const press_interval_s: f64 = 1.5;
@@ -1983,7 +1983,7 @@ test "a choice mark makes its card a selected radio; hidden drops a subtree; mer
                 .height = 20,
                 .semantics = &.{ .role = .radio, .flags = .{ .selected = true } },
             }, &.{}),
-            zigui.text("Solo", .{}),
+            zigui.text("Monthly", .{}),
             zigui.text("$4", .{}),
         }),
         zigui.col(.{ .semantics = &.{ .hidden = true } }, &.{zigui.text("decoration", .{})}),
@@ -1995,7 +1995,7 @@ test "a choice mark makes its card a selected radio; hidden drops a subtree; mer
     try t.layout(root);
     _ = try t.collect_semantics();
     const s = t.semantics_state.snapshot().?;
-    try expect_element(s, 0, .radio, "Solo, $4");
+    try expect_element(s, 0, .radio, "Monthly, $4");
     try std.testing.expect(s.elements[0].flags.selected);
     try expect_element(s, 1, .button, "");
     try expect_element(s, 2, .text, "Left");
@@ -2583,8 +2583,6 @@ test "a range that is not a number throughout is not finite" {
     e.has_range = false;
     try std.testing.expect(!e.finite_range());
 }
-
-// ---- the widgets' semantics ----
 
 const nav_bar_kit = @import("cupertino/nav_bar.zig");
 const types_for_tests = @import("window/types.zig");
