@@ -1950,6 +1950,7 @@ fn edit_begin(
 fn pull_value(pc: *custom_paint.PaintContext, field: *TextField) void {
     var tmp: [field_size.BYTES]u8 = undefined;
     const value = pc.text_field_value(&tmp);
+    defer std.crypto.secureZero(u8, &tmp); // the value may be a password
     std.debug.assert(value.len <= tmp.len);
     std.debug.assert(field.len <= field.buf.len);
     if (!std.mem.eql(u8, value, field.slice())) pc.request_redraw_after(0);
