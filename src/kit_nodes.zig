@@ -816,7 +816,7 @@ pub const Ta = struct {
     paint: ?*custom_paint.PaintContext = null,
     spans: []const textarea_kit.TextSpan = &.{},
     span_fn: ?textarea_kit.SpanFn = null, // spans for the rows in view, each drawn frame
-    // Fixed pixel height, OR set grow > 0 to fill the flex parent's remaining main
+    // Fixed pixel height, or set grow > 0 to fill the flex parent's remaining main
     // axis instead (height is then ignored). Growing avoids the one-frame lag of
     // feeding back a measured rect: the editor reads its laid-out height directly.
     height: f32 = 132,
