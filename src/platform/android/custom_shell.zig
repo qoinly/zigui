@@ -338,6 +338,8 @@ pub fn show_text_field(
     std.debug.assert(id != 0);
     std.debug.assert(id != DELTA_FIELD_ID); // that id is the multi-line editor's
     if (id != g_field_id) {
+        // Moving on from a password field without a hide (Tab, a tap on the next field).
+        if (g_field_password) ime.wipe();
         g_field_id = id;
         g_field_special = null; // a Return nobody read belonged to the field before
         g_field_password = password;
@@ -357,6 +359,7 @@ pub fn show_text_field(
 // field the old one edited, so the focused field (or the next) seeds it and raises the keyboard.
 // The old keyboard's height and animation go with it: the new window reports its own insets.
 pub fn forget_text_field() void {
+    if (g_field_password) ime.wipe();
     g_field_id = 0;
     g_field_special = null;
     g_field_password = false;
@@ -401,6 +404,7 @@ pub fn text_delta_active() bool {
 pub fn show_text_delta() bool {
     std.debug.assert(DELTA_FIELD_ID != 0); // 0 means no field holds the keyboard
     if (g_field_id != DELTA_FIELD_ID) {
+        if (g_field_password) ime.wipe(); // straight from a password field into the editor
         g_field_id = DELTA_FIELD_ID;
         g_field_special = null; // a multi-line editor takes Return as text
         g_field_password = false;
@@ -424,11 +428,13 @@ pub fn hide_text_field(handle: CustomShellHandle) void {
     _ = handle;
     std.debug.assert(g_field_special == null or g_field_id != 0); // a Return needs a field
     if (g_field_id != 0) {
+        const was_password = g_field_password;
         g_field_id = 0;
         g_field_special = null;
         g_field_password = false;
         g_field_secure = false;
         ime.hide_keyboard();
+        if (was_password) ime.wipe();
         a11y.sync_field();
     }
     std.debug.assert(g_field_id == 0);
@@ -509,6 +515,7 @@ fn field_key(ev: KeyEvent) void {
         },
         .backspace => {
             var vb: [ime.FIELD_BUF_MAX]u8 = undefined;
+            defer std.crypto.secureZero(u8, &vb); // the value may be a password
             const v = ime.value(&vb);
             if (caret == 0 or caret > v.len) return;
             var a = caret - 1;

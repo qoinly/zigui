@@ -204,6 +204,14 @@ pub fn set_secure(password: bool, masked: bool) void {
     table.CallVoidMethodA(env, activity, method, &args);
 }
 
+// The focused field was a password: its text goes from the buffer the kit reads, now that no
+// field is focused to read it. The Java editor's own copy is a managed string and can't be wiped.
+pub fn wipe() void {
+    std.crypto.secureZero(u8, &g_buf); // past the length too: characters deleted while typing
+    g_len = 0;
+    g_caret = 0;
+}
+
 pub fn hide_keyboard() void {
     std.debug.assert(g_len <= g_buf.len); // the editor state the kit polls stays consistent
     const env = jni.thread_env() orelse return;
