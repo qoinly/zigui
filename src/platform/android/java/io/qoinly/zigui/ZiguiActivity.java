@@ -21,7 +21,9 @@ import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.telephony.SmsManager;
 import android.text.Editable;
+import android.text.InputFilter;
 import android.text.InputType;
+import android.text.Spanned;
 import android.text.TextWatcher;
 import android.view.View;
 import android.view.ViewGroup;
@@ -101,6 +103,7 @@ public class ZiguiActivity extends NativeActivity {
                 report(getText().toString(), start);
             }
         };
+        edit.setFilters(new InputFilter[] { fieldBytes });
         edit.setFocusable(true);
         edit.setFocusableInTouchMode(true);
         // 1x1 so it never visibly paints over the native surface, but still has a
@@ -372,6 +375,51 @@ public class ZiguiActivity extends NativeActivity {
                 | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
             : plainInputType);
         refilling = false;
+    }
+
+    // A one-line field holds at most FIELD_BYTES of UTF-8 (src/field_size.zig). The editor takes
+    // no more than that, so what it holds and what the field shows stay the same text; an edit
+    // that would go past it keeps as much of the new text as fits, whole characters only. A
+    // multi-line editor keeps its text native and feeds edits only, so it has no cap here.
+    private static final int FIELD_BYTES = 4096;
+
+    private final InputFilter fieldBytes = new InputFilter() {
+        public CharSequence filter(
+            CharSequence src, int start, int end, Spanned dest, int dstart, int dend
+        ) {
+            if (delta) return null;
+            int kept = utf8Bytes(dest, 0, dstart) + utf8Bytes(dest, dend, dest.length());
+            int room = FIELD_BYTES - kept;
+            if (utf8Bytes(src, start, end) <= room) return null;
+            int i = start;
+            int used = 0;
+            while (i < end) {
+                int cp = Character.codePointAt(src, i);
+                int units = Character.charCount(cp);
+                int n = utf8Bytes(cp);
+                if (i + units > end || used + n > room) break;
+                used += n;
+                i += units;
+            }
+            return src.subSequence(start, i);
+        }
+    };
+
+    private static int utf8Bytes(int cp) {
+        if (cp < 0x80) return 1;
+        if (cp < 0x800) return 2;
+        return cp < 0x10000 ? 3 : 4;
+    }
+
+    private static int utf8Bytes(CharSequence s, int start, int end) {
+        int n = 0;
+        int i = start;
+        while (i < end) {
+            int cp = Character.codePointAt(s, i);
+            n += utf8Bytes(cp);
+            i += Character.charCount(cp);
+        }
+        return n;
     }
 
     private void report(String text, int caret) {
