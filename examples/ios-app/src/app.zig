@@ -586,7 +586,7 @@ fn seg2(app: *App) void {
 fn pick_period(app: *App, i: usize) void {
     app.plan_period = i;
 }
-fn pick_solo(app: *App) void {
+fn pick_personal(app: *App) void {
     app.plan = 0;
 }
 fn pick_team(app: *App) void {
@@ -623,7 +623,7 @@ fn plan_card(f: *Frame, app: *App, name: []const u8, who: []const u8, i: usize) 
         .bg = zigui.adaptive.raised_surface(),
         .border = if (on) t.primary else t.border,
         .border_width = if (on) 2 else 1,
-        .on_click = if (i == 0) zigui.on(App, pick_solo) else zigui.on(App, pick_team),
+        .on_click = if (i == 0) zigui.on(App, pick_personal) else zigui.on(App, pick_team),
     }, &.{
         zigui.adaptive.choice(.{ .selected = on }),
         zigui.col(.{ .grow = 1, .min_width = 0, .gap = .{ .px = 2 } }, &.{

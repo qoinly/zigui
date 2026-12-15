@@ -155,7 +155,7 @@ pub fn view(f: *Frame, app: *App) *Node {
     return page.page(&.{
         page.header(
             "Tab Bar",
-            "Closeable, reorderable tabs for open pages (Postman / Insomnia style).",
+            "Closeable, reorderable tabs for open pages.",
         ),
         zigui.tabbar(.{
             .tabs = build_items(app),

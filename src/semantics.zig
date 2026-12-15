@@ -1984,7 +1984,7 @@ test "a choice mark makes its card a selected radio; hidden drops a subtree; mer
                 .semantics = &.{ .role = .radio, .flags = .{ .selected = true } },
             }, &.{}),
             zigui.text("Monthly", .{}),
-            zigui.text("$4", .{}),
+            zigui.text("$9", .{}),
         }),
         zigui.col(.{ .semantics = &.{ .hidden = true } }, &.{zigui.text("decoration", .{})}),
         zigui.row(.{ .on_click = click, .click_ctx = &tap, .semantics = &.{ .merge = false } }, &.{
@@ -1995,7 +1995,7 @@ test "a choice mark makes its card a selected radio; hidden drops a subtree; mer
     try t.layout(root);
     _ = try t.collect_semantics();
     const s = t.semantics_state.snapshot().?;
-    try expect_element(s, 0, .radio, "Monthly, $4");
+    try expect_element(s, 0, .radio, "Monthly, $9");
     try std.testing.expect(s.elements[0].flags.selected);
     try expect_element(s, 1, .button, "");
     try expect_element(s, 2, .text, "Left");
@@ -2148,13 +2148,13 @@ test "merge on a plain box makes a group; a labeled box below reads once; action
     defer t.deinit();
     var tap: Tap = .{};
     t.begin(&tap);
-    const price: Semantics = .{ .label = "Price 4 dollars" };
+    const price: Semantics = .{ .label = "Price 9 dollars" };
     const up: Actions = .{ .increment = zigui.on(Tap, Tap.hit) };
     const step: Semantics = .{ .role = .slider, .actions = up };
     const root = zigui.col(.{}, &.{
         zigui.col(.{ .semantics = &.{ .merge = true } }, &.{
             zigui.text("Total", .{}),
-            zigui.col(.{ .semantics = &price }, &.{zigui.text("$4", .{})}),
+            zigui.col(.{ .semantics = &price }, &.{zigui.text("$9", .{})}),
         }),
         zigui.col(.{ .width = 40, .height = 20, .semantics = &step }, &.{}),
     });
@@ -2162,7 +2162,7 @@ test "merge on a plain box makes a group; a labeled box below reads once; action
     _ = try t.collect_semantics();
     const s = t.semantics_state.snapshot().?;
     try std.testing.expectEqual(@as(u16, 2), s.count);
-    try expect_element(s, 0, .group, "Total, Price 4 dollars");
+    try expect_element(s, 0, .group, "Total, Price 9 dollars");
     try std.testing.expect(act(&t.semantics_state, s.elements[1].id, .increment));
     try std.testing.expectEqual(@as(u32, 1), tap.hits); // ctx came from the run state
 }

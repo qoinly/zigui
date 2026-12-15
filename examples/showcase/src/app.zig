@@ -85,7 +85,7 @@ pub const App = struct {
     };
     pub const Workspace = struct {
         open: bool = false,
-        selected: []const u8 = "community", // active workspace id (static literal)
+        selected: []const u8 = "personal", // active workspace id (static literal)
         rect: [4]f32 = .{ 0, 0, 0, 0 }, // chip rect_out, anchors the dropdown
         state: zigui.kit.menu.MenuState = .{},
     };

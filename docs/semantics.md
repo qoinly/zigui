@@ -21,7 +21,7 @@ Most of an app reads correctly from its tree alone:
   if it really is one.
 - **A text node** outside a clickable box is a text element.
 - **A check, switch or choice mark** inside a clickable box lends the box its role and state:
-  a card holding a selected choice mark reads "Monthly, $4 a month, selected, radio button".
+  a card holding a selected choice mark reads "Monthly, $9 a month, selected, radio button".
 - **An icon** is decorative unless it has a `label`. A button holding only an unlabeled icon
   reads the icon's name (`trash`); the lint reports it.
 - **A scroll** is a scroll area. Content scrolled up to one viewport past its edges is still
@@ -295,7 +295,7 @@ to be read and not landed on later. Any service that reads the screen counts as 
 Access, `uiautomator`, the Accessibility Scanner. So does a service that is no reader but stays
 on and reads the screen now and then (an automation app, say): each read keeps the tree on for
 30 s, and it stays on while the reads keep coming. On the phone emulator that costs the frames
-that draw 23 to 33 µs each (median; 54 µs at the 95th percentile), building and diffing 8 to 16
+that draw 23 to 33 us each (median; 54 us at the 95th percentile), building and diffing 8 to 16
 elements in a ReleaseSmall app; an idle window draws nothing and pays nothing.
 `adb shell uiautomator dump --compressed /sdcard/u.xml` lists what TalkBack gets; the first call
 turns the tree on, so run it twice.

@@ -27,7 +27,7 @@ fn on_avatar(app: *App) void {
 // and the dropdown items so they can't drift. [0] is the default selection.
 const Ws = struct { id: []const u8, label: []const u8, icon: zigui.Icon };
 const WORKSPACES = [_]Ws{
-    .{ .id = "community", .label = "Personal", .icon = .people },
+    .{ .id = "personal", .label = "Personal", .icon = .people },
     .{ .id = "team", .label = "Team", .icon = .people },
     .{ .id = "personal", .label = "Personal", .icon = .person },
 };

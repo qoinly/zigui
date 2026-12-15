@@ -43,7 +43,7 @@ fn panel(f: *zigui.Frame, app: *App, t: *const zigui.Theme, i: usize) *zigui.Nod
             .selected = app.period,
             .on_select = pick_period,
         }),
-        card(f, "Personal", "For you, on all your devices", app.plan == 0, false, zigui.on(App, solo)),
+        card(f, "Personal", "For you, on all your devices", app.plan == 0, false, zigui.on(App, personal)),
         card(f, "Team", "For a small team", app.plan == 1, false, zigui.on(App, team)),
         card(f, "Enterprise", "Not offered here", false, true, null),
     });
@@ -75,7 +75,7 @@ fn pick_period(ctx: ?*anyopaque, index: usize) void {
     app.period = index;
 }
 
-fn solo(app: *App) void {
+fn personal(app: *App) void {
     app.plan = 0;
 }
 

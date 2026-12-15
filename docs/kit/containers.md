@@ -163,7 +163,7 @@ Re-exported: `SidebarState`, `SidebarEntry`, `SidebarKind`.
 
 ## Tab bar
 
-A Postman/Insomnia-style strip of open pages: closeable, reorderable, pinnable,
+A strip of open pages: closeable, reorderable, pinnable,
 with an optional trailing + button. You own the `TabBarState` (it must keep a
 stable address; hitboxes back-point into it), the horizontal scroll, and the
 active index.
