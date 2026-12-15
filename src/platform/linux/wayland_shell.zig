@@ -2001,7 +2001,6 @@ pub fn show_text_field(
     numeric: bool,
     id: u32,
 ) bool {
-    _ = password; // a masked field is already secure here; a revealed one is plain
     std.debug.assert(handle.window.in_use);
     std.debug.assert(id != 0);
     // Geometry and style are the kit's to draw; only the macOS key-window
@@ -2013,7 +2012,7 @@ pub fn show_text_field(
     _ = font_size;
     _ = color;
     if (g_keyboard_focus != handle.window) return false;
-    field.show(handle.window, initial, secure, numeric, id);
+    field.show(handle.window, initial, secure, password, numeric, id);
     return true;
 }
 

@@ -24,6 +24,7 @@ var g_visible: bool = false;
 var g_win: ?*anyopaque = null;
 var g_id: u32 = 0;
 var g_secure: bool = false;
+var g_secret: bool = false; // a password, or masked at any point since it was reached
 var g_numeric: bool = false;
 var g_buf: [FIELD_BUF_MAX]u8 = undefined;
 var g_len: usize = 0;
@@ -193,14 +194,17 @@ pub fn replace_range(a: usize, b: usize, text: []const u8) void {
     end_edit(.other, opened);
 }
 
-pub fn show(win: *anyopaque, initial: []const u8, is_secure: bool, numeric: bool, id: u32) void {
+pub fn show(win: *anyopaque, initial: []const u8, is_secure: bool, password: bool, numeric: bool, id: u32) void {
     std.debug.assert(id != 0);
     // A field just reached is seeded. The same field with only its masking flipped (the
     // show-password button) is being typed in: its text and caret are its own and stay, since
     // the app's copy may be a key behind and a reselect would let the next key wipe it.
     const reached = !g_visible or g_id != id or g_win != win;
     if (reached) {
+        // Moving on from a password field without a hide (Tab, a click on the next field).
+        if (g_secret) wipe_secret();
         clear_history();
+        g_secret = false;
         g_len = @min(initial.len, FIELD_BUF_MAX);
         @memcpy(g_buf[0..g_len], initial[0..g_len]);
         if (field_reach.take(id)) |at| {
@@ -229,6 +233,7 @@ pub fn show(win: *anyopaque, initial: []const u8, is_secure: bool, numeric: bool
     g_win = win;
     g_id = id;
     g_secure = is_secure;
+    g_secret = g_secret or is_secure or password;
     g_numeric = numeric;
     std.debug.assert(g_len <= FIELD_BUF_MAX);
     std.debug.assert(g_caret <= g_len);
@@ -236,10 +241,24 @@ pub fn show(win: *anyopaque, initial: []const u8, is_secure: bool, numeric: bool
 
 pub fn hide(win: *anyopaque) void {
     if (g_win != win) return;
-    if (g_secure) clear_history();
+    if (g_secret) wipe_secret();
     g_visible = false;
     g_win = null;
     g_id = 0;
+}
+
+// A password field's text, its last shown copy and its undo steps are wiped when the field goes,
+// so they don't sit in memory until another field happens to overwrite them. The next show()
+// seeds the field again from the app's value.
+fn wipe_secret() void {
+    std.crypto.secureZero(u8, &g_buf); // past the length too: characters deleted while typing
+    std.crypto.secureZero(u8, &g_shown);
+    clear_history();
+    g_len = 0;
+    g_shown_len = 0;
+    g_caret = 0;
+    g_anchor = 0;
+    g_reads_len = 0;
 }
 
 // Called when a window slab slot is recycled; a stale owner pointer would
@@ -470,7 +489,7 @@ test "Ctrl+Enter and an app chord leave the field untouched and report no specia
         fn f(_: []const u8) void {}
     }.f };
     defer hide(win);
-    show(win, "abc", false, false, 41);
+    show(win, "abc", false, false, false, 41);
     g_special = null;
     const cmd: KeyMods = .{ .cmd = true };
     const caret_before = g_caret;
@@ -546,18 +565,18 @@ test "a field just reached has its text selected; flipping its masking mid-typin
         fn f(_: []const u8) void {}
     }.f };
     var buf: [FIELD_BUF_MAX]u8 = undefined;
-    show(win, "hunter2", true, false, 52);
+    show(win, "hunter2", true, true, false, 52);
     try std.testing.expectEqual([2]usize{ 0, 7 }, selection()); // reached: typing replaces
     _ = apply_key(.{ .code = .char, .ch = 'a', .mods = .{} }, none);
     try std.testing.expectEqualStrings("a", value(&buf)); // the app's pull, a frame ago
     _ = apply_key(.{ .code = .char, .ch = 'b', .mods = .{} }, none);
     // The show-password button, with the app's copy still a key behind.
-    show(win, "a", false, false, 52);
+    show(win, "a", false, false, false, 52);
     try std.testing.expectEqualStrings("ab", value(&buf));
     try std.testing.expectEqual([2]usize{ 2, 2 }, selection()); // still typing: caret at the end
     _ = apply_key(.{ .code = .char, .ch = 'c', .mods = .{} }, none);
     try std.testing.expectEqualStrings("abc", value(&buf));
-    show(win, "other", false, false, 51); // on to another field
+    show(win, "other", false, false, false, 51); // on to another field
     try std.testing.expectEqual([2]usize{ 0, 5 }, selection());
 }
 
@@ -572,7 +591,7 @@ test "Tab and Shift+Tab are handed to the app from the field, with or without a 
         fn f(_: []const u8) void {}
     }.f };
     defer hide(win);
-    show(win, "abc", false, false, 40);
+    show(win, "abc", false, false, false, 40);
     _ = apply_key(.{ .code = .tab, .mods = .{} }, none);
     try std.testing.expectEqual(@as(?shell_types.FieldKey, .tab), g_special);
     _ = apply_key(.{ .code = .tab, .mods = .{ .shift = true } }, none);
@@ -594,28 +613,28 @@ test "typing survives an app peeking at the live text before its field catches u
     }.f };
     defer hide(win);
     var buf: [FIELD_BUF_MAX]u8 = undefined;
-    show(win, "https://api/posts", false, false, 40);
+    show(win, "https://api/posts", false, false, false, 40);
     try std.testing.expectEqualStrings("https://api/posts", value(&buf)); // the kit's pull
     _ = apply_key(.{ .code = .end, .mods = .{} }, none);
     _ = apply_key(.{ .code = .char, .ch = 'x', .mods = .{} }, none);
     // The app reads the live text while building its view (a completion popup)...
     try std.testing.expectEqualStrings("https://api/postsx", value(&buf));
     // ...and its field still holds the old text at the next show: the typing stays.
-    show(win, "https://api/posts", false, false, 40);
+    show(win, "https://api/posts", false, false, false, 40);
     try std.testing.expectEqualStrings("https://api/postsx", value(&buf));
-    show(win, "https://api/postsx", false, false, 40); // the app caught up
+    show(win, "https://api/postsx", false, false, false, 40); // the app caught up
     try std.testing.expectEqualStrings("https://api/postsx", value(&buf));
     // Keys typed between the kit's read and the next show: the app holds the read value, one
     // key behind, and the newer key stays.
     _ = apply_key(.{ .code = .char, .ch = 'y', .mods = .{} }, none);
-    show(win, "https://api/postsx", false, false, 40);
+    show(win, "https://api/postsx", false, false, false, 40);
     try std.testing.expectEqualStrings("https://api/postsxy", value(&buf));
     _ = apply_key(.{ .code = .char, .ch = 'z', .mods = .{} }, none);
     try std.testing.expectEqualStrings("https://api/postsxyz", value(&buf)); // a peek
-    show(win, "https://api/postsxy", false, false, 40); // the app holds the last pull
+    show(win, "https://api/postsxy", false, false, false, 40); // the app holds the last pull
     try std.testing.expectEqualStrings("https://api/postsxyz", value(&buf));
     // The app setting new text itself (a Clear button) still wins.
-    show(win, "", false, false, 40);
+    show(win, "", false, false, false, 40);
     try std.testing.expectEqualStrings("", value(&buf));
 }
 
@@ -631,14 +650,14 @@ test "reading the same text many times keeps an earlier read the app may still h
     }.f };
     defer hide(win);
     var buf: [FIELD_BUF_MAX]u8 = undefined;
-    show(win, "a", false, false, 7);
+    show(win, "a", false, false, false, 7);
     _ = apply_key(.{ .code = .end, .mods = .{} }, none);
     _ = apply_key(.{ .code = .char, .ch = 'b', .mods = .{} }, none);
     try std.testing.expectEqualStrings("ab", value(&buf)); // the kit's pull: the app holds "ab"
     _ = apply_key(.{ .code = .char, .ch = 'c', .mods = .{} }, none);
     var i: usize = 0;
     while (i < 20) : (i += 1) _ = value(&buf); // the app peeks "abc" once per row
-    show(win, "ab", false, false, 7);
+    show(win, "ab", false, false, false, 7);
     try std.testing.expectEqualStrings("abc", value(&buf));
 }
 
@@ -646,7 +665,7 @@ test "the kit sets a selection, a backward one too, with both ends on whole char
     var owner: u8 = 0;
     const win: *anyopaque = &owner;
     defer hide(win);
-    show(win, "ab\u{4E2D}cd", false, false, 53); // U+4E2D is bytes 2..5
+    show(win, "ab\u{4E2D}cd", false, false, false, 53); // U+4E2D is bytes 2..5
     set_selection(1, 4);
     try std.testing.expectEqual(@as(usize, 2), caret()); // inside U+4E2D: moved back to its start
     try std.testing.expectEqual([2]usize{ 1, 2 }, selection());
@@ -670,7 +689,7 @@ test "Ctrl+Z undoes a run of typing in one step, and Ctrl+Y or Ctrl+Shift+Z redo
     defer hide(win);
     var buf: [FIELD_BUF_MAX]u8 = undefined;
     const cmd: KeyMods = .{ .cmd = true };
-    show(win, "ab", false, false, 60);
+    show(win, "ab", false, false, false, 60);
     _ = apply_key(.{ .code = .end, .mods = .{} }, none);
     for ("cde") |ch| _ = apply_key(.{ .code = .char, .ch = ch, .mods = .{} }, none);
     try std.testing.expectEqualStrings("abcde", value(&buf));
@@ -701,7 +720,7 @@ test "deleting, a caret move and a paste each start a new undo step; a new edit 
     defer hide(win);
     var buf: [FIELD_BUF_MAX]u8 = undefined;
     const cmd: KeyMods = .{ .cmd = true };
-    show(win, "", false, false, 61);
+    show(win, "", false, false, false, 61);
     for ("abc") |ch| _ = apply_key(.{ .code = .char, .ch = ch, .mods = .{} }, clip);
     _ = apply_key(.{ .code = .backspace, .mods = .{} }, clip);
     _ = apply_key(.{ .code = .backspace, .mods = .{} }, clip);
@@ -735,13 +754,13 @@ test "an edit that changes nothing leaves no undo step, and a new field starts w
     defer hide(win);
     var buf: [FIELD_BUF_MAX]u8 = undefined;
     const cmd: KeyMods = .{ .cmd = true };
-    show(win, "x", false, false, 62);
+    show(win, "x", false, false, false, 62);
     _ = apply_key(.{ .code = .home, .mods = .{} }, none);
     _ = apply_key(.{ .code = .backspace, .mods = .{} }, none); // at the start: nothing to delete
     try std.testing.expectEqual(@as(usize, 0), g_undo_len);
     _ = apply_key(.{ .code = .end, .mods = .{} }, none);
     _ = apply_key(.{ .code = .char, .ch = 'y', .mods = .{} }, none);
-    show(win, "other", false, false, 63); // on to another field
+    show(win, "other", false, false, false, 63); // on to another field
     _ = apply_key(.{ .code = .char, .ch = 'z', .mods = cmd }, none);
     try std.testing.expectEqualStrings("other", value(&buf));
 }
@@ -758,7 +777,7 @@ test "moving the caret away and back still starts a new undo step" {
     }.f };
     defer hide(win);
     var buf: [FIELD_BUF_MAX]u8 = undefined;
-    show(win, "", false, false, 64);
+    show(win, "", false, false, false, 64);
     _ = apply_key(.{ .code = .char, .ch = 'a', .mods = .{} }, none);
     _ = apply_key(.{ .code = .left, .mods = .{} }, none);
     _ = apply_key(.{ .code = .right, .mods = .{} }, none);
@@ -777,7 +796,7 @@ test "leaving a password field wipes its undo history" {
     }.f, .write_string = struct {
         fn f(_: []const u8) void {}
     }.f };
-    show(win, "", true, false, 65);
+    show(win, "", true, true, false, 65);
     for ("pw") |ch| _ = apply_key(.{ .code = .char, .ch = ch, .mods = .{} }, none);
     _ = apply_key(.{ .code = .backspace, .mods = .{} }, none);
     try std.testing.expectEqual(@as(usize, 2), g_undo_len); // "" before typing, "pw" before deleting
@@ -785,4 +804,50 @@ test "leaving a password field wipes its undo history" {
     hide(win);
     try std.testing.expectEqual(@as(usize, 0), g_undo_len);
     try std.testing.expect(std.mem.allEqual(u8, g_undo[1].buf[0..2], 0));
+}
+
+test "leaving a password field wipes its text and its last shown copy" {
+    var owner: u8 = 0;
+    const win: *anyopaque = &owner;
+    const none: Clipboard = .{ .read_into = struct {
+        fn f(b: []u8) []const u8 {
+            return b[0..0];
+        }
+    }.f, .write_string = struct {
+        fn f(_: []const u8) void {}
+    }.f };
+    var buf: [FIELD_BUF_MAX]u8 = undefined;
+    show(win, "old", true, true, false, 66);
+    _ = apply_key(.{ .code = .end, .mods = .{} }, none);
+    _ = apply_key(.{ .code = .char, .ch = 'x', .mods = .{} }, none);
+    try std.testing.expectEqualStrings("oldx", value(&buf));
+    hide(win);
+    try std.testing.expect(std.mem.allEqual(u8, g_buf[0..4], 0));
+    try std.testing.expect(std.mem.allEqual(u8, g_shown[0..3], 0));
+    show(win, "oldx", true, true, false, 66); // back again: seeded from the app's value
+    try std.testing.expectEqualStrings("oldx", value(&buf));
+    show(win, "oldx", false, false, false, 66); // revealed: still a password
+    hide(win);
+    try std.testing.expect(std.mem.allEqual(u8, g_buf[0..4], 0));
+}
+
+test "a password shown in the clear is wiped too, and so is one left by moving to the next field" {
+    var owner: u8 = 0;
+    const win: *anyopaque = &owner;
+    const none: Clipboard = .{ .read_into = struct {
+        fn f(b: []u8) []const u8 {
+            return b[0..0];
+        }
+    }.f, .write_string = struct {
+        fn f(_: []const u8) void {}
+    }.f };
+    var buf: [FIELD_BUF_MAX]u8 = undefined;
+    show(win, "", false, true, false, 67); // a password field with its text revealed from the start
+    for ("secret") |ch| _ = apply_key(.{ .code = .char, .ch = ch, .mods = .{} }, none);
+    _ = apply_key(.{ .code = .backspace, .mods = .{} }, none);
+    try std.testing.expectEqualStrings("secre", value(&buf));
+    show(win, "ab", false, false, false, 68); // Tab to the next field: no hide in between
+    try std.testing.expectEqualStrings("ab", value(&buf));
+    try std.testing.expect(std.mem.allEqual(u8, g_buf[2..6], 0)); // the deleted "t" too
+    hide(win);
 }
