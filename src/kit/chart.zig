@@ -183,7 +183,7 @@ fn label_stride(
     return @max(1, @as(usize, @intFromFloat(@ceil(need))));
 }
 
-// ---- Line / area (multi-series) ----
+// Line and area charts, multi-series.
 
 pub const MAX_SERIES = 8;
 
@@ -582,7 +582,7 @@ fn draw_tip(
     }
 }
 
-// ---- Bar (multi-series) ----
+// Bar charts, multi-series.
 
 pub const BarDir = enum { vertical, horizontal };
 
@@ -859,7 +859,7 @@ fn bar_h(
     if (hi) |idx| try bar_tip(b, opts, idx, x, w);
 }
 
-// ---- Donut / pie ----
+// Donut and pie charts.
 
 pub const MAX_SLICES = 16;
 

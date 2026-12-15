@@ -26,8 +26,8 @@ pub const Icon = icon_render.Icon;
 pub const Rgba = @import("../color.zig").Rgba;
 const SizeF = @import("../geometry.zig").SizeF;
 
-// The items' band height in points (the Android pass uses the platform's 64dp bar);
-// the safe area extends the background below it.
+// The items' band height in points (Android's bar is 64dp); the safe area extends the
+// background below it.
 pub const BAR_H: f32 = 64;
 // The floating card's inset from the left/right/bottom edges.
 pub const FLOAT_MARGIN: f32 = 12;
@@ -59,7 +59,7 @@ pub const Options = struct {
 
     active: usize = 0,
     style: Style = .standard,
-    indicator: bool = true, // highlight the active destination (a pill in this pass)
+    indicator: bool = true, // highlight the active destination with a pill
     // Background height added below the band for the system nav inset, so it reaches
     // the screen edge; the items and their hitboxes stay in the top BAR_H.
     safe_bottom: f32 = 0,
@@ -77,9 +77,9 @@ pub const Options = struct {
 };
 
 // The layout height the leaf reserves: the items' band only (plus the floating gap).
-// safe_bottom is NOT counted here - it extends the standard surface DOWNWARD past the
-// band, into the inset, so the bar fills to the screen edge while the items stay in
-// the top BAR_H above the system nav. The items sit at the bottom of the safe area.
+// safe_bottom is not counted: it extends the standard surface down past the band into
+// the inset, so the bar fills to the screen edge while the items stay in the top BAR_H,
+// at the bottom of the safe area.
 pub fn height(style: Style) f32 {
     std.debug.assert(BAR_H > 0);
     std.debug.assert(FLOAT_MARGIN >= 0);

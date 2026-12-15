@@ -59,8 +59,8 @@ pub fn hovered(
     return p.is_hovered(r[0], r[1], r[2], r[3]);
 }
 
-// Horizontal orientation = panels side by side, so the divider is VERTICAL and
-// spans [y, y+len]; vertical = stacked panels, a HORIZONTAL divider spanning
+// Horizontal orientation = panels side by side, so the divider itself is vertical
+// and spans [y, y+len]; vertical = stacked panels, a horizontal divider spanning
 // [x, x+len].
 pub fn render(
     b: *RenderBuilder,
@@ -127,7 +127,7 @@ pub fn render(
 }
 
 // Glow centred on the divider's midpoint. Drawn as separate, non-overlapping
-// bands fanning out each side so each band's alpha IS the profile (no additive
+// bands fanning out each side so each band's alpha is the profile (no additive
 // build-up): peak GLOW_PEAK at the centre, easing to GLOW_EDGE at the rim.
 // Clamped to the divider span so it never spills past the ends.
 fn draw_glow(

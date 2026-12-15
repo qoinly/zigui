@@ -88,7 +88,7 @@ test "a dialog is as tall as its text and buttons, or its floor" {
     try std.testing.expect(plain.height == null); // fits by default
 }
 
-// Caller must draw the scrim AND mask the body glyphs behind the rect: the
+// Caller must draw the scrim and mask the body glyphs behind the rect: the
 // renderer flushes glyphs over all quads, so a scrim quad alone can't hide them.
 pub fn render(b: *RenderBuilder, x: f32, y: f32, opts: DialogOptions) RenderError!Rect {
     std.debug.assert(opts.width > 0);

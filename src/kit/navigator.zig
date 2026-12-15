@@ -1,7 +1,7 @@
-// Page-route navigation, the Flutter-feel shell. The route STACK is plain app
-// state (immediate-mode: UI is a function of state, so a stack is just data); the
-// app owns the route->view dispatch while this file owns the machine: the stack
-// ops and the back request every bar's back button raises. The bars themselves are
+// Page-route navigation. The route stack is plain app state (immediate mode: UI
+// is a function of state, so a stack is just data); the app owns the route->view
+// dispatch while this file owns the stack ops and the back request every bar's
+// back button raises. The bars themselves are
 // per design language (material.app_bar, cupertino.nav_bar). The platform Back /
 // desktop Esc -> pop wiring lives in the paint loop (PaintContext.take_back) + the
 // facade handle_back.
@@ -41,7 +41,7 @@ pub const NavStack = struct {
     result_out_valid: bool = false,
 
     // Slide transition: a brief animated push/pop. `top` is always the destination;
-    // these hold the OTHER page (push: the parent left behind; pop: the popped page)
+    // these hold the other page (push: the parent left behind; pop: the popped page)
     // so the navigator can build both during the slide. All inline - no allocation.
     trans_active: bool = false,
     trans_pop: bool = false, // direction: false = push (new slides in from the right)
@@ -73,8 +73,8 @@ pub const NavStack = struct {
     above_route: []const u8 = "",
     above_shown: f32 = 0,
 
-    // Flat replace (reset to a single root entry), the showcase's go(section). A
-    // reseeded root has no parent to receive a result, so any pending one is dropped.
+    // Flat replace (reset to a single root entry). A reseeded root has no parent to
+    // receive a result, so any pending one is dropped.
     pub fn go(self: *NavStack, route: []const u8, title: []const u8) void {
         std.debug.assert(route.len > 0); // a route id is never empty
         std.debug.assert(title.len > 0);

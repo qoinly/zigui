@@ -496,7 +496,7 @@ fn render_tab(
 }
 
 // Drag-capturing when reorder is on (click vs drag decided on release), plain
-// click otherwise. Writes its slab slot but does NOT advance shim_len; the
+// click otherwise. Writes its slab slot but does not advance shim_len; the
 // caller shares the slot with the close hitbox and bumps once.
 fn push_tab_hit(
     state: *TabBarState,

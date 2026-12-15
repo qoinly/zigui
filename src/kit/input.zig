@@ -124,10 +124,9 @@ pub fn render(b: *RenderBuilder, x: f32, y: f32, w: f32, opts: InputOptions) Ren
     else
         theme.muted_foreground;
     // When focused, the editor draws the text; drawing it here too would ghost through it.
-    // But the native backend (macOS) only presents its editor while the window is key — while
-    // it's backgrounded the editor is hidden, so without this the field would look empty until
-    // focus returns (a flash on Cmd-Tab back). Fall back to drawing the value ourselves then.
-    // The overlay backends (Linux, Windows) always draw it, so stay suppressed.
+    // On macOS the editor shows only while the window is key, so a backgrounded window draws
+    // the value here instead of an empty field. The overlay backends (Linux, Windows) always
+    // draw it.
     const native_backend = @import("builtin").os.tag == .macos;
     const editor_showing = opts.focused and
         (!native_backend or (if (opts.paint) |p| p.handle.is_key() else true));

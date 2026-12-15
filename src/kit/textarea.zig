@@ -111,7 +111,7 @@ pub const TextBuffer = struct {
         return self.bytes[0..self.len];
     }
 
-    // Rejects the WHOLE insert on overflow - a partial copy could split a
+    // Rejects the whole insert on overflow - a partial copy could split a
     // codepoint. Returns false if it didn't fit.
     pub fn insert_bytes(self: *TextBuffer, at: usize, text: []const u8) bool {
         std.debug.assert(at <= self.len);
@@ -147,7 +147,7 @@ pub const TextBuffer = struct {
 // per open line (the widest), so a header looks its region up by binary search.
 const Fold = struct { open: u32, close: u32, cchar: u8 };
 
-// Cross-frame editor state the CALLER owns and passes by pointer. Its line, row and fold
+// Cross-frame editor state the caller owns and passes by pointer. Its line, row and fold
 // tables come from `alloc`, sized to the text; call deinit() when the state goes away (and
 // before overwriting it with a new one). Glyphs go in the renderer-owned sprite list reused
 // across frames.
@@ -379,7 +379,7 @@ pub const TextAreaOptions = struct {
     // quotes, pair backspace, Enter auto-indent, Tab/Shift+Tab indent-dedent. Off =
     // a plain text field (Tab inserts a tab, Enter a bare newline).
     code_edits: bool = false,
-    // Code folding: a fold chevron in the gutter for every multi-line {…} / […] region; a click
+    // Code folding: a fold chevron in the gutter for every multi-line {...} / [...] region; a click
     // collapses it to its header line. Requires line_numbers. Off = no fold column, no skipping.
     folding: bool = false,
     font_family: []const u8 = "SF Mono",
@@ -501,7 +501,7 @@ fn fit_collapsed(st: *TextAreaState) void {
 
 // Incremental index update after a splice at `pos` that removed `rem_len` bytes
 // and inserted `ins` (already applied to the buffer; line_starts still reflects
-// the OLD buffer). Entries before pos stay; entries whose newline fell inside the
+// the old buffer). Entries before pos stay; entries whose newline fell inside the
 // removed range drop; new newlines from `ins` splice in; the tail shifts by the
 // net byte delta. O(lines after pos + ins.len) vs a full O(buffer) rescan - the
 // hot-path win, since typing would otherwise rescan the whole body every
@@ -657,17 +657,9 @@ fn row_indent_cols(st: *const TextAreaState, r: usize) usize {
     return cont_indent_cols(st, logical, st.vis_cols);
 }
 
-// Rebuild the visual index from the (current) logical index. cols_max == 0 ->
-// no wrap, so it mirrors line_starts; otherwise each logical line splits into
-// wrap_point segments. Clamps at MAX_VIS like the line index. Gated on
-// vis_seq / vis_cols by the callers, so steady-state frames skip it.
-//
-// O(buffer): re-wraps every line, unlike the incremental logical index next to
-// it. Accepted, not free - a text area is a bounded GUI control and edits are
-// human-paced; an incremental re-wrap would only pay off for huge bodies.
 // Fold regions: one stack pass over the buffer pairs brackets; a pair spanning >1 logical line
 // becomes a foldable [open_line, close_line]. Gated on edit_seq, so it runs only when text changes.
-// Brackets inside strings/comments aren't excluded (a pragmatic approximation for a v1 folder).
+// Brackets inside strings/comments aren't excluded (an approximation).
 fn rebuild_folds(st: *TextAreaState) void {
     if (st.fold_seq == st.buf.edit_seq) return;
     st.fold_seq = st.buf.edit_seq;
@@ -758,7 +750,7 @@ fn line_is_collapsed(st: *const TextAreaState, line: usize) bool {
 }
 
 // The closing bracket of the widest region opening on `line` (matches fold_end_at's choice), for the
-// collapsed "…}" marker.
+// collapsed marker (an ellipsis, then the closer).
 fn fold_cchar_at(st: *const TextAreaState, line: usize) u8 {
     const f = fold_at(st, line) orelse return '}';
     std.debug.assert(f.open == line);
@@ -766,6 +758,14 @@ fn fold_cchar_at(st: *const TextAreaState, line: usize) u8 {
     return f.cchar;
 }
 
+// Rebuild the visual index from the (current) logical index. cols_max == 0 ->
+// no wrap, so it mirrors line_starts; otherwise each logical line splits into
+// wrap_point segments. Gated on vis_seq / vis_cols by the callers, so
+// steady-state frames skip it.
+//
+// O(buffer): re-wraps every line, unlike the incremental logical index. A text
+// area is a bounded GUI control and edits are human-paced; an incremental
+// re-wrap would only pay off for huge bodies.
 fn rebuild_vis_index(st: *TextAreaState, cols_max: usize, folding: bool) void {
     if (folding) rebuild_folds(st); // cheap no-op unless the buffer changed
     st.vis_eof_folded = false;
@@ -1205,7 +1205,7 @@ fn caret_visible(st: *const TextAreaState, now_s: f64) bool {
     return phase < BLINK_PERIOD_S * 0.5;
 }
 
-// Seconds until the caret's next on<->off flip — a pure fn of the blink epoch, so
+// Seconds until the caret's next on<->off flip: a pure fn of the blink epoch, so
 // a focused editor can schedule one wakeup per flip instead of animating every frame.
 fn next_blink_edge_s(st: *const TextAreaState, now_s: f64) f64 {
     const dt = now_s - st.blink_phase_t0;
@@ -1308,7 +1308,7 @@ fn record_splice(
 
 // The single mutation chokepoint: replace buffer[a..b) with `text`, recording
 // one undo op. Every edit (typing, delete, paste, cut) funnels here so undo
-// captures a selection-replace as ONE step. Fit-checks before mutating so an
+// captures a selection-replace as one step. Fit-checks before mutating so an
 // overflow is a clean no-op (nothing recorded). Returns whether it changed.
 fn edit_replace(st: *TextAreaState, a: usize, b: usize, text: []const u8, coalesce: bool) bool {
     std.debug.assert(a <= b);
@@ -1678,7 +1678,7 @@ fn apply_key(st: *TextAreaState, ev: custom_shell.KeyEvent, read_only: bool, cod
         .left => {
             const word = if (is_mac) ev.mods.alt else ev.mods.cmd;
             if (is_mac and ev.mods.cmd) {
-                move_line(st, ev, false); // macOS Cmd+←: line start
+                move_line(st, ev, false); // macOS Cmd+Left: line start
             } else if (word) {
                 move_word(st, ev, false); // Option (macOS) / Ctrl (Linux/Win): previous word
             } else {
@@ -1706,7 +1706,7 @@ fn apply_key(st: *TextAreaState, ev: custom_shell.KeyEvent, read_only: bool, cod
             return false;
         },
         .up => {
-            if (is_mac and ev.mods.cmd) move_doc(st, ev, false) else move_vert(st, ev, false); // macOS Cmd+↑: doc start
+            if (is_mac and ev.mods.cmd) move_doc(st, ev, false) else move_vert(st, ev, false); // macOS Cmd+Up: doc start
             return false;
         },
         .down => {
@@ -1960,7 +1960,7 @@ fn draw_rows(
         const yy = g.text_y + @as(f32, @floatFromInt(r)) * g.line_h - st.scroll_y;
         const row_x = g.text_x + @as(f32, @floatFromInt(row_indent_cols(st, r))) * st.char_w;
 
-        // Selection band BEFORE glyphs (quads honour submission order, then all
+        // Selection band before glyphs (quads honour submission order, then all
         // glyphs flush on top) so the band sits behind the row's text.
         if (sel) |s| if (r >= srow and r <= erow) {
             const seg_a: usize = if (r == srow) s.a else ls;
@@ -1974,7 +1974,7 @@ fn draw_rows(
             if (r < erow and le < st.buf.len and st.buf.bytes[le] == '\n') {
                 bw += st.char_w * NL_STUB;
             }
-            // Sliver for a selected empty INTERIOR row only; a zero-width band on
+            // Sliver for a selected empty interior row only; a zero-width band on
             // the last row (selection ended on a soft-wrap boundary) draws nothing.
             if (bw <= 0 and r < erow) bw = st.char_w * NL_STUB;
             var band_q = Quad.init(bx, yy, bw, g.line_h);
@@ -1985,8 +1985,8 @@ fn draw_rows(
 
         try draw_row_glyphs(b, st, opts, row_x, ls, le, yy, base_style, &span_i, band);
 
-        // A collapsed region shows a muted "…}" right after its header (the ellipsis stands in for the
-        // hidden body, the closer makes the bracket read whole).
+        // A collapsed region shows a muted ellipsis and closer right after its header (the
+        // ellipsis stands in for the hidden body, the closer makes the bracket read whole).
         if (st.folding_on) {
             const logical = row_of_offset(st, ls);
             if (line_is_collapsed(st, logical) and le == line_end(st, logical)) {
@@ -2447,7 +2447,7 @@ pub fn render(
     apply_scroll(st, opts, g, changed or st.caret != caret_before);
 
     // Box: bg, plus a border (ring when focused) unless the caller wants a bare
-    // fill — a code pane embedded in a panel draws no box of its own.
+    // fill: a code pane embedded in a panel draws no box of its own.
     var box = Quad.init(x, y, w, h);
     _ = box.set_background(theme.background);
     if (opts.bordered) {
@@ -2478,7 +2478,7 @@ pub fn render(
 
     // A held edge-drag autoscrolls, so it needs every vsync. A focused caret only
     // changes at its blink edges: schedule a single wakeup at the next one instead of
-    // animating every frame (so a focused-but-idle editor renders ~2×/s, not 125×/s).
+    // animating every frame (so a focused-but-idle editor renders ~2 times/s, not 125).
     if (st.dragging) {
         p.animating = true;
     } else if (st.focused and !p.occluded()) {
@@ -2913,7 +2913,7 @@ test "with no table at all the index is one line from offset 0 and the rows stil
     toggle_fold(&st, 0); // nothing to fold, nothing to grow: no crash
 }
 
-// The tables fit the text: a body far past the old fixed caps (4096 lines, 8192 rows, 512 folds)
+// The tables fit the text: a body far past 4096 lines, 8192 rows and 512 folds
 // is indexed whole, a fold past line 4096 collapses, and a much shorter text gives memory back.
 test "tables grow to a large body, fold anywhere in it and shrink when it gets small" {
     const items = 3000;
@@ -2935,7 +2935,7 @@ test "tables grow to a large body, fold anywhere in it and shrink when it gets s
     rebuild_vis_index(&st, 4, true); // wrapping to 4 columns makes well over 8192 rows
     try std.testing.expect(st.vis_count > 8192);
     try std.testing.expectEqual(@as(usize, items + 1), st.fold_n); // each item and the array
-    const deep: usize = 1 + 3 * 2000; // item 2000's "{" line, past the old 4096 cap
+    const deep: usize = 1 + 3 * 2000; // item 2000's "{" line, past line 4096
     try std.testing.expectEqual(@as(?u32, @intCast(deep + 2)), fold_end_at(&st, deep));
     try std.testing.expectEqual(@as(u8, '}'), fold_cchar_at(&st, deep));
     toggle_fold(&st, deep);

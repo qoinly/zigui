@@ -35,7 +35,7 @@ pub const MenuEntry = struct {
     destructive: bool = false, // red text; red fill on hover
     // A color dot in its own column between the lead slot and the label (e.g. an
     // environment's color). Independent of the check/icon, so a row can show a
-    // checkmark AND a dot. When any row in a menu sets it, all rows reserve the dot
+    // checkmark and a dot. When any row in a menu sets it, all rows reserve the dot
     // column so labels stay aligned. `dot_ring` draws it as a hollow outline instead
     // of a filled disc (e.g. a "none" option).
     dot: ?tr.Rgba = null,
@@ -235,7 +235,7 @@ fn fit(at: f32, size: f32, start: f32, len: f32) f32 {
 }
 
 test "a menu that would cross the window's edge keeps a gap from it" {
-    try std.testing.expectEqual(@as(f32, 1200 - 200 - EDGE_GAP), fit(1150, 200, 0, 1200)); // the sync menu
+    try std.testing.expectEqual(@as(f32, 1200 - 200 - EDGE_GAP), fit(1150, 200, 0, 1200)); // near the right edge
     try std.testing.expectEqual(@as(f32, 300), fit(300, 200, 0, 1200)); // room: where it was put
     try std.testing.expectEqual(@as(f32, 0), fit(50, 1300, 0, 1200)); // wider than the window
     try std.testing.expectEqual(@as(f32, 44), fit(10, 100, 44, 800)); // never above the body
@@ -533,7 +533,7 @@ fn draw_item(
     return .{ .advance = ROW_H, .flyout = fly };
 }
 
-// Draw the recorded flyout on top, then mask any of THIS panel's glyphs the
+// Draw the recorded flyout on top, then mask any of this panel's glyphs the
 // flyout sits over (a cramped flip-left overlaps the parent; glyphs flush after
 // quads, so the opaque flyout bg alone can't hide them).
 fn draw_flyout(
@@ -603,8 +603,8 @@ fn render_panel(
         ry += d.advance;
     }
 
-    // Confine this panel's quads + glyphs to the visible band BEFORE the flyout
-    // draws, so the flyout stays unclipped-by-us and on top.
+    // Confine this panel's quads + glyphs to the visible band before the flyout
+    // draws, so the flyout stays unclipped by this panel and on top.
     if (clipping) {
         for (b.prims.items[prim0..]) |*pp| switch (pp.*) {
             .quad => |*q| q.clip_bounds = tr.clip_intersect(q.clip_bounds, clip),

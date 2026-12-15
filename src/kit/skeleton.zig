@@ -14,7 +14,7 @@ pub const SkeletonOptions = struct {
     radius: f32 = 6,
 };
 
-// Static: a pulse animation would need a frame clock the shell drives later.
+// Static: a pulse animation would need a frame clock from the shell.
 pub fn render(
     b: *RenderBuilder,
     x: f32,

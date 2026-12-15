@@ -139,7 +139,7 @@ fn shim_click(ctx: ?*anyopaque) void {
     }
 }
 
-// ---- Drag to reorder / move (active only when opts.on_move is set) ----
+// Drag to reorder or move, active only when opts.on_move is set.
 
 const DRAG_THRESHOLD: f32 = 4; // pointer travel before a press becomes a drag
 const DROP_INSIDE_BAND: f32 = 0.30; // middle fraction of a folder row = "inside"
@@ -404,8 +404,8 @@ pub fn render(
     return SizeF.init(w, h);
 }
 
-// Right-edge resize divider: the same affordance as the resizable demo - a thin
-// line with a centered hover glow + the col-resize cursor. Reports the raw cursor
+// Right-edge resize divider, drawn like kit.resizable: a thin line with a centered
+// hover glow + the col-resize cursor. Reports the raw cursor
 // x through on_resize (the kit's on_point), which the caller maps to a width.
 fn render_resize(
     b: *RenderBuilder,
