@@ -302,13 +302,15 @@ fn apply_char(ch: u21) void {
 }
 
 // Whether a key held with the primary modifier is the field's: its edit chords (select all, copy,
-// cut, paste), Escape, and the caret and delete keys. Enter and every other chord are the app's.
+// cut, paste, undo, redo), Escape, and the caret and delete keys. Enter and every other chord are
+// the app's. Undo and redo do nothing yet, but they stay the field's, as on Windows, so an
+// app's own undo never fires while the user is typing.
 fn field_chord(event: KeyEvent) bool {
     std.debug.assert(event.mods.cmd);
     return switch (event.code) {
         .enter => false,
         .char => switch (event.ch) {
-            'a', 'A', 'c', 'C', 'x', 'X', 'v', 'V' => true,
+            'a', 'A', 'c', 'C', 'x', 'X', 'v', 'V', 'z', 'Z', 'y', 'Y' => true,
             else => false,
         },
         else => true,
@@ -324,8 +326,38 @@ test "with the primary modifier, enter and app chords are the app's; edit chords
     try t.expect(!field_chord(.{ .code = .char, .ch = 'L', .mods = cmd }));
     try t.expect(field_chord(.{ .code = .char, .ch = 'c', .mods = cmd }));
     try t.expect(field_chord(.{ .code = .char, .ch = 'V', .mods = cmd }));
+    try t.expect(field_chord(.{ .code = .char, .ch = 'z', .mods = cmd }));
+    const cmd_shift: KeyMods = .{ .cmd = true, .shift = true };
+    try t.expect(field_chord(.{ .code = .char, .ch = 'Z', .mods = cmd_shift }));
+    try t.expect(field_chord(.{ .code = .char, .ch = 'y', .mods = cmd }));
     try t.expect(field_chord(.{ .code = .escape, .mods = cmd }));
     try t.expect(field_chord(.{ .code = .left, .mods = cmd }));
+}
+
+test "Ctrl+Enter and an app chord leave the field untouched and report no special" {
+    var owner: u8 = 0;
+    const win: *anyopaque = &owner;
+    const none: Clipboard = .{ .read_into = struct {
+        fn f(b: []u8) []const u8 {
+            return b[0..0];
+        }
+    }.f, .write_string = struct {
+        fn f(_: []const u8) void {}
+    }.f };
+    defer hide(win);
+    show(win, "abc", false, false, 41);
+    g_special = null;
+    const cmd: KeyMods = .{ .cmd = true };
+    const caret_before = g_caret;
+    const anchor_before = g_anchor;
+    try std.testing.expect(!apply_key(.{ .code = .enter, .mods = cmd }, none));
+    try std.testing.expect(!apply_key(.{ .code = .char, .ch = 't', .mods = cmd }, none));
+    try std.testing.expectEqual(@as(?shell_types.FieldKey, null), g_special);
+    try std.testing.expectEqualStrings("abc", g_buf[0..g_len]);
+    try std.testing.expectEqual(caret_before, g_caret);
+    try std.testing.expectEqual(anchor_before, g_anchor);
+    try std.testing.expect(apply_key(.{ .code = .char, .ch = 'z', .mods = cmd }, none));
+    try std.testing.expectEqualStrings("abc", g_buf[0..g_len]);
 }
 
 fn apply_shortcut(ch: u21, clipboard: Clipboard) void {
