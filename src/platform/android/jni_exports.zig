@@ -16,6 +16,7 @@ const caps = @import("android_caps");
 const ime = @import("ime.zig");
 const custom_shell = @import("custom_shell.zig");
 const picker = @import("napi/picker.zig");
+const links = @import("napi/links.zig");
 const biometric = @import("napi/biometric.zig");
 const notification_listener = @import("napi/notification_listener.zig");
 const broadcast = @import("napi/broadcast.zig");
@@ -155,6 +156,20 @@ export fn Java_io_qoinly_zigui_ZiguiActivity_nativeOnSave(
     std.debug.assert(outcome >= 0); // ZiguiActivity sends only SaveOutcome's values
     std.debug.assert(outcome <= 2);
     picker.on_native_save(outcome);
+}
+
+// The share chooser's onActivityResult forwards the outcome here
+// (ShareOutcome's order: 0 shared, 1 cancelled, 2 failed).
+export fn Java_io_qoinly_zigui_ZiguiActivity_nativeOnShare(
+    env: *anyopaque,
+    this: *anyopaque,
+    outcome: i32,
+) callconv(.c) void {
+    _ = env;
+    _ = this;
+    std.debug.assert(outcome >= 0); // ZiguiActivity sends only ShareOutcome's values
+    std.debug.assert(outcome <= 2);
+    links.on_native_share(outcome);
 }
 
 // The scanner's camera thread hands each frame's luma plane (a direct ByteBuffer) here;

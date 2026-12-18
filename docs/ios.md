@@ -256,8 +256,8 @@ The async results (a picked file, a biometric outcome) are read once per frame t
   compact width, so `f.size_class()` and a layout built on it switch as the user resizes.
 - A trackpad or mouse click is a touch. The pointer hovering moves the kit's pointer (hover
   colors, `hovered_id`), and a two-finger scroll or a wheel scrolls the region under it.
-- `links.share_text` shows its sheet as a popover in the middle of the window, as UIKit wants
-  an anchor for one on iPad.
+- `links.share_text` and `links.share_file` show their sheet as a popover in the middle of the
+  window, as UIKit wants an anchor for one on iPad.
 - A window that does not fill the screen (Split View, a windowed app on iPadOS 26 and later)
   has its close, minimize and resize controls in its top left corner, over the top bar's
   row. `f.window_controls` says how much room they take beyond `f.body`: `.left` is how far

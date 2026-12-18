@@ -307,6 +307,9 @@ pub const AndroidApkOptions = struct {
     // Dex ZiguiBridge and compile its native queue, for napi.java: the app's own Java
     // (extra_java_dirs) posts messages the app takes with napi.java.take.
     include_java_bridge: bool = false,
+    // Dex ZiguiShareProvider, which serves napi.links.share_file's file to the app the user
+    // shares it with. The app's manifest declares the provider (docs/android.md).
+    include_share_provider: bool = false,
     // Extra module imports for the app's root source, built once per device ABI. The
     // hook runs with the resolved per-ABI target and the zigui module (so a consumer
     // resolves its own dependencies for that exact target), and returns the imports to
@@ -581,6 +584,12 @@ fn android_java(
         _ = java_tree.addCopyFile(
             zigui_files.path(b.fmt("{s}/ZiguiBridge.java", .{java_dir})),
             "io/qoinly/zigui/ZiguiBridge.java",
+        );
+    }
+    if (opts.include_share_provider) {
+        _ = java_tree.addCopyFile(
+            zigui_files.path(b.fmt("{s}/ZiguiShareProvider.java", .{java_dir})),
+            "io/qoinly/zigui/ZiguiShareProvider.java",
         );
     }
 
@@ -1055,6 +1064,7 @@ pub const AndroidTarget = struct {
     include_secure_store: bool = false,
     include_qr_scanner: bool = false,
     include_java_bridge: bool = false,
+    include_share_provider: bool = false,
 };
 pub const IOSTarget = struct {
     name: []const u8,
@@ -1104,6 +1114,7 @@ pub fn app(b: *std.Build, opts: AppOptions) void {
             .include_secure_store = a.include_secure_store,
             .include_qr_scanner = a.include_qr_scanner,
             .include_java_bridge = a.include_java_bridge,
+            .include_share_provider = a.include_share_provider,
             .semantics = semantics,
             .dev_tools = dev_tools,
         });

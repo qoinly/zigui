@@ -128,6 +128,7 @@ fn ensure_delegate_class() void {
 // UIKit calls this on launch. The window is built when the scene connects (scenes own
 // sizing + rotation), so this only acknowledges launch.
 fn did_finish_launching(_: Id, _: objc.Sel, _: Id, _: Id) callconv(.c) bool {
+    @import("napi/links.zig").clear_share_root();
     return true;
 }
 

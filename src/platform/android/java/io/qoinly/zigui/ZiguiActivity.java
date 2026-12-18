@@ -1,7 +1,9 @@
 package io.qoinly.zigui;
 
 import android.app.NativeActivity;
+import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
@@ -83,6 +85,7 @@ public class ZiguiActivity extends NativeActivity {
     protected void onCreate(Bundle state) {
         loadAppLibrary();
         super.onCreate(state);
+        deleteSharedFolders(new File(getCacheDir(), "shared"), SHARED_KEEP_MS);
         applySecureScreen();
         setupFoldListener();
         setupImeInsetListener();
@@ -516,6 +519,12 @@ public class ZiguiActivity extends NativeActivity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == SHARE_REQUEST_CODE) {
+            shareReported = true;
+            shareReportedPicked = sharePicked || res == RESULT_OK;
+            nativeOnShare(shareReportedPicked ? SHARE_SHARED : SHARE_CANCELLED);
+            return;
+        }
         if (req == SAVE_REQUEST_CODE) {
             String src = pendingSavePath;
             byte[] bytes = pendingSaveBytes;
@@ -619,6 +628,132 @@ public class ZiguiActivity extends NativeActivity {
             pendingSaveBytes = null;
             Arrays.fill(bytes, (byte) 0);
             nativeOnSave(SAVE_FAILED);
+        }
+    }
+
+    // A file share (native share_file). The folder stays until the next share: the receiving
+    // app may read the file after the chooser is gone.
+    private static final int SHARE_REQUEST_CODE = 0x5A18;
+    // A share's outcome as nativeOnShare reports it: zigui's ShareOutcome values.
+    private static final int SHARE_SHARED = 0;
+    private static final int SHARE_CANCELLED = 1;
+    private static final int SHARE_FAILED = 2;
+    private int shareSequence;
+    private boolean sharePicked;
+    private boolean shareReported;
+    private boolean shareReportedPicked;
+    private BroadcastReceiver sharePickReceiver;
+    // The chooser reports a pick through a broadcast; the nonce tells ours from a forged one.
+    private long shareNonce;
+
+    public void startShareBytes(String name, String mime, byte[] bytes) {
+        try {
+            shareBytes(name, mime, bytes);
+        } catch (Exception e) {
+            deleteSharedFolders(new File(getCacheDir(), "shared"));
+            nativeOnShare(SHARE_FAILED);
+        }
+    }
+
+    private void shareBytes(String name, String mime, byte[] bytes) {
+        String authority = getPackageName() + ".zigui.share";
+        if (getPackageManager().resolveContentProvider(authority, 0) == null) {
+            nativeOnShare(SHARE_FAILED); // the manifest declares no ZiguiShareProvider
+            return;
+        }
+        File root = new File(getCacheDir(), "shared");
+        deleteSharedFolders(root);
+        shareSequence++;
+        String folder = (System.currentTimeMillis() / 1000) + "-" + shareSequence;
+        File dir = new File(root, folder);
+        if (!dir.mkdirs() || !writeFile(new File(dir, name), bytes)) {
+            deleteSharedFolders(root);
+            nativeOnShare(SHARE_FAILED);
+            return;
+        }
+        Uri uri = new Uri.Builder().scheme("content").authority(authority)
+                .appendPath(folder).appendPath(name).build();
+        Intent send = new Intent(Intent.ACTION_SEND);
+        send.setType(mime);
+        send.putExtra(Intent.EXTRA_STREAM, uri);
+        send.setClipData(ClipData.newRawUri(name, uri));
+        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        String action = getPackageName() + ".zigui.SHARE_PICKED";
+        listenForSharePick(action);
+        shareNonce = new java.security.SecureRandom().nextLong();
+        Intent picked = new Intent(action).setPackage(getPackageName());
+        picked.putExtra("zigui.nonce", shareNonce);
+        int mutable = Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0;
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | mutable;
+        PendingIntent pick = PendingIntent.getBroadcast(this, SHARE_REQUEST_CODE, picked, flags);
+        Intent chooser = Intent.createChooser(send, null, pick.getIntentSender());
+        chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        startActivityForResult(chooser, SHARE_REQUEST_CODE);
+    }
+
+    // The pick can land after the chooser's result: a dismissed share is then reported shared.
+    private void listenForSharePick(String action) {
+        sharePicked = false;
+        shareReported = false;
+        shareReportedPicked = false;
+        if (sharePickReceiver != null) {
+            return;
+        }
+        sharePickReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (intent.getLongExtra("zigui.nonce", 0) != shareNonce || shareNonce == 0) {
+                    return;
+                }
+                sharePicked = true;
+                if (shareReported && !shareReportedPicked) {
+                    shareReportedPicked = true;
+                    nativeOnShare(SHARE_SHARED);
+                }
+            }
+        };
+        IntentFilter filter = new IntentFilter(action);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(sharePickReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(sharePickReceiver, filter);
+        }
+    }
+
+    private boolean writeFile(File out, byte[] bytes) {
+        try (FileOutputStream os = new FileOutputStream(out)) {
+            os.write(bytes);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    // At start only folders older than this go: a receiving app may still read a newer one.
+    private static final long SHARED_KEEP_MS = 10 * 60 * 1000;
+
+    private static void deleteSharedFolders(File root) {
+        deleteSharedFolders(root, 0);
+    }
+
+    // root/<folder>/<file>: two levels, as startShareBytes makes them.
+    private static void deleteSharedFolders(File root, long keepMs) {
+        File[] folders = root.listFiles();
+        if (folders == null) {
+            return;
+        }
+        long cutoff = System.currentTimeMillis() - keepMs;
+        for (File folder : folders) {
+            if (keepMs > 0 && folder.lastModified() > cutoff) {
+                continue;
+            }
+            File[] files = folder.listFiles();
+            if (files != null) {
+                for (File f : files) {
+                    f.delete();
+                }
+            }
+            folder.delete();
         }
     }
 
@@ -1072,6 +1207,10 @@ public class ZiguiActivity extends NativeActivity {
     protected void onDestroy() {
         if (edit != null) edit.removeCallbacks(imeDismissCheck);
         stopImeAnimation(); // before super, while the native side is still there
+        if (sharePickReceiver != null) {
+            unregisterReceiver(sharePickReceiver);
+            sharePickReceiver = null;
+        }
         super.onDestroy();
     }
 
@@ -1092,6 +1231,8 @@ public class ZiguiActivity extends NativeActivity {
     private native void nativeOnFileCancel();
 
     private native void nativeOnSave(int outcome);
+
+    private native void nativeOnShare(int outcome);
 
     private native void nativeOnBiometric(int result);
 

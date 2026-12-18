@@ -114,8 +114,45 @@ runtime permissions) is covered in [docs/android.md](android.md) and
 | `napi.haptics.vibrate(ms)` | vibrate for `ms` milliseconds (iOS: one medium impact) |
 | `napi.links.open_url(url)` | open a URL in the browser / handler app |
 | `napi.links.share_text(text)` | raise the system share sheet |
+| `napi.links.share_file(name, mime, bytes)` | share `bytes` as a file named `name` through the share sheet (see below) |
+| `napi.links.share_outcome()` | `?ShareOutcome` once the share ends: `.shared`, `.cancelled` (show nothing), `.failed` |
 | `napi.notifications.post(title, body)` | post a system notification |
 | `napi.notifications.toast(text)` | a transient overlay message (no permission) |
+
+`share_file` hands the file to whatever the user picks in the sheet: mail, messages, Save to
+Files, AirDrop or Nearby Share, another app. The bytes are copied into a file of the app's own
+before the call returns, in a fresh folder per share, under `name`, which must be one plain
+file name (no folder part, not hidden, at most 200 bytes of UTF-8); `bytes` is not
+empty and at most `share_bytes_max` (64 MiB). One share runs at a time: a call while one is
+in flight is ignored. Poll `share_outcome` each frame, as for a save:
+
+```zig
+zigui.napi.links.share_file("notes.txt", "text/plain", bytes);
+// each frame:
+if (zigui.napi.links.share_outcome()) |out| switch (out) {
+    .shared => app.toast("Shared.", .success),
+    .cancelled => {},
+    .failed => app.toast("Couldn't share.", .destructive),
+};
+```
+
+- **iOS**: the file is written to `tmp/zigui-share/<folder>/name` (file protection complete)
+  and the sheet (`UIActivityViewController`, a popover in the middle of the window on iPad)
+  gets its URL. A destination the user backs out of leaves the sheet up for another pick; the
+  share ends when the sheet does, and then the folder is deleted. If the system never says how
+  a sheet ended, `share_outcome` stays null; the next `share_file` ends that share and removes
+  its folder, so don't block anything on the outcome. What a share left when the app ended goes
+  at the next launch. `mime` is unused; the extension in `name` gives the type.
+- **Android**: the file is written to `cacheDir/shared/<folder>/name` and offered as
+  `content://<package>.zigui.share/<folder>/name` with a one-time read grant, through the
+  chooser. That needs `include_share_provider` and the provider in the manifest
+  ([Android](android.md#sharing-a-file)); without it the share fails. The file stays until
+  the next share (or, at the activity's start, once it is ten minutes old), as the receiving
+  app may read it after the chooser is gone. The intent
+  carries `mime`; the provider answers a type query by the extension in `name`. Android tells
+  a pick from a dismissed chooser only through the chooser's callback, which can land just
+  after the result: a share first reported `.cancelled` may then be reported `.shared`.
+- **Desktop**: not available; a call is a compile error there.
 
 `haptics.feedback` takes a meaning, not a duration: `.selection` (a value changed),
 `.light`, `.medium` and `.heavy` (physical actions of that weight), and `.success`,

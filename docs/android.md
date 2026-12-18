@@ -88,6 +88,7 @@ common fields (`name`, `manifest`, `package_name`, `out_name`, `activity`, the
 | `include_secure_store` | `false` | the hardware-backed secret store (AndroidKeyStore), read via `napi.secure` |
 | `include_qr_scanner` | `false` | the camera QR scanner activity (Java + native decode bridge), for `napi.qr` |
 | `include_java_bridge` | `false` | `ZiguiBridge` and its native message queue, for `napi.java` (see [Calling the app's Java](#calling-the-apps-java)) |
+| `include_share_provider` | `false` | `ZiguiShareProvider`, which serves `napi.links.share_file`'s file (see [Sharing a file](#sharing-a-file)) |
 | `device` | `""` | the `adb` serial `zig build run` installs onto; empty = the single connected one |
 | `extra` | `null` | an `ExtraImports` hook: the app root's imports beyond `zigui` (see below) |
 | `extra_java_dirs` | `&.{}` | directories of the app's own Java package trees, compiled with zigui's (see [App Java and libraries](#app-java-and-libraries)) |
@@ -96,11 +97,12 @@ common fields (`name`, `manifest`, `package_name`, `out_name`, `activity`, the
 | `shrink` | `false` | dex with R8 instead of d8, dropping code nothing keeps; installs the R8 mapping beside the APK |
 | `pg_confs` | `&.{}` | the app's R8 rule files; only with `shrink` |
 
-The seven `include_*` options are the capability opt-in. Each off (the default) means the
+The `include_*` options are the capability opt-in. Each off (the default) means the
 app compiles **neither** the Java **nor** the native code for that capability; a
 minimal app carries zero accessibility / notification-listener / broadcast / biometric /
-secure-store / QR-scanner / Java-bridge code. The matching `napi.*` calls degrade to a safe no-op when the
-capability is not opted in.
+secure-store / QR-scanner / Java-bridge / share-provider code. The matching `napi.*` calls
+degrade to a safe no-op when the capability is not opted in (`links.share_file` reports
+`.failed`).
 
 ### More modules in the app root
 
@@ -147,6 +149,26 @@ meta-data at your `name`:
 `configChanges` keeps the activity alive across rotation and a dark-mode switch (`uiMode`):
 a relaunch would hand the focused field a new, empty editor while the app still thinks it
 has the keyboard. Add `smallestScreenSize|screenLayout` for foldables.
+
+### Sharing a file
+
+`napi.links.share_file` offers its file through `ZiguiShareProvider`, a read-only content
+provider for the share's own folder in the cache dir (androidx's `FileProvider` does the same,
+but zigui takes no androidx). Turn on `include_share_provider` and declare it inside
+`<application>`, with the authority `<package>.zigui.share`, so two apps never clash:
+
+```xml
+<provider
+    android:name="io.qoinly.zigui.ZiguiShareProvider"
+    android:authorities="com.example.myapp.zigui.share"
+    android:exported="false"
+    android:grantUriPermissions="true" />
+```
+
+Not exported, so only the app the user shares with reads the file, through the grant the
+share gives it, and only that file. A provider declared exported, or without
+`grantUriPermissions`, stops the app at launch on purpose (it throws when it is attached), so a
+manifest mistake can't hand the file to every app.
 
 Declare a `<uses-permission>` for each native API you call (`VIBRATE`,
 `POST_NOTIFICATIONS`, `USE_BIOMETRIC`, the SMS permissions, and so on).

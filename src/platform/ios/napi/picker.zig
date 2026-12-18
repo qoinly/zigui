@@ -100,7 +100,7 @@ fn present(picker: Id) bool {
     std.debug.assert(!g_saving);
     _ = objc.msg_send(Id, picker, "autorelease", .{});
     const delegate = ensure_delegate() orelse return false;
-    const top = top_vc() orelse return false;
+    const top = util.top_vc() orelse return false;
     objc.msg_send(void, picker, "setDelegate:", .{delegate});
     const no_completion: ?*anyopaque = null;
     const present_sel = "presentViewController:animated:completion:";
@@ -248,19 +248,6 @@ fn write_accessor(_: *objc.Block, url: Id) callconv(.c) void {
     const no_error: ?*anyopaque = null;
     const sel = "writeToURL:options:error:";
     g_write_ok = objc.msg_send(bool, data, sel, .{ url, without_overwriting, no_error });
-}
-
-// The controller on top: the root, or the last one it (and each after it) presents.
-fn top_vc() ?Id {
-    var vc = util.root_vc() orelse return null;
-    var depth: u8 = 0;
-    while (depth < 8) : (depth += 1) { // a stack of presented controllers is shallow
-        const next = objc.msg_send(?Id, vc, "presentedViewController", .{}) orelse return vc;
-        vc = next;
-    }
-    std.debug.assert(depth == 8);
-    std.debug.assert(@intFromPtr(vc) != 0);
-    return vc;
 }
 
 fn give_up() void {

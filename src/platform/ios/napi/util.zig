@@ -1,5 +1,6 @@
 // Small NSString helpers for the iOS napi: build one from a Zig slice on a caller
 // stack buffer, and copy one back out as UTF-8.
+const std = @import("std");
 const objc = @import("../../macos/objc.zig");
 const Id = objc.Id;
 
@@ -33,4 +34,18 @@ pub fn key_window() ?Id {
 pub fn root_vc() ?Id {
     const win = key_window() orelse return null;
     return objc.msg_send(?Id, win, "rootViewController", .{});
+}
+
+// The controller on top: the root, or the last one it (and each after it) presents. UIKit
+// refuses to present from a controller that already presents another.
+pub fn top_vc() ?Id {
+    var vc = root_vc() orelse return null;
+    var depth: u8 = 0;
+    while (depth < 8) : (depth += 1) { // a stack of presented controllers is shallow
+        const next = objc.msg_send(?Id, vc, "presentedViewController", .{}) orelse return vc;
+        vc = next;
+    }
+    std.debug.assert(depth == 8);
+    std.debug.assert(@intFromPtr(vc) != 0);
+    return vc;
 }
