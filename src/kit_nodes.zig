@@ -578,6 +578,76 @@ pub fn image(a: A, source: *image_mod.ImageSource, opts: frame_mod.FrameOpts) *N
     return n;
 }
 
+// One picture at 1x, 2x and 3x the size it is shown at. Each is drawn at the screen's own
+// density: a texture far larger than its box, scaled down by the GPU's linear filter without
+// mipmaps, comes out soft. Any may be left out; the nearest one there is drawn instead.
+pub const ImageSet = struct {
+    x1: ?*image_mod.ImageSource = null,
+    x2: ?*image_mod.ImageSource = null,
+    x3: ?*image_mod.ImageSource = null,
+
+    pub fn pick(self: ImageSet, scale: f32) ?*image_mod.ImageSource {
+        const order: [3]?*image_mod.ImageSource = if (scale > 2.5)
+            .{ self.x3, self.x2, self.x1 }
+        else if (scale > 1.5)
+            .{ self.x2, self.x3, self.x1 }
+        else
+            .{ self.x1, self.x2, self.x3 };
+        for (order) |s| if (s) |p| return p;
+        return null;
+    }
+};
+
+const ImageSetSpec = struct {
+    set: ImageSet,
+    opts: frame_mod.FrameOpts,
+
+    fn measure(b: *RenderBuilder, ctx: *anyopaque) SizeF {
+        _ = b;
+        _ = ctx;
+        return SizeF.init(0, 0); // fills its cell, like image()
+    }
+
+    fn draw(b: *RenderBuilder, ctx: *anyopaque, r: BoundsF) RenderError!void {
+        const self: *ImageSetSpec = @ptrCast(@alignCast(ctx));
+        const source = self.set.pick(b.scale_factor) orelse return;
+        const rend = &frame_ctx.get().paint.renderer;
+        const tex = source.acquire(rend) orelse return;
+        const d = source.dims();
+        const box = fit_rect(r, d[0], d[1], self.opts.fit);
+        try b.append_frame(.{
+            .bounds = box,
+            .clip_bounds = .{ r.origin.x, r.origin.y, r.size.width, r.size.height },
+            .tex = tex,
+            .opacity = self.opts.opacity,
+        });
+    }
+};
+
+// image() for a picture kept at more than one density; see ImageSet.
+pub fn image_set(a: A, set: ImageSet, opts: frame_mod.FrameOpts) *Node {
+    std.debug.assert(set.x1 != null or set.x2 != null or set.x3 != null);
+    const spec = a.create(ImageSetSpec) catch @panic("node arena oom");
+    spec.* = .{ .set = set, .opts = opts };
+    const n = node.leaf(a, ImageSetSpec.measure, ImageSetSpec.draw, spec);
+    n.style.flex_grow = 1;
+    return n;
+}
+
+test "an image set draws the density nearest the screen's, then the next one there" {
+    var s1: image_mod.ImageSource = undefined;
+    var s2: image_mod.ImageSource = undefined;
+    var s3: image_mod.ImageSource = undefined;
+    const full: ImageSet = .{ .x1 = &s1, .x2 = &s2, .x3 = &s3 };
+    try std.testing.expectEqual(&s1, full.pick(1).?);
+    try std.testing.expectEqual(&s2, full.pick(2).?);
+    try std.testing.expectEqual(&s3, full.pick(3).?);
+    const two: ImageSet = .{ .x2 = &s2, .x3 = &s3 };
+    try std.testing.expectEqual(&s2, two.pick(1).?);
+    try std.testing.expectEqual(&s3, two.pick(3).?);
+    try std.testing.expect((ImageSet{}).pick(2) == null);
+}
+
 const SkeletonSpec = struct {
     theme: *const Theme,
     w: f32,

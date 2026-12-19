@@ -228,6 +228,11 @@ pub fn image(source: *ImageSource, opts: FrameOpts) *node.Node {
     const fc = frame_ctx.get();
     return kit_nodes.image(fc.arena, source, opts);
 }
+pub const ImageSet = kit_nodes.ImageSet;
+pub fn image_set(set: ImageSet, opts: FrameOpts) *node.Node {
+    const fc = frame_ctx.get();
+    return kit_nodes.image_set(fc.arena, set, opts);
+}
 
 // The backend handle a FrameSource needs to allocate its textures. Reachable only
 // during a render pass (the render context owns the renderer).

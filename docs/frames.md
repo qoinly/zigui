@@ -86,6 +86,15 @@ values as `frame` above; it fills its cell (`grow` 1) and letterboxes per `fit`
 it. With raw pixels from your own decoder, skip `decode` and hand them to
 `init_rgba`.
 
+The GPU scales a texture with a linear filter and no mipmaps, so a picture much larger than its
+box comes out soft. For a logo or an icon shown at a fixed size, keep it at 1x, 2x and 3x that
+size and draw it with `image_set`, which picks the one for the screen's density (the nearest
+one there when some are left out):
+
+```zig
+zigui.image_set(.{ .x1 = &app.logo_1x, .x2 = &app.logo_2x, .x3 = &app.logo_3x }, .{ .fit = .contain })
+```
+
 ## Colorspace
 
 `submit_surface` takes a `FrameMeta` so the YUV to RGB matrix is built once per format
