@@ -78,6 +78,13 @@ public class ZiguiActivity extends NativeActivity {
     private boolean placing; // the shell itself placing the caret, which it reports itself
     private boolean editing; // a field holds the keyboard (setEditing)
     private int reported = -1; // the caret last reported to native
+    private String reportedText = ""; // the text last reported to native
+    // A field switch native asked for that the UI thread hasn't made yet: keys typed meanwhile
+    // land in the old field's text and are carried into the new one (see showKeyboard).
+    // A count, not a flag: a second switch can be asked for before the first has run.
+    private final java.util.concurrent.atomic.AtomicInteger switching =
+        new java.util.concurrent.atomic.AtomicInteger();
+    private String carried = "";
     private Object layoutComponent; // androidx.window.extensions.layout.WindowLayoutComponent
     private Consumer<Object> layoutConsumer;
     private Method addLayoutListener;
@@ -133,6 +140,15 @@ public class ZiguiActivity extends NativeActivity {
         if (Build.VERSION.SDK_INT >= 26) {
             edit.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         }
+        // A hardware Tab goes to the app as a field key, as on the desktops, instead of moving
+        // the window's focus (only this editor is focusable) or typing a tab.
+        edit.setOnKeyListener(new View.OnKeyListener() {
+            public boolean onKey(View v, int code, KeyEvent ev) {
+                if (code != KeyEvent.KEYCODE_TAB || delta) return false;
+                if (ev.getAction() == KeyEvent.ACTION_DOWN) nativeOnTab(ev.isShiftPressed());
+                return true;
+            }
+        });
         edit.setOnEditorActionListener(new TextView.OnEditorActionListener() {
             public boolean onEditorAction(TextView v, int action, KeyEvent ev) {
                 if (delta) return false;
@@ -155,7 +171,16 @@ public class ZiguiActivity extends NativeActivity {
                 changing = false;
                 if (!delta) {
                     if (refilling) return; // the editor clearing a secret, not the user typing
-                    report(s.toString(), edit.getSelectionStart());
+                    String now = s.toString();
+                    if (switching.get() > 0) {
+                        // Typed after the switch, before the editor holds the new field: what
+                        // went on past the old text is kept for the new field, nothing reported.
+                        if (now.length() > reportedText.length() && now.startsWith(reportedText)) {
+                            carried = now.substring(reportedText.length());
+                        }
+                        return;
+                    }
+                    report(now, edit.getSelectionStart());
                     return;
                 }
                 if (refilling) return;
@@ -238,8 +263,14 @@ public class ZiguiActivity extends NativeActivity {
     public void showKeyboard(
         final String initial, final boolean password, final boolean masked, final int kind
     ) {
+        // Set here, on native's thread: keys may still reach the old field's text until run().
+        switching.incrementAndGet();
         runOnUiThread(new Runnable() {
             public void run() {
+                final String typed = carried;
+                carried = "";
+                switching.decrementAndGet();
+                final String value = initial + typed;
                 placing = true;
                 setDelta(false);
                 plainInputType = inputTypeFor(kind);
@@ -252,11 +283,11 @@ public class ZiguiActivity extends NativeActivity {
                 // The type before the text: a password value never sits in a plain session.
                 secretField = password;
                 applySecure(masked);
-                edit.setText(initial);
-                edit.setSelection(initial.length());
+                edit.setText(value);
+                edit.setSelection(value.length());
                 // setText reported the caret at the start; the kit draws it where typing goes.
                 // The kit counts bytes and clamps to the text, so past the end lands at the end.
-                report(initial, Integer.MAX_VALUE);
+                report(value, Integer.MAX_VALUE);
                 placing = false;
                 setEditing(true);
                 edit.requestFocus();
@@ -440,6 +471,7 @@ public class ZiguiActivity extends NativeActivity {
 
     private void report(String text, int caret) {
         reported = caret;
+        reportedText = text;
         nativeOnText(text, caret);
     }
 
@@ -1271,6 +1303,8 @@ public class ZiguiActivity extends NativeActivity {
     private native void nativeOnDelta(int deleted, String inserted);
 
     private native void nativeOnReturn();
+
+    private native void nativeOnTab(boolean shift);
 
     private native boolean nativeOnBack();
 

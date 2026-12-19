@@ -150,7 +150,9 @@ Android the field reports the keyboard's Return as `.enter` (the keyboard stays 
 decides what Return does); Android's field is single-line, so Return never types a line
 break. Android also reports `.dismiss` when the user puts the keyboard away (Back) while a
 single-line field holds it, so the app can drop its focus and leave no caret behind; a
-`textarea` keeps its focus and a tap raises the keyboard again. On Linux, macOS and Windows the
+`textarea` keeps its focus and a tap raises the keyboard again. With a hardware keyboard, an
+Android single-line field reports Tab and Shift+Tab as `.tab` and `.shift_tab` too, and a
+`textarea` still types them. On Linux, macOS and Windows the
 field reports Enter, Shift+Enter, Escape, Tab and Shift+Tab always, and Up and Down while
 intercepting. A one-line field does nothing with Tab itself: the app moves its focus on to the
 next field, or picks from an open popup. `text_field_replace` works on
