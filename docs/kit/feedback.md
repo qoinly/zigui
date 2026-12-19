@@ -51,8 +51,15 @@ whole stack; you own the slot array and push into it from a callback.
 |---|---|---|---|
 | `slots` | `[]ToastSlot` | (required) | Caller-owned, cross-frame; one entry per concurrent toast |
 | `bottom_inset` | `f32` | `0` | Extra space reserved at the bottom of the hud, so the stack floats above a footer / status bar the hud draws over |
+| `center` | `bool` | `false` | Bottom-centered stack (phones) instead of bottom-right |
+| `width` | `?f32` | `null` | Every toast this wide (phones); null sizes them by `sizing` |
+| `sizing` | `ToastSizing` | `.fit` | `.fit`: each toast as wide as its text on one line, between `min_width` and `max_width`; `.fixed`: every toast `min_width` wide |
+| `min_width` | `f32` | `280` | The narrowest toast, and the width of a `.fixed` one |
+| `max_width` | `f32` | `480` | The widest a `.fit` toast grows before its title wraps |
 
-Long lines don't overflow: a title too long for one line wraps at word breaks onto up to
+`min_width` and `max_width` are held to `TOAST_W_LIMIT` (560 points), and no toast is wider
+than the window less its margins. The fitted width counts the icon and the action.
+Long lines don't overflow: a title too long for its width wraps at word breaks onto up to
 three lines, and the third line and the description are clamped to the card's inner width and
 ellipsized. Each toast in the stack takes its own height.
 

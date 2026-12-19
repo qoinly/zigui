@@ -2992,7 +2992,9 @@ pub const ToastSlot = struct {
     seq: u32 = 0,
 };
 
-const TOAST_W: f32 = 280;
+// The widest a desktop toast may be asked to be, whatever min_width and max_width say: a line
+// longer than this is hard to read in a corner of the window.
+pub const TOAST_W_LIMIT: f32 = 560;
 const TOAST_GAP: f32 = 10;
 const TOAST_MARGIN: f32 = 24;
 const TOAST_ENTER: f64 = 0.18;
@@ -3021,10 +3023,19 @@ pub const Toasts = struct {
     // The bottom margin is then measured from the top of that reserved band.
     bottom_inset: f32 = 0,
     // Phone layout: a bottom-centered stack of the given width instead of the desktop
-    // fixed-width bottom-right corner.
+    // bottom-right corner.
     center: bool = false,
+    // Every toast this wide (phones). Null sizes them by `sizing` below.
     width: ?f32 = null,
+    // With no `width`: .fit makes each toast as wide as its text on one line, between min_width
+    // and max_width, wrapping past max_width; .fixed makes every toast min_width wide. Both
+    // widths are held to TOAST_W_LIMIT and to the window less its margins.
+    sizing: ToastSizing = .fit,
+    min_width: f32 = 280,
+    max_width: f32 = 480,
 };
+
+pub const ToastSizing = enum { fit, fixed };
 
 const ToastsSpec = struct {
     theme: *const Theme,
@@ -3100,8 +3111,6 @@ const ToastsSpec = struct {
                 continue;
             }
             any = true;
-            const w = @min(self.o.width orelse TOAST_W, r.size.width);
-            const tx = if (self.o.center) (r.size.width - w) / 2 else r.size.width - w - TOAST_MARGIN;
             const opts: toast_kit.ToastOptions = .{
                 .title = t.text,
                 .variant = t.variant,
@@ -3110,6 +3119,8 @@ const ToastsSpec = struct {
                 .opacity = opacity,
                 .action = if (t.on_action != null) t.action else "",
             };
+            const w = toast_width(b, &self.o, r.size.width, opts);
+            const tx = if (self.o.center) (r.size.width - w) / 2 else r.size.width - w - TOAST_MARGIN;
             const th = toast_kit.height(b, w, opts);
             const ty = r.size.height - self.o.bottom_inset - TOAST_MARGIN - th - stack + off;
             const sz = try toast_kit.render(b, tx, ty, w, opts);
@@ -3142,6 +3153,28 @@ pub fn toast_visible_s(t: *const ToastSlot) f64 {
 // When a toast that is up has gone from the screen, its fade out done, on the frame clock
 // (paint.now_s); null for a slot that is not up. An app drawing around the stack schedules
 // its one redraw for then instead of copying the timing.
+// The width of one toast in a stack `room` wide: the stack's given width, else by its sizing.
+fn toast_width(b: *RenderBuilder, o: *const Toasts, room: f32, opts: toast_kit.ToastOptions) f32 {
+    if (o.width) |w| return @max(1, @min(w, room));
+    const hi = std.math.clamp(o.max_width, 1, TOAST_W_LIMIT);
+    const lo = std.math.clamp(o.min_width, 1, hi);
+    const want = switch (o.sizing) {
+        .fit => std.math.clamp(toast_kit.natural_width(b, opts), lo, hi),
+        .fixed => lo,
+    };
+    return @max(1, @min(want, room - TOAST_MARGIN * 2));
+}
+
+test "a toast keeps to the limit and the window whatever the stack asks" {
+    var b: RenderBuilder = undefined; // a fixed or given width never measures text
+    const opts: toast_kit.ToastOptions = .{ .title = "Saved", .theme = undefined };
+    const eq = std.testing.expectEqual;
+    try eq(TOAST_W_LIMIT, toast_width(&b, &.{ .slots = &.{}, .sizing = .fixed, .min_width = 900, .max_width = 900 }, 2000, opts));
+    try eq(@as(f32, 280), toast_width(&b, &.{ .slots = &.{}, .sizing = .fixed }, 2000, opts));
+    try eq(200 - TOAST_MARGIN * 2, toast_width(&b, &.{ .slots = &.{}, .sizing = .fixed }, 200, opts));
+    try eq(@as(f32, 700), toast_width(&b, &.{ .slots = &.{}, .width = 700 }, 2000, opts));
+}
+
 pub fn toast_end_s(t: *const ToastSlot) ?f64 {
     if (!t.active or !t.started) return null;
     const vis = toast_visible_s(t);

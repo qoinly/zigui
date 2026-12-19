@@ -58,6 +58,12 @@ fn title_style(theme: *const Theme, op: f32) label.Style {
     return .{ .font_size = theme.font_size, .weight = .semi_bold, .color = ink };
 }
 
+fn desc_style(theme: *const Theme, op: f32) label.Style {
+    std.debug.assert(op >= 0);
+    std.debug.assert(op <= 1);
+    return .{ .font_size = theme.font_size - 1, .weight = .normal, .color = tr.fade(theme.muted_foreground, op) };
+}
+
 fn action_style(theme: *const Theme, op: f32) label.Style {
     std.debug.assert(op >= 0);
     std.debug.assert(op <= 1);
@@ -127,6 +133,18 @@ fn wrap_at(b: *RenderBuilder, text: []const u8, max_w: f32, sty: label.Style) ?u
     return best;
 }
 
+// How wide a toast is with its title on one line (and its description, if any), the icon and
+// the action included: the width a stack that sizes toasts to their text starts from.
+pub fn natural_width(b: *RenderBuilder, opts: ToastOptions) f32 {
+    var text = label.measure(b, opts.title, title_style(opts.theme, 1)).width;
+    if (opts.description.len > 0) text = @max(text, label.measure(b, opts.description, desc_style(opts.theme, 1)).width);
+    const lead = PAD + (if (opts.icon != null) ICON_COL else 0);
+    const act = if (opts.action.len > 0) label.measure(b, opts.action, action_style(opts.theme, 1)).width + ACTION_PAD else 0;
+    const w = @ceil(lead + text + act + PAD);
+    std.debug.assert(w > 0);
+    return w;
+}
+
 // The height a toast `w` wide takes with these options: one title line up to TITLE_LINES, or a
 // description.
 pub fn height(b: *RenderBuilder, w: f32, opts: ToastOptions) f32 {
@@ -162,11 +180,7 @@ pub fn render(b: *RenderBuilder, x: f32, y: f32, w: f32, opts: ToastOptions) Ren
     try b.append_quad(card);
 
     const title_sty = title_style(theme, op);
-    const desc_sty = label.Style{
-        .font_size = theme.font_size - 1,
-        .weight = .normal,
-        .color = tr.fade(theme.muted_foreground, op),
-    };
+    const desc_sty = desc_style(theme, op);
     const tm = label.measure(b, opts.title, title_sty);
     const title_h = tm.ascent + tm.descent;
     const below_h: f32 = if (opts.description.len > 0) blk: {

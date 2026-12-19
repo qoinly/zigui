@@ -1186,6 +1186,8 @@ pub fn toasts(o: kit_nodes.Toasts) *node.Node {
     return kit_nodes.toasts(fc.arena, fc.theme, oo);
 }
 pub const ToastsOpts = kit_nodes.Toasts;
+pub const ToastSizing = kit_nodes.ToastSizing;
+pub const TOAST_W_LIMIT = kit_nodes.TOAST_W_LIMIT;
 pub const ToastSlot = kit_nodes.ToastSlot;
 pub const toast_end_s = kit_nodes.toast_end_s;
 pub const ToastVariant = kit.toast.ToastVariant;
