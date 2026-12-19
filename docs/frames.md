@@ -88,8 +88,9 @@ it. With raw pixels from your own decoder, skip `decode` and hand them to
 
 The GPU scales a texture with a linear filter and no mipmaps, so a picture much larger than its
 box comes out soft. For a logo or an icon shown at a fixed size, keep it at 1x, 2x and 3x that
-size and draw it with `image_set`, which picks the one for the screen's density (the nearest
-one there when some are left out):
+size and draw it with `image_set`, which picks the smallest one at or above the screen's density
+(a 150% screen gets the 2x one, shrunk a little), or the nearest one there when some are left
+out:
 
 ```zig
 zigui.image_set(.{ .x1 = &app.logo_1x, .x2 = &app.logo_2x, .x3 = &app.logo_3x }, .{ .fit = .contain })

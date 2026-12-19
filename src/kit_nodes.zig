@@ -578,18 +578,19 @@ pub fn image(a: A, source: *image_mod.ImageSource, opts: frame_mod.FrameOpts) *N
     return n;
 }
 
-// One picture at 1x, 2x and 3x the size it is shown at. Each is drawn at the screen's own
-// density: a texture far larger than its box, scaled down by the GPU's linear filter without
-// mipmaps, comes out soft. Any may be left out; the nearest one there is drawn instead.
+// One picture at 1x, 2x and 3x the size it is shown at. The smallest one at or above the
+// screen's density is drawn: enlarging a smaller one comes out soft, and a texture far larger
+// than its box, scaled down by the GPU's linear filter without mipmaps, comes out soft too. Any
+// may be left out; the nearest one there is drawn instead.
 pub const ImageSet = struct {
     x1: ?*image_mod.ImageSource = null,
     x2: ?*image_mod.ImageSource = null,
     x3: ?*image_mod.ImageSource = null,
 
     pub fn pick(self: ImageSet, scale: f32) ?*image_mod.ImageSource {
-        const order: [3]?*image_mod.ImageSource = if (scale > 2.5)
+        const order: [3]?*image_mod.ImageSource = if (scale > 2)
             .{ self.x3, self.x2, self.x1 }
-        else if (scale > 1.5)
+        else if (scale > 1)
             .{ self.x2, self.x3, self.x1 }
         else
             .{ self.x1, self.x2, self.x3 };
@@ -642,6 +643,11 @@ test "an image set draws the density nearest the screen's, then the next one the
     try std.testing.expectEqual(&s1, full.pick(1).?);
     try std.testing.expectEqual(&s2, full.pick(2).?);
     try std.testing.expectEqual(&s3, full.pick(3).?);
+    // Between densities, the next one up: shrunk a little rather than enlarged.
+    try std.testing.expectEqual(&s2, full.pick(1.25).?);
+    try std.testing.expectEqual(&s2, full.pick(1.5).?);
+    try std.testing.expectEqual(&s3, full.pick(2.25).?);
+    try std.testing.expectEqual(&s3, full.pick(2.625).?);
     const two: ImageSet = .{ .x2 = &s2, .x3 = &s3 };
     try std.testing.expectEqual(&s2, two.pick(1).?);
     try std.testing.expectEqual(&s3, two.pick(3).?);
