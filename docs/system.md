@@ -237,15 +237,17 @@ or read OS drag-and-drop with `zigui.dropped_files()` ([Input](input.md#file-dro
 | `napi.files.move_to_trash(path)` | move the file or folder at the absolute `path` to the Trash; `true` when it is there |
 
 It goes through `NSFileManager`, so Finder's Put Back restores it; nothing is deleted. `false`
-when the item is missing, the Trash refused it, or the path is too long. Other targets don't
+when the item is missing, the Trash refused it, or the path is too long or holds a zero byte. Other targets don't
 have it yet and fail to compile a call.
 
 ### Native alert (macOS)
 
 `zigui.Window.run_alert(.{ .title, .message, .buttons, .style })` shows the system's own modal
 alert (`NSAlert`) and returns the index of the button chosen, 0 being the first and default.
-On Windows and Linux it shows nothing and returns 0. It blocks until the person answers, so call it outside a frame: before `App.run`, as
-a first-launch question is, not from a view or a click handler.
+On Windows and Linux it shows nothing and returns 0. It blocks until the person answers, so
+call it outside a frame, never from a view or a click handler: from a block on the main queue
+once the window is up (`dispatch_after_f` on the main queue), as a first-launch question is.
+While it is up the main queue waits, so the window keeps its last frame until it closes.
 
 ### Display & device (A, i)
 

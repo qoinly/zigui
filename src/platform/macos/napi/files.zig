@@ -7,6 +7,8 @@ pub fn move_to_trash(path: []const u8) bool {
     std.debug.assert(path.len > 0);
     var buf: [std.fs.max_path_bytes + 1]u8 = undefined;
     if (path.len + 1 > buf.len) return false;
+    // A zero byte would end the C string early and name another item.
+    if (std.mem.indexOfScalar(u8, path, 0) != null) return false;
     @memcpy(buf[0..path.len], path);
     buf[path.len] = 0;
     const cstr: [*:0]const u8 = @ptrCast(&buf);
@@ -20,6 +22,7 @@ pub fn move_to_trash(path: []const u8) bool {
     const fm = objc.msg_send(?Id, NSFileManager, "defaultManager", .{}) orelse return false;
     const no_result: ?*?Id = null;
     const no_err: ?*?Id = null;
-    const ok = objc.msg_send(objc.BOOL, fm, "trashItemAtURL:resultingItemURL:error:", .{ url, no_result, no_err });
-    return ok == objc.YES;
+    const sel = "trashItemAtURL:resultingItemURL:error:";
+    const ok = objc.msg_send(objc.BOOL, fm, sel, .{ url, no_result, no_err });
+    return ok != objc.NO;
 }

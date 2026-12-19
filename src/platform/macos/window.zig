@@ -2620,6 +2620,7 @@ pub fn run_alert(opts: AlertOptions) usize {
 
     const NSAlertFirstButtonReturn: NSInteger = 1000;
     const resp: NSInteger = objc.msg_send(NSInteger, alert, "runModal", .{});
+    objc.msg_send(void, alert, "release", .{}); // made with alloc/init, so this call owns it
     if (resp < NSAlertFirstButtonReturn) return 0;
     return @intCast(resp - NSAlertFirstButtonReturn);
 }
