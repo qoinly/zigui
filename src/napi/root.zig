@@ -6,6 +6,7 @@
 // apps build everywhere (the namespace keeps each call lazily analyzed).
 pub const haptics = @import("haptics.zig");
 pub const links = @import("links.zig");
+pub const files = @import("files.zig");
 pub const notifications = @import("notifications.zig");
 pub const permissions = @import("permissions.zig");
 pub const picker = @import("picker.zig");
