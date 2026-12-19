@@ -475,9 +475,19 @@ pub fn report_dismiss() void {
     request_redraw();
 }
 
+// A hardware Tab (Shift+Tab with `shift`) in a single-line field, for the app to move focus,
+// as the desktops report it. The hidden editor keeps it from moving the window's own focus.
+pub fn report_tab(shift: bool) void {
+    std.debug.assert(DELTA_FIELD_ID != 0);
+    if (g_field_id == 0 or g_field_id == DELTA_FIELD_ID) return;
+    g_field_special = if (shift) .shift_tab else .tab;
+    request_redraw();
+}
+
 pub fn report_return() void {
     const pending = g_field_special;
-    std.debug.assert(pending == null or pending.? == .enter or pending.? == .dismiss);
+    std.debug.assert(pending == null or pending.? == .enter or pending.? == .dismiss or
+        pending.? == .tab or pending.? == .shift_tab);
     std.debug.assert(g_field_id != DELTA_FIELD_ID); // a multi-line editor takes Return as text
     if (g_field_id == 0) return; // the field closed before the keyboard's Return arrived
     g_field_special = .enter;
@@ -486,7 +496,9 @@ pub fn report_return() void {
 
 pub fn text_field_special() ?shell_types.FieldKey {
     defer g_field_special = null;
-    if (g_field_special) |k| std.debug.assert(k == .enter or k == .dismiss); // Return, or Back
+    // Return, Back, or a hardware Tab.
+    if (g_field_special) |k|
+        std.debug.assert(k == .enter or k == .dismiss or k == .tab or k == .shift_tab);
     std.debug.assert(g_field_special == null or g_field_id != DELTA_FIELD_ID);
     return g_field_special;
 }
@@ -523,6 +535,7 @@ fn field_key(ev: KeyEvent) void {
             ime.replace(a, caret, "");
         },
         .enter => report_return(),
+        .tab => report_tab(ev.mods.shift),
         else => {}, // the hidden editor moves its own caret; arrows are not typed here
     }
     std.debug.assert(g_field_id != DELTA_FIELD_ID);

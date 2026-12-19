@@ -56,6 +56,17 @@ export fn Java_io_qoinly_zigui_ZiguiActivity_nativeOnReturn(
     custom_shell.report_return();
 }
 
+// A hardware Tab in a single-line field (`shift`: Shift+Tab), reported to the kit as Tab.
+export fn Java_io_qoinly_zigui_ZiguiActivity_nativeOnTab(
+    env: *anyopaque,
+    this: *anyopaque,
+    shift: u8,
+) callconv(.c) void {
+    _ = env;
+    _ = this;
+    custom_shell.report_tab(shift != 0);
+}
+
 // The back funnel: pop the route stack; the jboolean is whether the press was
 // consumed (the Java side backgrounds the app when it was not).
 export fn Java_io_qoinly_zigui_ZiguiActivity_nativeOnBack(

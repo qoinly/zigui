@@ -163,8 +163,8 @@ pub fn text_field_caret_rect() ?[4]f32 {
 // A special key the focused native field saw but leaves for app-level UI (find bar Enter /
 // Shift+Enter / Escape; Tab / Shift+Tab, which a one-line field has no use for and a form
 // moves on with; Up/Down while a completion popup intercepts). Wired on Linux,
-// macOS and Windows; iOS reports the keyboard's Return as Enter; other backends return null
-// until their native fields forward it. `dismiss`: the user put the soft keyboard away
+// macOS and Windows; iOS reports the keyboard's Return as Enter; Android reports Return, and a
+// hardware Tab / Shift+Tab in a one-line field. `dismiss`: the user put the soft keyboard away
 // (Android's Back) while the field was up, so the app can let go of its focus and leave no
 // caret behind.
 pub const FieldKey = enum { enter, shift_enter, escape, up, down, tab, shift_tab, dismiss };

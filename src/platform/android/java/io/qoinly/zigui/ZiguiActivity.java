@@ -133,6 +133,15 @@ public class ZiguiActivity extends NativeActivity {
         if (Build.VERSION.SDK_INT >= 26) {
             edit.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         }
+        // A hardware Tab goes to the app as a field key, as on the desktops, instead of moving
+        // the window's focus (only this editor is focusable) or typing a tab.
+        edit.setOnKeyListener(new View.OnKeyListener() {
+            public boolean onKey(View v, int code, KeyEvent ev) {
+                if (code != KeyEvent.KEYCODE_TAB || delta) return false;
+                if (ev.getAction() == KeyEvent.ACTION_DOWN) nativeOnTab(ev.isShiftPressed());
+                return true;
+            }
+        });
         edit.setOnEditorActionListener(new TextView.OnEditorActionListener() {
             public boolean onEditorAction(TextView v, int action, KeyEvent ev) {
                 if (delta) return false;
@@ -1271,6 +1280,8 @@ public class ZiguiActivity extends NativeActivity {
     private native void nativeOnDelta(int deleted, String inserted);
 
     private native void nativeOnReturn();
+
+    private native void nativeOnTab(boolean shift);
 
     private native boolean nativeOnBack();
 
