@@ -3120,7 +3120,10 @@ const ToastsSpec = struct {
                 .action = if (t.on_action != null) t.action else "",
             };
             const w = toast_width(b, &self.o, r.size.width, opts);
-            const tx = if (self.o.center) (r.size.width - w) / 2 else r.size.width - w - TOAST_MARGIN;
+            const tx = if (self.o.center)
+                (r.size.width - w) / 2
+            else
+                r.size.width - w - TOAST_MARGIN;
             const th = toast_kit.height(b, w, opts);
             const ty = r.size.height - self.o.bottom_inset - TOAST_MARGIN - th - stack + off;
             const sz = try toast_kit.render(b, tx, ty, w, opts);
@@ -3150,9 +3153,6 @@ pub fn toast_visible_s(t: *const ToastSlot) f64 {
     return s;
 }
 
-// When a toast that is up has gone from the screen, its fade out done, on the frame clock
-// (paint.now_s); null for a slot that is not up. An app drawing around the stack schedules
-// its one redraw for then instead of copying the timing.
 // The width of one toast in a stack `room` wide: the stack's given width, else by its sizing.
 fn toast_width(b: *RenderBuilder, o: *const Toasts, room: f32, opts: toast_kit.ToastOptions) f32 {
     if (o.width) |w| return @max(1, @min(w, room));
@@ -3169,12 +3169,18 @@ test "a toast keeps to the limit and the window whatever the stack asks" {
     var b: RenderBuilder = undefined; // a fixed or given width never measures text
     const opts: toast_kit.ToastOptions = .{ .title = "Saved", .theme = undefined };
     const eq = std.testing.expectEqual;
-    try eq(TOAST_W_LIMIT, toast_width(&b, &.{ .slots = &.{}, .sizing = .fixed, .min_width = 900, .max_width = 900 }, 2000, opts));
-    try eq(@as(f32, 280), toast_width(&b, &.{ .slots = &.{}, .sizing = .fixed }, 2000, opts));
-    try eq(200 - TOAST_MARGIN * 2, toast_width(&b, &.{ .slots = &.{}, .sizing = .fixed }, 200, opts));
-    try eq(@as(f32, 700), toast_width(&b, &.{ .slots = &.{}, .width = 700 }, 2000, opts));
+    const wide: Toasts = .{ .slots = &.{}, .sizing = .fixed, .min_width = 900, .max_width = 900 };
+    const fixed: Toasts = .{ .slots = &.{}, .sizing = .fixed };
+    const given: Toasts = .{ .slots = &.{}, .width = 700 };
+    try eq(TOAST_W_LIMIT, toast_width(&b, &wide, 2000, opts));
+    try eq(@as(f32, 280), toast_width(&b, &fixed, 2000, opts));
+    try eq(200 - TOAST_MARGIN * 2, toast_width(&b, &fixed, 200, opts));
+    try eq(@as(f32, 700), toast_width(&b, &given, 2000, opts));
 }
 
+// When a toast that is up has gone from the screen, its fade out done, on the frame clock
+// (paint.now_s); null for a slot that is not up. An app drawing around the stack schedules
+// its one redraw for then instead of copying the timing.
 pub fn toast_end_s(t: *const ToastSlot) ?f64 {
     if (!t.active or !t.started) return null;
     const vis = toast_visible_s(t);

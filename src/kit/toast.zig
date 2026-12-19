@@ -61,7 +61,8 @@ fn title_style(theme: *const Theme, op: f32) label.Style {
 fn desc_style(theme: *const Theme, op: f32) label.Style {
     std.debug.assert(op >= 0);
     std.debug.assert(op <= 1);
-    return .{ .font_size = theme.font_size - 1, .weight = .normal, .color = tr.fade(theme.muted_foreground, op) };
+    const ink = tr.fade(theme.muted_foreground, op);
+    return .{ .font_size = theme.font_size - 1, .weight = .normal, .color = ink };
 }
 
 fn action_style(theme: *const Theme, op: f32) label.Style {
@@ -137,9 +138,15 @@ fn wrap_at(b: *RenderBuilder, text: []const u8, max_w: f32, sty: label.Style) ?u
 // the action included: the width a stack that sizes toasts to their text starts from.
 pub fn natural_width(b: *RenderBuilder, opts: ToastOptions) f32 {
     var text = label.measure(b, opts.title, title_style(opts.theme, 1)).width;
-    if (opts.description.len > 0) text = @max(text, label.measure(b, opts.description, desc_style(opts.theme, 1)).width);
+    if (opts.description.len > 0) {
+        const dw = label.measure(b, opts.description, desc_style(opts.theme, 1)).width;
+        text = @max(text, dw);
+    }
     const lead = PAD + (if (opts.icon != null) ICON_COL else 0);
-    const act = if (opts.action.len > 0) label.measure(b, opts.action, action_style(opts.theme, 1)).width + ACTION_PAD else 0;
+    const act = if (opts.action.len > 0)
+        label.measure(b, opts.action, action_style(opts.theme, 1)).width + ACTION_PAD
+    else
+        0;
     const w = @ceil(lead + text + act + PAD);
     std.debug.assert(w > 0);
     return w;
