@@ -35,6 +35,7 @@ import android.view.WindowInsetsController;
 import android.view.KeyEvent;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.TextView;
@@ -75,6 +76,7 @@ public class ZiguiActivity extends NativeActivity {
     private String editInserted = "";
     private boolean changing; // inside a text change, which reports its own caret
     private boolean placing; // the shell itself placing the caret, which it reports itself
+    private boolean editing; // a field holds the keyboard (setEditing)
     private int reported = -1; // the caret last reported to native
     private Object layoutComponent; // androidx.window.extensions.layout.WindowLayoutComponent
     private Consumer<Object> layoutConsumer;
@@ -105,10 +107,19 @@ public class ZiguiActivity extends NativeActivity {
                 if (start == reported) return; // the caret an edit just reported
                 report(getText().toString(), start);
             }
+
+            // With no field being edited the keyboard gets no connection to this editor, so it
+            // can't take a hardware key, come up for it and type into the last field's text.
+            @Override
+            public InputConnection onCreateInputConnection(EditorInfo info) {
+                return editing ? super.onCreateInputConnection(info) : null;
+            }
         };
         edit.setFilters(new InputFilter[] { fieldBytes });
-        edit.setFocusable(true);
-        edit.setFocusableInTouchMode(true);
+        // Focusable only while a field holds the keyboard (setEditing). As the window's only
+        // focusable view it would otherwise take focus with no field focused, and a key from a
+        // hardware keyboard would land in it and bring the soft keyboard up over no field.
+        setEditing(false);
         // 1x1 so it never visibly paints over the native surface, but still has a
         // real size + a place in the hierarchy so it can take focus and raise the IME.
         addContentView(edit, new ViewGroup.LayoutParams(1, 1));
@@ -247,6 +258,7 @@ public class ZiguiActivity extends NativeActivity {
                 // The kit counts bytes and clamps to the text, so past the end lands at the end.
                 report(initial, Integer.MAX_VALUE);
                 placing = false;
+                setEditing(true);
                 edit.requestFocus();
                 attachImeRide();
                 InputMethodManager imm =
@@ -292,6 +304,7 @@ public class ZiguiActivity extends NativeActivity {
                 edit.setText(FILLER);
                 edit.setSelection(FILLER.length());
                 refilling = false;
+                setEditing(true);
                 edit.requestFocus();
                 attachImeRide();
                 InputMethodManager imm =
@@ -483,10 +496,33 @@ public class ZiguiActivity extends NativeActivity {
                 InputMethodManager imm =
                     (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
                 imm.hideSoftInputFromWindow(edit.getWindowToken(), 0);
-                edit.clearFocus();
+                setEditing(false);
                 forgetSecret(); // no password sits in the editor once its field is done
             }
         });
+    }
+
+    // Whether a field is being edited: only then can the hidden editor hold focus and give the
+    // keyboard a connection. Each change restarts the keyboard's input. Ending drops the old
+    // connection, even when the editor has already lost its focus (a hardware Escape takes it).
+    // Starting gives the keyboard a real one again: without the restart it would keep the empty
+    // session from the end, still type through key events, but no longer know the field's kind
+    // (a password among them).
+    private void setEditing(boolean on) {
+        boolean was = editing;
+        editing = on;
+        InputMethodManager imm =
+            (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (was && !on) {
+            imm.restartInput(edit);
+            edit.clearFocus();
+        }
+        edit.setFocusable(on);
+        edit.setFocusableInTouchMode(on);
+        if (!was && on) {
+            edit.requestFocus();
+            imm.restartInput(edit);
+        }
     }
 
     // The legacy back path, below Android 16 where the OnBackInvokedDispatcher above
