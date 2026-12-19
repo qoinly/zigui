@@ -839,7 +839,19 @@ public class ZiguiActivity extends NativeActivity {
     // the basename, e.g. a multipart filename), so uniqueness comes from a per-pick
     // directory instead of a prefix. The name may carry separators, so it is sanitized.
     private String importToCache(Uri uri, String name) {
-        File dir = new File(getCacheDir(), "picked/" + System.nanoTime());
+        File root = new File(getCacheDir(), "picked");
+        // Per-pick folders a caller emptied (it deleted its copy) go; one holding a file stays,
+        // since an app may keep that path (an upload in a saved request).
+        File[] old = root.listFiles();
+        if (old != null) {
+            int left = 4096; // the same bound as iOS; the rest wait for a later pick
+            for (File d : old) {
+                if (left-- == 0) break;
+                String[] inside = d.list();
+                if (d.isDirectory() && inside != null && inside.length == 0) d.delete();
+            }
+        }
+        File dir = new File(root, String.valueOf(System.nanoTime()));
         if (!dir.mkdirs()) {
             return null;
         }

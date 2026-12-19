@@ -1,5 +1,6 @@
 // The system document picker. open_file launches it (import mode: the OS copies the
-// chosen file into the app's tmp, so the URL is a plain local path the caller can read).
+// chosen file into the app's tmp, then it moves to a folder of its own there, so the URL is
+// a plain local path the caller can read and a later pick of the same name leaves it alone).
 // save_file exports a file through it; save_bytes has it pick a folder for bytes in memory.
 // The pick is async; the delegate stashes the name + path and the app reads them once
 // via take_file. UIKit delivers the delegate callback on the main thread - the same
@@ -344,7 +345,8 @@ fn did_pick(_: Id, _: objc.Sel, _: Id, urls: Id) callconv(.c) void {
     if (g_saving) return save_done(.saved);
     const count = objc.msg_send(objc.NSUInteger, urls, "count", .{});
     if (count == 0) return;
-    const url = objc.msg_send(Id, urls, "objectAtIndex:", .{@as(objc.NSUInteger, 0)});
+    const picked = objc.msg_send(Id, urls, "objectAtIndex:", .{@as(objc.NSUInteger, 0)});
+    const url = own_folder(picked) orelse picked;
     const name = objc.msg_send(Id, url, "lastPathComponent", .{});
     g_name_len = util.read_nsstring(name, &g_name).len;
     const path = objc.msg_send(Id, url, "path", .{});
@@ -352,6 +354,55 @@ fn did_pick(_: Id, _: objc.Sel, _: Id, urls: Id) callconv(.c) void {
     g_valid = true;
     g_pending = false;
     cs.request_redraw(); // wake the idle loop so the app's next poll lands the result
+}
+
+// The import lands in one tmp folder under its own name, so a second file of the same name
+// would replace the first while an app still keeps its path (an upload in a saved request).
+// Each pick moves to tmp/picked/<uuid>/ instead, as on Android; folders a caller emptied go.
+fn own_folder(url: Id) ?Id {
+    const FM = objc.get_class("NSFileManager") orelse return null;
+    const NSUUID = objc.get_class("NSUUID") orelse return null;
+    const fm = objc.msg_send(Id, FM, "defaultManager", .{});
+    var pbuf: [16]u8 = undefined;
+    const picked_name = util.nsstring(&pbuf, "picked") orelse return null;
+    const tmp = objc.msg_send(Id, fm, "temporaryDirectory", .{});
+    const root = objc.msg_send(Id, tmp, "URLByAppendingPathComponent:", .{picked_name});
+    sweep_empty(fm, root);
+    const uuid = objc.msg_send(Id, objc.msg_send(Id, NSUUID, "UUID", .{}), "UUIDString", .{});
+    const dir = objc.msg_send(Id, root, "URLByAppendingPathComponent:", .{uuid});
+    const no_attrs: ?Id = null;
+    const no_error: ?*anyopaque = null;
+    const mk = "createDirectoryAtURL:withIntermediateDirectories:attributes:error:";
+    if (!objc.msg_send(bool, fm, mk, .{ dir, objc.YES, no_attrs, no_error })) return null;
+    const leaf = objc.msg_send(Id, url, "lastPathComponent", .{});
+    const dest = objc.msg_send(Id, dir, "URLByAppendingPathComponent:", .{leaf});
+    if (!objc.msg_send(bool, fm, "moveItemAtURL:toURL:error:", .{ url, dest, no_error })) {
+        _ = objc.msg_send(bool, fm, "removeItemAtURL:error:", .{ dir, no_error });
+        return null;
+    }
+    return dest;
+}
+
+const SWEEP_MAX: objc.NSUInteger = 4096;
+
+// Removes the per-pick folders under `root` that are empty; one still holding a file stays.
+fn sweep_empty(fm: Id, root: Id) void {
+    const no_keys: ?Id = null;
+    const no_error: ?*anyopaque = null;
+    const list = "contentsOfDirectoryAtURL:includingPropertiesForKeys:options:error:";
+    const opts: objc.NSUInteger = 0;
+    const dirs = objc.msg_send(?Id, fm, list, .{ root, no_keys, opts, no_error }) orelse return;
+    // Folders still holding a file stay for good, so the count grows with what the app keeps;
+    // past SWEEP_MAX the rest wait for a later pick.
+    const n = @min(objc.msg_send(objc.NSUInteger, dirs, "count", .{}), SWEEP_MAX);
+    var i: objc.NSUInteger = 0;
+    while (i < n) : (i += 1) {
+        const d = objc.msg_send(Id, dirs, "objectAtIndex:", .{i});
+        const inside = objc.msg_send(?Id, fm, list, .{ d, no_keys, opts, no_error }) orelse
+            continue;
+        if (objc.msg_send(objc.NSUInteger, inside, "count", .{}) != 0) continue;
+        _ = objc.msg_send(bool, fm, "removeItemAtURL:error:", .{ d, no_error });
+    }
 }
 
 fn did_cancel(_: Id, _: objc.Sel, _: Id) callconv(.c) void {

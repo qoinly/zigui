@@ -177,7 +177,7 @@ Names are `"camera"`, `"microphone"`, `"photos"`, `"notifications"`,
 |---|---|
 | `napi.picker.open_file()` | raise the system document picker |
 | `napi.picker.pending()` | whether a pick is in flight |
-| `napi.picker.take_file()` | `?PickedFile { name, path }` once the user picks; the picker imports a readable local copy |
+| `napi.picker.take_file()` | `?PickedFile { name, path }` once the user picks; the picker imports a readable local copy into a folder of its own, kept until the app deletes it (the system may clear tmp and cache); a later pick removes only folders left empty |
 | `napi.picker.save_file(name, src_path)` | save `src_path`'s contents where the user picks, named `name` (Android's create-document; iOS's document picker in export mode) |
 | `napi.picker.save_bytes(name, mime, bytes)` | save `bytes` from memory where the user picks, named `name`; nothing lands on the app's own disk (A, i and desktop, see below) |
 | `napi.picker.save_outcome()` | `?SaveOutcome` once the save ends: `.saved`, `.cancelled` (iOS, Android and the desktops' `save_bytes` tell it apart; show nothing), `.failed` |

@@ -2,7 +2,9 @@
 // flight (drive a spinner off it - and, since a spinner keeps the loop animating, the
 // result lands the moment the pick finishes); take_file yields the chosen file's name
 // plus a local path (the picker imports a copy the app can read) once, a few frames
-// later. The returned slices live until the next open_file/take_file.
+// later. The returned slices live until the next open_file/take_file. Each copy has a folder
+// of its own and stays until the app deletes it (the system may still clear tmp and cache);
+// a later pick removes only the folders left empty.
 const std = @import("std");
 const p = @import("platform.zig");
 const impl = p.domain("picker");
