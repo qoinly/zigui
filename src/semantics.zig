@@ -1236,12 +1236,15 @@ fn near_scroll(w: *const Walk, rect: [4]f32) bool {
     std.debug.assert(rect[3] > 0);
     const c = w.clip() orelse return true;
     if (c.kind == .hard) return false;
-    // Along the scroll's axis a viewport's worth either side is kept; across it, only what overlaps.
+    // Along the scroll's axis a viewport's worth either side is kept; across it, only what
+    // overlaps.
     const k: usize = if (c.kind == .scroll_across) 0 else 1;
     const o = 1 - k;
     const reach = c.rect[k + 2] * offscreen_viewports;
-    return rect[k] + rect[k + 2] >= c.rect[k] - reach and rect[k] <= c.rect[k] + c.rect[k + 2] + reach and
-        rect[o] + rect[o + 2] > c.rect[o] and rect[o] < c.rect[o] + c.rect[o + 2];
+    const along = rect[k] + rect[k + 2] >= c.rect[k] - reach and
+        rect[k] <= c.rect[k] + c.rect[k + 2] + reach;
+    const overlaps = rect[o] + rect[o + 2] > c.rect[o] and rect[o] < c.rect[o] + c.rect[o + 2];
+    return along and overlaps;
 }
 
 fn resolve_role(n: *const Node, sem: ?*const Semantics, actionable: bool) Role {
@@ -1424,6 +1427,7 @@ fn add_action(w: *Walk, n: *Node, sem: ?*const Semantics, rect: [4]f32) u16 {
             entry.scroll_y = &box.x;
             entry.scroll_max = @max(0, size.width - rect[2]);
             entry.scroll_across = true;
+            entry.scroll_vel = &box.vel; // shared with y: a page across stops an iOS coast too
         } else {
             entry.scroll_y = &box.y;
             entry.scroll_vel = &box.vel;
@@ -2141,7 +2145,8 @@ test "a horizontal scroll pages across and shows a column left out of view" {
         c.* = zigui.col(.{ .width = 50, .height = 40 }, &.{zigui.text(name, .{})});
     }
     var st: node.ScrollState = .{ .x = 0 };
-    try t.layout(zigui.scroll(&st, .{ .width = 300, .height = 40, .axis = .horizontal }, zigui.row(.{}, &cols)));
+    const opts: zigui.ScrollOpts = .{ .width = 300, .height = 40, .axis = .horizontal };
+    try t.layout(zigui.scroll(&st, opts, zigui.row(.{}, &cols)));
     _ = try t.collect_semantics();
     const s = t.semantics_state.snapshot().?;
     try expect_element(s, 0, .scroll_area, "");
@@ -2150,7 +2155,8 @@ test "a horizontal scroll pages across and shows a column left out of view" {
     try std.testing.expectEqual(@as(f32, 240), st.x); // 80% of the 300 wide viewport
     try std.testing.expectEqual(@as(f32, 0), st.y);
     _ = try t.collect_semantics();
-    try std.testing.expect(act(&t.semantics_state, id_of(t.semantics_state.snapshot().?, "col 1").?, .show));
+    const col1 = id_of(t.semantics_state.snapshot().?, "col 1").?;
+    try std.testing.expect(act(&t.semantics_state, col1, .show));
     try std.testing.expectEqual(@as(f32, 50), st.x); // col 1 at the viewport's left edge
 }
 

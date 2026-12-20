@@ -920,7 +920,11 @@ fn draw_tree(
     }
     if (e.scroll) |st| {
         const view = [4]f32{ x, y, r.size.width, r.size.height };
-        if (e.scroll_across) try draw_hscroll(b, eng, theme, n, depth, ox, oy, pc, view, st) else try draw_scroll(b, eng, theme, n, depth, ox, oy, pc, view, st);
+        if (e.scroll_across) {
+            try draw_hscroll(b, eng, theme, n, depth, ox, oy, pc, view, st);
+        } else {
+            try draw_scroll(b, eng, theme, n, depth, ox, oy, pc, view, st);
+        }
         if (e.backdrop_mask) mask_backdrop(b, mask_from, view);
         return;
     }
@@ -1196,7 +1200,15 @@ fn scroll_step_ios(
 // box its drag moves `pos` (resisted past an end) and feeds the velocity; once it lifts, an
 // overscroll springs back and a flick coasts down. Returns whether another frame is needed.
 // Pure (no paint context), so the feel is tested off iOS.
-fn coast_step(st: *ScrollState, pos: *f32, now: f32, hover: bool, delta: f32, max: f32, len: f32) bool {
+fn coast_step(
+    st: *ScrollState,
+    pos: *f32,
+    now: f32,
+    hover: bool,
+    delta: f32,
+    max: f32,
+    len: f32,
+) bool {
     std.debug.assert(max >= 0);
     std.debug.assert(len >= 0);
     var dt = now - st.t_prev_s;
@@ -1205,7 +1217,8 @@ fn coast_step(st: *ScrollState, pos: *f32, now: f32, hover: bool, delta: f32, ma
     std.debug.assert(dt > 0);
     if (hover) {
         const over = scroll_overscroll(pos.*, max);
-        const damp: f32 = if (over == 0) 1.0 else 1.0 / (1.0 + @abs(over) / @max(len, 1) * SCROLL_RUBBER_STIFFNESS);
+        const stretch = @abs(over) / @max(len, 1) * SCROLL_RUBBER_STIFFNESS;
+        const damp: f32 = if (over == 0) 1.0 else 1.0 / (1.0 + stretch);
         pos.* += delta * damp;
         st.vel = st.vel * SCROLL_VEL_SMOOTH + (delta / dt) * (1.0 - SCROLL_VEL_SMOOTH);
         pos.* = std.math.clamp(pos.*, -len, max + len); // backstop the rubber band
@@ -1483,7 +1496,6 @@ const SCROLLBAR_INSET: f32 = 2;
 const SCROLLBAR_THUMB_MIN: f32 = 24;
 const SCROLLBAR_THUMB_ALPHA: f32 = 0.4; // no theme token for chrome alpha; named here
 
-// Appended after the content clip so the thumb stays visible (unclipped).
 // A horizontal scroll: the same viewport as draw_scroll, panning across a row wider than it by
 // state.x. The wheel's or trackpad's horizontal delta moves it while hovered, and so does a
 // finger dragged across it (the touch backends lock a drag to the axis it set off along).
@@ -1502,7 +1514,8 @@ fn draw_hscroll(
     std.debug.assert(depth <= MAX_DEPTH);
     std.debug.assert(n.children.len == 1);
     const vw = view[2];
-    std.debug.assert(vw >= 0 and view[3] >= 0);
+    std.debug.assert(vw >= 0);
+    std.debug.assert(view[3] >= 0);
     const content_w = eng.get_bounds(n.children[0].id).size.width;
     const max_x = @max(0, content_w - vw);
     if (builtin.os.tag == .ios) {
@@ -1517,8 +1530,10 @@ fn draw_hscroll(
             st.x -= p.wheel_dx;
         };
         st.x = std.math.clamp(st.x, 0, max_x);
-        std.debug.assert(st.x >= 0 and st.x <= max_x);
+        std.debug.assert(st.x >= 0);
+        std.debug.assert(st.x <= max_x);
     }
+    if (pc) |p| p.note_hscroll(.{ view[0], view[1], vw, view[3] });
 
     const prim0 = b.prims.items.len;
     const spr0 = b.sprites.items.len;
@@ -1538,9 +1553,11 @@ fn draw_hscroll(
 
     if (max_x > 0 and n.ext().scroll_bar == .auto) {
         const track = @max(0, vw - SCROLLBAR_INSET * 2);
-        const thumb = @max(@min(track, SCROLLBAR_THUMB_MIN), track * vw / content_w);
+        const thumb_min = @min(track, SCROLLBAR_THUMB_MIN);
+        const thumb = @max(thumb_min, track * vw / content_w);
         const thumb_x = view[0] + SCROLLBAR_INSET + (st.x / max_x) * (track - thumb);
-        var q = Quad.init(thumb_x, view[1] + view[3] - SCROLLBAR_W - SCROLLBAR_INSET, thumb, SCROLLBAR_W);
+        const thumb_y = view[1] + view[3] - SCROLLBAR_W - SCROLLBAR_INSET;
+        var q = Quad.init(thumb_x, thumb_y, thumb, SCROLLBAR_W);
         var bar = theme.muted_foreground;
         bar.a = SCROLLBAR_THUMB_ALPHA;
         _ = q.set_background(bar).set_corner_radius(SCROLLBAR_W / 2);
@@ -1548,6 +1565,7 @@ fn draw_hscroll(
     }
 }
 
+// Appended after the content clip so the thumb stays visible (unclipped).
 fn draw_scrollbar(
     b: *RenderBuilder,
     theme: *const Theme,
@@ -1789,7 +1807,8 @@ test "a horizontal scroll clamps its x, offsets its row and draws only the colum
         k.* = col(a, .{ .width = 50, .height = 40, .bg = fill, .rect_out = ro }, &.{});
     }
     var st: ScrollState = .{ .x = 1e9 }; // past the end: clamped to the last column
-    const root = scroll(a, &st, .{ .width = 300, .height = 40, .axis = .horizontal }, row(a, .{}, &kids));
+    const opts: ScrollOpts = .{ .width = 300, .height = 40, .axis = .horizontal };
+    const root = scroll(a, &st, opts, row(a, .{}, &kids));
     var eng = LayoutEngine.init(gpa);
     defer eng.deinit();
     var prims: std.ArrayListUnmanaged(primitives.Primitive) = .empty;
@@ -1806,7 +1825,10 @@ test "a horizontal scroll clamps its x, offsets its row and draws only the colum
         .scale_factor = 2,
     };
     const theme = Theme.default_light();
-    const body: BoundsF = .{ .origin = .{ .x = 0, .y = 0 }, .size = .{ .width = 300, .height = 40 } };
+    const body: BoundsF = .{
+        .origin = .{ .x = 0, .y = 0 },
+        .size = .{ .width = 300, .height = 40 },
+    };
     try render_at(&eng, &b, &theme, root, body, null);
     try std.testing.expectEqual(@as(f32, cols * 50 - 300), st.x);
     try std.testing.expectEqual(@as(f32, 0), st.y);

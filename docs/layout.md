@@ -143,6 +143,7 @@ zigui.scroll(&app.body, .{ .grow = 1 }, content)
 | `height` | `?f32` | `null` | fixed viewport height |
 | `bg` | `?Rgba` | `null` | viewport background |
 | `bar` | `ScrollBar` | `.hidden` | `.hidden` = wheel only; `.auto` = thumb when overflowing |
+| `axis` | `ScrollAxis` | `.vertical` | `.horizontal` pans a row wider than the viewport by `ScrollState.x`; see [input.md](input.md#scrolling) |
 
 `ScrollState` also carries `viewport_h: f32`, the viewport height laid out last
 frame (`0` until the first draw). For thousands of uniform rows, use

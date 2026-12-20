@@ -35,6 +35,7 @@ const touch_input = builtin.abi.isAndroid() or builtin.os.tag == .ios;
 // How far apart an animation steps while its window is hidden (animate_tick).
 const HIDDEN_ANIMATION_S: f64 = 0.25;
 const TOUCH_SLOP: f32 = 8; // points a press may wander and still be a tap (Android touch slop)
+const HSCROLL_MAX = 16; // horizontal scrolls a frame tracks for the touch axis lock
 const LONG_PRESS_S: f64 = 0.45;
 // How long a yielding control's touch may still go to the scroll under it: UIKit's scroll
 // views hold a touch back about this long, then the control keeps it to the lift.
@@ -319,6 +320,11 @@ pub const PaintContext = struct {
     // drag across moves a horizontal scroll and leaves the page under it still, and one down
     // the reverse, as on the platforms' own lists.
     touch_axis: enum { free, across, down } = .free,
+    // The viewports of the horizontal scrolls the last frame drew, so a drag that sets off
+    // over one can lock across on a shallow angle. Past HSCROLL_MAX the rest go uncounted
+    // and lock across only on a clearly sideways drag.
+    hscrolls: [HSCROLL_MAX][4]f32 = undefined,
+    hscroll_n: usize = 0,
     touch_x0: f32 = 0,
     touch_y0: f32 = 0,
     touch_t0: f64 = 0,
@@ -424,6 +430,7 @@ pub const PaintContext = struct {
         self.drag_yields = false;
         self.touch_cancelled = false;
         self.touch_pending = false;
+        self.hscroll_n = 0;
         self.atlas_short = .none;
         self.semantics = .{};
         self.touch_long_checked = false;
@@ -1115,9 +1122,11 @@ pub const PaintContext = struct {
         self.mouse_y = y;
         self.mouse_inside = true;
         // Past the slop the press is a scroll (or a back swipe), not a tap or long-press.
-        if (self.touch_pending and (@abs(x - self.touch_x0) > TOUCH_SLOP or @abs(y - self.touch_y0) > TOUCH_SLOP)) {
+        const ox = @abs(x - self.touch_x0);
+        const oy = @abs(y - self.touch_y0);
+        if (self.touch_pending and (ox > TOUCH_SLOP or oy > TOUCH_SLOP)) {
             self.touch_pending = false;
-            self.touch_axis = if (@abs(x - self.touch_x0) > @abs(y - self.touch_y0)) .across else .down;
+            self.touch_axis = self.axis_for(ox, oy);
             self.claim_back_swipe(x, y);
         }
         if (self.drag_yields) self.yield_drag(x, y);
@@ -1125,13 +1134,29 @@ pub const PaintContext = struct {
         if (self.drag_cb) |cb| {
             cb(self.drag_ctx, x, y);
         } else {
-            // Feeds the wheel deltas the hovered scroll regions consume, along the drag's axis only.
+            // Feeds the wheel deltas the hovered scroll regions consume, along the drag's
+            // axis only.
             switch (self.touch_axis) {
                 .across => self.on_scroll(dx, 0),
                 .down, .free => self.on_scroll(0, dy),
             }
         }
         self.renderer.request_redraw();
+    }
+
+    // The axis this touch's drag keeps (lock_axis), from where it set off.
+    pub const TouchAxis = @FieldType(PaintContext, "touch_axis");
+    fn axis_for(self: *const PaintContext, ox: f32, oy: f32) TouchAxis {
+        const at: [2]f32 = .{ self.touch_x0, self.touch_y0 };
+        return lock_axis(ox, oy, at, self.hscrolls[0..self.hscroll_n]);
+    }
+
+    // A horizontal scroll's viewport, for axis_for.
+    pub fn note_hscroll(self: *PaintContext, view: [4]f32) void {
+        std.debug.assert(self.hscroll_n <= HSCROLL_MAX);
+        if (self.hscroll_n == HSCROLL_MAX) return;
+        self.hscrolls[self.hscroll_n] = view;
+        self.hscroll_n += 1;
     }
 
     // A yielding control keeps the touch once it moves across or the first YIELD_S has
@@ -1149,6 +1174,7 @@ pub const PaintContext = struct {
             return;
         }
         if (dy <= TOUCH_SLOP or dy < dx) return;
+        self.touch_axis = self.axis_for(dx, dy); // the scroll it hands over to keeps an axis
         if (self.drag_cancel_cb) |cb| cb(self.drag_ctx); // never the release: nothing to commit
         self.drag_cb = null;
         self.drag_ctx = null;
@@ -1248,6 +1274,7 @@ pub const PaintContext = struct {
         self.sprites.clearRetainingCapacity();
         self.color_sprites.clearRetainingCapacity();
         self.hitboxes.clearRetainingCapacity();
+        self.hscroll_n = 0;
         self.hit_clip = null;
 
         const band = titlebar_band(self.handle.titlebar, self.handle.is_fullscreen(), pane_w);
@@ -1913,4 +1940,30 @@ pub fn start_paint_loop(
     errdefer dl.deinit();
     try dl.start();
     return dl;
+}
+
+// The axis a drag that left its slop by (ox, oy) from `at` keeps: across when it set off over
+// a horizontal scroll more across than down, or anywhere clearly sideways; down otherwise, so a
+// vertical list still follows a thumb that starts out at a slant.
+fn lock_axis(ox: f32, oy: f32, at: [2]f32, hscrolls: []const [4]f32) PaintContext.TouchAxis {
+    std.debug.assert(ox >= 0);
+    std.debug.assert(oy >= 0);
+    if (ox > 2 * oy) return .across;
+    if (ox <= oy) return .down;
+    for (hscrolls) |r| {
+        const in_x = at[0] >= r[0] and at[0] < r[0] + r[2];
+        const in_y = at[1] >= r[1] and at[1] < r[1] + r[3];
+        if (in_x and in_y) return .across;
+    }
+    return .down;
+}
+
+test "a drag locks across over a horizontal scroll, elsewhere only when clearly sideways" {
+    const strip = [_][4]f32{.{ 0, 100, 300, 60 }};
+    // A shallow slant (12 across, 8 down) over a plain list stays down; over the strip, across.
+    try std.testing.expectEqual(.down, lock_axis(12, 8, .{ 50, 300 }, &strip));
+    try std.testing.expectEqual(.across, lock_axis(12, 8, .{ 50, 120 }, &strip));
+    // Clearly sideways is across anywhere; more down than across is down even over the strip.
+    try std.testing.expectEqual(.across, lock_axis(20, 8, .{ 50, 300 }, &strip));
+    try std.testing.expectEqual(.down, lock_axis(8, 12, .{ 50, 120 }, &strip));
 }

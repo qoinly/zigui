@@ -92,10 +92,11 @@ The real state types:
 | `text_input`, `text_editable` | `zigui.TextField` | `.slice()` -> `[]const u8` |
 | `textarea` | `zigui.kit.textarea.TextAreaState` | `.buf.slice()`; `.focused` is a field |
 | `select` (open panel) | `zigui.kit.select.SelectState` | you own the picked id; `on_select` reports it |
-| `scroll` | `zigui.ScrollState` | `.y` is the offset (px) |
+| `scroll` | `zigui.ScrollState` | `.y` is the offset (px); `.x` for `.axis = .horizontal` |
 
 `TextField` is `buf: [4096]u8`, `len: usize`; `set(text)` writes it, `slice()`
-reads it. `ScrollState` is `y: f32 = 0`.
+reads it. `ScrollState` is `y: f32 = 0` and `x: f32 = 0`; a scroll moves the one
+along its axis and leaves the other at 0.
 
 Stateful kit: `text_input`, `text_editable`, `textarea`, `select`, and `scroll`.
 Everything else is stateless. (`input` is the plain stateless field; you pass

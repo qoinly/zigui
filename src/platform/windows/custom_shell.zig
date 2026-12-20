@@ -1168,7 +1168,8 @@ fn handle_mouse_wheel(hwnd: win32.HWND, w: win32.WPARAM) void {
         const raw_delta = win32.get_wheel_delta_wparam(w);
         const notches = @as(f32, @floatFromInt(raw_delta)) / win32.WHEEL_DELTA;
         // With Shift held the wheel scrolls across, as Windows' own lists do.
-        const shift = (@as(u16, @bitCast(win32.GetKeyState(@intCast(win32.VK_SHIFT)))) & win32.KEY_DOWN_MASK) != 0;
+        const shift_state: u16 = @bitCast(win32.GetKeyState(@intCast(win32.VK_SHIFT)));
+        const shift = (shift_state & win32.KEY_DOWN_MASK) != 0;
         if (shift) return d.on_scroll(dispatch_ctx(hwnd, d.ctx), notches * 40.0, 0);
         d.on_scroll(dispatch_ctx(hwnd, d.ctx), 0, notches * 40.0);
     }

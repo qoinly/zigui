@@ -5,6 +5,24 @@ covers the frame-level input you read directly: raw capture under a *grab*,
 app-wide keyboard shortcuts, OS file drops, a hover query, draggable nodes, and
 the text-field completion seams.
 
+## Scrolling
+
+A `scroll` box takes the wheel and the trackpad while the pointer is over it, and a
+finger's drag on touch screens. A horizontal one (`.axis = .horizontal`) takes the
+horizontal deltas:
+
+- a trackpad's sideways swipe, and a tilt wheel (X11 buttons 6 and 7, Windows
+  `WM_MOUSEHWHEEL`);
+- the vertical wheel with Shift held, on X11, Wayland and Windows (macOS turns
+  Shift+wheel into a horizontal delta itself).
+
+On touch, a drag locks to one axis once it leaves the tap slop, so a horizontal
+strip inside a vertical list moves one or the other, never both. It locks across
+when it sets off over a horizontal scroll more across than down, or anywhere when
+it is clearly sideways (more than twice as far across as down); otherwise it locks
+down, so a vertical list follows a thumb that starts out at a slant. On iOS a flick
+coasts and the ends rubber-band on both axes.
+
 ## Grab
 
 While a window is *grabbed*, zigui hides the cursor and reports raw input
