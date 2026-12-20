@@ -174,6 +174,7 @@ pub const NodeExtra = struct {
     // A scroll viewport: clips its child to its box and offsets it by state.y.
     scroll: ?*ScrollState = null,
     scroll_bar: ScrollBar = .hidden,
+    scroll_across: bool = false, // the scroll pans horizontally, by state.x
     // What a screen reader reads and does here; set only while the window collects semantics.
     semantics: ?*const semantics.Semantics = null,
     // A slide viewport (the navigator page transition): clips its children to its box
@@ -387,7 +388,7 @@ fn own_kids(a: A, kids: []const *Node) []const *Node {
 fn box_has_extra(cfg: *const Cfg) bool {
     // A field added to either struct must be weighed here: Cfg fields that land in
     // NodeExtra need a term below, or the box drops them.
-    comptime std.debug.assert(@typeInfo(NodeExtra).@"struct".field_names.len == 23);
+    comptime std.debug.assert(@typeInfo(NodeExtra).@"struct".field_names.len == 24);
     comptime std.debug.assert(@typeInfo(Cfg).@"struct".field_names.len == 40);
     const dash = cfg.border_dash[0] != 0 or cfg.border_dash[1] != 0;
     const drag = cfg.on_drag != null or cfg.on_drag_end != null or cfg.on_drag_cancel != null;
@@ -509,6 +510,7 @@ pub fn spacer(a: A) *Node {
 // vel/t back the iOS flick momentum + rubber-band spring (unused elsewhere).
 pub const ScrollState = struct {
     y: f32 = 0,
+    x: f32 = 0, // a horizontal scroll's offset (ScrollOpts.axis = .horizontal); y stays 0 there
     vel: f32 = 0, // points/sec, the coast velocity a flick leaves behind
     t_prev_s: f32 = 0, // previous frame's time, for the momentum/spring dt
     // The viewport height draw_scroll laid out last frame (0 until first draw).
@@ -528,32 +530,37 @@ pub const ScrollState = struct {
 // hidden: wheel-scrollable but no thumb drawn. auto: thumb shows while overflowing.
 pub const ScrollBar = enum { hidden, auto };
 
+// Which way a scroll pans: down its content (the default), or across a row wider than it.
+pub const ScrollAxis = enum { vertical, horizontal };
+
 pub const ScrollOpts = struct {
     grow: f32 = 0,
     width: ?f32 = null,
     height: ?f32 = null,
     bg: ?Rgba = null,
     bar: ScrollBar = .hidden,
+    axis: ScrollAxis = .vertical,
 };
 
-// A vertical scroll viewport around `child`. The child keeps its natural height
+// A scroll viewport around `child`. The child keeps its natural size along the axis
 // (flex_shrink 0, never squashed to the viewport); the node clips it to its own
-// box, offsets by state.y, consumes the wheel when hovered, and (bar = .auto)
-// draws a thumb once it overflows.
+// box, offsets by state.y (or state.x across), takes the wheel or a finger's drag
+// along its axis when hovered, and (bar = .auto) draws a thumb once it overflows.
 pub fn scroll(a: A, state: *ScrollState, o: ScrollOpts, child: *Node) *Node {
     child.style.flex_shrink = 0;
+    const across = o.axis == .horizontal;
     const cfg = Cfg{ .grow = o.grow, .width = o.width, .height = o.height };
-    var style = style_of(cfg, .column);
-    // A scroll viewport clips its child, so it may shrink below the child's height
-    // (CSS overflow:scroll implies min-size:0 on the scroll axis). Without this its
-    // min-content height is the tall child, so a fixed-height ancestor can't bound
-    // it and the content overflows the container instead of scrolling within it.
-    style.min_height = .{ .px = 0 };
+    var style = style_of(cfg, if (across) .row else .column);
+    // A scroll viewport clips its child, so it may shrink below the child's size on its
+    // axis (CSS overflow:scroll implies min-size:0 on the scroll axis). Without this its
+    // min-content size is the child's, so a bounded ancestor can't bound it and the
+    // content overflows the container instead of scrolling within it.
+    if (across) style.min_width = .{ .px = 0 } else style.min_height = .{ .px = 0 };
     const n = make(a, .{
         .kind = .box,
         .style = style,
         .bg = o.bg,
-        .extra = extra_of(a, .{ .scroll = state, .scroll_bar = o.bar }),
+        .extra = extra_of(a, .{ .scroll = state, .scroll_bar = o.bar, .scroll_across = across }),
         .children = own_kids(a, &.{child}),
     });
     std.debug.assert(n.ext().scroll == state);
@@ -913,7 +920,7 @@ fn draw_tree(
     }
     if (e.scroll) |st| {
         const view = [4]f32{ x, y, r.size.width, r.size.height };
-        try draw_scroll(b, eng, theme, n, depth, ox, oy, pc, view, st);
+        if (e.scroll_across) try draw_hscroll(b, eng, theme, n, depth, ox, oy, pc, view, st) else try draw_scroll(b, eng, theme, n, depth, ox, oy, pc, view, st);
         if (e.backdrop_mask) mask_backdrop(b, mask_from, view);
         return;
     }
@@ -1262,8 +1269,11 @@ fn draw_culled(
     };
     // The children sit where draw_tree would put them: a scroll's under its offset, a
     // slide's beside its page. A parallax's depend on its clock, so they keep the box's.
-    const cx = ox + (n.ext().slide_px orelse 0);
-    const cy = oy - if (n.ext().scroll) |st| st.y else 0;
+    const e = n.ext();
+    const sx: f32 = if (e.scroll) |st| (if (e.scroll_across) st.x else 0) else 0;
+    const sy: f32 = if (e.scroll) |st| (if (e.scroll_across) 0 else st.y) else 0;
+    const cx = ox + (e.slide_px orelse 0) - sx;
+    const cy = oy - sy;
     for (n.children) |child| try draw_culled(b, eng, child, depth + 1, cx, cy, pc);
 }
 
@@ -1398,6 +1408,61 @@ const SCROLLBAR_THUMB_MIN: f32 = 24;
 const SCROLLBAR_THUMB_ALPHA: f32 = 0.4; // no theme token for chrome alpha; named here
 
 // Appended after the content clip so the thumb stays visible (unclipped).
+// A horizontal scroll: the same viewport as draw_scroll, panning across a row wider than it by
+// state.x. The wheel's or trackpad's horizontal delta moves it while hovered, and so does a
+// finger dragged across it (the touch backends lock a drag to the axis it set off along).
+fn draw_hscroll(
+    b: *RenderBuilder,
+    eng: *LayoutEngine,
+    theme: *const Theme,
+    n: *Node,
+    depth: u32,
+    ox: f32,
+    oy: f32,
+    pc: ?*paint.PaintContext,
+    view: [4]f32,
+    st: *ScrollState,
+) RenderError!void {
+    std.debug.assert(depth <= MAX_DEPTH);
+    std.debug.assert(n.children.len == 1);
+    const vw = view[2];
+    std.debug.assert(vw >= 0 and view[3] >= 0);
+    const content_w = eng.get_bounds(n.children[0].id).size.width;
+    const max_x = @max(0, content_w - vw);
+    if (pc) |p| if (p.pointer_over(view[0], view[1], vw, view[3])) {
+        st.x -= p.wheel_dx;
+    };
+    st.x = std.math.clamp(st.x, 0, max_x);
+    std.debug.assert(st.x >= 0 and st.x <= max_x);
+
+    const prim0 = b.prims.items.len;
+    const spr0 = b.sprites.items.len;
+    const cspr0 = b.color_sprites.items.len;
+    const prev_clip = if (pc) |p| p.push_hit_clip(view) else null;
+    const prev_cull = cull_push(view);
+    for (n.children) |child| try draw_tree(b, eng, theme, child, depth + 1, ox - st.x, oy, pc);
+    g_cull = prev_cull;
+    if (pc) |p| p.pop_hit_clip(prev_clip);
+    for (b.prims.items[prim0..]) |*p| switch (p.*) {
+        inline else => |*v| {
+            v.clip_bounds = clip_isect(v.clip_bounds, view);
+        },
+    };
+    for (b.sprites.items[spr0..]) |*s| s.clip_bounds = clip_isect(s.clip_bounds, view);
+    for (b.color_sprites.items[cspr0..]) |*s| s.clip_bounds = clip_isect(s.clip_bounds, view);
+
+    if (max_x > 0 and n.ext().scroll_bar == .auto) {
+        const track = @max(0, vw - SCROLLBAR_INSET * 2);
+        const thumb = @max(@min(track, SCROLLBAR_THUMB_MIN), track * vw / content_w);
+        const thumb_x = view[0] + SCROLLBAR_INSET + (st.x / max_x) * (track - thumb);
+        var q = Quad.init(thumb_x, view[1] + view[3] - SCROLLBAR_W - SCROLLBAR_INSET, thumb, SCROLLBAR_W);
+        var bar = theme.muted_foreground;
+        bar.a = SCROLLBAR_THUMB_ALPHA;
+        _ = q.set_background(bar).set_corner_radius(SCROLLBAR_W / 2);
+        try b.append_quad(q);
+    }
+}
+
 fn draw_scrollbar(
     b: *RenderBuilder,
     theme: *const Theme,
@@ -1622,6 +1687,48 @@ test "a scroll draws its visible rows; culled rect_out and effect leaves run, pu
     try std.testing.expect(!kids[10].cull_walk); // a plain culled row is not entered
     try std.testing.expect(kids[rows - 1].cull_walk and root.cull_walk);
     try std.testing.expect(g_cull == null); // the tree's rect does not leak to the next one
+}
+
+test "a horizontal scroll clamps its x, offsets its row and draws only the columns in view" {
+    const gpa = std.testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const cols = 100;
+    var kids: [cols]*Node = undefined;
+    var first_rect: [4]f32 = .{ -1, -1, -1, -1 };
+    var last_rect: [4]f32 = .{ -1, -1, -1, -1 };
+    for (&kids, 0..) |*k, i| {
+        const fill = Rgba{ .r = 0.5, .g = 0.5, .b = 0.5, .a = 1 };
+        const ro: ?*[4]f32 = if (i == 0) &first_rect else if (i == cols - 1) &last_rect else null;
+        k.* = col(a, .{ .width = 50, .height = 40, .bg = fill, .rect_out = ro }, &.{});
+    }
+    var st: ScrollState = .{ .x = 1e9 }; // past the end: clamped to the last column
+    const root = scroll(a, &st, .{ .width = 300, .height = 40, .axis = .horizontal }, row(a, .{}, &kids));
+    var eng = LayoutEngine.init(gpa);
+    defer eng.deinit();
+    var prims: std.ArrayListUnmanaged(primitives.Primitive) = .empty;
+    defer prims.deinit(gpa);
+    var sprites: std.ArrayListUnmanaged(primitives.MonochromeSprite) = .empty;
+    var colors: std.ArrayListUnmanaged(primitives.PolychromeSprite) = .empty;
+    var b = RenderBuilder{
+        .prims = &prims,
+        .sprites = &sprites,
+        .color_sprites = &colors,
+        .color_atlas = undefined, // boxes only: no text is shaped or drawn
+        .text_system = undefined,
+        .allocator = gpa,
+        .scale_factor = 2,
+    };
+    const theme = Theme.default_light();
+    const body: BoundsF = .{ .origin = .{ .x = 0, .y = 0 }, .size = .{ .width = 300, .height = 40 } };
+    try render_at(&eng, &b, &theme, root, body, null);
+    try std.testing.expectEqual(@as(f32, cols * 50 - 300), st.x);
+    try std.testing.expectEqual(@as(f32, 0), st.y);
+    try std.testing.expectEqual(@as(f32, 250), last_rect[0]); // the last column ends at the edge
+    try std.testing.expectEqual(@as(f32, -(cols * 50 - 300)), first_rect[0]);
+    try std.testing.expect(prims.items.len < 20); // the visible six and the margin, not 100
+    try std.testing.expect(g_cull == null);
 }
 
 // The family a text node draws in: its own, or the label default.

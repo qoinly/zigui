@@ -198,6 +198,7 @@ const ActionEntry = struct {
     scroll_y: ?*f32 = null, // a scroll box's offset, or the one a leaf scrolls itself by
     scroll_vel: ?*f32 = null, // a scroll box's coast, stopped when an action moves it
     scroll_max: f32 = 0,
+    scroll_across: bool = false, // scroll_y is a horizontal scroll's x: pages and shows go across
 };
 
 const IdMap = struct {
@@ -553,7 +554,7 @@ fn scroll_by(s: *const Snapshot, index: u16, direction: f32) bool {
     const e = &s.elements[owner];
     const a = &s.actions[e.action];
     const y = a.scroll_y.?;
-    const page = @max(1, e.rect[3] * 0.8);
+    const page = @max(1, (if (a.scroll_across) e.rect[2] else e.rect[3]) * 0.8);
     const target = std.math.clamp(y.* + direction * page, 0, a.scroll_max);
     if (target == y.*) return false;
     y.* = target;
@@ -569,10 +570,11 @@ fn show(s: *const Snapshot, index: u16) bool {
     const view = s.elements[owner].rect;
     const a = &s.actions[s.elements[owner].action];
     const y = a.scroll_y.?;
+    const k: usize = if (a.scroll_across) 0 else 1; // the axis: x across, y down
     var delta: f32 = 0;
-    if (e.rect[1] < view[1]) delta = e.rect[1] - view[1];
-    if (e.rect[1] + e.rect[3] > view[1] + view[3]) {
-        delta = @min(e.rect[1] - view[1], e.rect[1] + e.rect[3] - (view[1] + view[3]));
+    if (e.rect[k] < view[k]) delta = e.rect[k] - view[k];
+    if (e.rect[k] + e.rect[k + 2] > view[k] + view[k + 2]) {
+        delta = @min(e.rect[k] - view[k], e.rect[k] + e.rect[k + 2] - (view[k] + view[k + 2]));
     }
     if (delta == 0) return false;
     std.debug.assert(!std.math.isNan(delta));
@@ -1051,7 +1053,7 @@ const Scope = struct {
     counts: *[role_count]u16,
 };
 
-const ClipKind = enum { scroll, hard };
+const ClipKind = enum { scroll, scroll_across, hard };
 const Clip = struct { rect: [4]f32, kind: ClipKind };
 
 // Debug only: the (scope, key) pairs seen this frame, to find a key used twice in one scope.
@@ -1233,10 +1235,13 @@ fn near_scroll(w: *const Walk, rect: [4]f32) bool {
     std.debug.assert(rect[2] > 0);
     std.debug.assert(rect[3] > 0);
     const c = w.clip() orelse return true;
-    if (c.kind != .scroll) return false;
-    const reach = c.rect[3] * offscreen_viewports;
-    return rect[1] + rect[3] >= c.rect[1] - reach and rect[1] <= c.rect[1] + c.rect[3] + reach and
-        rect[0] + rect[2] > c.rect[0] and rect[0] < c.rect[0] + c.rect[2];
+    if (c.kind == .hard) return false;
+    // Along the scroll's axis a viewport's worth either side is kept; across it, only what overlaps.
+    const k: usize = if (c.kind == .scroll_across) 0 else 1;
+    const o = 1 - k;
+    const reach = c.rect[k + 2] * offscreen_viewports;
+    return rect[k] + rect[k + 2] >= c.rect[k] - reach and rect[k] <= c.rect[k] + c.rect[k + 2] + reach and
+        rect[o] + rect[o + 2] > c.rect[o] and rect[o] < c.rect[o] + c.rect[o + 2];
 }
 
 fn resolve_role(n: *const Node, sem: ?*const Semantics, actionable: bool) Role {
@@ -1261,9 +1266,9 @@ fn descend(w: *Walk, n: *Node, rect: [4]f32, kids: Context) void {
     const e = n.ext();
     var c = kids;
     if (e.scroll) |sp| {
-        w.push_clip(rect, .scroll);
+        w.push_clip(rect, if (e.scroll_across) .scroll_across else .scroll);
         defer w.pop_clip();
-        c.origin[1] -= sp.y;
+        if (e.scroll_across) c.origin[0] -= sp.x else c.origin[1] -= sp.y;
         c.positional = true;
         return each_child(w, n, c);
     }
@@ -1414,10 +1419,16 @@ fn add_action(w: *Walk, n: *Node, sem: ?*const Semantics, rect: [4]f32) u16 {
     };
     if (e.scroll) |box| {
         std.debug.assert(n.children.len == 1);
-        const content = w.eng.get_bounds(n.children[0].id).size.height;
-        entry.scroll_y = &box.y;
-        entry.scroll_vel = &box.vel;
-        entry.scroll_max = @max(0, content - rect[3]);
+        const size = w.eng.get_bounds(n.children[0].id).size;
+        if (e.scroll_across) {
+            entry.scroll_y = &box.x;
+            entry.scroll_max = @max(0, size.width - rect[2]);
+            entry.scroll_across = true;
+        } else {
+            entry.scroll_y = &box.y;
+            entry.scroll_vel = &box.vel;
+            entry.scroll_max = @max(0, size.height - rect[3]);
+        }
     } else if (sem) |x| if (x.scroll) |own| {
         std.debug.assert(std.math.isFinite(own.max));
         std.debug.assert(own.max >= 0);
@@ -2116,6 +2127,31 @@ test "a scroll exposes what is in view and a viewport beyond, and scrolls by pag
     try std.testing.expectEqual(row_id, id_of(t.semantics_state.snapshot().?, "row 25").?);
     try std.testing.expect(act(&t.semantics_state, row_id, .show));
     try std.testing.expectEqual(@as(f32, 500), st.y);
+}
+
+test "a horizontal scroll pages across and shows a column left out of view" {
+    if (comptime !enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 300, 200);
+    defer t.deinit();
+    t.begin(null);
+    var cols: [30]*Node = undefined;
+    var names: [30][8]u8 = undefined;
+    for (&cols, 0..) |*c, i| {
+        const name = std.fmt.bufPrint(&names[i], "col {d}", .{i}) catch unreachable;
+        c.* = zigui.col(.{ .width = 50, .height = 40 }, &.{zigui.text(name, .{})});
+    }
+    var st: node.ScrollState = .{ .x = 0 };
+    try t.layout(zigui.scroll(&st, .{ .width = 300, .height = 40, .axis = .horizontal }, zigui.row(.{}, &cols)));
+    _ = try t.collect_semantics();
+    const s = t.semantics_state.snapshot().?;
+    try expect_element(s, 0, .scroll_area, "");
+    const first = id_of(s, "col 1").?;
+    try std.testing.expect(act(&t.semantics_state, first, .scroll_forward));
+    try std.testing.expectEqual(@as(f32, 240), st.x); // 80% of the 300 wide viewport
+    try std.testing.expectEqual(@as(f32, 0), st.y);
+    _ = try t.collect_semantics();
+    try std.testing.expect(act(&t.semantics_state, id_of(t.semantics_state.snapshot().?, "col 1").?, .show));
+    try std.testing.expectEqual(@as(f32, 50), st.x); // col 1 at the viewport's left edge
 }
 
 test "builders attach nothing while the window is not collecting" {

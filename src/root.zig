@@ -82,6 +82,7 @@ pub const ScrollState = node.ScrollState;
 // The pointer shapes a box can ask for (`Cfg.cursor`): default, col_resize, row_resize, text.
 pub const Cursor = node.Cursor;
 pub const ScrollOpts = node.ScrollOpts;
+pub const ScrollAxis = node.ScrollAxis;
 pub const ScrollBar = node.ScrollBar;
 pub const VirtualListState = virtual_list_mod.VirtualListState;
 pub const VirtualListOpts = virtual_list_mod.VirtualListOpts;

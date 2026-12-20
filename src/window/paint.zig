@@ -315,6 +315,10 @@ pub const PaintContext = struct {
     // Touch press in flight (see touch_down): where/when it began, whether the long-press
     // delay was already evaluated, and whether it fired (then the release must not click).
     touch_pending: bool = false,
+    // The axis a scrolling drag set off along, from when it left the slop until it lifts: a
+    // drag across moves a horizontal scroll and leaves the page under it still, and one down
+    // the reverse, as on the platforms' own lists.
+    touch_axis: enum { free, across, down } = .free,
     touch_x0: f32 = 0,
     touch_y0: f32 = 0,
     touch_t0: f64 = 0,
@@ -927,6 +931,7 @@ pub const PaintContext = struct {
         self.mouse_inside = true; // the press highlight (hover_bg) shows under the finger
         self.hover_suppressed = false;
         self.touch_cancelled = false;
+        self.touch_axis = .free;
         if (self.top_hitbox(x, y)) |hb| if (hb.on_point != null) {
             self.touch_pending = false;
             self.touch_x0 = x; // a yielding control measures its slop from here
@@ -1104,13 +1109,15 @@ pub const PaintContext = struct {
     // drags instead. The mouse backends keep wheel and drag as distinct inputs and
     // never call this; only the touch backend routes a move through here.
     pub fn on_touch_move(self: *PaintContext, x: f32, y: f32) void {
-        const dy = y - self.mouse_y; // delta before the position update
+        const dx = x - self.mouse_x; // deltas before the position update
+        const dy = y - self.mouse_y;
         self.mouse_x = x;
         self.mouse_y = y;
         self.mouse_inside = true;
         // Past the slop the press is a scroll (or a back swipe), not a tap or long-press.
         if (self.touch_pending and (@abs(x - self.touch_x0) > TOUCH_SLOP or @abs(y - self.touch_y0) > TOUCH_SLOP)) {
             self.touch_pending = false;
+            self.touch_axis = if (@abs(x - self.touch_x0) > @abs(y - self.touch_y0)) .across else .down;
             self.claim_back_swipe(x, y);
         }
         if (self.drag_yields) self.yield_drag(x, y);
@@ -1118,7 +1125,11 @@ pub const PaintContext = struct {
         if (self.drag_cb) |cb| {
             cb(self.drag_ctx, x, y);
         } else {
-            self.on_scroll(0, dy); // feeds wheel_dy; the hovered scroll region consumes it
+            // Feeds the wheel deltas the hovered scroll regions consume, along the drag's axis only.
+            switch (self.touch_axis) {
+                .across => self.on_scroll(dx, 0),
+                .down, .free => self.on_scroll(0, dy),
+            }
         }
         self.renderer.request_redraw();
     }
