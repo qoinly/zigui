@@ -375,6 +375,14 @@ pub fn sheet_room(f: anytype) f32 {
     return h;
 }
 
+// How wide a sheet's panel is on this screen, for content laid out to its width.
+pub fn sheet_width(f: anytype) f32 {
+    const w = if (comptime is_cupertino) cupertino.sheet_width(f) else material.sheet_width(f);
+    std.debug.assert(w >= 0);
+    std.debug.assert(w <= @max(f.size.width, 0));
+    return w;
+}
+
 // Starts a sheet's close; its `on_dismiss` runs once it is gone. Act on a row's tap there.
 pub const sheet_dismiss = sheet_kit.dismiss;
 

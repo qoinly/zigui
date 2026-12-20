@@ -268,6 +268,10 @@ pub fn sheet_room(f: anytype) f32 {
     return h;
 }
 
+pub fn sheet_width(f: anytype) f32 {
+    return sheet_kit.width(f, sheet_metrics);
+}
+
 // Starts a sheet's close; its `on_dismiss` runs once it is gone.
 pub const sheet_dismiss = sheet_kit.dismiss;
 

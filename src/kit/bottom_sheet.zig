@@ -94,6 +94,13 @@ pub fn room(f: anytype, m: Metrics) f32 {
     return @min(@max(f.size.height - used, 120), @max(f.size.height, 1));
 }
 
+// The panel's width on this screen: the window less its side insets, up to the widest panel.
+pub fn width(f: anytype, m: Metrics) f32 {
+    std.debug.assert(m.inset >= 0);
+    std.debug.assert(m.max_w > 0);
+    return @max(0, @min(f.size.width - 2 * m.inset, m.max_w));
+}
+
 fn bottom_pad(f: anytype, m: Metrics) f32 {
     std.debug.assert(!std.math.isNan(f.size.height));
     std.debug.assert(m.inset >= 0);
@@ -190,7 +197,7 @@ fn panel(f: anytype, m: Metrics, o: Options) *Node {
     const r = m.radius_top;
     const rb = m.radius_bottom;
     return node.col(fc.arena, .{
-        .width = @min(f.size.width - 2 * m.inset, m.max_w),
+        .width = width(f, m),
         .shrink = 0,
         .bg = fill,
         .border = if (m.glass) rim else null,
@@ -447,6 +454,16 @@ test "bottom sheet: queued input between frames never trips or loses the close" 
     tiny.body.size.height = 90;
     tiny.body.origin.y = 0;
     try std.testing.expect(room(tiny, m) <= 100);
+}
+
+test "a sheet is the window less its insets on a phone, and stops at its widest on a tablet" {
+    const m = test_metrics();
+    var phone = TestFrame{};
+    phone.size.width = 393;
+    try std.testing.expectEqual(@as(f32, 375), width(phone, m)); // 9 off each side
+    var tablet = TestFrame{};
+    tablet.size.width = 1024;
+    try std.testing.expectEqual(@as(f32, 560), width(tablet, m));
 }
 
 fn test_metrics() Metrics {

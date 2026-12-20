@@ -345,6 +345,8 @@ return zigui.adaptive.sheet(f, .{ .state = &sheet, .content = rows, .on_dismiss 
   frame that draws the sheet (a global or the page's own state, not the frame arena).
 - `sheet_room(f)`: the tallest content a sheet holds on this screen; give a longer list a
   scroll view of at most that height.
+- `sheet_width(f)`: the panel's width on this screen (the window less the side insets, up to
+  the widest panel: 560pt on cupertino, 640 on material), for content laid out to it.
 - `sheet_cover(state)`: how far the panel stands above the screen's bottom edge, as last
   drawn. A frosted control in that band (a tab bar) is behind the panel and can stop
   drawing: the panel's frost only blurs what was drawn before the frame's first frost.
