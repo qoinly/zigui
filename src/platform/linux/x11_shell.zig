@@ -779,8 +779,9 @@ fn on_button_press(ev: *const xcb.InputDeviceEvent) void {
         },
         // Core wheel buttons, one detent per press: 4 up, 5 down, 6 left,
         // 7 right; signs match the Wayland arm's discrete-axis mapping.
-        4 => scroll(win, 0, shell_types.WHEEL_NOTCH_PT),
-        5 => scroll(win, 0, -shell_types.WHEEL_NOTCH_PT),
+        // With Shift held the vertical wheel scrolls across, as the desktops' own lists do.
+        4 => if (g_shift_down) scroll(win, shell_types.WHEEL_NOTCH_PT, 0) else scroll(win, 0, shell_types.WHEEL_NOTCH_PT),
+        5 => if (g_shift_down) scroll(win, -shell_types.WHEEL_NOTCH_PT, 0) else scroll(win, 0, -shell_types.WHEEL_NOTCH_PT),
         6 => scroll(win, shell_types.WHEEL_NOTCH_PT, 0),
         7 => scroll(win, -shell_types.WHEEL_NOTCH_PT, 0),
         else => {},

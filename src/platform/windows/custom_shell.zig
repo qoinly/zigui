@@ -1062,9 +1062,9 @@ fn handle_mouse_message(
         win32.WM_RBUTTONDOWN => handle_mouse_right_down(hwnd, l),
         win32.WM_MBUTTONDOWN => handle_mouse_middle_down(hwnd, l),
         win32.WM_MOUSEWHEEL => handle_mouse_wheel(hwnd, w),
+        win32.WM_MOUSEHWHEEL => handle_mouse_hwheel(hwnd, w),
         win32.WM_RBUTTONUP,
         win32.WM_MBUTTONUP,
-        win32.WM_MOUSEHWHEEL,
         => {},
         else => std.debug.assert(false),
     }
@@ -1167,7 +1167,20 @@ fn handle_mouse_wheel(hwnd: win32.HWND, w: win32.WPARAM) void {
     if (g_dispatch) |d| {
         const raw_delta = win32.get_wheel_delta_wparam(w);
         const notches = @as(f32, @floatFromInt(raw_delta)) / win32.WHEEL_DELTA;
+        // With Shift held the wheel scrolls across, as Windows' own lists do.
+        const shift = (@as(u16, @bitCast(win32.GetKeyState(@intCast(win32.VK_SHIFT)))) & win32.KEY_DOWN_MASK) != 0;
+        if (shift) return d.on_scroll(dispatch_ctx(hwnd, d.ctx), notches * 40.0, 0);
         d.on_scroll(dispatch_ctx(hwnd, d.ctx), 0, notches * 40.0);
+    }
+}
+
+// A tilt wheel or a touchpad's sideways swipe: positive is to the right, which reveals what lies
+// to the right, so the content moves left (a negative dx, as X11's button 7).
+fn handle_mouse_hwheel(hwnd: win32.HWND, w: win32.WPARAM) void {
+    if (g_dispatch) |d| {
+        const raw_delta = win32.get_wheel_delta_wparam(w);
+        const notches = @as(f32, @floatFromInt(raw_delta)) / win32.WHEEL_DELTA;
+        d.on_scroll(dispatch_ctx(hwnd, d.ctx), -notches * 40.0, 0);
     }
 }
 

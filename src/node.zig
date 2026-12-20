@@ -1192,6 +1192,82 @@ fn scroll_step_ios(
     }
 }
 
+// The iOS scroll feel on one axis, as scroll_step_ios has it for y: while the finger is on the
+// box its drag moves `pos` (resisted past an end) and feeds the velocity; once it lifts, an
+// overscroll springs back and a flick coasts down. Returns whether another frame is needed.
+// Pure (no paint context), so the feel is tested off iOS.
+fn coast_step(st: *ScrollState, pos: *f32, now: f32, hover: bool, delta: f32, max: f32, len: f32) bool {
+    std.debug.assert(max >= 0);
+    std.debug.assert(len >= 0);
+    var dt = now - st.t_prev_s;
+    if (!(dt > 0) or dt > SCROLL_DT_MAX) dt = 1.0 / 60.0; // first frame or a stall
+    st.t_prev_s = now;
+    std.debug.assert(dt > 0);
+    if (hover) {
+        const over = scroll_overscroll(pos.*, max);
+        const damp: f32 = if (over == 0) 1.0 else 1.0 / (1.0 + @abs(over) / @max(len, 1) * SCROLL_RUBBER_STIFFNESS);
+        pos.* += delta * damp;
+        st.vel = st.vel * SCROLL_VEL_SMOOTH + (delta / dt) * (1.0 - SCROLL_VEL_SMOOTH);
+        pos.* = std.math.clamp(pos.*, -len, max + len); // backstop the rubber band
+        return false;
+    }
+    const over = scroll_overscroll(pos.*, max);
+    if (over != 0) {
+        const target = pos.* - over;
+        pos.* += (target - pos.*) * @min(@as(f32, 1.0), dt * SCROLL_SPRING_RATE);
+        st.vel = 0;
+        if (@abs(pos.* - target) > SCROLL_SNAP_EPS) return true;
+        pos.* = target;
+        return false;
+    }
+    if (@abs(st.vel) >= SCROLL_COAST_MIN_VEL) {
+        pos.* += st.vel * dt;
+        st.vel *= @exp(-dt * SCROLL_FLICK_DECEL);
+        pos.* = std.math.clamp(pos.*, -len, max + len);
+        return true;
+    }
+    st.vel = 0;
+    return false;
+}
+
+test "a flick across coasts and stops; dragged past an end it resists and springs back" {
+    var st: ScrollState = .{};
+    // A drag of 10pt per 60Hz frame inside, then the finger lifts: it coasts on, slower each frame.
+    var t: f32 = 0;
+    var i: usize = 0;
+    while (i < 5) : (i += 1) {
+        t += 1.0 / 60.0;
+        try std.testing.expect(!coast_step(&st, &st.x, t, true, 10, 1000, 300));
+    }
+    try std.testing.expectEqual(@as(f32, 50), st.x);
+    t += 1.0 / 60.0;
+    try std.testing.expect(coast_step(&st, &st.x, t, false, 0, 1000, 300));
+    const after_one = st.x;
+    try std.testing.expect(after_one > 50);
+    var frames: usize = 0;
+    while (coast_step(&st, &st.x, t + 1.0 / 60.0, false, 0, 1000, 300)) : (frames += 1) {
+        t += 1.0 / 60.0;
+        try std.testing.expect(frames < 600); // the coast ends
+    }
+    try std.testing.expect(st.x > after_one and st.x <= 1000);
+    try std.testing.expectEqual(@as(f32, 0), st.vel);
+
+    // Once past the start, each pt dragged moves it less than a pt, and released it springs to 0.
+    var e: ScrollState = .{ .x = 0, .t_prev_s = 0 };
+    _ = coast_step(&e, &e.x, 1.0 / 60.0, true, -30, 1000, 300);
+    try std.testing.expectEqual(@as(f32, -30), e.x); // up to the edge the drag is 1:1
+    _ = coast_step(&e, &e.x, 2.0 / 60.0, true, -30, 1000, 300);
+    try std.testing.expect(e.x < -30 and e.x > -60); // past it, resisted
+    e.vel = 0;
+    var s: f32 = 2.0 / 60.0;
+    var n: usize = 0;
+    while (coast_step(&e, &e.x, s + 1.0 / 60.0, false, 0, 1000, 300)) : (n += 1) {
+        s += 1.0 / 60.0;
+        try std.testing.expect(n < 600);
+    }
+    try std.testing.expectEqual(@as(f32, 0), e.x);
+}
+
 // A scroll at rest part-way into its snap zone springs to the nearer end of it.
 fn scroll_snap(p: *paint.PaintContext, st: *ScrollState, max_y: f32, dt: f32) void {
     std.debug.assert(max_y >= 0);
@@ -1429,11 +1505,20 @@ fn draw_hscroll(
     std.debug.assert(vw >= 0 and view[3] >= 0);
     const content_w = eng.get_bounds(n.children[0].id).size.width;
     const max_x = @max(0, content_w - vw);
-    if (pc) |p| if (p.pointer_over(view[0], view[1], vw, view[3])) {
-        st.x -= p.wheel_dx;
-    };
-    st.x = std.math.clamp(st.x, 0, max_x);
-    std.debug.assert(st.x >= 0 and st.x <= max_x);
+    if (builtin.os.tag == .ios) {
+        // iOS: a flick coasts and the ends rubber-band, as its vertical scroll does.
+        if (pc) |p| {
+            const now: f32 = @floatCast(p.now_s);
+            const hover = p.pointer_over(view[0], view[1], vw, view[3]);
+            if (coast_step(st, &st.x, now, hover, -p.wheel_dx, max_x, vw)) p.animating = true;
+        }
+    } else {
+        if (pc) |p| if (p.pointer_over(view[0], view[1], vw, view[3])) {
+            st.x -= p.wheel_dx;
+        };
+        st.x = std.math.clamp(st.x, 0, max_x);
+        std.debug.assert(st.x >= 0 and st.x <= max_x);
+    }
 
     const prim0 = b.prims.items.len;
     const spr0 = b.sprites.items.len;

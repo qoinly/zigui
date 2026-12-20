@@ -1044,7 +1044,10 @@ fn on_pointer_axis(
     }
     if (g_dispatch) |d| {
         const ctx = ctx_for(g_pointer_focus, d.ctx);
-        if (vertical) {
+        // With Shift held the vertical wheel scrolls across, as the desktops' own lists do.
+        if (vertical and g_shift_down) {
+            d.on_scroll(ctx, -delta, 0);
+        } else if (vertical) {
             d.on_scroll(ctx, 0, -delta);
         } else {
             d.on_scroll(ctx, -delta, 0);
