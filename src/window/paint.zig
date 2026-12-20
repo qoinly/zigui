@@ -1151,11 +1151,13 @@ pub const PaintContext = struct {
         return lock_axis(ox, oy, at, self.hscrolls[0..self.hscroll_n]);
     }
 
-    // A horizontal scroll's viewport, for axis_for.
+    // A horizontal scroll's viewport, for axis_for: only the part the clip it sits in shows (a
+    // strip half scrolled under a list's edge counts only where it can be seen).
     pub fn note_hscroll(self: *PaintContext, view: [4]f32) void {
         std.debug.assert(self.hscroll_n <= HSCROLL_MAX);
         if (self.hscroll_n == HSCROLL_MAX) return;
-        self.hscrolls[self.hscroll_n] = view;
+        const r = if (self.hit_clip) |c| (seen_part(view, c) orelse return) else view;
+        self.hscrolls[self.hscroll_n] = r;
         self.hscroll_n += 1;
     }
 
@@ -1966,4 +1968,23 @@ test "a drag locks across over a horizontal scroll, elsewhere only when clearly 
     // Clearly sideways is across anywhere; more down than across is down even over the strip.
     try std.testing.expectEqual(.across, lock_axis(20, 8, .{ 50, 300 }, &strip));
     try std.testing.expectEqual(.down, lock_axis(8, 12, .{ 50, 120 }, &strip));
+}
+
+// The part of box `r` inside clip `c`, or null when none of it is.
+fn seen_part(r: [4]f32, c: [4]f32) ?[4]f32 {
+    const x0 = @max(r[0], c[0]);
+    const y0 = @max(r[1], c[1]);
+    const x1 = @min(r[0] + r[2], c[0] + c[2]);
+    const y1 = @min(r[1] + r[3], c[1] + c[3]);
+    if (x1 <= x0 or y1 <= y0) return null;
+    return .{ x0, y0, x1 - x0, y1 - y0 };
+}
+
+test "a strip half under its list's edge counts for the touch lock only where it shows" {
+    const list = [4]f32{ 0, 100, 400, 500 };
+    const strip = seen_part(.{ 0, 60, 300, 60 }, list).?; // its top 40 above the list
+    try std.testing.expectEqual([4]f32{ 0, 100, 300, 20 }, strip);
+    try std.testing.expectEqual(.down, lock_axis(12, 8, .{ 50, 80 }, &.{strip}));
+    try std.testing.expectEqual(.across, lock_axis(12, 8, .{ 50, 110 }, &.{strip}));
+    try std.testing.expectEqual(@as(?[4]f32, null), seen_part(.{ 0, 0, 300, 60 }, list));
 }
