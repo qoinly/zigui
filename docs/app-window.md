@@ -295,16 +295,21 @@ app.on_window_closed(on_closed);   // fn (?*anyopaque, id: u32) void
 
 ## Quitting
 
-`zigui.request_quit()` quits the app the way closing its main window does: the event loop ends
-and `run` returns, so whatever follows `run` (saving state, a final flush) runs on both paths.
-Use it for an app's own Quit command, such as a menu item or a shortcut:
+`zigui.request_quit()` quits the app the way closing its main window does. Use it for an app's
+own Quit command, such as a menu item or a shortcut, and call it on the UI thread, from a frame
+or a handler:
 
 ```zig
 if (quit_pressed) zigui.request_quit();
 ```
 
+On Linux and Windows the event loop ends and `run` returns, so code after `run` (saving state, a
+final flush) runs. On macOS the app ends inside the call, as it does on a close or Cmd+Q, and `run`
+never returns: save state from an `atexit` handler there. macOS apps get Cmd+Q from the app menu
+without it.
+
 It does nothing outside `run`. On Android and iOS it does nothing either: the system decides when
-an app ends. macOS apps get Cmd+Q from the app menu without it.
+an app ends.
 
 ### Which window is rendering
 

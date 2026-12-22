@@ -587,8 +587,10 @@ pub const App = struct {
     // request_quit's target: the app inside run(), null outside it.
     var g_running: ?*App = null;
 
-    // Quits the app the way closing its main window does: the event loop ends and run()
-    // returns, so the code after it runs as on a close. Outside run() it does nothing.
+    // Quits the app the way closing its main window does. On Linux and Windows the loop ends
+    // and run() returns; on macOS terminate: ends the process inside the call, so run() never
+    // returns there (nor on a close). UI thread only: Windows posts the quit to the calling
+    // thread's queue. Outside run() it does nothing.
     pub fn request_quit() void {
         const self = g_running orelse return;
         self.rt.quit();
