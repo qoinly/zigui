@@ -1314,6 +1314,17 @@ else if (builtin.os.tag == .ios)
 else
     app_runtime;
 pub const App = app_runtime_impl.App;
+
+/// Quits the app the way closing its main window does, so the code after `App.run` runs as on a
+/// close. For an app's own Quit command (a menu item, a shortcut). Does nothing outside `run`, and
+/// nothing on Android and iOS, where the system decides when an app ends.
+pub fn request_quit() void {
+    if (comptime builtin.abi.isAndroid() or builtin.os.tag == .ios) {
+        return;
+    } else {
+        app_runtime.App.request_quit();
+    }
+}
 pub const WindowOptions = app_runtime_impl.App.WindowOptions;
 pub const Frame = app_runtime.Frame;
 pub const SizeClass = app_runtime.SizeClass;

@@ -293,6 +293,19 @@ app can drop that window's state:
 app.on_window_closed(on_closed);   // fn (?*anyopaque, id: u32) void
 ```
 
+## Quitting
+
+`zigui.request_quit()` quits the app the way closing its main window does: the event loop ends
+and `run` returns, so whatever follows `run` (saving state, a final flush) runs on both paths.
+Use it for an app's own Quit command, such as a menu item or a shortcut:
+
+```zig
+if (quit_pressed) zigui.request_quit();
+```
+
+It does nothing outside `run`. On Android and iOS it does nothing either: the system decides when
+an app ends. macOS apps get Cmd+Q from the app menu without it.
+
 ### Which window is rendering
 
 A view shared across windows reads which one it is drawing:

@@ -556,6 +556,9 @@ pub const App = struct {
     // the views need no allocator.
     pub fn run(self: *App, state: anytype, comptime views: Views(@TypeOf(state))) !void {
         std.debug.assert(self.win.dl == null);
+        std.debug.assert(g_running == null); // one app runs at a time
+        g_running = self;
+        defer g_running = null;
         const StateArg = @TypeOf(state);
         comptime std.debug.assert(StateArg == void or @typeInfo(StateArg) == .pointer);
         self.win.user_state = if (StateArg == void) null else @ptrCast(state);
@@ -579,6 +582,16 @@ pub const App = struct {
     // window closes, so the app can forget that window's state.
     pub fn on_window_closed(self: *App, cb: *const fn (?*anyopaque, u32) void) void {
         self.closed_cb = cb;
+    }
+
+    // request_quit's target: the app inside run(), null outside it.
+    var g_running: ?*App = null;
+
+    // Quits the app the way closing its main window does: the event loop ends and run()
+    // returns, so the code after it runs as on a close. Outside run() it does nothing.
+    pub fn request_quit() void {
+        const self = g_running orelse return;
+        self.rt.quit();
     }
 
     // Fired from the window's close: the main window quits the whole app (it is the
