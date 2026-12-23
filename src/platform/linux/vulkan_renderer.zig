@@ -290,7 +290,8 @@ const Offscreen = struct {
 // VK_LOADER_DRIVERS_SELECT to the ICD of the GPU that renders; init() falls back
 // to the unfiltered loader if the pin yields no usable device, so an unusual box
 // never loses rendering. A user-set VK_LOADER_DRIVERS_SELECT, or an offload
-// request (DRI_PRIME, __NV_PRIME_RENDER_OFFLOAD), always wins untouched.
+// request (DRI_PRIME, __NV_PRIME_RENDER_OFFLOAD, MESA_VK_DEVICE_SELECT), always
+// wins untouched.
 extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
 extern "c" fn unsetenv(name: [*:0]const u8) c_int;
 extern "c" fn getenv(name: [*:0]const u8) ?[*:0]const u8;
@@ -298,7 +299,11 @@ extern "c" fn open(path: [*:0]const u8, flags: c_int) c_int;
 extern "c" fn read(fd: c_int, buf: [*]u8, count: usize) isize;
 // `close` is already declared file-scope (dmabuf path); reused here.
 const ICD_ENV = "VK_LOADER_DRIVERS_SELECT";
-const OFFLOAD_ENVS = [_][*:0]const u8{ "DRI_PRIME", "__NV_PRIME_RENDER_OFFLOAD" };
+const OFFLOAD_ENVS = [_][*:0]const u8{
+    "DRI_PRIME",
+    "__NV_PRIME_RENDER_OFFLOAD",
+    "MESA_VK_DEVICE_SELECT",
+};
 const RENDER_NODE_FIRST: u32 = 128;
 const RENDER_NODE_COUNT: u32 = 8;
 
