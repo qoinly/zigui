@@ -1245,6 +1245,8 @@ fn ensure_field_editor() ?Id {
     };
     const editor = objc.msg_send(Id, objc.alloc(cls), "init", .{});
     objc.msg_send(void, editor, "setFieldEditor:", .{objc.YES});
+    // A hand-made text view keeps no undo, unlike the editor a window makes for itself.
+    objc.msg_send(void, editor, "setAllowsUndo:", .{objc.YES});
     g_field_editor = editor;
     return editor;
 }
