@@ -1207,6 +1207,12 @@ fn ensure_window_delegate() ?Id {
         inline for (.{ "windowDidChangeScreen:", "windowDidBecomeKey:", "windowDidResignKey:" }) |name| {
             _ = objc.class_addMethod(c, objc.sel(name), @ptrCast(&window_wake_imp), "v@:@");
         }
+        _ = objc.class_addMethod(
+            c,
+            objc.sel("windowWillReturnFieldEditor:toObject:"),
+            @ptrCast(&window_field_editor_imp),
+            "@@:@@",
+        );
         objc.objc_registerClassPair(c);
         g_window_delegate_class = c;
         break :blk c;
@@ -1214,6 +1220,65 @@ fn ensure_window_delegate() ?Id {
     const obj = objc.msg_send(Id, objc.alloc(cls), "init", .{});
     g_window_delegate = obj;
     return obj;
+}
+
+// The plain field gets an editor whose copy and cut keep a shown secret off the clipboard
+// history. The secure field keeps the editor AppKit gives it, which masks and never copies.
+fn window_field_editor_imp(_: Id, _: objc.Sel, _: Id, client: ?Id) callconv(.c) ?Id {
+    const field = g_field orelse return null;
+    const object = client orelse return null;
+    if (@intFromPtr(object) != @intFromPtr(field)) return null;
+    return ensure_field_editor();
+}
+
+fn ensure_field_editor() ?Id {
+    if (g_field_editor) |e| return e;
+    const NSTextView = objc.get_class("NSTextView") orelse return null;
+    const cls = g_field_editor_class orelse blk: {
+        const c = objc.objc_allocateClassPair(NSTextView, "ZigUIFieldEditor", 0) orelse
+            return null;
+        _ = objc.class_addMethod(c, objc.sel("copy:"), @ptrCast(&field_editor_copy_imp), "v@:@");
+        _ = objc.class_addMethod(c, objc.sel("cut:"), @ptrCast(&field_editor_cut_imp), "v@:@");
+        objc.objc_registerClassPair(c);
+        g_field_editor_class = c;
+        break :blk c;
+    };
+    const editor = objc.msg_send(Id, objc.alloc(cls), "init", .{});
+    objc.msg_send(void, editor, "setFieldEditor:", .{objc.YES});
+    g_field_editor = editor;
+    return editor;
+}
+
+fn field_editor_copy_imp(self: Id, _: objc.Sel, sender: ?Id) callconv(.c) void {
+    if (g_active_secret) return copy_secret_selection(self);
+    var super = objc.objc_super{ .receiver = self, .super_class = field_editor_super() };
+    objc.msg_send_super(void, &super, "copy:", .{sender});
+}
+
+fn field_editor_cut_imp(self: Id, _: objc.Sel, sender: ?Id) callconv(.c) void {
+    if (g_active_secret) {
+        copy_secret_selection(self);
+        objc.msg_send(void, self, "delete:", .{sender});
+        return;
+    }
+    var super = objc.objc_super{ .receiver = self, .super_class = field_editor_super() };
+    objc.msg_send_super(void, &super, "cut:", .{sender});
+}
+
+fn field_editor_super() objc.Class {
+    const cls = g_field_editor_class.?;
+    return objc.class_getSuperclass(cls).?;
+}
+
+fn copy_secret_selection(editor: Id) void {
+    std.debug.assert(g_active_secret);
+    std.debug.assert(@intFromPtr(editor) != 0);
+    const range = objc.msg_send(NSRange, editor, "selectedRange", .{});
+    if (range.length == 0) return;
+    const whole = objc.msg_send(Id, editor, "string", .{});
+    const part = objc.msg_send(Id, whole, "substringWithRange:", .{range});
+    const cstr = objc.msg_send(?[*:0]const u8, part, "UTF8String", .{}) orelse return;
+    pasteboard_write_sensitive(std.mem.span(cstr));
 }
 
 // The immediate-mode UI draws the box; a real NSTextField (NSSecureTextField for
@@ -1226,6 +1291,10 @@ var g_secure_field: ?Id = null;
 var g_visible: bool = false;
 var g_active_secure: bool = false;
 var g_active_id: u32 = 0;
+// The field holds a secret, masked or shown (g_active_secure is only the masking).
+var g_active_secret: bool = false;
+var g_field_editor: ?Id = null;
+var g_field_editor_class: ?objc.Class = null;
 // The content view that currently hosts the editor. With more than one window
 // this is the owner: only that window may move or hide the shared field, so a
 // background window can't yank it off the one the user is typing in.
@@ -1322,13 +1391,13 @@ pub fn show_text_field(
     numeric: bool,
     id: u32,
 ) bool {
-    _ = password; // a masked field is already secure here; a revealed one is plain
     std.debug.assert(id != 0); // 0 is the inactive sentinel for g_active_id
     std.debug.assert(@intFromPtr(handle.content_view) != 0);
     // Only the key window may host the shared editor; let a background window's
     // request fall through so it never steals the field from the focused window.
     if (!handle.is_key()) return false;
     const f = ensure_field(handle.content_view, secure) orelse return false;
+    g_active_secret = password;
     // The field's cell starts its text FIELD_TEXT_INSET in from its frame, so the frame
     // starts that much before `x`: the editor's text is then where the kit draws the idle text.
     objc.msg_send(void, f, "setFrame:", .{NSRect{
@@ -1866,7 +1935,13 @@ fn pasteboard_type() Id {
     return t;
 }
 
+// A test writes to a pasteboard of its own, never the person's clipboard.
+var g_test_pasteboard: ?Id = null;
+
 fn general_pasteboard() ?Id {
+    if (@import("builtin").is_test) {
+        if (g_test_pasteboard) |pb| return pb;
+    }
     const NSPasteboard = objc.get_class("NSPasteboard") orelse return null;
     const pb = objc.msg_send(Id, NSPasteboard, "generalPasteboard", .{});
     return if (@intFromPtr(pb) == 0) null else pb;
@@ -2220,4 +2295,34 @@ test "a live resize AppKit never ends is ended by the paint tick, for that view 
     // With the mode off the tick does nothing.
     end_missed_live_resize(body);
     try std.testing.expect(g_live_resize_view == null);
+}
+
+test "copy and cut out of a shown secret go to the clipboard marked concealed" {
+    const NSPasteboard = objc.get_class("NSPasteboard") orelse return error.SkipZigTest;
+    const NSString = objc.get_class("NSString") orelse return error.SkipZigTest;
+    const pb = objc.msg_send(Id, NSPasteboard, "pasteboardWithUniqueName", .{});
+    defer objc.msg_send(void, pb, "releaseGlobally", .{});
+    g_test_pasteboard = pb;
+    defer g_test_pasteboard = null;
+    const editor = ensure_field_editor() orelse return error.SkipZigTest;
+    const phrase = objc.msg_send(Id, NSString, "stringWithUTF8String:", .{"alpha bravo"});
+    objc.msg_send(void, editor, "setString:", .{phrase});
+    objc.msg_send(void, editor, "setSelectedRange:", .{NSRange{ .location = 6, .length = 5 }});
+    g_active_secret = true;
+    defer g_active_secret = false;
+
+    objc.msg_send(void, editor, "copy:", .{@as(?Id, null)});
+    var buf: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("bravo", pasteboard_read_into(&buf));
+    const marker = objc.msg_send(Id, NSString, "stringWithUTF8String:", .{
+        "org.nspasteboard.ConcealedType",
+    });
+    const kinds = objc.msg_send(Id, pb, "types", .{});
+    try std.testing.expect(objc.msg_send(bool, kinds, "containsObject:", .{marker}));
+
+    objc.msg_send(void, editor, "cut:", .{@as(?Id, null)});
+    const left = objc.msg_send(Id, editor, "string", .{});
+    const left_c = objc.msg_send([*:0]const u8, left, "UTF8String", .{});
+    try std.testing.expectEqualStrings("alpha ", std.mem.span(left_c));
+    try std.testing.expectEqualStrings("bravo", pasteboard_read_into(&buf));
 }

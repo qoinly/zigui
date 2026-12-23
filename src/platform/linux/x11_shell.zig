@@ -1583,6 +1583,7 @@ pub fn clipboard_changed_external() bool {
 const field_clipboard = field.Clipboard{
     .read_into = pasteboard_read_into,
     .write_string = pasteboard_write_string,
+    .write_secret = pasteboard_write_secret,
 };
 
 pub fn show_text_field(

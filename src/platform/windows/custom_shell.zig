@@ -205,6 +205,8 @@ var g_grab_hwnd: ?win32.HWND = null;
 var g_field_visible: bool = false;
 var g_active_id: u32 = 0;
 var g_active_secure: bool = false;
+// The field holds a secret, masked or shown (g_active_secure is only the masking).
+var g_active_secret: bool = false;
 var g_field_text: win32.COLORREF = 0xFFFFFF;
 var g_field_bg: win32.COLORREF = 0;
 var g_field_brush: ?win32.HBRUSH = null;
@@ -1665,6 +1667,17 @@ fn edit_proc(
     // The kit places the caret and selection from its own glyphs, so the pointer passes
     // through the EDIT to the window: the EDIT's GDI layout differs from the drawn text.
     if (msg == win32.WM_NCHITTEST) return win32.HTTRANSPARENT;
+    // A shown secret is plain text in the EDIT, so its own copy would reach the clipboard
+    // history; a masked one the EDIT refuses to copy at all.
+    if (g_active_secret and !g_active_secure and (msg == win32.WM_COPY or msg == win32.WM_CUT)) {
+        copy_secret_selection();
+        if (msg == win32.WM_CUT) {
+            _ = win32.CallWindowProcW(prev, hwnd, win32.WM_CLEAR, 0, 0);
+            g_redo_ready = false;
+            request_redraw();
+        }
+        return 0;
+    }
     const r = win32.CallWindowProcW(prev, hwnd, msg, w, l);
     switch (msg) {
         win32.WM_CHAR, win32.WM_PASTE, win32.EM_REPLACESEL, win32.WM_IME_ENDCOMPOSITION => {
@@ -1712,7 +1725,6 @@ pub fn show_text_field(
     numeric: bool,
     id: u32,
 ) bool {
-    _ = password; // a masked field is already secure here; a revealed one is plain
     std.debug.assert(id != 0);
     _ = numeric;
     const edit = ensure_edit(handle.window) orelse return false;
@@ -1732,6 +1744,7 @@ pub fn show_text_field(
     update_text_field_font(edit, @intFromFloat(font_size * scale));
     update_text_field_colors(handle.theme, color);
     seed_text_field(edit, initial, secure, id);
+    g_active_secret = password;
     return true;
 }
 
@@ -1904,6 +1917,18 @@ pub fn text_field_selection() [2]usize {
     const b = wide_char.byte_at(value, @max(start, end));
     std.debug.assert(a <= b and b <= value.len);
     return .{ a, b };
+}
+
+fn copy_secret_selection() void {
+    std.debug.assert(g_active_secret);
+    std.debug.assert(!g_active_secure);
+    const sel = text_field_selection();
+    if (sel[0] == sel[1]) return;
+    var buf: [FIELD_UTF8_MAX]u8 = undefined;
+    defer std.crypto.secureZero(u8, &buf); // holds the secret
+    const value = text_field_value(&buf);
+    if (sel[1] > value.len) return;
+    pasteboard_write_sensitive(value[sel[0]..sel[1]]);
 }
 
 // Whether the focused field masks what it holds: the kit then draws bullets, not the text.

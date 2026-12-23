@@ -18,7 +18,13 @@ pub const FIELD_BUF_MAX: usize = @import("../../field_size.zig").BYTES; // the k
 pub const Clipboard = struct {
     read_into: *const fn (buf: []u8) []const u8,
     write_string: *const fn (text: []const u8) void,
+    // The shells set it; a test that copies no secret leaves the default.
+    write_secret: *const fn (text: []const u8) void = write_secret_unset,
 };
+
+fn write_secret_unset(text: []const u8) void {
+    std.debug.assert(text.len == 0);
+}
 
 var g_visible: bool = false;
 var g_win: ?*anyopaque = null;
@@ -550,7 +556,9 @@ fn paste_ok(pasted: []const u8) bool {
 fn copy_selection(clipboard: Clipboard) void {
     if (g_secure) return; // never leak a password through the clipboard
     const sel = sel_range() orelse return;
-    clipboard.write_string(g_buf[sel[0]..sel[1]]);
+    const text = g_buf[sel[0]..sel[1]];
+    // A shown secret goes out marked, so clipboard managers keep it out of their history.
+    if (g_secret) clipboard.write_secret(text) else clipboard.write_string(text);
 }
 
 test "a field just reached has its text selected; flipping its masking mid-typing keeps the caret" {
@@ -850,4 +858,44 @@ test "a password shown in the clear is wiped too, and so is one left by moving t
     try std.testing.expectEqualStrings("ab", value(&buf));
     try std.testing.expect(std.mem.allEqual(u8, g_buf[2..6], 0)); // the deleted "t" too
     hide(win);
+}
+
+var g_test_plain_copies: u32 = 0;
+var g_test_secret_copy: [16]u8 = undefined;
+var g_test_secret_len: usize = 0;
+
+test "a shown secret is copied and cut marked secret, a masked one not at all" {
+    var owner: u8 = 0;
+    const win: *anyopaque = &owner;
+    const clip: Clipboard = .{ .read_into = struct {
+        fn f(b: []u8) []const u8 {
+            return b[0..0];
+        }
+    }.f, .write_string = struct {
+        fn f(_: []const u8) void {
+            g_test_plain_copies += 1;
+        }
+    }.f, .write_secret = struct {
+        fn f(text: []const u8) void {
+            @memcpy(g_test_secret_copy[0..text.len], text);
+            g_test_secret_len = text.len;
+        }
+    }.f };
+    defer hide(win);
+    g_test_plain_copies = 0;
+    g_test_secret_len = 0;
+    var buf: [FIELD_BUF_MAX]u8 = undefined;
+    const cmd: KeyMods = .{ .cmd = true };
+    show(win, "word", true, true, false, 71); // masked
+    _ = apply_key(.{ .code = .char, .ch = 'c', .mods = cmd }, clip);
+    try std.testing.expectEqual(@as(usize, 0), g_test_secret_len);
+    show(win, "word", false, true, false, 71); // the eye shows it
+    _ = apply_key(.{ .code = .char, .ch = 'a', .mods = cmd }, clip);
+    _ = apply_key(.{ .code = .char, .ch = 'c', .mods = cmd }, clip);
+    try std.testing.expectEqualStrings("word", g_test_secret_copy[0..g_test_secret_len]);
+    g_test_secret_len = 0;
+    _ = apply_key(.{ .code = .char, .ch = 'x', .mods = cmd }, clip);
+    try std.testing.expectEqualStrings("word", g_test_secret_copy[0..g_test_secret_len]);
+    try std.testing.expectEqualStrings("", value(&buf));
+    try std.testing.expectEqual(@as(u32, 0), g_test_plain_copies);
 }
