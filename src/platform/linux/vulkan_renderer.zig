@@ -285,11 +285,12 @@ const Offscreen = struct {
 // Vulkan ICD filter (Linux desktop).
 // The loader dlopen()s every installed ICD at vkCreateInstance to enumerate
 // devices. On Mesa systems that drags in the software lavapipe/RADV drivers and
-// their ~40 MB libLLVM even though rendering runs on the hardware ICD. When
-// exactly one HW vendor is present across the DRM render nodes we pin
-// VK_LOADER_DRIVERS_SELECT to its ICD; init() falls back to the unfiltered
-// loader if the pin yields no usable device, so a hybrid or GPU-less box never
-// loses rendering. A user-set VK_LOADER_DRIVERS_SELECT always wins untouched.
+// their ~40 MB libLLVM even though rendering runs on the hardware ICD, and on a
+// hybrid laptop the second vendor's driver adds as much again. We pin
+// VK_LOADER_DRIVERS_SELECT to the ICD of the GPU that renders; init() falls back
+// to the unfiltered loader if the pin yields no usable device, so an unusual box
+// never loses rendering. A user-set VK_LOADER_DRIVERS_SELECT, or an offload
+// request (DRI_PRIME, __NV_PRIME_RENDER_OFFLOAD), always wins untouched.
 extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
 extern "c" fn unsetenv(name: [*:0]const u8) c_int;
 extern "c" fn getenv(name: [*:0]const u8) ?[*:0]const u8;
@@ -297,6 +298,9 @@ extern "c" fn open(path: [*:0]const u8, flags: c_int) c_int;
 extern "c" fn read(fd: c_int, buf: [*]u8, count: usize) isize;
 // `close` is already declared file-scope (dmabuf path); reused here.
 const ICD_ENV = "VK_LOADER_DRIVERS_SELECT";
+const OFFLOAD_ENVS = [_][*:0]const u8{ "DRI_PRIME", "__NV_PRIME_RENDER_OFFLOAD" };
+const RENDER_NODE_FIRST: u32 = 128;
+const RENDER_NODE_COUNT: u32 = 8;
 
 const HwVendor = enum {
     intel,
@@ -311,42 +315,80 @@ const HwVendor = enum {
     }
 };
 
-fn drm_vendor(path: [*:0]const u8) ?HwVendor {
+// A short sysfs attribute, trimmed; empty when it cannot be read.
+fn read_attribute(path: [*:0]const u8, buf: *[16]u8) []const u8 {
     const fd = open(path, 0); // O_RDONLY
-    if (fd < 0) return null;
+    if (fd < 0) return "";
     defer _ = close(fd);
+    const got = read(fd, buf, buf.len);
+    if (got <= 0) return "";
+    std.debug.assert(got <= buf.len);
+    return std.mem.trim(u8, buf[0..@intCast(got)], " \n\r\t");
+}
+
+fn drm_vendor(node: u32) ?HwVendor {
+    std.debug.assert(node >= RENDER_NODE_FIRST);
+    std.debug.assert(node < RENDER_NODE_FIRST + RENDER_NODE_COUNT);
+    var path_buf: [64]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(
+        &path_buf,
+        "/sys/class/drm/renderD{d}/device/vendor",
+        .{node},
+        0,
+    ) catch return null;
     var buf: [16]u8 = undefined;
-    const got = read(fd, &buf, buf.len);
-    if (got <= 0) return null;
-    const s = std.mem.trim(u8, buf[0..@intCast(got)], " \n\r\t");
+    const s = read_attribute(path.ptr, &buf);
     if (std.mem.eql(u8, s, "0x8086")) return .intel;
     if (std.mem.eql(u8, s, "0x1002")) return .amd;
     if (std.mem.eql(u8, s, "0x10de")) return .nvidia;
     return null;
 }
 
-// The ICD glob for the single HW vendor across all DRM render nodes, or null on
-// a mixed / unknown / GPU-less box (stay unfiltered rather than pin the wrong one).
+// The GPU the firmware lit the display with: on a hybrid laptop the one that
+// drives the panel, which the compositor presents from.
+fn drm_boot_display(node: u32) bool {
+    std.debug.assert(node >= RENDER_NODE_FIRST);
+    std.debug.assert(node < RENDER_NODE_FIRST + RENDER_NODE_COUNT);
+    var path_buf: [64]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(
+        &path_buf,
+        "/sys/class/drm/renderD{d}/device/boot_vga",
+        .{node},
+        0,
+    ) catch return false;
+    var buf: [16]u8 = undefined;
+    return std.mem.eql(u8, read_attribute(path.ptr, &buf), "1");
+}
+
+// The ICD glob for the only HW vendor across the DRM render nodes, or on a box
+// with two vendors the one driving the boot display. Null on an unknown or
+// GPU-less box (stay unfiltered rather than pin the wrong one).
 fn hw_icd_glob() ?[*:0]const u8 {
     var found: ?HwVendor = null;
-    var node: u32 = 128;
-    while (node < 136) : (node += 1) {
-        var path_buf: [64]u8 = undefined;
-        const path = std.fmt.bufPrintSentinel(&path_buf, "/sys/class/drm/renderD{d}/device/vendor", .{node}, 0) catch continue;
-        const v = drm_vendor(path.ptr) orelse continue;
+    var boot: ?HwVendor = null;
+    var mixed = false;
+    var node: u32 = RENDER_NODE_FIRST;
+    while (node < RENDER_NODE_FIRST + RENDER_NODE_COUNT) : (node += 1) {
+        const v = drm_vendor(node) orelse continue;
         if (found) |f| {
-            if (f != v) return null; // more than one vendor present
+            if (f != v) mixed = true;
         } else found = v;
+        if (boot == null and drm_boot_display(node)) boot = v;
     }
-    return if (found) |f| f.glob() else null;
+    std.debug.assert(found != null or !mixed);
+    const pick = if (mixed) boot else found;
+    return if (pick) |v| v.glob() else null;
 }
 
 // Returns true when a filter was applied (so a later no-device failure is worth
 // one unfiltered retry). No-op on Android (no loader env) and when the user set
-// the variable themselves.
+// the variable themselves or asked for an offload GPU.
 fn apply_icd_filter() bool {
     if (builtin.abi.isAndroid()) return false;
     if (getenv(ICD_ENV) != null) return false;
+    for (OFFLOAD_ENVS) |name| {
+        if (getenv(name) != null) return false;
+    }
     const glob = hw_icd_glob() orelse return false;
     return setenv(ICD_ENV, glob, 1) == 0;
 }
