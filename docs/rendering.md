@@ -183,6 +183,13 @@ and re-arm it each frame; the loop parks in between. Pair it with
 zigui.request_redraw_after(1.0); // wake once a second to re-read the clock
 ```
 
+A scheduled redraw that records the same picture as the one on screen is not sent
+to the GPU: the view is built, compared and dropped. Nothing else must have asked
+for that frame (input, a resize, a redraw request), and the frame must not animate
+or hold a `frame` surface (an `image()` draws as one). An idle GPU lets the driver
+release the memory it keeps for frames, so a meter re-read every second should
+change what it shows only when the value moves by a visible step.
+
 While the loop parks it still wakes at the idle interval (250 ms by default), so
 state your own threads change is picked up within it. `zigui.set_idle_poll` turns
 the parking off or sets that interval. On X11, Wayland, Windows and on every display-link

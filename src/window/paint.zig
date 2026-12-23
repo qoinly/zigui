@@ -337,6 +337,13 @@ pub const PaintContext = struct {
     // far cheaper than animating() every vsync: the loop idles until now_s hits it,
     // fires one redraw, and clears it. Re-arm each frame for a periodic refresh.
     redraw_at: ?f64 = null,
+    // The redraw this tick runs was asked for by redraw_at alone, not by input, a resize or a
+    // request: if it records the picture already on screen, nothing reaches the GPU.
+    redraw_scheduled_only: bool = false,
+    // The hash of the picture on screen, kept while a scheduled redraw is armed. An idle GPU
+    // lets its driver release the memory it holds for frames, so a periodic refresh whose
+    // output has not changed (a meter, a clock) must not submit a frame.
+    shown_hash: ?u64 = null,
     // When set, the renderer blurs all prims/sprites up to the backdrop_* split
     // and draws the rest crisp on top. Set before emitting the modal layer.
     blur_modal: bool = false,
@@ -461,6 +468,9 @@ pub const PaintContext = struct {
         self.press_x = -1e6;
         self.press_y = -1e6;
         self.press_run = 0;
+        self.redraw_at = null;
+        self.redraw_scheduled_only = false;
+        self.shown_hash = null;
         self.blur_modal = false;
         self.backdrop_prims = 0;
         self.backdrop_sprites = 0;
@@ -1262,9 +1272,11 @@ pub const PaintContext = struct {
         if (background.took_completion()) self.renderer.request_redraw();
         self.now_s = monotonic_seconds() - self.base_s;
         if (touch_input) self.check_long_press();
+        self.redraw_scheduled_only = false;
         if (self.redraw_at) |deadline| {
             if (self.now_s >= deadline) {
                 self.redraw_at = null;
+                self.redraw_scheduled_only = !self.renderer.dirty;
                 self.renderer.request_redraw();
             }
         }
@@ -1409,16 +1421,25 @@ pub const PaintContext = struct {
         return self.text_system.mono_atlas().retrying() or self.color_atlas.retrying();
     }
 
-    // False when the frame was dropped instead: an atlas was rebuilt under it.
+    // False when the frame was dropped instead (an atlas was rebuilt under it), or when a
+    // scheduled redraw recorded the picture already on screen.
     pub fn draw_frame(self: *PaintContext, frame: Frame) bool {
         _ = frame;
         field_reach.age();
         const rebuilt = self.atlases_rebuilt();
         const again = !rebuilt and (self.atlases_waiting() or self.atlases_retrying());
         const fate = frame_fate(rebuilt, again);
+        const picture = self.picture_hash(fate);
+        if (self.redraw_scheduled_only and picture != null and picture == self.shown_hash) {
+            std.debug.assert(fate == .shown);
+            self.renderer.dirty = false;
+            return false;
+        }
         // A dropped frame never reaches the renderer: no image is acquired, the last one
         // stays up, and the renderer stays dirty so the next tick records it whole.
         if (fate != .dropped) self.draw_recorded();
+        // A renderer still dirty did not show the frame (no drawable, a busy GPU).
+        self.shown_hash = if (self.renderer.dirty) null else picture;
         // The desktop loop sized its sleep before this frame's fate was known: it is told
         // to hurry for the frame that follows a dropped or a waiting one.
         if (fate != .shown) {
@@ -1426,6 +1447,40 @@ pub const PaintContext = struct {
             wants_fast_poll = true;
         }
         return fate != .dropped;
+    }
+
+    // Null when no scheduled redraw could reuse it, or when the picture can change with the
+    // same primitives: an animation, or a live surface whose texture is updated in place.
+    fn picture_hash(self: *PaintContext, fate: FrameFate) ?u64 {
+        if (fate != .shown or self.animating or self.redraw_at == null) return null;
+        std.debug.assert(self.layer_count <= layers.MAX);
+        std.debug.assert(self.frost_count <= layers.MAX_FROST);
+        var hasher = std.hash.Wyhash.init(0);
+        std.debug.assert(self.prims.items.len <= self.prims.capacity);
+        for (self.prims.items) |*prim| {
+            hasher.update(std.mem.asBytes(&@backingInt(prim.*)));
+            switch (prim.*) {
+                .frame => return null,
+                inline else => |*shape| hasher.update(std.mem.asBytes(shape)),
+            }
+        }
+        hasher.update(std.mem.sliceAsBytes(self.sprites.items));
+        hasher.update(std.mem.sliceAsBytes(self.color_sprites.items));
+        hasher.update(std.mem.sliceAsBytes(self.layer_marks[0..self.layer_count]));
+        hasher.update(std.mem.sliceAsBytes(self.frost_rects[0..self.frost_count]));
+        hasher.update(std.mem.sliceAsBytes(self.frost_marks[0..self.frost_count]));
+        const splits = [_]u32{
+            @intFromBool(self.blur_modal), self.backdrop_prims,
+            self.backdrop_sprites,         self.backdrop_color,
+        };
+        hasher.update(std.mem.asBytes(&splits));
+        hasher.update(std.mem.asBytes(&self.handle.theme.background));
+        const textures = [_]usize{
+            @intFromPtr(self.text_system.mono_atlas_texture()),
+            @intFromPtr(self.color_atlas.get_texture()),
+        };
+        hasher.update(std.mem.asBytes(&textures));
+        return hasher.final();
     }
 
     fn draw_recorded(self: *PaintContext) void {
