@@ -161,6 +161,13 @@ pub const AndroidWindow = struct {
     // below because the native dims are unreliable under a display rotation.
     disp_w: i32 = 0,
     disp_h: i32 = 0,
+    // The pixel size the last layout used (sync_extent), so the renderer never presents a
+    // frame laid out for another size than its swapchain's.
+    laid_w: i32 = 0,
+    laid_h: i32 = 0,
+    // Frames left in which the renderer checks the surface caps again after a resize: some
+    // drivers report a turn's new extent or transform a few frames late.
+    settle: u32 = 0,
 
     // Refresh the cached point extent from the live surface. Android has no
     // buffer-scale negotiation (the surface is its pixel size), so points are
@@ -172,5 +179,7 @@ pub const AndroidWindow = struct {
         const h = if (self.disp_h != 0) self.disp_h else ANativeWindow_getHeight(native);
         self.width_pt = @max(@as(f32, @floatFromInt(w)) / self.scale, 1);
         self.height_pt = @max(@as(f32, @floatFromInt(h)) / self.scale, 1);
+        self.laid_w = w;
+        self.laid_h = h;
     }
 };

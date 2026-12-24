@@ -554,6 +554,7 @@ pub const Renderer = struct {
     // display/layout dims and the ndc divisor; equals extent unless a 90/270 rotation transposes the image.
     logical_extent: vk.Extent2D = .{ .width = 0, .height = 0 },
     transform: u32 = vk.SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
+    skipped_layouts: u8 = 0, // Android: frames not drawn in a row for a stale layout
 
     render_pass: vk.RenderPass = vk.NULL_HANDLE,
     cmd_pool: vk.CommandPool = vk.NULL_HANDLE,
@@ -1121,11 +1122,49 @@ pub const Renderer = struct {
         return .{ .width = px[0], .height = px[1] };
     }
 
+    // Android: the swapchain follows the surface caps, never the ANativeWindow's own size (a
+    // rotated swapchain transposes it). After a resize the caps are read again at once and
+    // for a few frames more, since some drivers report a turn late and present does not
+    // always say the swapchain went stale. A frame laid out at another size than the
+    // swapchain's is not drawn: the layout runs again first, so a turn never shows the old
+    // layout squeezed into the new window. True: skip this frame.
+    fn follow_android_window(self: *Renderer) bool {
+        var rebuild = backend.extent_unknown(self.win);
+        if (!rebuild and backend.take_settle(self.win)) {
+            var caps: vk.SurfaceCapabilitiesKHR = undefined;
+            const rc = self.ifns.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
+                self.physical_device.?,
+                self.surface,
+                &caps,
+            );
+            if (rc == vk.SUCCESS) {
+                const ce = self.surface_extent(caps);
+                const moved = ce.width != self.logical_extent.width or
+                    ce.height != self.logical_extent.height;
+                rebuild = moved or caps.current_transform != self.transform;
+            }
+        }
+        if (rebuild) {
+            self.recreate_swapchain() catch return true;
+            self.dirty = true;
+        }
+        const laid = backend.laid_out_px(self.win);
+        const same = laid[0] == self.logical_extent.width and laid[1] == self.logical_extent.height;
+        if (same or self.skipped_layouts >= 2) {
+            self.skipped_layouts = 0;
+            return false;
+        }
+        self.skipped_layouts += 1; // at most twice in a row, so a frame always comes
+        backend.request_relayout(self.win);
+        return true;
+    }
+
     fn surface_extent(self: *Renderer, caps: vk.SurfaceCapabilitiesKHR) vk.Extent2D {
         // 0xFFFFFFFF means the surface size is whatever the client picks; the
         // shell's configured size (scaled to buffer pixels) is the truth.
         if (caps.current_extent.width != 0xFFFFFFFF) {
-            if (comptime builtin.abi.isAndroid()) return android_extent(caps, backend.window_size_px(self.win));
+            if (comptime builtin.abi.isAndroid())
+                return android_extent(caps, backend.raw_window_px(self.win));
             return caps.current_extent;
         }
         const want = self.pixel_extent();
@@ -2335,11 +2374,15 @@ pub const Renderer = struct {
         modal: ?Modal,
     ) void {
         const device = self.device orelse return;
-        const want = self.pixel_extent();
-        // want is logical; extent is native under rotation, so compare in logical space.
-        if (want.width != self.logical_extent.width or want.height != self.logical_extent.height) {
-            self.recreate_swapchain() catch return;
-            self.dirty = true;
+        if (comptime builtin.abi.isAndroid()) {
+            if (self.follow_android_window()) return;
+        } else {
+            const want = self.pixel_extent();
+            const l = self.logical_extent;
+            if (want.width != l.width or want.height != l.height) {
+                self.recreate_swapchain() catch return;
+                self.dirty = true;
+            }
         }
         const raw_scale = backend.window_scale(self.win);
         const scale = @max(scale_f32(raw_scale), 1);

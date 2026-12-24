@@ -195,6 +195,16 @@ fn on_window_resized(activity: *Activity, window: *Window) callconv(.c) void {
 fn forget_display_extent() void {
     g_window.disp_w = 0;
     g_window.disp_h = 0;
+    g_window.settle = SETTLE_FRAMES;
+}
+
+// About half a second of frames after a resize in which the caps are read again.
+const SETTLE_FRAMES: u32 = 30;
+
+// A frame was laid out at another size than the swapchain now has: build it again.
+pub fn request_relayout() void {
+    display_link.wake();
+    notify_resized();
 }
 
 // Regaining focus (e.g. returning from a document picker or another app) re-arms the

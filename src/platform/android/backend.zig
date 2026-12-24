@@ -7,6 +7,7 @@
 const std = @import("std");
 const vk = @import("../linux/vulkan.zig");
 const native = @import("native.zig");
+const app = @import("app.zig");
 
 const AndroidWindow = native.AndroidWindow;
 
@@ -26,6 +27,39 @@ pub fn window_size_px(target: *anyopaque) [2]u32 {
     const px_w = if (w.disp_w != 0) w.disp_w else native.ANativeWindow_getWidth(nw);
     const px_h = if (w.disp_h != 0) w.disp_h else native.ANativeWindow_getHeight(nw);
     return .{ @intCast(@max(px_w, 1)), @intCast(@max(px_h, 1)) };
+}
+
+// The ANativeWindow's own size, whatever the renderer published.
+pub fn raw_window_px(target: *anyopaque) [2]u32 {
+    const nw = win(target).native orelse return .{ 1, 1 };
+    const w = native.ANativeWindow_getWidth(nw);
+    const h = native.ANativeWindow_getHeight(nw);
+    return .{ @intCast(@max(w, 1)), @intCast(@max(h, 1)) };
+}
+
+// No extent published since the last resize: the renderer must read the caps again.
+pub fn extent_unknown(target: *anyopaque) bool {
+    return win(target).disp_w == 0;
+}
+
+// Whether the renderer should read the caps again this frame, after a resize (counts down).
+pub fn take_settle(target: *anyopaque) bool {
+    const w = win(target);
+    if (w.settle == 0) return false;
+    w.settle -= 1;
+    app.request_relayout(); // keep frames coming while the caps may still change
+    return true;
+}
+
+// The pixel size this frame's layout used.
+pub fn laid_out_px(target: *anyopaque) [2]u32 {
+    const w = win(target);
+    return .{ @intCast(@max(w.laid_w, 1)), @intCast(@max(w.laid_h, 1)) };
+}
+
+pub fn request_relayout(target: *anyopaque) void {
+    _ = target;
+    app.request_relayout();
 }
 
 pub fn window_scale(target: *anyopaque) f32 {
