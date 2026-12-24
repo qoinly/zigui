@@ -70,34 +70,34 @@ pub const ClearColor = extern struct {
 
 // Renderer generations: each renderer takes the next one at init and gives it back at deinit;
 // the ones alive now are kept here, one per window, so a surface tells a gone device from its
-// own number alone. Taken and dropped on the thread that makes and tears down windows.
-const LIVE_RENDERERS_MAX = 16;
-var g_last_generation: u32 = 0;
-var g_live_generations: [LIVE_RENDERERS_MAX]u32 = @splat(0);
+// own number alone. A u64 count never wraps. Windows are made and torn down on one thread, but
+// lost() may be asked from any (a decode thread checking its surface), so each slot is atomic.
+const LIVE_RENDERERS_MAX = 64; // 8 bytes a slot
+var g_last_generation = std.atomic.Value(u64).init(0);
+var g_live_generations: [LIVE_RENDERERS_MAX]std.atomic.Value(u64) =
+    @splat(std.atomic.Value(u64).init(0));
 
-fn take_generation() u32 {
-    g_last_generation +%= 1;
-    if (g_last_generation == 0) g_last_generation = 1; // 0 means none
-    const gen = g_last_generation;
-    for (&g_live_generations) |*slot| if (slot.* == 0) {
-        slot.* = gen;
-        return gen;
-    };
-    @panic("zigui: more Vulkan renderers alive at once than LIVE_RENDERERS_MAX");
+// The next generation, held live; null when every slot is taken (the window then fails to open).
+fn take_generation() ?u64 {
+    const gen = g_last_generation.fetchAdd(1, .acq_rel) + 1;
+    std.debug.assert(gen != 0); // 0 means none
+    for (&g_live_generations) |*slot| {
+        if (slot.cmpxchgStrong(0, gen, .acq_rel, .acquire) == null) return gen;
+    }
+    return null;
 }
 
-fn drop_generation(gen: u32) void {
+fn drop_generation(gen: u64) void {
     std.debug.assert(gen != 0);
-    for (&g_live_generations) |*slot| if (slot.* == gen) {
-        slot.* = 0;
-        return;
-    };
+    for (&g_live_generations) |*slot| {
+        if (slot.cmpxchgStrong(gen, 0, .acq_rel, .acquire) == null) return;
+    }
     unreachable; // a generation is dropped once, by the renderer that took it
 }
 
-fn generation_live(gen: u32) bool {
+fn generation_live(gen: u64) bool {
     if (gen == 0) return false;
-    for (g_live_generations) |live| if (live == gen) return true;
+    for (&g_live_generations) |*slot| if (slot.load(.acquire) == gen) return true;
     return false;
 }
 
@@ -224,7 +224,7 @@ const FrameSurfaceState = struct {
     // The generation of the renderer that made the planes (0: none yet). Compared with the
     // renderers alive now, it tells a surface whose device is gone without reading a renderer
     // that may be freed, or rebuilt in the same storage.
-    generation: u32 = 0,
+    generation: u64 = 0,
     uploaded: bool = false,
     // Owner + mailbox + GPU ring share this; producer writes only at owner ref.
     refs: std.atomic.Value(u32) = std.atomic.Value(u32).init(1),
@@ -591,7 +591,8 @@ pub const Renderer = struct {
     // so the teardown destroys them too.
     unclaimed: [UNCLAIMED_MAX]?PlaneSet = @splat(null),
     surfaces_full_warned: bool = false,
-    generation: u32 = 0, // this renderer's, from the process-wide count
+    unclaimed_full_warned: bool = false,
+    generation: u64 = 0, // this renderer's, from the process-wide count
     bound_atlas_view: vk.ImageView = vk.NULL_HANDLE,
     bound_color_view: vk.ImageView = vk.NULL_HANDLE,
 
@@ -668,6 +669,8 @@ pub const Renderer = struct {
         PipelineCreateFailed,
         BufferCreateFailed,
         SyncCreateFailed,
+        // More renderers alive at once than LIVE_RENDERERS_MAX: this window fails to open.
+        TooManyRenderers,
     };
 
     pub fn init(target: *anyopaque) Error!Renderer {
@@ -740,8 +743,8 @@ pub const Renderer = struct {
         );
         try self.build_blit_pipelines();
 
+        self.generation = take_generation() orelse return error.TooManyRenderers;
         backend.renderer_takeover(target);
-        self.generation = take_generation();
         return self;
     }
 
@@ -3759,7 +3762,16 @@ pub const Renderer = struct {
             slot.* = PlaneSet.of(surface);
             return;
         };
-        self.warn_surfaces_full();
+        self.warn_unclaimed_full();
+    }
+
+    fn warn_unclaimed_full(self: *Renderer) void {
+        if (self.unclaimed_full_warned) return;
+        self.unclaimed_full_warned = true;
+        std.log.warn("zigui: {d} outside-buffer frames were made and not drawn yet, the most a " ++
+            "renderer keeps; the next ones are freed only by their owner's deinit", .{
+            UNCLAIMED_MAX,
+        });
     }
 
     // The surface's planes are held by address from now on (or destroyed with it): no longer
@@ -4169,7 +4181,7 @@ test "the swapchain composites opaque where it can, else as the window says, els
 }
 
 test "a renderer's generation is alive until it is given back, and a surface reads lost after" {
-    const gen = take_generation();
+    const gen = take_generation().?;
     try std.testing.expect(generation_live(gen));
     var pixels: [16]u8 = @splat(0);
     var outside = FrameSurface.init_bgra(2, 2, 8, &pixels);
@@ -4180,11 +4192,22 @@ test "a renderer's generation is alive until it is given back, and a surface rea
     // The renderer is gone (its storage may hold a new one): the surface knows from its number.
     try std.testing.expect(outside.lost());
     try std.testing.expect(!generation_live(gen));
-    const next = take_generation();
+    const next = take_generation().?;
     defer drop_generation(next);
     try std.testing.expect(next != gen);
     try std.testing.expect(outside.lost());
     // Its deinit only forgets the handles; nothing of that device is touched.
     outside.deinit();
     try std.testing.expect(outside.state.renderer == null);
+}
+
+test "a renderer past the live table fails to start, and the next after a free slot starts" {
+    var taken: [LIVE_RENDERERS_MAX]u64 = undefined;
+    var n: usize = 0;
+    while (take_generation()) |gen| : (n += 1) taken[n] = gen;
+    defer for (taken[0..n]) |gen| drop_generation(gen);
+    try std.testing.expect(n <= LIVE_RENDERERS_MAX);
+    try std.testing.expectEqual(@as(?u64, null), take_generation());
+    drop_generation(taken[n - 1]);
+    taken[n - 1] = take_generation().?; // a slot given back is taken again
 }

@@ -98,10 +98,14 @@ Video frames follow the same rule. A surface the app feeds pixels to (`init_bgra
 makes its planes again on its next draw by itself. One bound to an outside buffer (a shared
 NV12 surface, a dmabuf or an AHardwareBuffer import) reads `lost()` after the device went and
 draws nothing: make a new one on the renderer there is now. That holds whether or not it was
-drawn before the device went.
+drawn before the device went. `zigui.FrameSurface.lost()` is there on Windows too, where it is
+always false (the device lives as long as the window); on macOS and iOS a frame is the app's own
+`CVPixelBuffer`, which a renderer never loses.
 
-A renderer holds at most 256 images and frames at once. Past that a new one draws nothing, and
-the log says so once.
+A renderer holds at most 256 images and frames at once, and 64 outside-buffer frames made but
+not drawn yet. Past either a new one draws nothing (or, for the second, is freed only by its
+owner's `deinit`), and the log says so once. At most 64 renderers (windows) are alive at once;
+one more fails to open.
 
 `image(source, opts)` takes the same `FrameOpts` (`fit`, `opacity`) and `FrameFit`
 values as `frame` above; it fills its cell (`grow` 1) and letterboxes per `fit`

@@ -208,6 +208,13 @@ pub const FrameSurface = struct {
         };
     }
 
+    // Never lost: the D3D11 device lives as long as the window (as image_texture_lost). Here so
+    // the call compiles on every backend.
+    pub fn lost(self: *const FrameSurface) bool {
+        _ = self;
+        return false;
+    }
+
     pub fn available(self: *const FrameSurface) bool {
         std.debug.assert(self.state.refs.load(.acquire) >= 1);
         return self.state.refs.load(.acquire) == 1;
