@@ -513,7 +513,7 @@ pub const ScrollState = struct {
     y: f32 = 0,
     x: f32 = 0, // a horizontal scroll's offset (ScrollOpts.axis = .horizontal); y stays 0 there
     vel: f32 = 0, // points/sec, the coast velocity a flick leaves behind
-    t_prev_s: f32 = 0, // previous frame's time, for the momentum/spring dt
+    t_prev_s: f64 = 0, // previous frame's time, for the momentum/spring dt
     // The viewport height draw_scroll laid out last frame (0 until first draw).
     // A consumer building thousands of uniform rows windows them to y..y+viewport_h
     // (real rows for the visible slice, spacers for the rest) instead of building
@@ -1211,8 +1211,9 @@ fn scroll_step_ios(
 ) void {
     std.debug.assert(max_y >= 0);
     std.debug.assert(vh >= 0);
-    const now: f32 = @floatCast(p.now_s);
-    var dt = now - st.t_prev_s;
+    // The difference is taken in f64, whose step stays fine however long the process runs.
+    const now: f64 = p.now_s;
+    var dt: f32 = @floatCast(now - st.t_prev_s);
     if (!(dt > 0) or dt > SCROLL_DT_MAX) dt = 1.0 / 60.0; // first frame or a stall
     st.t_prev_s = now;
     std.debug.assert(dt > 0);
@@ -1256,7 +1257,7 @@ fn scroll_step_ios(
 fn coast_step(
     st: *ScrollState,
     pos: *f32,
-    now: f32,
+    now: f64,
     hover: bool,
     delta: f32,
     max: f32,
@@ -1264,7 +1265,7 @@ fn coast_step(
 ) bool {
     std.debug.assert(max >= 0);
     std.debug.assert(len >= 0);
-    var dt = now - st.t_prev_s;
+    var dt: f32 = @floatCast(now - st.t_prev_s);
     if (!(dt > 0) or dt > SCROLL_DT_MAX) dt = 1.0 / 60.0; // first frame or a stall
     st.t_prev_s = now;
     std.debug.assert(dt > 0);
@@ -1299,7 +1300,7 @@ fn coast_step(
 test "a flick across coasts and stops; dragged past an end it resists and springs back" {
     var st: ScrollState = .{};
     // A drag of 10pt per 60Hz frame inside, then the finger lifts: it coasts on, slower each frame.
-    var t: f32 = 0;
+    var t: f64 = 0;
     var i: usize = 0;
     while (i < 5) : (i += 1) {
         t += 1.0 / 60.0;
@@ -1325,7 +1326,7 @@ test "a flick across coasts and stops; dragged past an end it resists and spring
     _ = coast_step(&e, &e.x, 2.0 / 60.0, true, -30, 1000, 300);
     try std.testing.expect(e.x < -30 and e.x > -60); // past it, resisted
     e.vel = 0;
-    var s: f32 = 2.0 / 60.0;
+    var s: f64 = 2.0 / 60.0;
     var n: usize = 0;
     while (coast_step(&e, &e.x, s + 1.0 / 60.0, false, 0, 1000, 300)) : (n += 1) {
         s += 1.0 / 60.0;
@@ -1576,7 +1577,7 @@ fn draw_hscroll(
     if (builtin.os.tag == .ios) {
         // iOS: a flick coasts and the ends rubber-band, as its vertical scroll does.
         if (pc) |p| {
-            const now: f32 = @floatCast(p.now_s);
+            const now: f64 = p.now_s;
             const hover = p.pointer_over(view[0], view[1], vw, view[3]);
             if (coast_step(st, &st.x, now, hover, -p.wheel_dx, max_x, vw)) p.animating = true;
         }
