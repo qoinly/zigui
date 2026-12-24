@@ -68,6 +68,59 @@ pub const ClearColor = extern struct {
     }
 };
 
+// Renderer generations: each renderer takes the next one at init and gives it back at deinit;
+// the ones alive now are kept here, one per window, so a surface tells a gone device from its
+// own number alone. Taken and dropped on the thread that makes and tears down windows.
+const LIVE_RENDERERS_MAX = 16;
+var g_last_generation: u32 = 0;
+var g_live_generations: [LIVE_RENDERERS_MAX]u32 = @splat(0);
+
+fn take_generation() u32 {
+    g_last_generation +%= 1;
+    if (g_last_generation == 0) g_last_generation = 1; // 0 means none
+    const gen = g_last_generation;
+    for (&g_live_generations) |*slot| if (slot.* == 0) {
+        slot.* = gen;
+        return gen;
+    };
+    @panic("zigui: more Vulkan renderers alive at once than LIVE_RENDERERS_MAX");
+}
+
+fn drop_generation(gen: u32) void {
+    std.debug.assert(gen != 0);
+    for (&g_live_generations) |*slot| if (slot.* == gen) {
+        slot.* = 0;
+        return;
+    };
+    unreachable; // a generation is dropped once, by the renderer that took it
+}
+
+fn generation_live(gen: u32) bool {
+    if (gen == 0) return false;
+    for (g_live_generations) |live| if (live == gen) return true;
+    return false;
+}
+
+// Outside-buffer surfaces one renderer holds by handle before their first draw.
+const UNCLAIMED_MAX = 64;
+
+// A surface's GPU objects by handle, for destroying them without the surface.
+const PlaneSet = struct {
+    luma: FramePlane,
+    chroma: FramePlane,
+    staging: vk.Buffer,
+    staging_memory: vk.DeviceMemory,
+
+    fn of(surface: *const FrameSurface) PlaneSet {
+        return .{
+            .luma = surface.state.luma,
+            .chroma = surface.state.chroma,
+            .staging = surface.state.staging,
+            .staging_memory = surface.state.staging_memory,
+        };
+    }
+};
+
 // Frame surfaces (images and video frames) one renderer holds at a time: far more than an app
 // shows, at 8 bytes a slot. Past it a new one is refused, with a warning, rather than grow.
 const FRAME_SURFACES_MAX = 256;
@@ -168,6 +221,10 @@ const FrameSurfaceState = struct {
     // first (an Android surface lost) destroys the planes itself and clears this: the surface
     // is then lost (lost()), and a CPU-fed one makes its planes again on its next draw.
     renderer: ?*Renderer = null,
+    // The generation of the renderer that made the planes (0: none yet). Compared with the
+    // renderers alive now, it tells a surface whose device is gone without reading a renderer
+    // that may be freed, or rebuilt in the same storage.
+    generation: u32 = 0,
     uploaded: bool = false,
     // Owner + mailbox + GPU ring share this; producer writes only at owner ref.
     refs: std.atomic.Value(u32) = std.atomic.Value(u32).init(1),
@@ -237,11 +294,32 @@ pub const FrameSurface = struct {
     }
 
     pub fn deinit(self: *FrameSurface) void {
+        // Planes made by a renderer gone since went with its device, and so did the frame ring
+        // that held references to the surface: nothing is left to destroy or to wait for.
+        if (!self.made_live()) return self.forget_gpu();
         std.debug.assert(self.state.refs.load(.acquire) == 1);
-        const r = self.state.renderer orelse return;
-        if (r.device == null) return;
+        const r = self.state.renderer.?;
+        std.debug.assert(r.generation == self.state.generation);
         r.untrack_surface(self);
         self.drop_gpu();
+    }
+
+    // Whether the planes are on a renderer alive now.
+    fn made_live(self: *const FrameSurface) bool {
+        return self.state.generation != 0 and generation_live(self.state.generation);
+    }
+
+    // Forgets planes whose device is gone: the handles are dropped, never destroyed (they went
+    // with that device, or its renderer destroyed them), and a CPU-fed surface makes new ones.
+    fn forget_gpu(self: *FrameSurface) void {
+        std.debug.assert(!self.made_live());
+        self.state.luma = .{};
+        self.state.chroma = .{};
+        self.state.staging = vk.NULL_HANDLE;
+        self.state.staging_memory = vk.NULL_HANDLE;
+        self.state.staging_mapped = null;
+        self.state.uploaded = false;
+        self.state.renderer = null;
     }
 
     // Whether the GPU device this surface was made on is gone with its renderer. A surface the
@@ -251,7 +329,7 @@ pub const FrameSurface = struct {
     pub fn lost(self: *const FrameSurface) bool {
         return switch (self.format) {
             .bgra, .nv12 => false,
-            .shared_nv12, .dmabuf_nv12, .ahb_nv12 => self.state.renderer == null,
+            .shared_nv12, .dmabuf_nv12, .ahb_nv12 => !self.made_live(),
         };
     }
 
@@ -275,6 +353,14 @@ pub const FrameSurface = struct {
         self.state.staging_mapped = null;
         self.state.uploaded = false;
         self.state.renderer = null;
+        self.state.generation = 0;
+    }
+
+    // The renderer that makes this surface's planes, from now on.
+    fn bind(self: *FrameSurface, r: *Renderer) void {
+        std.debug.assert(r.generation != 0);
+        self.state.renderer = r;
+        self.state.generation = r.generation;
     }
 };
 
@@ -498,8 +584,14 @@ pub const Renderer = struct {
     // frames), their GPU side destroyed with it before the device goes: they are app-owned and
     // outlive a renderer torn down with its surface (Android), so they read as lost then
     // instead of sampling views of a device that is gone.
+    // Render thread only: the thread that draws reads and writes this table.
     frame_surfaces: SurfaceSlots = @splat(null),
+    // Outside-buffer surfaces made here but not drawn yet: their planes, kept by handle (the
+    // surface itself was returned by value, its address unknown until a draw hands it over),
+    // so the teardown destroys them too.
+    unclaimed: [UNCLAIMED_MAX]?PlaneSet = @splat(null),
     surfaces_full_warned: bool = false,
+    generation: u32 = 0, // this renderer's, from the process-wide count
     bound_atlas_view: vk.ImageView = vk.NULL_HANDLE,
     bound_color_view: vk.ImageView = vk.NULL_HANDLE,
 
@@ -649,6 +741,7 @@ pub const Renderer = struct {
         try self.build_blit_pipelines();
 
         backend.renderer_takeover(target);
+        self.generation = take_generation();
         return self;
     }
 
@@ -659,6 +752,9 @@ pub const Renderer = struct {
         };
         _ = self.dfns.vkDeviceWaitIdle(device);
         self.lose_frame_surfaces();
+        self.lose_unclaimed();
+        if (self.generation != 0) drop_generation(self.generation);
+        self.generation = 0;
         self.destroy_swapchain_objects();
         if (self.swapchain != vk.NULL_HANDLE)
             self.dfns.vkDestroySwapchainKHR(device, self.swapchain, null);
@@ -3135,11 +3231,12 @@ pub const Renderer = struct {
             .pixels = @ptrCast(&shared_frame_pixel),
             .chroma_stride = width,
         };
-        out.state.renderer = self;
+        out.bind(self);
         if (!self.ensure_frame_planes(&out)) {
             out.deinit();
             return null;
         }
+        self.hold_unclaimed(&out);
         return out;
     }
 
@@ -3275,11 +3372,12 @@ pub const Renderer = struct {
             .pixels = @ptrCast(&shared_frame_pixel),
             .chroma_stride = desc.strides[1],
         };
-        out.state.renderer = self;
+        out.bind(self);
         out.state.luma = .{ .image = image, .memory = memory, .view = view };
         // The producer finished writing before exporting; the frame is
         // sampleable from the first import.
         out.state.uploaded = true;
+        self.hold_unclaimed(&out);
         return out;
     }
 
@@ -3423,9 +3521,10 @@ pub const Renderer = struct {
             .pixels = @ptrCast(&shared_frame_pixel),
             .chroma_stride = width,
         };
-        out.state.renderer = self;
+        out.bind(self);
         out.state.luma = .{ .image = image, .memory = memory, .view = view };
         out.state.uploaded = true;
+        self.hold_unclaimed(&out);
         return out;
     }
 
@@ -3474,6 +3573,7 @@ pub const Renderer = struct {
         std.debug.assert(surface.height > 0);
         std.debug.assert(y_stride >= surface.width);
         std.debug.assert(uv_stride >= surface.width);
+        if (surface.state.generation != self.generation) return false; // made on another device
         const mapped = surface.state.staging_mapped orelse return false;
         const luma_bytes = @as(usize, surface.width) * surface.height;
         copy_frame_rows(mapped, y, y_stride, surface.width, surface.height);
@@ -3499,8 +3599,12 @@ pub const Renderer = struct {
         std.debug.assert(surface.width > 0);
         std.debug.assert(surface.height > 0);
         // Made on a renderer torn down since: its planes are gone and an outside buffer cannot
-        // be bound again here. A CPU-fed surface comes back on its own below.
+        // be bound again here. A CPU-fed surface forgets them and makes new ones below.
         if (surface.lost()) return null;
+        if (surface.state.generation != 0 and surface.state.generation != self.generation) {
+            if (surface.made_live()) return null; // another window's: not this device's to draw
+            surface.forget_gpu();
+        }
         const textures = switch (surface.format) {
             .bgra => self.import_bgra(surface),
             .nv12 => self.import_nv12_surface(surface),
@@ -3509,9 +3613,15 @@ pub const Renderer = struct {
             .ahb_nv12 => import_ahb_surface(surface),
         } orelse return null;
         // The planes are this device's now: held so the teardown destroys them with it. A
-        // surface the full table cannot hold is not drawn.
+        // surface the full table cannot hold is not drawn, and a CPU-fed one gives its planes
+        // back now rather than leave them where no teardown finds them.
+        self.claim(surface);
         if (!self.track_surface(surface)) {
             release_surface(@ptrCast(surface));
+            switch (surface.format) {
+                .bgra, .nv12 => surface.drop_gpu(),
+                .shared_nv12, .dmabuf_nv12, .ahb_nv12 => self.hold_unclaimed(surface),
+            }
             return null;
         }
         return textures;
@@ -3605,7 +3715,7 @@ pub const Renderer = struct {
     // left with no GPU side, for its owner to drop and make again.
     pub fn image_texture_lost(handle: *anyopaque) bool {
         const surface: *const FrameSurface = @ptrCast(@alignCast(handle));
-        return surface.state.renderer == null;
+        return !surface.made_live();
     }
 
     // Every frame surface with planes on this device, its GPU side destroyed while the device
@@ -3634,8 +3744,47 @@ pub const Renderer = struct {
     }
 
     fn untrack_surface(self: *Renderer, surface: *const FrameSurface) void {
+        self.claim(surface);
         const slot = surface_find(&self.frame_surfaces, surface) orelse return;
         self.frame_surfaces[slot] = null;
+    }
+
+    // An outside-buffer surface made here, held by its plane handles until a draw or its
+    // owner's deinit hands over its address. Full, it warns: those planes then go only with
+    // their owner's deinit.
+    fn hold_unclaimed(self: *Renderer, surface: *const FrameSurface) void {
+        std.debug.assert(surface.state.generation == self.generation);
+        std.debug.assert(surface.state.luma.image != vk.NULL_HANDLE);
+        for (&self.unclaimed) |*slot| if (slot.* == null) {
+            slot.* = PlaneSet.of(surface);
+            return;
+        };
+        self.warn_surfaces_full();
+    }
+
+    // The surface's planes are held by address from now on (or destroyed with it): no longer
+    // by handle.
+    fn claim(self: *Renderer, surface: *const FrameSurface) void {
+        const image = surface.state.luma.image;
+        if (image == vk.NULL_HANDLE) return;
+        for (&self.unclaimed) |*slot| if (slot.*) |set| if (set.luma.image == image) {
+            slot.* = null;
+            return;
+        };
+    }
+
+    // The planes of outside-buffer surfaces never drawn, destroyed with the device.
+    fn lose_unclaimed(self: *Renderer) void {
+        const device = self.device orelse return;
+        for (&self.unclaimed) |*slot| {
+            var set = slot.* orelse continue;
+            destroy_frame_plane(self, &set.luma);
+            destroy_frame_plane(self, &set.chroma);
+            if (set.staging != vk.NULL_HANDLE) self.dfns.vkDestroyBuffer(device, set.staging, null);
+            if (set.staging_memory != vk.NULL_HANDLE)
+                self.dfns.vkFreeMemory(device, set.staging_memory, null);
+            slot.* = null;
+        }
     }
 
     fn warn_surfaces_full(self: *Renderer) void {
@@ -3748,7 +3897,7 @@ pub const Renderer = struct {
     // a half-size RG8 chroma. Commits nothing on failure so a retry can run.
     fn ensure_frame_planes(self: *Renderer, surface: *FrameSurface) bool {
         if (surface.state.staging_mapped != null) return true;
-        surface.state.renderer = self;
+        surface.bind(self);
         const w = surface.width;
         const h = surface.height;
         const ok = switch (surface.format) {
@@ -4017,4 +4166,25 @@ test "the swapchain composites opaque where it can, else as the window says, els
         vk.COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR;
     const pre = vk.COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR;
     try std.testing.expectEqual(pre, R.composite_alpha(pre_post));
+}
+
+test "a renderer's generation is alive until it is given back, and a surface reads lost after" {
+    const gen = take_generation();
+    try std.testing.expect(generation_live(gen));
+    var pixels: [16]u8 = @splat(0);
+    var outside = FrameSurface.init_bgra(2, 2, 8, &pixels);
+    outside.format = .ahb_nv12;
+    outside.state.generation = gen; // made by that renderer, never drawn
+    try std.testing.expect(!outside.lost());
+    drop_generation(gen);
+    // The renderer is gone (its storage may hold a new one): the surface knows from its number.
+    try std.testing.expect(outside.lost());
+    try std.testing.expect(!generation_live(gen));
+    const next = take_generation();
+    defer drop_generation(next);
+    try std.testing.expect(next != gen);
+    try std.testing.expect(outside.lost());
+    // Its deinit only forgets the handles; nothing of that device is touched.
+    outside.deinit();
+    try std.testing.expect(outside.state.renderer == null);
 }
