@@ -190,8 +190,9 @@ pub fn view(f: anytype) ?*Node {
     const fc = frame_ctx.get();
     const p = fc.paint;
     std.debug.assert(f.size.width > 0);
-    // A new paint context (the surface came back) drops whatever press the old one held.
-    if (g.pc != p) g.* = .{ .scroll_x = g.scroll_x };
+    // A press whose touch is gone (the surface was lost, and the context set up again in
+    // place, so it keeps its address) holds no key any more.
+    if (g.pc != p or (g.down and p.drag_cb == null)) g.* = .{ .scroll_x = g.scroll_x };
     const kbd = custom_shell.keyboard_inset();
     const editor = p.text_focus_ctx orelse return hide();
     if (!p.code_focus or kbd <= 0) return hide();
