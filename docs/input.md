@@ -186,9 +186,10 @@ break. Android also reports `.dismiss` when the user puts the keyboard away (Bac
 single-line field holds it, so the app can drop its focus and leave no caret behind; a
 `textarea` keeps its focus and a tap raises the keyboard again. On Android and iOS a focused
 `textarea` under the soft keyboard counts only its rows above the keyboard as shown: it keeps
-the caret a line clear of the keyboard's top as the keyboard opens, moves or resizes and as the
-caret moves, and scrolls on past its end until the last line clears it. With a hardware keyboard, an
-Android single-line field reports Tab and Shift+Tab as `.tab` and `.shift_tab` too, and a
+the caret a line clear of the keyboard's top as the keyboard opens, moves or resizes and as
+the caret moves, and scrolls on past its end until the last line clears it. With a hardware
+keyboard, an Android
+single-line field reports Tab and Shift+Tab as `.tab` and `.shift_tab` too, and a
 `textarea` still types them. On Linux, macOS and Windows the
 field reports Enter, Shift+Enter, Escape, Tab and Shift+Tab always, and Up and Down while
 intercepting. A one-line field does nothing with Tab itself: the app moves its focus on to the
