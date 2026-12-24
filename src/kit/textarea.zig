@@ -159,6 +159,7 @@ pub const TextAreaState = struct {
     full: bool = false, // last insert hit capacity (caller may show a cap hint)
     scroll_y: f32 = 0, // local scroll; not the page's shared paint.scroll_y
     scroll_to_caret: bool = false, // set by goto() so an external caret move scrolls into view
+    kbd_seen: f32 = 1e9, // the keyboard line the caret was last kept above (1e9: none)
 
     // Selection: the fixed end (UTF-8 lead boundary). caret is the moving end, so
     // the range is [min(sel_anchor,caret), max). null or ==caret means none.
@@ -1848,7 +1849,16 @@ fn snippet_key(s: *Snippet, ev: custom_shell.KeyEvent) bool {
 fn apply_scroll(st: *TextAreaState, opts: TextAreaOptions, g: Geom, caret_moved: bool) void {
     const p = opts.paint;
     const content_h = @as(f32, @floatFromInt(st.vis_count)) * g.line_h;
-    const max_scroll = @max(0, content_h - g.view_h);
+    // Focused under a soft keyboard, only the rows above it count as shown, and the text can
+    // scroll up past its end until its last line clears the keyboard. The caret is brought
+    // back into view whenever the keyboard opens, moves or resizes.
+    const line = if (p.kbd_top_y >= 1e8) 1e9 else p.kbd_top_y - p.kbd_riders_last;
+    const shown = if (st.focused) shown_h(g.text_y, g.view_h, g.line_h, line) else g.view_h;
+    if (st.focused and line != st.kbd_seen) {
+        st.kbd_seen = line;
+        if (line < 1e8) st.scroll_to_caret = true;
+    }
+    const max_scroll = @max(0, content_h - shown);
     if (max_scroll > 0 and p.wheel_dy != 0 and p.is_hovered(g.x, g.y, g.w, g.h)) {
         st.scroll_y -= p.wheel_dy;
         p.wheel_dy = 0;
@@ -1857,10 +1867,26 @@ fn apply_scroll(st: *TextAreaState, opts: TextAreaOptions, g: Geom, caret_moved:
     if (caret_moved or st.scroll_to_caret) {
         const top = @as(f32, @floatFromInt(vis_row_of_offset(st, st.caret))) * g.line_h;
         if (top < st.scroll_y) st.scroll_y = top;
-        if (top + g.line_h > st.scroll_y + g.view_h) st.scroll_y = top + g.line_h - g.view_h;
+        if (top + g.line_h > st.scroll_y + shown) st.scroll_y = top + g.line_h - shown;
         st.scroll_to_caret = false;
     }
     st.scroll_y = std.math.clamp(st.scroll_y, 0, max_scroll);
+}
+
+// How much of a text band `view_h` tall from `top` shows above a keyboard whose top is at
+// `kbd_line` (1e9 or more: no keyboard), keeping one line of room above it.
+fn shown_h(top: f32, view_h: f32, line_h: f32, kbd_line: f32) f32 {
+    std.debug.assert(view_h >= 0);
+    std.debug.assert(line_h > 0);
+    if (kbd_line >= 1e8) return view_h;
+    return std.math.clamp(kbd_line - line_h - top, @min(line_h, view_h), view_h);
+}
+
+test "an editor under the keyboard shows only the rows above it, less one line" {
+    try std.testing.expectEqual(@as(f32, 600), shown_h(100, 600, 20, 1e9)); // no keyboard
+    try std.testing.expectEqual(@as(f32, 280), shown_h(100, 600, 20, 400));
+    try std.testing.expectEqual(@as(f32, 600), shown_h(100, 600, 20, 900)); // below the editor
+    try std.testing.expectEqual(@as(f32, 20), shown_h(100, 600, 20, 90)); // a line at least
 }
 
 // One visual row's glyphs: fast path (no spans) or coloured segments via the

@@ -184,7 +184,10 @@ Android the field reports the keyboard's Return as `.enter` (the keyboard stays 
 decides what Return does); Android's field is single-line, so Return never types a line
 break. Android also reports `.dismiss` when the user puts the keyboard away (Back) while a
 single-line field holds it, so the app can drop its focus and leave no caret behind; a
-`textarea` keeps its focus and a tap raises the keyboard again. With a hardware keyboard, an
+`textarea` keeps its focus and a tap raises the keyboard again. A focused `textarea` under the
+soft keyboard counts only its rows above the keyboard as shown: it keeps the caret a line clear
+of the keyboard's top as the keyboard opens, moves or resizes and as the caret moves, and scrolls
+on past its end until the last line clears it. With a hardware keyboard, an
 Android single-line field reports Tab and Shift+Tab as `.tab` and `.shift_tab` too, and a
 `textarea` still types them. On Linux, macOS and Windows the
 field reports Enter, Shift+Enter, Escape, Tab and Shift+Tab always, and Up and Down while
