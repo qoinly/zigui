@@ -372,7 +372,8 @@ return zigui.adaptive.sheet(f, .{ .state = &sheet, .content = rows, .on_dismiss 
   predictive back gesture it narrows by up to 48dp and loses up to 24dp of height from its
   bottom edge, its content keeping its shape (MaterialBottomContainerBackHelper); a commit
   closes it from there. The app's Back should close it with `sheet_dismiss`, so it slides
-  away. Elsewhere it keeps the 300ms ease-out and the 30% rule above.
+  away. `zigui.kit.motion.cubic_bezier(c, x)` evaluates such a curve for an app's own motion.
+  Elsewhere it keeps the 300ms ease-out and the 30% rule above.
 
 ## Pull-down menus
 
