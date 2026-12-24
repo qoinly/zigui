@@ -1020,9 +1020,11 @@ fn exit_draw(stack: *NavStack, pk: kit.navigator.Peek, w: f32, h: f32) ?node.Pee
 // handle_back, with `closes` true when Back would close this pane's page. While Android's
 // predictive back gesture runs it returns how to draw the page over the one under it (shrinking
 // within the pane, as nav_page's pages do); after the pop that gesture commits it returns the
-// closed page's exit. Then build both, the page under and the page on top (the closed one, during
-// the exit), and hand them to pane_peek. null: build the pane as usual. Elsewhere always null.
-pub fn pane_pop(f: *Frame, stack: *NavStack, w: f32, closes: bool) ?node.PeekDraw {
+// leaving page's exit. Then build both, the page under and the page on top, and hand them to
+// pane_peek. An app that frees a page's state on close keeps the page open through the exit and
+// closes it once this returns null again (stack.trans_active is false by then). null: build the
+// pane as usual. Elsewhere always null.
+pub fn pane_back(f: *Frame, stack: *NavStack, w: f32, closes: bool) ?node.PeekDraw {
     if (comptime !builtin.abi.isAndroid()) return null;
     const fc = frame_ctx.get();
     std.debug.assert(w >= 0);
@@ -1046,7 +1048,10 @@ pub fn pane_pop(f: *Frame, stack: *NavStack, w: f32, closes: bool) ?node.PeekDra
     return .{ .scale = tr.scale, .dx = tr.dx, .dy = tr.dy, .radius = PEEK_RADIUS * p };
 }
 
-// The pane's two pages as pane_pop said to draw them, `w` wide.
+// How pane_back says to draw a pane's two pages.
+pub const PeekDraw = node.PeekDraw;
+
+// The pane's two pages as pane_back said to draw them, `w` wide.
 pub fn pane_peek(w: f32, draw: node.PeekDraw, under: *node.Node, top: *node.Node) *node.Node {
     const n = node.peek(frame_ctx.get().arena, @max(w, 1), draw, under, top);
     n.style.flex_grow = 0; // a pane keeps its own width beside the others
@@ -1702,6 +1707,7 @@ test {
     _ = @import("material/navigation_bar.zig");
     _ = @import("render/layers.zig");
     _ = @import("kit/bottom_sheet.zig");
+    _ = @import("kit/motion.zig");
     _ = @import("kit/floating_tab_bar.zig");
     _ = @import("window/paint.zig");
     if (builtin.os.tag == .macos) _ = @import("platform/macos/custom_shell.zig");

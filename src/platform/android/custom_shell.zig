@@ -186,7 +186,10 @@ pub fn set_back_enabled(on: bool) void {
     const t = env.*;
     const class = t.GetObjectClass(env, activity) orelse return;
     defer t.DeleteLocalRef(env, class);
-    const method = t.GetMethodID(env, class, "setBackEnabled", "(Z)V") orelse return;
+    const method = t.GetMethodID(env, class, "setBackEnabled", "(Z)V") orelse {
+        t.ExceptionClear(env); // an activity without it: Back stays as it was
+        return;
+    };
     const args = [_]jni.jvalue{.{ .z = @intFromBool(on) }};
     t.CallVoidMethodA(env, activity, method, &args);
     g_back_enabled = on;

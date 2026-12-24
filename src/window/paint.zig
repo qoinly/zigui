@@ -1692,6 +1692,9 @@ pub const PaintContext = struct {
         // Back has something to do in the app while a page or an overlay is pushed (Android
         // registers its back callback only then; told on a change).
         custom_shell.set_back_enabled(self.nav_depth > 1);
+        // With nothing left to pop, a gesture whose end never came cannot leave the next page
+        // drawn shrunk, or keep the loop running for it.
+        if (self.nav_depth <= 1) self.back_gesture = .{};
         field_reach.age();
         const rebuilt = self.atlases_rebuilt();
         const again = !rebuilt and (self.atlases_waiting() or self.atlases_retrying());
@@ -2180,7 +2183,10 @@ fn touch_move_thunk(ctx: *anyopaque, x: f32, y: f32) void {
 // route is pushed; at the root, return false so the OS backgrounds the app.
 fn back_thunk(ctx: *anyopaque) bool {
     const paint: *PaintContext = @ptrCast(@alignCast(ctx));
-    if (paint.nav_depth <= 1) return false;
+    if (paint.nav_depth <= 1) {
+        paint.back_gesture = .{}; // nothing to pop: no pose to carry on to a later page
+        return false;
+    }
     paint.back_pressed = true;
     paint.back_gesture.commit(); // a gesture that ends in Back: the pop starts from its frame
     paint.request_redraw();
@@ -2341,4 +2347,34 @@ test "a strip half under its list's edge counts for the touch lock only where it
     try std.testing.expectEqual(.down, lock_axis(12, 8, .{ 50, 80 }, &.{strip}));
     try std.testing.expectEqual(.across, lock_axis(12, 8, .{ 50, 110 }, &.{strip}));
     try std.testing.expectEqual(@as(?[4]f32, null), seen_part(.{ 0, 0, 300, 60 }, list));
+}
+
+test "a back gesture runs, eases back after a cancel and hands its pose to the pop once" {
+    var g: BackGesture = .{};
+    try std.testing.expectEqual(@as(?f32, null), g.shown(0));
+    g.start(10, 100, 0, 0);
+    g.progress_to(60, 130, 0.5);
+    try std.testing.expectEqual(@as(?f32, 0.5), g.shown(0));
+    try std.testing.expectEqual(@as(f32, 30), g.dy());
+    g.cancel(1);
+    g.progress_to(80, 130, 0.9); // stale: the gesture is over
+    try std.testing.expect(g.shown(1.05).? < 0.5);
+    try std.testing.expectEqual(@as(?f32, null), g.shown(1.2));
+    g.start(10, 100, 0.2, 1);
+    g.commit();
+    try std.testing.expectEqual(@as(?f32, 0.2), g.take_commit());
+    try std.testing.expectEqual(@as(?f32, null), g.take_commit());
+    g.commit(); // a back key with no gesture: nothing to carry on from
+    try std.testing.expectEqual(@as(?f32, null), g.take_commit());
+}
+
+test "back at the root drops a gesture whose end never came" {
+    var pc: PaintContext = undefined;
+    pc.nav_depth = 1;
+    pc.back_pressed = false;
+    pc.back_gesture = .{};
+    pc.back_gesture.start(0, 0, 0.6, 0);
+    try std.testing.expect(!back_thunk(&pc));
+    try std.testing.expect(!pc.back_gesture.active);
+    try std.testing.expect(!pc.back_pressed);
 }

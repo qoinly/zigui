@@ -74,7 +74,7 @@ fn inbox(f: *zigui.Frame, app: *App) *zigui.Node {
   A commit pops it and the page leaves from there (250 ms, emphasized accelerate) toward that
   side; a cancel eases it back in 100 ms. A back key or the 3-button bar pops with the usual
   slide. An app showing a page in a pane of a wider layout, mirrored onto a `NavStack`, calls
-  `zigui.pane_pop` after `handle_back` and `zigui.pane_peek` to draw the same inside the pane.
+  `zigui.pane_back` after `handle_back` and `zigui.pane_peek` to draw the same inside the pane.
 - `nav_page` builds whole pages: put each page's bar inside the dispatch, so a push, a pop
   and the swipe move each page with its own bar. A page that differs at the root (a large
   title, the tab bar) asks `nav.current_depth()` (1 = the root) instead of `nav.depth`, since

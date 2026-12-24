@@ -378,12 +378,12 @@ pub const PeekTransform = struct { scale: f32, dx: f32, dy: f32 };
 
 // Material's predictive back progress curve (MaterialBackAnimationHelper's PathInterpolator).
 pub fn peek_ease(raw: f32) f32 {
-    return @import("bottom_sheet.zig").cubic_bezier(.{ 0.1, 0.1, 0, 1 }, std.math.clamp(raw, 0, 1));
+    return @import("motion.zig").cubic_bezier(.{ 0.1, 0.1, 0, 1 }, std.math.clamp(raw, 0, 1));
 }
 
 // The page leaving after the gesture commits: Material's emphasized accelerate.
 pub fn exit_ease(t: f32) f32 {
-    return @import("bottom_sheet.zig").cubic_bezier(.{ 0.3, 0, 0.8, 0.2 }, std.math.clamp(t, 0, 1));
+    return @import("motion.zig").cubic_bezier(.{ 0.3, 0, 0.8, 0.2 }, std.math.clamp(t, 0, 1));
 }
 
 // A bottom sheet under the gesture (MaterialBottomContainerBackHelper): it narrows by up to
