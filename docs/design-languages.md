@@ -354,7 +354,11 @@ return zigui.adaptive.sheet(f, .{ .state = &sheet, .content = rows, .on_dismiss 
   bottom, 30pt top corners and 52pt bottom ones (concentric with the screen's), a 36x5
   grabber 5pt from the top, a light dim.
 - material (the M3 modal bottom sheet): a solid panel flush to the sides and bottom, 28dp
-  top corners, a 32x4 drag handle 22dp from the top, a 32% scrim, at most 640dp wide.
+  top corners, a 32x4 drag handle 22dp from the top, a 32% scrim, at most 640dp wide. On
+  Android it moves as the platform's sheets do: in over 400ms on M3's emphasized decelerate,
+  out over 200ms on emphasized accelerate, the scrim fading with it; a release dismisses past
+  half the panel or faster than 500dp/s down, read from the touch's own release velocity.
+  Elsewhere it keeps the 300ms ease-out and the 30% rule above.
 
 ## Pull-down menus
 

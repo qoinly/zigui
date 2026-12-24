@@ -29,6 +29,25 @@ pub const Metrics = struct {
     scrim: f32, // the page dim at full open, as black's alpha
     glass: bool, // a frosted translucent panel instead of a solid one
     open_s: f64,
+    // The close's length (0: four fifths of the open), and the curves both run on.
+    close_s: f64 = 0,
+    open_curve: Curve = .out_cubic,
+    close_curve: Curve = .out_cubic,
+    // A release dismisses past this fraction of the panel's height, or faster down than this
+    // (points per second). With `tracked_release` the speed is the touch's own release velocity
+    // (the fling's tracker) instead of the drag's per-frame estimate.
+    dismiss_frac: f32 = DISMISS_FRAC,
+    flick: f32 = FLICK,
+    tracked_release: bool = false,
+};
+
+// How an open or a close moves over its time.
+pub const Curve = enum {
+    out_cubic,
+    // Material 3's emphasized decelerate and accelerate (MDC tokens.xml): a fast start that
+    // lands softly, for an entrance, and a gentle start that leaves quickly, for an exit.
+    emphasized_decelerate,
+    emphasized_accelerate,
 };
 
 pub const Phase = enum { start, opening, open, settling, closing, closed };
@@ -231,14 +250,14 @@ fn advance(st: *State, now: f64, m: Metrics, o: Options) bool {
         st.restamp = false;
     }
     if (st.dragging) track(st, now);
-    if (st.released) release(st, now, m.inset);
+    if (st.released) release(st, now, m);
     switch (st.phase) {
         .start => {
             st.* = .{ .phase = .opening, .t0 = now, .rect = st.rect };
         },
-        .opening => st.t = ease(st.from, 1, now - st.t0, m.open_s),
+        .opening => st.t = ease_on(m.open_curve, st.from, 1, now - st.t0, m.open_s),
         .settling => st.drag = ease(st.from, 0, now - st.t0, SETTLE_S),
-        .closing => st.t = ease(st.from, 0, now - st.t0, m.open_s * 0.8),
+        .closing => st.t = ease_on(m.close_curve, st.from, 0, now - st.t0, close_s(m)),
         .open, .closed => {},
     }
     const done = switch (st.phase) {
@@ -253,6 +272,56 @@ fn advance(st: *State, now: f64, m: Metrics, o: Options) bool {
     }
     if (done) st.phase = if (st.phase == .closing) .closed else .open;
     return false;
+}
+
+fn close_s(m: Metrics) f64 {
+    std.debug.assert(m.close_s >= 0);
+    return if (m.close_s > 0) m.close_s else m.open_s * 0.8;
+}
+
+// From `a` to `b` over `dur` seconds along `curve`, landing exactly on `b`.
+fn ease_on(curve: Curve, a: f32, b: f32, elapsed: f64, dur: f64) f32 {
+    std.debug.assert(dur > 0);
+    std.debug.assert(elapsed >= 0);
+    const k: f32 = @floatCast(std.math.clamp(elapsed / dur, 0, 1));
+    if (k >= 1) return b;
+    const y = switch (curve) {
+        .out_cubic => 1 - (1 - k) * (1 - k) * (1 - k),
+        .emphasized_decelerate => cubic_bezier(.{ 0.1, 0.7, 0.1, 1 }, k),
+        .emphasized_accelerate => cubic_bezier(.{ 0.3, 0, 0.8, 0.2 }, k),
+    };
+    return a + (b - a) * y;
+}
+
+// The CSS cubic-bezier(x1, y1, x2, y2) at progress x: the curve's parameter for x by Newton's
+// method, bisection holding it inside [0, 1], then its y.
+pub fn cubic_bezier(c: [4]f32, x: f32) f32 {
+    std.debug.assert(x >= 0);
+    std.debug.assert(x <= 1);
+    const bx = struct {
+        fn at(p1: f32, p2: f32, s: f32) f32 {
+            const r = 1 - s;
+            return 3 * r * r * s * p1 + 3 * r * s * s * p2 + s * s * s;
+        }
+        fn slope(p1: f32, p2: f32, s: f32) f32 {
+            const r = 1 - s;
+            return 3 * r * r * p1 + 6 * r * s * (p2 - p1) + 3 * s * s * (1 - p2);
+        }
+    };
+    var lo: f32 = 0;
+    var hi: f32 = 1;
+    var s: f32 = x;
+    for (0..24) |_| {
+        const err = bx.at(c[0], c[2], s) - x;
+        if (@abs(err) < 1e-5) break;
+        if (err > 0) hi = s else lo = s;
+        const d = bx.slope(c[0], c[2], s);
+        const next = if (@abs(d) > 1e-6) s - err / d else (lo + hi) / 2;
+        s = if (next > lo and next < hi) next else (lo + hi) / 2;
+    }
+    std.debug.assert(s >= 0);
+    std.debug.assert(s <= 1);
+    return bx.at(c[1], c[3], s);
 }
 
 // Eases out from `a` to `b` over `dur` seconds, landing exactly on `b`.
@@ -282,14 +351,21 @@ fn track(st: *State, now: f64) void {
     st.last_time = now;
 }
 
-fn release(st: *State, now: f64, inset: f32) void {
+fn release(st: *State, now: f64, m: Metrics) void {
     std.debug.assert(st.released);
+    const inset = m.inset;
     std.debug.assert(inset >= 0);
     st.released = false;
     // A finger held still sends no moves, so the last speed is stale by now: no flick.
     if (st.last_time < 0 or now - st.last_time > 0.1) st.vel = 0;
+    // The touch's own release velocity when the platform tracks one (Android), as its sheets
+    // read it; down is positive.
+    if (m.tracked_release) {
+        const p = frame_ctx.get().paint;
+        if (p.release_seq == p.touch_seq) st.vel = p.release_v[1];
+    }
     const h = @max(st.rect[3], 1);
-    if (st.drag > h * DISMISS_FRAC or st.vel > FLICK) {
+    if (st.drag > h * m.dismiss_frac or st.vel > m.flick) {
         // Hand the drag over to the close, so the panel leaves from where the finger let go.
         st.t = std.math.clamp(st.t - st.drag / (h + inset), 0, 1);
         st.drag = 0;
@@ -483,4 +559,20 @@ fn test_metrics() Metrics {
         .glass = true,
         .open_s = 0.38,
     };
+}
+
+test "the emphasized curves start and land on their ends, and lean the way Material's do" {
+    try std.testing.expectApproxEqAbs(@as(f32, 0), cubic_bezier(.{ 0.1, 0.7, 0.1, 1 }, 0), 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 1), cubic_bezier(.{ 0.1, 0.7, 0.1, 1 }, 1), 1e-4);
+    // Decelerate is most of the way there by a quarter of the time; accelerate has barely left.
+    try std.testing.expect(cubic_bezier(.{ 0.1, 0.7, 0.1, 1 }, 0.25) > 0.75);
+    try std.testing.expect(cubic_bezier(.{ 0.3, 0, 0.8, 0.2 }, 0.25) < 0.06);
+    var prev: f32 = 0;
+    var i: u32 = 1;
+    while (i <= 20) : (i += 1) {
+        const y = cubic_bezier(.{ 0.3, 0, 0.8, 0.2 }, @as(f32, @floatFromInt(i)) / 20);
+        try std.testing.expect(y >= prev - 1e-4); // monotonic
+        prev = y;
+    }
+    try std.testing.expectEqual(@as(f32, 1), ease_on(.emphasized_accelerate, 0, 1, 1, 0.2));
 }
