@@ -437,6 +437,10 @@ pub const PaintContext = struct {
     // and key-repeat fires fast. Drained by the paint callback, cleared after.
     key_events: [MAX_KEY_EVENTS]custom_shell.KeyEvent = undefined,
     key_len: u32 = 0,
+    // Keys a view sends while it builds (a held key's repeat), which the frame's own keys have
+    // been drained past: they reach the next frame.
+    later_keys: [8]custom_shell.KeyEvent = undefined,
+    later_len: u32 = 0,
     // Raw input captured this frame while grabbed (relative motion, raw keys/
     // buttons/wheel). Drained by the paint callback, cleared after, same as keys.
     raw_events: [MAX_RAW_EVENTS]input.InputEvent = undefined,
@@ -635,6 +639,7 @@ pub const PaintContext = struct {
         self.wheel_dy = 0;
         self.wheel_dx = 0;
         self.key_len = 0;
+        self.later_len = 0;
         self.raw_len = 0;
         self.cursor = .default;
         self.animating = false;
@@ -888,6 +893,17 @@ pub const PaintContext = struct {
         self.wheel_dy += dy;
         self.wheel_dx += dx;
         self.renderer.request_redraw();
+    }
+
+    // A key sent from inside a build, for the next frame (on_key's would be dropped with the
+    // frame's own).
+    pub fn on_key_next_frame(self: *PaintContext, ev: custom_shell.KeyEvent) void {
+        std.debug.assert(self.later_len <= self.later_keys.len);
+        if (self.later_len < self.later_keys.len) {
+            self.later_keys[self.later_len] = ev;
+            self.later_len += 1;
+        }
+        self.request_redraw();
     }
 
     pub fn on_key(self: *PaintContext, ev: custom_shell.KeyEvent) void {
@@ -2132,6 +2148,8 @@ fn paint_tick_thunk(p: ?*anyopaque) callconv(.c) void {
     // re-arms the linux idle sleep, whose note_poll report predates this round.
     const converge = s.paint_ctx.key_len > 0 or s.paint_ctx.has_drop;
     s.paint_ctx.key_len = 0;
+    for (s.paint_ctx.later_keys[0..s.paint_ctx.later_len]) |ev| s.paint_ctx.on_key(ev);
+    s.paint_ctx.later_len = 0;
     s.paint_ctx.raw_len = 0;
     s.paint_ctx.has_drop = false; // one-shot: the drop was drained in the callback above
     s.paint_ctx.wheel_dy = 0; // per-frame delta; consumer reads it in the callback above

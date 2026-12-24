@@ -169,7 +169,8 @@ pub fn view(f: anytype) ?*Node {
     // A held arrow repeats while the finger stays down.
     if (g.pressed) |i| if (keys[i].repeats) {
         const due = repeats_due(p.now_s - g.held_t0);
-        while (g.repeats < due) : (g.repeats += 1) send(i);
+        // A build has drained this frame's keys already: these reach the next one.
+        while (g.repeats < due) : (g.repeats += 1) p.on_key_next_frame(keys[i].ev);
         p.move();
     };
     p.kbd_riders = @max(p.kbd_riders, HEIGHT);
