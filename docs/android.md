@@ -389,7 +389,15 @@ A focused field below the keyboard scrolls up above it; `zigui.keyboard_inset()`
 how far the keyboard reaches, and controls the app floats on it are declared on every frame
 they show with `zigui.keyboard_riders(h)`, so from the next frame the field is revealed
 above them too. The inset follows the keyboard's own open and close animation frame by frame
-(API 30+), and the loop keeps drawing while it moves.
+(API 30+), and the loop keeps drawing while it moves. `zigui.keyboard_line()` is the window
+y such a popup or field stays above: the keyboard's top less last frame's riders.
+
+While a code editor (a `textarea` with `code_edits`) holds the keyboard, `zigui.code_keys(f)`
+gives a hud the row of code keys that sits flush on it, `zigui.code_keys_height` (44) tall:
+Tab, brackets, quotes and punctuation, and caret arrows that repeat while held. The keys type
+into the editor as the keyboard does, so its pairing rules apply, and a press on the row keeps
+the editor's focus; a drag across scrolls the row. The row rides on the keyboard: float other
+controls above it.
 
 ## Native APIs
 

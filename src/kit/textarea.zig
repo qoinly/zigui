@@ -2464,6 +2464,7 @@ pub fn render(
     if (st.focused) {
         p.text_focus_ctx = st;
         p.text_focus_blur = blur_thunk;
+        if (opts.code_edits) p.code_focus = true;
     }
 
     const caret_before = st.caret;

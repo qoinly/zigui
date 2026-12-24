@@ -424,6 +424,20 @@ pub fn keyboard_riders(h: f32) void {
     p.kbd_riders = @max(p.kbd_riders, h);
 }
 
+// The window y a popup or a focused field must stay above this frame: the soft keyboard's top
+// less what rode on it last frame (keyboard_riders); huge with the keyboard down.
+pub fn keyboard_line() f32 {
+    return frame_ctx.get().paint.kbd_line();
+}
+
+// Android: the row of code keys flush above the soft keyboard while a code editor holds it,
+// for a hud built after the body; null otherwise. It rides on the keyboard
+// (code_keys_height): what else the app floats there goes above it.
+pub fn code_keys(f: *Frame) ?*node.Node {
+    return kit.code_keys.view(f);
+}
+pub const code_keys_height = kit.code_keys.HEIGHT;
+
 pub fn kbd(keys: []const []const u8) *node.Node {
     const fc = frame_ctx.get();
     return kit_nodes.kbd(fc.arena, fc.theme, keys);
@@ -1708,6 +1722,7 @@ test {
     _ = @import("render/layers.zig");
     _ = @import("kit/bottom_sheet.zig");
     _ = @import("kit/motion.zig");
+    _ = @import("kit/code_keys.zig");
     _ = @import("kit/floating_tab_bar.zig");
     _ = @import("window/paint.zig");
     if (builtin.os.tag == .macos) _ = @import("platform/macos/custom_shell.zig");

@@ -569,6 +569,10 @@ pub const PaintContext = struct {
     // Controls the app floats on the keyboard (keyboard_riders): declared during a build,
     // read by the next frame's scrolls, since a HUD declaring them builds after the body.
     kbd_riders: f32 = 0,
+    // A textarea with code_edits holds the focus this frame (the code key row shows for it),
+    // and last frame's, for views built before the editor.
+    code_focus: bool = false,
+    code_focus_last: bool = false,
     kbd_riders_last: f32 = 0,
     // Back navigation: the navigator publishes its stack depth each frame so the
     // Android backend knows whether a Back press should pop (consume it) or

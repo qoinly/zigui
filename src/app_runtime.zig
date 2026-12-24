@@ -737,6 +737,8 @@ fn keyboard_frame_start(pc: *paint.PaintContext, height: f32) void {
     if (kbd <= 0) pc.kbd_scrolled_top = 1e9;
     pc.kbd_riders_last = pc.kbd_riders;
     pc.kbd_riders = 0;
+    pc.code_focus_last = pc.code_focus;
+    pc.code_focus = false;
     // A redraw asked for mid-build is cleared by draw_frame, so a moving keyboard
     // keeps the loop going this way instead.
     if (custom_shell.keyboard_moving()) pc.move();
