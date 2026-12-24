@@ -420,11 +420,17 @@ pub fn androidApk(b: *std.Build, opts: AndroidApkOptions) ?*std.Build.Step {
     };
 
     // One .so per device ABI, assembled into the lib/<abi>/lib<name>.so tree.
+    const objcopy = b.fmt("{s}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objcopy", .{ndk});
     const lib_x86 = android_lib(b, opts, sysroot, "x86_64-linux-android", .x86_64);
     const lib_arm = android_lib(b, opts, sysroot, "aarch64-linux-android", .aarch64);
+    const natives = [_]AndroidNative{
+        android_native(b, opts, objcopy, lib_x86, "x86_64"),
+        android_native(b, opts, objcopy, lib_arm, "arm64-v8a"),
+    };
     const tree = b.addWriteFiles();
-    _ = tree.addCopyFile(lib_x86.getEmittedBin(), b.fmt("lib/x86_64/lib{s}.so", .{opts.name}));
-    _ = tree.addCopyFile(lib_arm.getEmittedBin(), b.fmt("lib/arm64-v8a/lib{s}.so", .{opts.name}));
+    for (natives) |native| {
+        _ = tree.addCopyFile(native.lib, b.fmt("lib/{s}/lib{s}.so", .{ native.abi, opts.name }));
+    }
 
     const zigui_files = b.dependency("zigui", .{
         .target = b.graph.host,
@@ -448,7 +454,7 @@ pub fn androidApk(b: *std.Build, opts: AndroidApkOptions) ?*std.Build.Step {
     const keystore = android_env(b, "ANDROID_DEBUG_KEYSTORE") orelse
         b.fmt("{s}/debug.keystore", .{sdk});
     const app_apk = android_sign(b, build_tools, java_home, keystore, unsigned_apk);
-    const install_apk = android_install(b, opts, app_apk, dex_dir);
+    const install_apk = android_install(b, opts, app_apk, dex_dir, &natives);
     b.getInstallStep().dependOn(install_apk);
 
     // `zig build android` builds the APK; the returned launch step (adb install + am start)
@@ -456,9 +462,8 @@ pub fn androidApk(b: *std.Build, opts: AndroidApkOptions) ?*std.Build.Step {
     const build_step = b.step("android", "Build the Android APK");
     build_step.dependOn(install_apk);
     if (opts.bundle_name.len > 0) {
-        const libs = [_]std.Build.LazyPath{ lib_x86.getEmittedBin(), lib_arm.getEmittedBin() };
         const bundle = android_bundle(b, opts, tools, zigui_files, .{
-            .libs = &libs,
+            .natives = &natives,
             .lib_tree = tree.getDirectory(),
             .dex_dir = dex_dir,
             .ids = linked.ids.?,
@@ -469,13 +474,14 @@ pub fn androidApk(b: *std.Build, opts: AndroidApkOptions) ?*std.Build.Step {
     return android_launch(b, opts, b.fmt("{s}/platform-tools/adb", .{sdk}), app_apk);
 }
 
-// The APK into zig-out/bin, and beside it R8's mapping when shrinking, for retracing a
-// release stack trace.
+// The APK into zig-out/bin, and beside it what turns a release crash into names: R8's mapping
+// when shrinking, and each optimized library's debug info (lib<name>.<abi>.so.dbg).
 fn android_install(
     b: *std.Build,
     opts: AndroidApkOptions,
     app_apk: std.Build.LazyPath,
     dex_dir: std.Build.LazyPath,
+    natives: []const AndroidNative,
 ) *std.Build.Step {
     std.debug.assert(opts.out_name.len > 0);
     std.debug.assert(opts.shrink or opts.pg_confs.len == 0);
@@ -488,6 +494,11 @@ fn android_install(
         const map = dex_dir.path(b, "mapping.txt");
         const install_map = b.addInstallBinFile(map, b.fmt("{s}.mapping.txt", .{stem}));
         install_apk.step.dependOn(&install_map.step);
+    }
+    for (natives) |native| {
+        const symbols = native.symbols orelse continue;
+        const name = b.fmt("lib{s}.{s}.so.dbg", .{ opts.name, native.abi });
+        install_apk.step.dependOn(&b.addInstallBinFile(symbols, name).step);
     }
     return &install_apk.step;
 }
@@ -709,9 +720,41 @@ fn android_link_proto(
     return proto_apk;
 }
 
+// One ABI's library as packed, and its debug info kept apart for the bundle's metadata.
+const AndroidNative = struct {
+    abi: []const u8,
+    lib: std.Build.LazyPath,
+    // The library's DWARF alone (objcopy --only-keep-debug); null in a Debug build, which packs
+    // the library with its debug info in place.
+    symbols: ?std.Build.LazyPath,
+};
+
+// An optimized library is linked with its debug info, then packed stripped, with the debug info
+// split off for Play to symbolize native crashes; the build id ties the two together.
+fn android_native(
+    b: *std.Build,
+    opts: AndroidApkOptions,
+    objcopy: []const u8,
+    lib: *std.Build.Step.Compile,
+    abi: []const u8,
+) AndroidNative {
+    std.debug.assert(abi.len > 0);
+    std.debug.assert(opts.name.len > 0);
+    if (opts.optimize == .debug) {
+        return .{ .abi = abi, .lib = lib.getEmittedBin(), .symbols = null };
+    }
+    const strip = b.addSystemCommand(&.{ objcopy, "--strip-all" });
+    strip.addFileArg(lib.getEmittedBin());
+    const stripped = strip.addOutputFileArg(b.fmt("lib{s}.so", .{opts.name}));
+    const split = b.addSystemCommand(&.{ objcopy, "--only-keep-debug" });
+    split.addFileArg(lib.getEmittedBin());
+    const symbols = split.addOutputFileArg(b.fmt("lib{s}.so.dbg", .{opts.name}));
+    return .{ .abi = abi, .lib = stripped, .symbols = symbols };
+}
+
 const AndroidBundleParts = struct {
-    // Each ABI's library, checked for 16 KB alignment before it is packed.
-    libs: []const std.Build.LazyPath,
+    // Each ABI's library, checked for 16 KB alignment before it is packed, and its symbols.
+    natives: []const AndroidNative,
     // The lib/<abi>/lib<name>.so tree the APK packs.
     lib_tree: std.Build.LazyPath,
     dex_dir: std.Build.LazyPath,
@@ -748,10 +791,10 @@ const bundle_module_script =
 // The jar is found when the step runs, and the step runs on every build (the cache does not see
 // BUNDLETOOL_JAR), so a changed jar needs no reconfigure and the check is never skipped.
 const bundle_build_script =
-    \\set -e; JAVA="$1"; MODULE="$2"; CONFIG="$3"; OUT="$4"
+    \\set -e; JAVA="$1"; MODULE="$2"; CONFIG="$3"; OUT="$4"; shift 4
     \\BT="${BUNDLETOOL_JAR:?set BUNDLETOOL_JAR to bundletool-all-<version>.jar (docs/android.md)}"
     \\rm -f "$OUT"
-    \\"$JAVA" -jar "$BT" build-bundle --modules="$MODULE" --config="$CONFIG" --output="$OUT"
+    \\"$JAVA" -jar "$BT" build-bundle --modules="$MODULE" --config="$CONFIG" --output="$OUT" "$@"
     \\"$JAVA" -jar "$BT" dump config --bundle="$OUT" | grep -q PAGE_ALIGNMENT_16K || {
     \\  echo "the bundle does not ask for 16 KB native library alignment" >&2; exit 1; }
 ;
@@ -768,17 +811,17 @@ fn android_bundle(
     parts: AndroidBundleParts,
 ) *std.Build.Step {
     std.debug.assert(opts.bundle_name.len > 0);
-    std.debug.assert(parts.libs.len > 0);
+    std.debug.assert(parts.natives.len > 0);
     const page_align = b.addExecutable(.{
         .name = "page_align",
         .root_module = b.createModule(.{
             .root_source_file = zigui_files.path("tools/android/page_align.zig"),
             .target = b.graph.host,
-            .optimize = .ReleaseSafe,
+            .optimize = .safe,
         }),
     });
     const align_check = b.addRunArtifact(page_align);
-    for (parts.libs) |lib| align_check.addFileArg(lib);
+    for (parts.natives) |native| align_check.addFileArg(native.lib);
 
     const module = b.addSystemCommand(&.{ "sh", "-c", bundle_module_script, "bundle_module" });
     module.addFileArg(android_link_proto(b, opts, tools, zigui_files, parts.ids)); // $1
@@ -794,6 +837,21 @@ fn android_bundle(
     build_bundle.addFileArg(config); // $3
     const unsigned_aab = build_bundle.addOutputFileArg("unsigned.aab"); // $4
     build_bundle.has_side_effects = true;
+    // Bundle metadata, which Play keeps and does not serve: each library's debug info, which
+    // symbolizes native crashes, and R8's mapping, which deobfuscates Java ones.
+    for (parts.natives) |native| {
+        const symbols = native.symbols orelse continue;
+        build_bundle.addPrefixedFileArg(b.fmt(
+            "--metadata-file=com.android.tools.build.debugsymbols/{s}/lib{s}.so.dbg:",
+            .{ native.abi, opts.name },
+        ), symbols);
+    }
+    if (opts.shrink) {
+        build_bundle.addPrefixedFileArg(
+            "--metadata-file=com.android.tools.build.obfuscation/proguard.map:",
+            parts.dex_dir.path(b, "mapping.txt"),
+        );
+    }
 
     const install = b.addInstallBinFile(unsigned_aab, opts.bundle_name);
     return &install.step;
@@ -944,6 +1002,10 @@ fn android_lib(
     lib.link_z_common_page_size = android_page_size;
     lib.use_llvm = true;
     lib.use_lld = true;
+    // Debug info in every mode (android_native strips the packed copy) and a build id, by which
+    // Play and a crash's tombstone match a library to its symbols.
+    lib.root_module.strip = false;
+    lib.build_id = .sha1;
     return lib;
 }
 

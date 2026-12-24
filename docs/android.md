@@ -15,7 +15,8 @@ on both `arm64-v8a` and `x86_64` device ABIs.
 ## Toolchain
 
 The build shells out to the Android SDK, NDK, and a JDK, located through the
-environment:
+environment. It runs on a Linux host: the NDK's sysroot and `llvm-objcopy` are taken from its
+`prebuilt/linux-x86_64` folder.
 
 | Variable | Required | Meaning |
 |---|---|---|
@@ -80,7 +81,7 @@ common fields (`name`, `manifest`, `package_name`, `out_name`, `activity`, the
 | `source` | required | the app's root Zig source (imports the `zigui` module) |
 | `manifest` | required | the app's `AndroidManifest.xml` |
 | `package_name` | required | the app's `applicationId`, used by `zig build run` |
-| `optimize` | required | the optimize mode; every mode keeps frame pointers, so a release crash's stack walk names its callers (about 53 KB on arm64) |
+| `optimize` | required | the optimize mode; every mode keeps frame pointers (about 53 KB on arm64), so a release crash's stack walk finds its callers; an optimized build packs its libraries stripped and installs each one's debug info beside the APK as `lib<name>.<abi>.so.dbg`, which names them, for example `llvm-symbolizer --obj=lib<name>.<abi>.so.dbg <offset>` (or `ndk-stack -sym` on a folder holding it renamed to `lib<name>.so`) |
 | `activity` | `io.qoinly.zigui.ZiguiActivity` | the launch activity (the shipped shell) |
 | `out_name` | `app.apk` | the installed APK file name under `zig-out/bin` |
 | `bundle_name` | `""` | the Play upload bundle's file name under `zig-out/bin`; set, it registers `zig build android-bundle`, which builds it unsigned (see [Publishing to Google Play](#publishing-to-google-play)) |
@@ -101,7 +102,7 @@ common fields (`name`, `manifest`, `package_name`, `out_name`, `activity`, the
 | `extra_java_dirs` | `&.{}` | directories of the app's own Java package trees, compiled with zigui's (see [App Java and libraries](#app-java-and-libraries)) |
 | `extra_jars` | `&.{}` | prebuilt class jars (a library's `classes.jar`), on javac's classpath and dexed in |
 | `extra_res` | `&.{}` | library resources, each a `zigui.AndroidRes` (`package`, `dir`), linked with an R class per package |
-| `shrink` | `false` | dex with R8 instead of d8, dropping code nothing keeps; installs the R8 mapping beside the APK |
+| `shrink` | `false` | dex with R8 instead of d8, dropping code nothing keeps; installs the R8 mapping beside the APK and puts it in the bundle |
 | `pg_confs` | `&.{}` | the app's R8 rule files; only with `shrink` |
 
 The `include_*` options are the capability opt-in. Each off (the default) means the
@@ -215,6 +216,18 @@ Play takes an Android App Bundle (`.aab`) signed with the app's upload key, not 
 3. lays out the base module (`manifest/`, `dex/`, `lib/<abi>/`, `res/`, `resources.pb`) and runs
    `bundletool build-bundle` with native libraries kept uncompressed on 16 KB boundaries
    (`PAGE_ALIGNMENT_16K`), then fails unless `bundletool dump config` shows that alignment.
+
+The bundle also carries what Play needs to read a crash, as metadata it keeps and does not
+serve to devices, so nothing has to be uploaded by hand:
+
+| Entry | What it is |
+|---|---|
+| `BUNDLE-METADATA/com.android.tools.build.debugsymbols/<abi>/lib<name>.so.dbg` | the library's debug info (`llvm-objcopy --only-keep-debug`), which symbolizes native crashes |
+| `BUNDLE-METADATA/com.android.tools.build.obfuscation/proguard.map` | R8's mapping, with `shrink`, which deobfuscates Java crashes |
+
+An optimized build links each library with its debug info and a build id, then packs a copy
+stripped with `llvm-objcopy --strip-all` from the NDK; the build id ties the packed library to
+its `.dbg`. A Debug build packs the library with its debug info in place and adds no symbols.
 
 It needs `BUNDLETOOL_JAR`, the path to `bundletool-all-<version>.jar` from
 github.com/google/bundletool/releases, read when the step runs (the step runs on every build, so
