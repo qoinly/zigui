@@ -79,6 +79,37 @@ const BackFn = *const fn (ctx: *anyopaque) bool;
 const Back = struct { cb: BackFn, ctx: *anyopaque };
 var g_back: ?Back = null;
 
+// The frame rate this surface asks for while a touch scroll moves (a drag or a coast): the
+// panel's top rate on a high refresh panel, which Android may otherwise keep at 60 for an app
+// that never asks. 0 withdraws the vote. ANativeWindow_setFrameRate is API 30: looked up once,
+// so an older system runs without it.
+const SCROLL_FRAME_RATE: f32 = 120;
+const FRAME_RATE_COMPATIBILITY_DEFAULT: i8 = 0;
+const SetFrameRateFn = *const fn (*native.ANativeWindow, f32, i8) callconv(.c) i32;
+var g_set_frame_rate: ?SetFrameRateFn = null;
+var g_set_frame_rate_looked = false;
+var g_rate_window: ?*native.ANativeWindow = null; // the surface the vote stands on
+var g_rate_high = false;
+
+fn set_frame_rate_fn() ?SetFrameRateFn {
+    if (g_set_frame_rate_looked) return g_set_frame_rate;
+    g_set_frame_rate_looked = true;
+    const lib = std.c.dlopen("libandroid.so", .{ .NOW = true }) orelse return null;
+    const sym = std.c.dlsym(lib, "ANativeWindow_setFrameRate") orelse return null;
+    g_set_frame_rate = @ptrCast(@alignCast(sym));
+    return g_set_frame_rate;
+}
+
+pub fn vote_frame_rate(high: bool) void {
+    const w = g_window orelse return;
+    const surface = w.native orelse return;
+    if (surface == g_rate_window and high == g_rate_high) return;
+    const set = set_frame_rate_fn() orelse return;
+    _ = set(surface, if (high) SCROLL_FRAME_RATE else 0, FRAME_RATE_COMPATIBILITY_DEFAULT);
+    g_rate_window = surface;
+    g_rate_high = high;
+}
+
 pub fn set_window(window: *native.AndroidWindow) void {
     g_window = window;
 }
@@ -90,6 +121,8 @@ pub fn clear_window() void {
     g_touch = null;
     g_touch_sample = null;
     g_back = null;
+    g_rate_window = null; // a new surface starts without the vote
+    g_rate_high = false;
 }
 
 pub fn register_back(cb: BackFn, ctx: *anyopaque) void {

@@ -1506,6 +1506,10 @@ pub const PaintContext = struct {
     // scheduled redraw recorded the picture already on screen.
     pub fn draw_frame(self: *PaintContext, frame: Frame) bool {
         _ = frame;
+        // A finger scrolling, or a coast this frame drew: the panel's top rate while it moves,
+        // withdrawn on the frame the motion ends, before the loop goes idle.
+        const scrolling = self.mouse_inside and !self.touch_pending and self.drag_cb == null;
+        if (touch_input) custom_shell.vote_frame_rate(self.fling_coasting or scrolling);
         field_reach.age();
         const rebuilt = self.atlases_rebuilt();
         const again = !rebuilt and (self.atlases_waiting() or self.atlases_retrying());

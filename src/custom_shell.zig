@@ -311,6 +311,12 @@ pub fn register_touch_sample(cb: TouchSampleFn, ctx: *anyopaque) void {
     if (builtin.abi.isAndroid()) impl.register_touch_sample(cb, ctx);
 }
 
+// Asks for the panel's top frame rate while a touch scroll moves, and withdraws it after
+// (Android 11 and later; elsewhere a no-op).
+pub fn vote_frame_rate(high: bool) void {
+    if (builtin.abi.isAndroid()) impl.vote_frame_rate(high);
+}
+
 // The platform Back button: only Android has one. The handler returns whether it
 // consumed the press (a route was popped); the backend backgrounds the app when
 // it returns false. Desktop Esc flows through the key queue instead, so this is a

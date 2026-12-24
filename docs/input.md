@@ -31,7 +31,10 @@ for the coast and sleeps once it ends. A new press stops a coast, and that press
 nothing and long-presses nothing. From Android 12 (API 31) an end stretches the way
 EdgeEffect's does: a drag past it stretches the content away from that end, the drag back
 unwinds the stretch before the content moves, and letting go or a coast running into the
-end springs it back. Before Android 12 the end is a plain stop.
+end springs it back. Before Android 12 the end is a plain stop. While a finger scrolls or a
+coast runs, the surface asks for a 120 Hz frame rate (ANativeWindow_setFrameRate, Android 11
+and later), so a high refresh panel shows the motion at its top rate, and withdraws the vote
+on the frame the motion ends.
 
 ## Grab
 
