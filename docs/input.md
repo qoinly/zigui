@@ -28,7 +28,10 @@ is fitted over the last 100 ms of the drag, every sample Android batched include
 VelocityTracker does, and the scroll coasts along OverScroller's spline from that velocity
 (50 to 8000 dp/s) until it runs out or reaches the content's end. The frame loop stays awake
 for the coast and sleeps once it ends. A new press stops a coast, and that press clicks
-nothing and long-presses nothing.
+nothing and long-presses nothing. From Android 12 (API 31) an end stretches the way
+EdgeEffect's does: a drag past it stretches the content away from that end, the drag back
+unwinds the stretch before the content moves, and letting go or a coast running into the
+end springs it back. Before Android 12 the end is a plain stop.
 
 ## Grab
 

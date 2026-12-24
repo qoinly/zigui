@@ -273,3 +273,129 @@ test "the tracker keeps at most 100 ms and starts over after a pause" {
     try std.testing.expect(tr.len <= HISTORY);
     try std.testing.expect(tr.t[tr.len - 1] - tr.t[0] <= HORIZON_S + 1e-9);
 }
+
+// Android 12's stretch at a scroll's end, as EdgeEffect has it: pulling past the end stretches
+// the content toward it, and letting go (or a fling that runs into the end) springs it back.
+// `distance` is the pull as a fraction of the scroll's length along the axis, signed: negative
+// at the start, positive at the end, never past 1 either way.
+pub const Edge = struct {
+    distance: f32 = 0,
+    receding: bool = false,
+    // The spring, in points along the axis: where it set off, how fast, and when.
+    from: f32 = 0,
+    velocity: f32 = 0,
+    t0: f64 = 0,
+
+    // EdgeEffect's spring, underdamped, and the stretch intensities.
+    const NATURAL_FREQUENCY: f64 = 24.657;
+    const DAMPING_RATIO: f64 = 0.98;
+    const ABSORB_VELOCITY: f32 = 13; // ON_ABSORB_VELOCITY_ADJUSTMENT
+    const VELOCITY_REST: f64 = 0.01;
+    const VALUE_REST: f64 = 0.001;
+    const LINEAR_INTENSITY: f32 = 0.016;
+    const EXP_INTENSITY: f32 = 0.016;
+    const EXP_REACH: f32 = 0.33; // SCROLL_DIST_AFFECTED_BY_EXP_STRETCH
+
+    pub fn active(self: Edge) bool {
+        return self.distance != 0 or self.receding;
+    }
+
+    // A drag of `delta` points past the end (or back from it), on a scroll `len` points long.
+    // Returns the part of the delta the stretch took; the rest moves the content.
+    pub fn pull(self: *Edge, delta: f32, len: f32) f32 {
+        std.debug.assert(len > 0);
+        std.debug.assert(@abs(self.distance) <= 1);
+        self.receding = false;
+        const before = self.distance;
+        var after = before + delta / len;
+        // Back from a stretch, it unwinds to rest first; it never crosses to the other end.
+        if (before < 0) after = @min(after, 0);
+        if (before > 0) after = @max(after, 0);
+        after = std.math.clamp(after, -1, 1);
+        self.distance = after;
+        return (after - before) * len;
+    }
+
+    // The finger let go of a stretch: it springs back from where it is.
+    pub fn release(self: *Edge, len: f32, now: f64) void {
+        std.debug.assert(len > 0);
+        if (self.distance == 0 or self.receding) return;
+        self.recede(self.distance * len, 0, now);
+    }
+
+    // A fling ran into the end at `v` points per second (signed toward that end).
+    pub fn absorb(self: *Edge, v: f32, now: f64) void {
+        self.recede(0, v * ABSORB_VELOCITY, now); // from the end itself, where the coast stopped
+    }
+
+    fn recede(self: *Edge, from: f32, velocity: f32, now: f64) void {
+        self.receding = true;
+        self.from = from;
+        self.velocity = velocity;
+        self.t0 = now;
+    }
+
+    // Advances the spring to `now`; the stretch rests at 0 once the spring has settled.
+    pub fn step(self: *Edge, len: f32, now: f64) void {
+        std.debug.assert(len > 0);
+        if (!self.receding) return;
+        const t = @max(0, now - self.t0);
+        const wn = NATURAL_FREQUENCY;
+        const z = DAMPING_RATIO;
+        const wd = wn * @sqrt(1 - z * z);
+        const a: f64 = self.from;
+        const bc = (z * wn * a + self.velocity) / wd;
+        const decay = @exp(-z * wn * t);
+        const disp = decay * (a * @cos(wd * t) + bc * @sin(wd * t));
+        const cos_k = bc * wd - z * wn * a;
+        const sin_k = a * wd + z * wn * bc;
+        const vel = decay * (cos_k * @cos(wd * t) - sin_k * @sin(wd * t));
+        // At rest, or past it (an underdamped spring crosses 0 once): the stretch is gone.
+        const sign: f64 = if (a != 0) std.math.sign(a) else std.math.sign(self.velocity);
+        const crossed = t > 0 and disp * sign < 0;
+        const settled = @abs(vel) < VELOCITY_REST * len and @abs(disp) < VALUE_REST * len;
+        if (crossed or settled or t > 2) {
+            self.distance = 0;
+            self.receding = false;
+            return;
+        }
+        self.distance = @floatCast(std.math.clamp(disp / len, -1, 1));
+    }
+
+    // How far the content stretches, as a fraction of the scroll's length (dampStretchVector).
+    pub fn stretch(self: Edge) f32 {
+        const over = @abs(self.distance);
+        const linear = LINEAR_INTENSITY * over;
+        const exp = EXP_INTENSITY * (1 - @exp(-over * (std.math.e / EXP_REACH)));
+        return linear + exp;
+    }
+};
+
+test "a pull past the end stretches, unwinds before the content moves back, and never past 1" {
+    var e: Edge = .{};
+    try std.testing.expectEqual(@as(f32, 100), e.pull(100, 1000));
+    try std.testing.expectApproxEqAbs(@as(f32, 0.1), e.distance, 1e-6);
+    // Back the other way: the stretch takes it until it is at rest, the rest is left over.
+    try std.testing.expectApproxEqAbs(@as(f32, -100), e.pull(-300, 1000), 1e-3);
+    try std.testing.expectEqual(@as(f32, 0), e.distance);
+    _ = e.pull(5000, 1000);
+    try std.testing.expectEqual(@as(f32, 1), e.distance);
+    // EdgeEffect's intensity at a full pull: 0.016 + 0.016 * (1 - e^(-e / 0.33)).
+    try std.testing.expectApproxEqAbs(@as(f32, 0.031996), e.stretch(), 1e-5);
+}
+
+test "let go, the stretch springs back to rest; a fling into the end stretches then settles" {
+    var e: Edge = .{};
+    _ = e.pull(200, 1000);
+    e.release(1000, 1);
+    e.step(1000, 1.05);
+    try std.testing.expect(e.distance > 0 and e.distance < 0.2);
+    e.step(1000, 1.6);
+    try std.testing.expect(!e.active());
+    var f: Edge = .{};
+    f.absorb(3000, 0);
+    f.step(1000, 0.02);
+    try std.testing.expect(f.distance > 0);
+    f.step(1000, 2.5);
+    try std.testing.expect(!f.active());
+}
