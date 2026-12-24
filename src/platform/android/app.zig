@@ -183,7 +183,7 @@ fn notify_lost() void {
 fn on_window_resized(activity: *Activity, window: *Window) callconv(.c) void {
     _ = activity;
     _ = window;
-    forget_display_extent();
+    forget_display_extent(true);
     display_link.wake(); // an idle vsync chain would otherwise leave the old frame stretched
     notify_resized();
 }
@@ -192,14 +192,17 @@ fn on_window_resized(activity: *Activity, window: *Window) callconv(.c) void {
 // the cache alone can never see a resize. Rotation recovers anyway (present reports the
 // swapchain suboptimal), folding or unfolding a foldable does not: drop the cache so the
 // live window size is read, differs, and the swapchain is rebuilt at the new size.
-fn forget_display_extent() void {
+fn forget_display_extent(settle: bool) void {
     g_window.disp_w = 0;
     g_window.disp_h = 0;
-    g_window.settle = SETTLE_FRAMES;
+    if (settle) g_window.settle = SETTLE_FRAMES;
 }
 
-// About half a second of frames after a resize in which the caps are read again.
-const SETTLE_FRAMES: u32 = 30;
+var g_rect_size: [2]i32 = .{ 0, 0 }; // the content rect's size, last reported
+
+// Frames after a resize in which the caps are read again: an emulated turn reports them two
+// frames late; ten leave room for a slower driver.
+const SETTLE_FRAMES: u32 = 10;
 
 // A frame was laid out at another size than the swapchain now has: build it again.
 pub fn request_relayout() void {
@@ -228,7 +231,12 @@ fn on_content_rect_changed(activity: *Activity, rect: *const native.ARect) callc
     std.debug.assert(rect.right >= rect.left);
     std.debug.assert(rect.bottom >= rect.top);
     refresh_insets();
-    forget_display_extent();
+    // The bars showing or hiding move the content rect without resizing the window: the
+    // renderer reads the caps once, and watches them for a while only when the size moved.
+    const size = [2]i32{ rect.right - rect.left, rect.bottom - rect.top };
+    const moved = size[0] != g_rect_size[0] or size[1] != g_rect_size[1];
+    g_rect_size = size;
+    forget_display_extent(moved);
     display_link.wake_any(); // an idle-paused loop lays out the new insets now
     notify_resized();
 }

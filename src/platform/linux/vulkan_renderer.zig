@@ -1129,33 +1129,65 @@ pub const Renderer = struct {
     // swapchain's is not drawn: the layout runs again first, so a turn never shows the old
     // layout squeezed into the new window. True: skip this frame.
     fn follow_android_window(self: *Renderer) bool {
-        var rebuild = backend.extent_unknown(self.win);
-        if (!rebuild and backend.take_settle(self.win)) {
+        const unknown = backend.extent_unknown(self.win);
+        const settling = backend.take_settle(self.win);
+        if (unknown or settling) {
             var caps: vk.SurfaceCapabilitiesKHR = undefined;
             const rc = self.ifns.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
                 self.physical_device.?,
                 self.surface,
                 &caps,
             );
-            if (rc == vk.SUCCESS) {
-                const ce = self.surface_extent(caps);
-                const moved = ce.width != self.logical_extent.width or
-                    ce.height != self.logical_extent.height;
-                rebuild = moved or caps.current_transform != self.transform;
+            // Unread caps rebuild anyway when the extent is unknown: nothing else would.
+            const ce = if (rc == vk.SUCCESS) self.surface_extent(caps) else self.logical_extent;
+            const t = if (rc == vk.SUCCESS) caps.current_transform else self.transform;
+            const stale = rc != vk.SUCCESS and unknown;
+            if (stale or swapchain_moved(self.logical_extent, self.transform, ce, t)) {
+                self.recreate_swapchain() catch {
+                    backend.request_relayout(self.win); // try again next frame
+                    return true;
+                };
+                self.dirty = true;
+            } else if (unknown) {
+                // The bars moved, the surface did not: the same extent goes back to layout. A
+                // window whose own size does not fit the swapchain has turned and the caps
+                // have not caught up: they are read again next frame instead.
+                const raw = backend.raw_window_px(self.win);
+                const fits = window_fits(raw, self.logical_extent, self.transform);
+                if (fits or !settling)
+                    backend.publish_logical_extent(self.win, self.logical_extent);
             }
         }
-        if (rebuild) {
-            self.recreate_swapchain() catch return true;
-            self.dirty = true;
-        }
         const laid = backend.laid_out_px(self.win);
-        const same = laid[0] == self.logical_extent.width and laid[1] == self.logical_extent.height;
-        if (same or self.skipped_layouts >= 2) {
-            self.skipped_layouts = 0;
+        if (!skip_stale_layout(laid, self.logical_extent, &self.skipped_layouts)) return false;
+        backend.request_relayout(self.win);
+        return true;
+    }
+
+    const SKIPS_MAX: u8 = 4;
+
+    // Whether a window `raw` pixels in its own terms matches a swapchain at `logical` with
+    // transform `t` (a turned one may report its size either way round).
+    fn window_fits(raw: [2]u32, logical: vk.Extent2D, t: u32) bool {
+        if (raw[0] == logical.width and raw[1] == logical.height) return true;
+        return is_rotated(t) and raw[0] == logical.height and raw[1] == logical.width;
+    }
+
+    // Whether caps reporting `ce` and `t` call for a new swapchain over one built at `built`.
+    fn swapchain_moved(built: vk.Extent2D, built_t: u32, ce: vk.Extent2D, t: u32) bool {
+        return ce.width != built.width or ce.height != built.height or t != built_t;
+    }
+
+    // Whether a frame laid out at `laid` pixels must wait for a layout at the swapchain's
+    // `logical` size: a few frames in a row at most (`skipped` counts them; an emulated turn's
+    // caps come three frames late), so a frame always comes.
+    fn skip_stale_layout(laid: [2]u32, logical: vk.Extent2D, skipped: *u8) bool {
+        const same = laid[0] == logical.width and laid[1] == logical.height;
+        if (same or skipped.* >= SKIPS_MAX) {
+            skipped.* = 0;
             return false;
         }
-        self.skipped_layouts += 1; // at most twice in a row, so a frame always comes
-        backend.request_relayout(self.win);
+        skipped.* += 1;
         return true;
     }
 
@@ -4253,4 +4285,45 @@ test "a renderer past the live table fails to start, and the next after a free s
     try std.testing.expectEqual(@as(?u64, null), take_generation());
     drop_generation(taken[n - 1]);
     taken[n - 1] = take_generation().?; // a slot given back is taken again
+}
+
+test "android_extent keeps the caps unless the window really took another size" {
+    var caps = std.mem.zeroes(vk.SurfaceCapabilitiesKHR);
+    caps.current_extent = .{ .width = 1080, .height = 2400 };
+    caps.min_image_extent = .{ .width = 1, .height = 1 };
+    caps.max_image_extent = .{ .width = 4096, .height = 4096 };
+    const E = vk.Extent2D;
+    const eq = struct {
+        fn f(a: E, b: E) bool {
+            return a.width == b.width and a.height == b.height;
+        }
+    }.f;
+    const tall = E{ .width = 1080, .height = 2400 };
+    try std.testing.expect(eq(Renderer.android_extent(caps, .{ 1080, 2400 }), tall));
+    // A rotated swapchain transposes the window: the caps are right.
+    try std.testing.expect(eq(Renderer.android_extent(caps, .{ 2400, 1080 }), tall));
+    // A fold the caps have not caught up with: the window's size.
+    const unfolded = E{ .width = 2208, .height = 1840 };
+    try std.testing.expect(eq(Renderer.android_extent(caps, .{ 2208, 1840 }), unfolded));
+    // Out of the surface's range: the caps.
+    try std.testing.expect(eq(Renderer.android_extent(caps, .{ 5000, 1840 }), tall));
+}
+
+test "a frame laid out at another size waits a few frames at most for the layout" {
+    var skipped: u8 = 0;
+    const logical = vk.Extent2D{ .width = 1080, .height = 2400 };
+    try std.testing.expect(!Renderer.skip_stale_layout(.{ 1080, 2400 }, logical, &skipped));
+    for (0..Renderer.SKIPS_MAX) |_| {
+        try std.testing.expect(Renderer.skip_stale_layout(.{ 2400, 1080 }, logical, &skipped));
+    }
+    // Then it is drawn anyway.
+    try std.testing.expect(!Renderer.skip_stale_layout(.{ 2400, 1080 }, logical, &skipped));
+    try std.testing.expectEqual(@as(u8, 0), skipped);
+    const T = vk.SURFACE_TRANSFORM_ROTATE_90_BIT_KHR;
+    try std.testing.expect(!Renderer.swapchain_moved(logical, T, logical, T));
+    try std.testing.expect(Renderer.swapchain_moved(logical, 1, logical, T));
+    // A window turned before its caps: its size does not fit the unturned swapchain.
+    try std.testing.expect(!Renderer.window_fits(.{ 2400, 1080 }, logical, 1));
+    try std.testing.expect(Renderer.window_fits(.{ 2400, 1080 }, logical, T));
+    try std.testing.expect(Renderer.window_fits(.{ 1080, 2400 }, logical, 1));
 }
