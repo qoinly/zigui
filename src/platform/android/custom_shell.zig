@@ -60,7 +60,7 @@ var g_touch: ?TouchMove = null;
 
 // Every finger sample, with its event time, for the fling's velocity: the moves Android batched
 // into one event come through one by one here, oldest first. Cleared on surface loss.
-pub const TouchPhase = enum { down, move, up, cancel };
+pub const TouchPhase = enum { down, move, up, cancel, pointer };
 const TouchSampleFn = *const fn (ctx: *anyopaque, phase: TouchPhase, t: f64, x: f32, y: f32) void;
 const TouchSample = struct { cb: TouchSampleFn, ctx: *anyopaque };
 var g_touch_sample: ?TouchSample = null;
@@ -79,10 +79,10 @@ const BackFn = *const fn (ctx: *anyopaque) bool;
 const Back = struct { cb: BackFn, ctx: *anyopaque };
 var g_back: ?Back = null;
 
-// The frame rate this surface asks for while a touch scroll moves (a drag or a coast): the
-// panel's top rate on a high refresh panel, which Android may otherwise keep at 60 for an app
-// that never asks. 0 withdraws the vote. ANativeWindow_setFrameRate is API 30: looked up once,
-// so an older system runs without it.
+// The frame rate this surface asks for while a touch scroll moves (a drag, a coast, an end
+// springing back): 120, which a high refresh panel shows at its 120 Hz and Android may otherwise
+// hold at 60 for an app that never asks. 0 withdraws the vote.
+// ANativeWindow_setFrameRate is API 30: looked up once, so an older system runs without it.
 const SCROLL_FRAME_RATE: f32 = 120;
 const FRAME_RATE_COMPATIBILITY_DEFAULT: i8 = 0;
 const SetFrameRateFn = *const fn (*native.ANativeWindow, f32, i8) callconv(.c) i32;
@@ -108,6 +108,25 @@ pub fn vote_frame_rate(high: bool) void {
     _ = set(surface, if (high) SCROLL_FRAME_RATE else 0, FRAME_RATE_COMPATIBILITY_DEFAULT);
     g_rate_window = surface;
     g_rate_high = high;
+}
+
+// The system's API level (Build.VERSION.SDK_INT), read once from the property it comes from.
+extern "c" fn __system_property_get(name: [*:0]const u8, value: [*]u8) c_int;
+var g_sdk: ?i32 = null;
+
+fn sdk_level() i32 {
+    if (g_sdk) |v| return v;
+    var buf: [92]u8 = undefined; // PROP_VALUE_MAX
+    const n = __system_property_get("ro.build.version.sdk", &buf);
+    const len: usize = if (n > 0) @intCast(@min(n, buf.len)) else 0;
+    const v = std.fmt.parseInt(i32, buf[0..len], 10) catch 0;
+    g_sdk = v;
+    return v;
+}
+
+// Android 12 (API 31) stretches a scroll's end; before it the end is a plain stop.
+pub fn edge_stretch() bool {
+    return sdk_level() >= 31;
 }
 
 pub fn set_window(window: *native.AndroidWindow) void {

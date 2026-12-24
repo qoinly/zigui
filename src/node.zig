@@ -1154,7 +1154,7 @@ fn scroll_overscroll(y: f32, max_y: f32) f32 {
 
 // Android scroll feel, as its own lists have it: the finger drags the content, and on release
 // it coasts on the drag's velocity along OverScroller's spline (fling.zig), stopping at the
-// content's end. A new press stops a coast. `axis` is 0 for x, 1 for y; `delta` is
+// content's end. A press on the scroll stops its coast. `axis` is 0 for x, 1 for y; `delta` is
 // this frame's drag along it. The coast keeps the frame loop awake until it ends.
 fn scroll_step_android(
     p: *paint.PaintContext,
@@ -1168,12 +1168,15 @@ fn scroll_step_android(
     std.debug.assert(max >= 0);
     std.debug.assert(!std.math.isNan(pos.*));
     const len = view[2 + @as(usize, axis)];
-    const stretchy = len > 0 and android_stretch();
+    const stretchy = len > 0 and p.stretch_ends;
     if (p.pointer_over(view[0], view[1], view[2], view[3])) {
         st.fling.active = false; // the finger caught it
         if (delta != 0) {
             st.dragged = true;
             st.drag_seq = p.touch_seq;
+            // Drawn after any scroll it sits in, the innermost dragged scroll is the last to
+            // write: it is the one the release flings.
+            p.touch_owner = @intFromPtr(st);
         }
         var d = delta;
         // A stretch takes the drag first: further out, or back to rest before the content moves.
@@ -1186,11 +1189,17 @@ fn scroll_step_android(
     if (stretchy) st.edge.release(len, p.now_s);
     if (st.dragged and p.release_seq == st.drag_seq) {
         st.dragged = false;
-        st.fling = fling_mod.start(pos.*, -p.release_v[axis], p.now_s);
+        // One velocity per touch: the scroll it belongs to takes it, the ones around it stay.
+        if (p.touch_owner == @intFromPtr(st)) {
+            p.touch_owner = 0;
+            st.fling = fling_mod.start(pos.*, -p.release_v[axis], p.now_s);
+        }
     }
-    // A press since the coast set off caught it, even a tap too quick to be seen over the
-    // scroll on a frame of its own.
-    if (st.fling.active and p.touch_seq != st.drag_seq) st.fling.active = false;
+    // A press on this scroll since its coast set off caught it, even a tap too quick to be
+    // seen over it on a frame of its own. A press elsewhere leaves it coasting.
+    if (st.fling.active and p.touch_seq != st.drag_seq and p.caught == @intFromPtr(st)) {
+        st.fling.active = false;
+    }
     if (st.fling.active) {
         const step = fling_mod.at(st.fling, p.now_s);
         pos.* = std.math.clamp(step.pos, 0, max);
@@ -1202,32 +1211,18 @@ fn scroll_step_android(
             if (stretchy and !step.done) st.edge.absorb(step.velocity, p.now_s);
         } else {
             p.animating = true;
-            p.fling_coasting = true;
         }
     }
     if (stretchy and st.edge.active()) {
         st.edge.step(len, p.now_s);
-        if (st.edge.active()) p.animating = true;
+        if (st.edge.active()) {
+            p.animating = true;
+            p.scroll_settling = true;
+        }
     }
     pos.* = std.math.clamp(pos.*, 0, max);
-    std.debug.assert(pos.* >= 0 and pos.* <= max);
-}
-
-// The stretch at a scroll's end is Android 12's (API 31) edge effect; before it, the end is a
-// plain stop. Read once from the system property the platform's Build.VERSION.SDK_INT comes from.
-extern "c" fn __system_property_get(name: [*:0]const u8, value: [*]u8) c_int;
-var g_android_sdk: ?i32 = null;
-fn android_stretch() bool {
-    comptime std.debug.assert(builtin.abi.isAndroid());
-    const sdk = g_android_sdk orelse blk: {
-        var buf: [92]u8 = undefined; // PROP_VALUE_MAX
-        const n = __system_property_get("ro.build.version.sdk", &buf);
-        const len: usize = if (n > 0) @intCast(@min(n, buf.len)) else 0;
-        const v = std.fmt.parseInt(i32, buf[0..len], 10) catch 0;
-        g_android_sdk = v;
-        break :blk v;
-    };
-    return sdk >= 31;
+    std.debug.assert(pos.* >= 0);
+    std.debug.assert(pos.* <= max);
 }
 
 // A scroll's content pulled past its end stretches away from that end: the start's stretch
@@ -1254,7 +1249,8 @@ fn stretch_since(
     scale: f32,
     from: [3]usize,
 ) void {
-    std.debug.assert(scale >= 1 and scale < 2);
+    std.debug.assert(scale >= 1);
+    std.debug.assert(scale < 2);
     const i: usize = axis;
     const S = struct {
         fn pos(v: f32, a: f32, k: f32) f32 {
@@ -1265,26 +1261,41 @@ fn stretch_since(
             r[ax + 2] *= k;
         }
     };
+    // Clips stretch with what they clip, so content clipped inside the scroll stays inside its
+    // clip (the no-clip sentinel only grows, which is harmless).
     for (b.prims.items[from[0]..]) |*pr| switch (pr.*) {
-        .quad => |*q| S.rect(&q.bounds, i, anchor, scale),
-        .ring_chart => |*r| S.rect(&r.bounds, i, anchor, scale),
-        .frame => |*f| S.rect(&f.bounds, i, anchor, scale),
+        .quad => |*q| {
+            S.rect(&q.bounds, i, anchor, scale);
+            S.rect(&q.clip_bounds, i, anchor, scale);
+        },
+        .ring_chart => |*r| {
+            S.rect(&r.bounds, i, anchor, scale);
+            S.rect(&r.clip_bounds, i, anchor, scale);
+        },
+        .frame => |*f| {
+            S.rect(&f.bounds, i, anchor, scale);
+            S.rect(&f.clip_bounds, i, anchor, scale);
+        },
         .polyline => |*l| {
             l.pos_a[i] = S.pos(l.pos_a[i], anchor, scale);
             l.pos_b[i] = S.pos(l.pos_b[i], anchor, scale);
+            S.rect(&l.clip_bounds, i, anchor, scale);
         },
         .line_segment => |*l| {
             l.pos_a[i] = S.pos(l.pos_a[i], anchor, scale);
             l.pos_b[i] = S.pos(l.pos_b[i], anchor, scale);
+            S.rect(&l.clip_bounds, i, anchor, scale);
         },
     };
     for (b.sprites.items[from[1]..]) |*sp| {
         sp.position[i] = S.pos(sp.position[i], anchor, scale);
         sp.size[i] *= scale;
+        S.rect(&sp.clip_bounds, i, anchor, scale);
     }
     for (b.color_sprites.items[from[2]..]) |*sp| {
         sp.position[i] = S.pos(sp.position[i], anchor, scale);
         sp.size[i] *= scale;
+        S.rect(&sp.clip_bounds, i, anchor, scale);
     }
 }
 
@@ -1620,12 +1631,16 @@ fn draw_scroll(
     const prim0 = b.prims.items.len;
     const spr0 = b.sprites.items.len;
     const cspr0 = b.color_sprites.items.len;
+    const hit0 = if (pc) |p| p.hitboxes.items.len else 0; // the content's own hitboxes
     const prev_clip = if (pc) |p| p.push_hit_clip(view) else null;
     const prev_cull = cull_push(view);
     for (n.children) |child| try draw_tree(b, eng, theme, child, depth + 1, ox, oy - st.y, pc);
     g_cull = prev_cull;
     if (pc) |p| p.pop_hit_clip(prev_clip);
-    if (comptime builtin.abi.isAndroid()) draw_stretch(b, st, 1, view, .{ prim0, spr0, cspr0 });
+    if (comptime builtin.abi.isAndroid()) {
+        draw_stretch(b, st, 1, view, .{ prim0, spr0, cspr0 });
+        if (pc) |p| if (st.fling.active) p.note_coast(view, @intFromPtr(st), hit0);
+    }
     for (b.prims.items[prim0..]) |*p| switch (p.*) {
         inline else => |*v| {
             v.clip_bounds = clip_isect(v.clip_bounds, view);
@@ -1687,12 +1702,16 @@ fn draw_hscroll(
     const prim0 = b.prims.items.len;
     const spr0 = b.sprites.items.len;
     const cspr0 = b.color_sprites.items.len;
+    const hit0 = if (pc) |p| p.hitboxes.items.len else 0; // the content's own hitboxes
     const prev_clip = if (pc) |p| p.push_hit_clip(view) else null;
     const prev_cull = cull_push(view);
     for (n.children) |child| try draw_tree(b, eng, theme, child, depth + 1, ox - st.x, oy, pc);
     g_cull = prev_cull;
     if (pc) |p| p.pop_hit_clip(prev_clip);
-    if (comptime builtin.abi.isAndroid()) draw_stretch(b, st, 0, view, .{ prim0, spr0, cspr0 });
+    if (comptime builtin.abi.isAndroid()) {
+        draw_stretch(b, st, 0, view, .{ prim0, spr0, cspr0 });
+        if (pc) |p| if (st.fling.active) p.note_coast(view, @intFromPtr(st), hit0);
+    }
     for (b.prims.items[prim0..]) |*p| switch (p.*) {
         inline else => |*v| {
             v.clip_bounds = clip_isect(v.clip_bounds, view);

@@ -106,12 +106,15 @@ fn sample(phase: custom_shell.TouchPhase, t: f64, x: f32, y: f32) void {
 }
 
 // The moves Android batched into this event since the last one, oldest first: the fling's
-// velocity reads them all, as VelocityTracker does, not just the newest.
+// velocity reads them, as VelocityTracker does, not just the newest; past HISTORY_MAX, the
+// newest of them, which are the ones the velocity is read from.
 const HISTORY_MAX: usize = 64;
 fn sample_history(event: *native.AInputEvent, scale: f32) void {
     std.debug.assert(scale >= 1);
-    const n = @min(native.AMotionEvent_getHistorySize(event), HISTORY_MAX);
-    for (0..n) |h| {
+    const n = native.AMotionEvent_getHistorySize(event);
+    const first = n -| HISTORY_MAX;
+    std.debug.assert(n - first <= HISTORY_MAX);
+    for (first..n) |h| {
         const ht = seconds(native.AMotionEvent_getHistoricalEventTime(event, h));
         const hx = native.AMotionEvent_getHistoricalX(event, 0, h) / scale;
         const hy = native.AMotionEvent_getHistoricalY(event, 0, h) / scale;
@@ -157,7 +160,11 @@ fn dispatch(event: *native.AInputEvent) bool {
         native.AMOTION_EVENT_ACTION_HOVER_MOVE,
         => return a11y.hover(x, y, false),
         native.AMOTION_EVENT_ACTION_HOVER_EXIT => return a11y.hover(x, y, true),
-        else => return false, // POINTER_DOWN/UP (multi-touch) has no single-pointer map
+        native.AMOTION_EVENT_ACTION_POINTER_DOWN, native.AMOTION_EVENT_ACTION_POINTER_UP => {
+            sample(.pointer, t, x, y);
+            return false; // no single-pointer map otherwise
+        },
+        else => return false,
     }
     return true;
 }

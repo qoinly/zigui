@@ -27,14 +27,16 @@ On Android a release flings the way Android's own lists do (`src/fling.zig`): th
 is fitted over the last 100 ms of the drag, every sample Android batched included, as its
 VelocityTracker does, and the scroll coasts along OverScroller's spline from that velocity
 (50 to 8000 dp/s) until it runs out or reaches the content's end. The frame loop stays awake
-for the coast and sleeps once it ends. A new press stops a coast, and that press clicks
-nothing and long-presses nothing. From Android 12 (API 31) an end stretches the way
-EdgeEffect's does: a drag past it stretches the content away from that end, the drag back
-unwinds the stretch before the content moves, and letting go or a coast running into the
-end springs it back. Before Android 12 the end is a plain stop. While a finger scrolls or a
-coast runs, the surface asks for a 120 Hz frame rate (ANativeWindow_setFrameRate, Android 11
-and later), so a high refresh panel shows the motion at its top rate, and withdraws the vote
-on the frame the motion ends.
+for the coast and sleeps once it ends. A press on the coasting scroll stops it, and that press
+clicks nothing and long-presses nothing; a press anywhere else (a toolbar button) clicks as
+usual and the coast runs on. One release flings one scroll: the innermost one it dragged.
+From Android 12 (API 31) an end stretches the way EdgeEffect's does: a drag past it
+stretches the content away from that end, the drag back unwinds the stretch before the
+content moves, and letting go or a coast running into the end springs it back. Before
+Android 12 the end is a plain stop. While a finger scrolls, a
+coast runs or an end springs back, the surface asks for 120 Hz (ANativeWindow_setFrameRate,
+Android 11 and later), which a 120 Hz panel then runs at, and withdraws the vote on the frame
+the motion ends.
 
 ## Grab
 

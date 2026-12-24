@@ -53,7 +53,8 @@ const SPLINE_POSITION: [SAMPLES + 1]f32 = blk: {
 };
 
 comptime {
-    std.debug.assert(SPLINE_POSITION[0] >= 0 and SPLINE_POSITION[0] < 1e-4); // bisected, not exact
+    std.debug.assert(SPLINE_POSITION[0] >= 0);
+    std.debug.assert(SPLINE_POSITION[0] < 1e-4); // bisected, not exact
     std.debug.assert(SPLINE_POSITION[SAMPLES] == 1);
     for (1..SAMPLES + 1) |i| std.debug.assert(SPLINE_POSITION[i] >= SPLINE_POSITION[i - 1]);
 }
@@ -162,7 +163,8 @@ pub fn start(from: f32, velocity: f32, now: f64) Fling {
     const duration = @exp(l / decel_minus_one);
     const reach = @exp(DECELERATION_RATE / decel_minus_one * l);
     const distance = SCROLL_FRICTION * PHYSICAL_COEFF * reach;
-    std.debug.assert(duration > 0 and duration < 10); // seconds, even at the maximum velocity
+    std.debug.assert(duration > 0);
+    std.debug.assert(duration < 10); // seconds, even at the maximum velocity
     std.debug.assert(distance > 0);
     return .{
         .active = true,

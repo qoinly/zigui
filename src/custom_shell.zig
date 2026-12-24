@@ -299,7 +299,7 @@ pub fn register_touch_move(cb: TouchMoveFn, ctx: *anyopaque) void {
 pub const TouchPhase = if (builtin.abi.isAndroid())
     impl.TouchPhase
 else
-    enum { down, move, up, cancel };
+    enum { down, move, up, cancel, pointer };
 pub const TouchSampleFn = *const fn (
     ctx: *anyopaque,
     phase: TouchPhase,
@@ -311,7 +311,12 @@ pub fn register_touch_sample(cb: TouchSampleFn, ctx: *anyopaque) void {
     if (builtin.abi.isAndroid()) impl.register_touch_sample(cb, ctx);
 }
 
-// Asks for the panel's top frame rate while a touch scroll moves, and withdraws it after
+// Whether a scroll's end stretches as Android 12's (API 31) do; false elsewhere and before it.
+pub fn edge_stretch() bool {
+    return if (builtin.abi.isAndroid()) impl.edge_stretch() else false;
+}
+
+// Asks for 120 Hz while a touch scroll moves, and withdraws it after
 // (Android 11 and later; elsewhere a no-op).
 pub fn vote_frame_rate(high: bool) void {
     if (builtin.abi.isAndroid()) impl.vote_frame_rate(high);

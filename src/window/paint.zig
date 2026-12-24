@@ -106,6 +106,49 @@ test "a second window counts from the first one's base, so its clock never start
     try std.testing.expect(second_now >= first_now);
 }
 
+// Scrolls coasting at once that a press can catch: far more than a screen holds.
+const COAST_MAX = 8;
+
+// A scroll that coasted on a frame: where it is and which hitboxes its content added.
+const Coast = struct { view: [4]f32, owner: usize, hit0: usize, hit1: usize };
+
+fn top_hitbox_index(hitboxes: []const HitBox, x: f32, y: f32) ?usize {
+    var i: usize = hitboxes.len;
+    while (i > 0) {
+        i -= 1;
+        const hb = hitboxes[i];
+        if (x >= hb.x and x < hb.x + hb.w and y >= hb.y and y < hb.y + hb.h) return i;
+    }
+    return null;
+}
+
+// Which coasting scroll a press catches, given the index of the topmost hitbox under it.
+fn coast_caught(coasts: []const Coast, top: ?usize, x: f32, y: f32) usize {
+    std.debug.assert(coasts.len <= COAST_MAX);
+    var i: usize = coasts.len;
+    while (i > 0) { // the innermost coasting scroll was drawn last
+        i -= 1;
+        const c = coasts[i];
+        const v = c.view;
+        if (x < v[0] or x >= v[0] + v[2] or y < v[1] or y >= v[1] + v[3]) continue;
+        const on_content = if (top) |t| t >= c.hit0 and t < c.hit1 else true;
+        return if (on_content) c.owner else 0;
+    }
+    return 0;
+}
+
+test "a press catches a coast only on the scroll's own content, and none once it ended" {
+    // A list (hitboxes 2..5) coasting under a tab bar drawn after it (hitbox 6).
+    const list = [_]Coast{.{ .view = .{ 0, 100, 400, 600 }, .owner = 1, .hit0 = 2, .hit1 = 6 }};
+    try std.testing.expectEqual(@as(usize, 1), coast_caught(&list, 3, 200, 300));
+    try std.testing.expectEqual(@as(usize, 1), coast_caught(&list, null, 200, 300));
+    // The tab bar over the list, and the toolbar above it, click as usual.
+    try std.testing.expectEqual(@as(usize, 0), coast_caught(&list, 6, 200, 650));
+    try std.testing.expectEqual(@as(usize, 0), coast_caught(&list, 0, 200, 50));
+    // The frame the coast ended on recorded no coasting scroll: the next press clicks.
+    try std.testing.expectEqual(@as(usize, 0), coast_caught(list[0..0], 3, 200, 300));
+}
+
 // Per-frame key queue depth. Generous for human typing + key-repeat between two
 // vsync ticks; excess is dropped (a stuck flood, not real input).
 pub const MAX_KEY_EVENTS = 32;
@@ -354,16 +397,20 @@ pub const PaintContext = struct {
     touch_t0: f64 = 0,
     touch_long_checked: bool = false,
     touch_long_fired: bool = false,
-    // Android's fling (fling.zig): the finger's samples, which touch each one is (a scroll that
-    // was dragged by it claims the release's velocity once), and whether a scroll coasted on
-    // the last frame, so a press that catches a coast stops it without clicking.
+    // Android's fling (fling.zig): the finger's samples, which touch each one is, the scroll
+    // that claims the release's velocity (the innermost one the touch dragged), and the scrolls
+    // that coasted on the last frame drawn, so a press on one stops it without clicking.
     touch_tracker: fling.Tracker = .{},
     touch_seq: u32 = 0,
     release_seq: u32 = 0,
     release_v: [2]f32 = .{ 0, 0 },
-    fling_coasting: bool = false, // set by a scroll that coasts while this frame draws
-    fling_live: bool = false, // fling_coasting as of the last frame drawn
+    touch_owner: usize = 0, // the dragged ScrollState's address; 0 once claimed
+    coasts: [COAST_MAX]Coast = undefined,
+    coast_n: u8 = 0,
+    caught: usize = 0, // the coasting ScrollState this touch landed on, or 0
+    scroll_settling: bool = false, // a scroll's end springs back on this frame
     touch_stops_fling: bool = false,
+    stretch_ends: bool = false, // Android 12's stretch at a scroll's end
     // A touch that turned into a scroll (or a long-press that took over) hides the press
     // highlight; the pointer itself stays inside so the scroll region keeps tracking it.
     hover_suppressed: bool = false,
@@ -504,9 +551,12 @@ pub const PaintContext = struct {
         self.touch_seq = 0;
         self.release_seq = 0;
         self.release_v = .{ 0, 0 };
-        self.fling_coasting = false;
-        self.fling_live = false;
+        self.touch_owner = 0;
+        self.coast_n = 0;
+        self.caught = 0;
+        self.scroll_settling = false;
         self.touch_stops_fling = false;
+        self.stretch_ends = custom_shell.edge_stretch();
         self.press_x = -1e6;
         self.press_y = -1e6;
         self.press_run = 0;
@@ -1163,8 +1213,28 @@ pub const PaintContext = struct {
         self.drag_yields = false;
     }
 
+    // A scroll coasting on this frame, its viewport and the hitboxes its content added
+    // (from `hit0` on), for a press on it to catch (on_touch_sample).
+    pub fn note_coast(self: *PaintContext, view: [4]f32, owner: usize, hit0: usize) void {
+        std.debug.assert(self.coast_n <= COAST_MAX);
+        std.debug.assert(hit0 <= self.hitboxes.items.len);
+        std.debug.assert(owner != 0);
+        if (self.coast_n == COAST_MAX) return;
+        const hit1 = self.hitboxes.items.len;
+        self.coasts[self.coast_n] = .{ .view = view, .owner = owner, .hit0 = hit0, .hit1 = hit1 };
+        self.coast_n += 1;
+    }
+
+    // The coasting scroll a press at (x, y) lands on, as of the last frame drawn: inside its
+    // viewport, on its own content or on nothing at all. A press on something drawn over it (a
+    // tab bar, a floating button) is not on the scroll, and clicks as usual. 0 when none.
+    fn press_catches(self: *const PaintContext, x: f32, y: f32) usize {
+        const top = top_hitbox_index(self.hitboxes.items, x, y);
+        return coast_caught(self.coasts[0..self.coast_n], top, x, y);
+    }
+
     // A finger sample with its event time (Android). A press starts a new touch, and one that
-    // lands while a scroll coasts stops it and clicks nothing; the release leaves the
+    // lands on a coasting scroll stops it and clicks nothing; the release leaves the
     // velocity, along the axis the drag kept, for the scroll the touch dragged to fling with.
     pub fn on_touch_sample(
         self: *PaintContext,
@@ -1173,15 +1243,21 @@ pub const PaintContext = struct {
         x: f32,
         y: f32,
     ) void {
-        std.debug.assert(!std.math.isNan(x) and !std.math.isNan(y));
+        std.debug.assert(!std.math.isNan(x));
+        std.debug.assert(!std.math.isNan(y));
         switch (phase) {
             .down => {
                 self.touch_seq +%= 1;
+                self.touch_owner = 0;
                 self.touch_tracker.reset();
                 self.touch_tracker.add(t, x, y);
-                self.touch_stops_fling = self.fling_live;
+                self.caught = self.press_catches(x, y);
+                self.touch_stops_fling = self.caught != 0;
                 if (self.touch_stops_fling) self.touch_long_checked = true; // no long press either
             },
+            // A second finger down or up: the drag's position jumps between fingers, so the
+            // velocity starts over rather than read the jump as speed.
+            .pointer => self.touch_tracker.reset(),
             .move => self.touch_tracker.add(t, x, y),
             .up => {
                 const v = self.touch_tracker.velocity(t);
@@ -1350,8 +1426,9 @@ pub const PaintContext = struct {
         // result. The edge is consumed here, on the loop's own thread.
         if (background.took_completion()) self.renderer.request_redraw();
         self.now_s = monotonic_seconds() - self.base_s;
-        self.fling_live = self.fling_coasting;
-        self.fling_coasting = false;
+        // Filled again by this frame's coasting scrolls: until the next frame, the last one's.
+        self.coast_n = 0;
+        self.scroll_settling = false;
         if (touch_input) self.check_long_press();
         self.redraw_scheduled_only = false;
         if (self.redraw_at) |deadline| {
@@ -1506,10 +1583,11 @@ pub const PaintContext = struct {
     // scheduled redraw recorded the picture already on screen.
     pub fn draw_frame(self: *PaintContext, frame: Frame) bool {
         _ = frame;
-        // A finger scrolling, or a coast this frame drew: the panel's top rate while it moves,
-        // withdrawn on the frame the motion ends, before the loop goes idle.
+        // A finger scrolling, a coast or an end springing back on this frame: 120 Hz while it
+        // moves, withdrawn on the frame the motion ends, before the loop goes idle.
         const scrolling = self.mouse_inside and !self.touch_pending and self.drag_cb == null;
-        if (touch_input) custom_shell.vote_frame_rate(self.fling_coasting or scrolling);
+        const moving = scrolling or self.coast_n > 0 or self.scroll_settling;
+        if (touch_input) custom_shell.vote_frame_rate(moving);
         field_reach.age();
         const rebuilt = self.atlases_rebuilt();
         const again = !rebuilt and (self.atlases_waiting() or self.atlases_retrying());
