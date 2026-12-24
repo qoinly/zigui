@@ -82,6 +82,29 @@ fn monotonic_seconds() f64 {
     return @as(f64, @floatFromInt(ts.tv_sec)) + @as(f64, @floatFromInt(ts.tv_nsec)) * 1e-9;
 }
 
+// The time every window's now_s counts from: the first window's start, kept for the process.
+// A window made again (an Android surface recreated after the app comes back) keeps counting
+// where the last left off, so a start time held in app state across it never lies ahead.
+var g_base_s: ?f64 = null;
+
+fn process_base_s() f64 {
+    if (g_base_s) |base| return base;
+    const base = monotonic_seconds();
+    g_base_s = base;
+    return base;
+}
+
+test "a second window counts from the first one's base, so its clock never starts behind" {
+    const first = process_base_s();
+    const first_now = monotonic_seconds() - first;
+    // What a recreated window's init reads: the same base, and a now_s no earlier.
+    const second = process_base_s();
+    const second_now = monotonic_seconds() - second;
+    try std.testing.expectEqual(first, second);
+    try std.testing.expect(first_now >= 0);
+    try std.testing.expect(second_now >= first_now);
+}
+
 // Per-frame key queue depth. Generous for human typing + key-repeat between two
 // vsync ticks; excess is dropped (a stuck flood, not real input).
 pub const MAX_KEY_EVENTS = 32;
@@ -312,7 +335,7 @@ pub const PaintContext = struct {
     press_x: f32 = -1e6,
     press_y: f32 = -1e6,
     press_run: u8 = 0,
-    base_s: f64 = 0, // clock value at init; now_s stays small for f64 precision
+    base_s: f64 = 0, // the process's clock base (process_base_s), the same for every window
     // Touch press in flight (see touch_down): where/when it began, whether the long-press
     // delay was already evaluated, and whether it fired (then the release must not click).
     touch_pending: bool = false,
@@ -462,8 +485,9 @@ pub const PaintContext = struct {
         self.kbd_scrolled_id = 0;
         self.kbd_scrolled_top = 1e9;
         self.kbd_scrolled_h = 0;
-        self.base_s = monotonic_seconds();
-        self.now_s = 0;
+        self.base_s = process_base_s();
+        self.now_s = monotonic_seconds() - self.base_s;
+        std.debug.assert(self.now_s >= 0);
         self.press_t = -10; // no press yet: nothing a first click could count on from
         self.press_x = -1e6;
         self.press_y = -1e6;
