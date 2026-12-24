@@ -730,13 +730,13 @@ pub const Renderer = struct {
         return @ptrCast(surface);
     }
 
-    // The sampleable SRV for primitives.Frame.tex.
     // Never lost: the D3D11 device lives as long as the window, which the texture does not outlive.
     pub fn image_texture_lost(handle: *anyopaque) bool {
         _ = handle;
         return false;
     }
 
+    // The sampleable SRV for primitives.Frame.tex.
     pub fn image_texture_view(handle: *anyopaque) *anyopaque {
         const surface: *FrameSurface = @ptrCast(@alignCast(handle));
         return surface.state.srv.?;

@@ -87,10 +87,20 @@ left, and every texture made on it goes too; macOS, iOS and Windows keep theirs.
 no pixels once uploaded, so its owner hands the encoded bytes over again: check `lost()` while
 building the view and call `reload` with the same bytes, and the image is back on that frame.
 Keep the bytes as long as the image is shown (an embedded file, the response a view shows).
+An image made with `init_rgba` has no bytes to reload from: its owner rebuilds it, `deinit` then
+`init_rgba` again from its own pixels, when `lost()` is true.
 
 ```zig
 if (app.logo.lost()) app.logo.reload(@embedFile("logo.png")) catch {};
 ```
+
+Video frames follow the same rule. A surface the app feeds pixels to (`init_bgra`, `init_nv12`)
+makes its planes again on its next draw by itself. One bound to an outside buffer (a shared
+NV12 surface, a dmabuf or an AHardwareBuffer import) reads `lost()` after the device went and
+draws nothing: make a new one on the renderer there is now.
+
+A renderer holds at most 256 images and frames at once. Past that a new one draws nothing, and
+the log says so once.
 
 `image(source, opts)` takes the same `FrameOpts` (`fit`, `opacity`) and `FrameFit`
 values as `frame` above; it fills its cell (`grow` 1) and letterboxes per `fit`

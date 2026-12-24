@@ -68,18 +68,17 @@ pub const ClearColor = extern struct {
     }
 };
 
-// Image textures one renderer holds at a time; far more than an app shows. Past it a new one
-// is refused (draws nothing) rather than grow without bound.
-const IMAGE_TEXTURES_MAX = 64;
+// Frame surfaces (images and video frames) one renderer holds at a time: far more than an app
+// shows, at 8 bytes a slot. Past it a new one is refused, with a warning, rather than grow.
+const FRAME_SURFACES_MAX = 256;
+const SurfaceSlots = [FRAME_SURFACES_MAX]?*FrameSurface;
 
-fn image_texture_slot(slots: *const [IMAGE_TEXTURES_MAX]?*FrameSurface) ?usize {
+fn surface_slot(slots: *const SurfaceSlots) ?usize {
     for (slots, 0..) |s, i| if (s == null) return i;
     return null;
 }
 
-const ImageTextures = [IMAGE_TEXTURES_MAX]?*FrameSurface;
-
-fn image_texture_find(slots: *const ImageTextures, surface: *const FrameSurface) ?usize {
+fn surface_find(slots: *const SurfaceSlots, surface: *const FrameSurface) ?usize {
     for (slots, 0..) |s, i| if (s == surface) return i;
     return null;
 }
@@ -165,8 +164,9 @@ const FrameSurfaceState = struct {
     staging: vk.Buffer = vk.NULL_HANDLE,
     staging_memory: vk.DeviceMemory = vk.NULL_HANDLE,
     staging_mapped: ?[*]u8 = null,
-    // The renderer that allocated the planes; deinit needs its device. A
-    // surface must therefore be deinit'd before the renderer that fed it.
+    // The renderer that allocated the planes; deinit needs its device. A renderer torn down
+    // first (an Android surface lost) destroys the planes itself and clears this: the surface
+    // is then lost (lost()), and a CPU-fed one makes its planes again on its next draw.
     renderer: ?*Renderer = null,
     uploaded: bool = false,
     // Owner + mailbox + GPU ring share this; producer writes only at owner ref.
@@ -239,9 +239,30 @@ pub const FrameSurface = struct {
     pub fn deinit(self: *FrameSurface) void {
         std.debug.assert(self.state.refs.load(.acquire) == 1);
         const r = self.state.renderer orelse return;
+        if (r.device == null) return;
+        r.untrack_surface(self);
+        self.drop_gpu();
+    }
+
+    // Whether the GPU device this surface was made on is gone with its renderer. A surface the
+    // app feeds pixels to (bgra, nv12) needs nothing: its next draw makes its planes again. One
+    // bound to an outside buffer (shared, dmabuf, AHardwareBuffer) draws nothing from then on,
+    // and its owner makes a new one on the renderer there is now.
+    pub fn lost(self: *const FrameSurface) bool {
+        return switch (self.format) {
+            .bgra, .nv12 => false,
+            .shared_nv12, .dmabuf_nv12, .ahb_nv12 => self.state.renderer == null,
+        };
+    }
+
+    // Destroys the planes and staging on the device they were made on and leaves the surface
+    // with no GPU side. Its renderer calls it for every surface it still holds before it
+    // destroys the device, whatever the surface's references (a frame may still sit in the ring).
+    fn drop_gpu(self: *FrameSurface) void {
+        const r = self.state.renderer orelse return;
         const device = r.device orelse return;
-        // Teardown-only path: drain the queue so no in-flight draw still
-        // samples the planes being destroyed (the atlas deinit contract).
+        // Drain the queue so no in-flight draw still samples the planes being destroyed (the
+        // atlas deinit contract).
         _ = r.dfns.vkDeviceWaitIdle(device);
         destroy_frame_plane(r, &self.state.luma);
         destroy_frame_plane(r, &self.state.chroma);
@@ -252,6 +273,7 @@ pub const FrameSurface = struct {
         self.state.staging = vk.NULL_HANDLE;
         self.state.staging_memory = vk.NULL_HANDLE;
         self.state.staging_mapped = null;
+        self.state.uploaded = false;
         self.state.renderer = null;
     }
 };
@@ -472,10 +494,12 @@ pub const Renderer = struct {
     sprite_mapped: ?[*]MonochromeSprite = null,
     sprite_cap: u32 = MAX_SPRITES, // the glyphs sprite_buffer holds; grows with fit_buffers
     sampler: vk.Sampler = vk.NULL_HANDLE,
-    // The image textures (ImageSource) made on this device, destroyed with it before the device
-    // goes: an app-owned image outlives a renderer torn down with its surface (Android), and
-    // then reads as lost instead of sampling a view of a device that is gone.
-    image_textures: [IMAGE_TEXTURES_MAX]?*FrameSurface = @splat(null),
+    // The frame surfaces with planes on this device (an ImageSource's texture, a FrameSource's
+    // frames), their GPU side destroyed with it before the device goes: they are app-owned and
+    // outlive a renderer torn down with its surface (Android), so they read as lost then
+    // instead of sampling views of a device that is gone.
+    frame_surfaces: SurfaceSlots = @splat(null),
+    surfaces_full_warned: bool = false,
     bound_atlas_view: vk.ImageView = vk.NULL_HANDLE,
     bound_color_view: vk.ImageView = vk.NULL_HANDLE,
 
@@ -634,7 +658,7 @@ pub const Renderer = struct {
             return;
         };
         _ = self.dfns.vkDeviceWaitIdle(device);
-        self.lose_image_textures();
+        self.lose_frame_surfaces();
         self.destroy_swapchain_objects();
         if (self.swapchain != vk.NULL_HANDLE)
             self.dfns.vkDestroySwapchainKHR(device, self.swapchain, null);
@@ -3459,13 +3483,23 @@ pub const Renderer = struct {
         const surface: *FrameSurface = @ptrCast(@alignCast(pixel_buffer));
         std.debug.assert(surface.width > 0);
         std.debug.assert(surface.height > 0);
-        return switch (surface.format) {
+        // Made on a renderer torn down since: its planes are gone and an outside buffer cannot
+        // be bound again here. A CPU-fed surface comes back on its own below.
+        if (surface.lost()) return null;
+        const textures = switch (surface.format) {
             .bgra => self.import_bgra(surface),
             .nv12 => self.import_nv12_surface(surface),
             .shared_nv12 => import_shared_nv12_surface(surface),
             .dmabuf_nv12 => import_dmabuf_surface(surface),
             .ahb_nv12 => import_ahb_surface(surface),
-        };
+        } orelse return null;
+        // The planes are this device's now: held so the teardown destroys them with it. A
+        // surface the full table cannot hold is not drawn.
+        if (!self.track_surface(surface)) {
+            release_surface(@ptrCast(surface));
+            return null;
+        }
+        return textures;
     }
 
     pub fn flush_texture_cache(self: *Renderer) void {
@@ -3523,7 +3557,10 @@ pub const Renderer = struct {
     pub fn create_image_texture(self: *Renderer, bgra: []const u8, width: u32, height: u32) ?*anyopaque {
         if (width == 0 or height == 0 or width > MAX_FRAME_DIM or height > MAX_FRAME_DIM) return null;
         if (bgra.len < @as(usize, width) * height * 4) return null;
-        const slot = image_texture_slot(&self.image_textures) orelse return null; // all taken
+        if (surface_slot(&self.frame_surfaces) == null) {
+            self.warn_surfaces_full();
+            return null;
+        }
         const surface = std.heap.page_allocator.create(FrameSurface) catch return null;
         surface.* = FrameSurface.init_bgra(width, height, width * 4, bgra.ptr);
         if (!self.ensure_frame_planes(surface)) {
@@ -3541,8 +3578,11 @@ pub const Renderer = struct {
             std.heap.page_allocator.destroy(surface);
             return null;
         }
-        std.debug.assert(self.image_textures[slot] == null);
-        self.image_textures[slot] = surface;
+        if (!self.track_surface(surface)) {
+            surface.drop_gpu();
+            std.heap.page_allocator.destroy(surface);
+            return null;
+        }
         return @ptrCast(surface);
     }
 
@@ -3553,16 +3593,41 @@ pub const Renderer = struct {
         return surface.state.renderer == null;
     }
 
-    // Every image texture made on this device, destroyed while the device still is, each left
-    // lost for its owner.
-    fn lose_image_textures(self: *Renderer) void {
-        for (&self.image_textures) |*slot| {
+    // Every frame surface with planes on this device, its GPU side destroyed while the device
+    // still is, each left lost for its owner.
+    fn lose_frame_surfaces(self: *Renderer) void {
+        for (&self.frame_surfaces) |*slot| {
             const surface = slot.* orelse continue;
             std.debug.assert(surface.state.renderer == self);
-            surface.deinit(); // destroys the planes and staging, and clears state.renderer
+            surface.drop_gpu();
             std.debug.assert(surface.state.renderer == null);
             slot.* = null;
         }
+    }
+
+    // Holds a surface with planes on this device, once. False when every slot is taken: the
+    // caller then draws nothing rather than leave planes the teardown would not destroy.
+    fn track_surface(self: *Renderer, surface: *FrameSurface) bool {
+        std.debug.assert(surface.state.renderer == self);
+        if (surface_find(&self.frame_surfaces, surface) != null) return true;
+        const slot = surface_slot(&self.frame_surfaces) orelse {
+            self.warn_surfaces_full();
+            return false;
+        };
+        self.frame_surfaces[slot] = surface;
+        return true;
+    }
+
+    fn untrack_surface(self: *Renderer, surface: *const FrameSurface) void {
+        const slot = surface_find(&self.frame_surfaces, surface) orelse return;
+        self.frame_surfaces[slot] = null;
+    }
+
+    fn warn_surfaces_full(self: *Renderer) void {
+        if (self.surfaces_full_warned) return;
+        self.surfaces_full_warned = true;
+        std.log.warn("zigui: {d} images and frames are on screen at once, the most a renderer " ++
+            "holds; more draw nothing", .{FRAME_SURFACES_MAX});
     }
 
     // The sampleable texture handle for primitives.Frame.tex.
@@ -3575,12 +3640,7 @@ pub const Renderer = struct {
     // there is no GPU side left, and no other device to touch.
     pub fn destroy_image_texture(handle: *anyopaque) void {
         const surface: *FrameSurface = @ptrCast(@alignCast(handle));
-        if (surface.state.renderer) |r| {
-            const slot = image_texture_find(&r.image_textures, surface);
-            std.debug.assert(slot != null);
-            if (slot) |i| r.image_textures[i] = null;
-            surface.deinit();
-        }
+        surface.deinit(); // untracks it; a lost one has no GPU side left to destroy
         std.debug.assert(surface.state.renderer == null);
         std.heap.page_allocator.destroy(surface);
     }
@@ -3897,26 +3957,35 @@ fn copy_frame_rows(
     }
 }
 
-test "image textures take free slots up to the cap and are found to be released" {
-    var slots: [IMAGE_TEXTURES_MAX]?*FrameSurface = @splat(null);
-    var surfaces: [IMAGE_TEXTURES_MAX]FrameSurface = undefined;
+test "frame surfaces take free slots up to the cap and are found to be released" {
+    var slots: SurfaceSlots = @splat(null);
+    var surfaces: [FRAME_SURFACES_MAX]FrameSurface = undefined;
     for (&surfaces, 0..) |*surface, i| {
-        const slot = image_texture_slot(&slots).?;
+        const slot = surface_slot(&slots).?;
         try std.testing.expectEqual(i, slot);
         slots[slot] = surface;
     }
-    // Full: a new image is refused rather than grow the table.
-    try std.testing.expectEqual(@as(?usize, null), image_texture_slot(&slots));
-    try std.testing.expectEqual(@as(?usize, 7), image_texture_find(&slots, &surfaces[7]));
+    // Full: a new one is refused rather than grow the table.
+    try std.testing.expectEqual(@as(?usize, null), surface_slot(&slots));
+    try std.testing.expectEqual(@as(?usize, 7), surface_find(&slots, &surfaces[7]));
     slots[7] = null;
-    try std.testing.expectEqual(@as(?usize, 7), image_texture_slot(&slots));
-    try std.testing.expectEqual(@as(?usize, null), image_texture_find(&slots, &surfaces[7]));
+    try std.testing.expectEqual(@as(?usize, 7), surface_slot(&slots));
+    try std.testing.expectEqual(@as(?usize, null), surface_find(&slots, &surfaces[7]));
+}
+
+test "a lost outside-buffer surface stays lost; a CPU-fed one is never lost" {
+    var pixels: [16]u8 = @splat(0);
+    const cpu = FrameSurface.init_bgra(2, 2, 8, &pixels);
+    try std.testing.expect(!cpu.lost());
+    var outside = FrameSurface.init_bgra(2, 2, 8, &pixels);
+    outside.format = .ahb_nv12; // bound to an AHardwareBuffer, its renderer gone
+    try std.testing.expect(outside.lost());
 }
 
 test "an image texture whose renderer was torn down reads as lost" {
     var pixels: [16]u8 = @splat(0);
     var surface = FrameSurface.init_bgra(2, 2, 8, &pixels);
-    // Torn down (lose_image_textures clears it), or never made on a device: lost.
+    // Torn down (lose_frame_surfaces clears it), or never made on a device: lost.
     try std.testing.expect(surface.state.renderer == null);
     try std.testing.expect(Renderer.image_texture_lost(@ptrCast(&surface)));
 }
