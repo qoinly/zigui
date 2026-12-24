@@ -640,6 +640,8 @@ pub const PaintContext = struct {
         self.wheel_dx = 0;
         self.key_len = 0;
         self.later_len = 0;
+        self.code_focus = false;
+        self.code_focus_last = false;
         self.raw_len = 0;
         self.cursor = .default;
         self.animating = false;
@@ -896,7 +898,8 @@ pub const PaintContext = struct {
     }
 
     // A key sent from inside a build, for the next frame (on_key's would be dropped with the
-    // frame's own).
+    // frame's own). The caller keeps frames coming while it sends them (move()), as a held
+    // code key does: a redraw asked for mid-build is cleared with the frame.
     pub fn on_key_next_frame(self: *PaintContext, ev: custom_shell.KeyEvent) void {
         std.debug.assert(self.later_len <= self.later_keys.len);
         if (self.later_len < self.later_keys.len) {

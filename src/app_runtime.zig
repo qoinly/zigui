@@ -384,6 +384,7 @@ const WarmKept = struct {
     motion: bool,
     coast_n: u8,
     scroll_settling: bool,
+    code_focus: bool,
     redraw_at: ?f64,
     cursor: custom_shell.CursorKind,
     blur_modal: bool,
@@ -412,6 +413,7 @@ const WarmKept = struct {
             .motion = pc.motion,
             .coast_n = pc.coast_n,
             .scroll_settling = pc.scroll_settling,
+            .code_focus = pc.code_focus,
             .redraw_at = pc.redraw_at,
             .cursor = pc.cursor,
             .blur_modal = pc.blur_modal,
@@ -439,6 +441,7 @@ const WarmKept = struct {
         pc.motion = self.motion;
         pc.coast_n = self.coast_n;
         pc.scroll_settling = self.scroll_settling;
+        pc.code_focus = self.code_focus;
         pc.redraw_at = self.redraw_at;
         pc.cursor = self.cursor;
         pc.blur_modal = self.blur_modal;
@@ -785,6 +788,7 @@ test "a warm pass's motion, coasts and spring-back do not outlive it" {
     pc.motion = false;
     pc.coast_n = 0;
     pc.scroll_settling = false;
+    pc.code_focus = false;
     pc.redraw_at = null;
     pc.cursor = .default;
     pc.blur_modal = false;
