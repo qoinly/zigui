@@ -195,6 +195,7 @@ fn on_window_resized(activity: *Activity, window: *Window) callconv(.c) void {
 fn forget_display_extent(settle: bool) void {
     g_window.disp_w = 0;
     g_window.disp_h = 0;
+    g_window.resize_seq +%= 1;
     if (settle) g_window.settle = SETTLE_FRAMES;
 }
 

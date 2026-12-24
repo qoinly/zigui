@@ -1637,13 +1637,8 @@ fn scroll_snap(p: *paint.PaintContext, st: *ScrollState, max_y: f32, dt: f32) vo
     if (@abs(st.y - target) > SCROLL_SNAP_EPS) p.move() else st.y = target;
 }
 
-// Where a focused field must stay above: the keyboard's top, less the controls the app
-// floats on it (keyboard_riders, declared last frame). Huge when the keyboard is closed.
 fn kbd_line(p: *const paint.PaintContext) f32 {
-    std.debug.assert(p.kbd_riders_last >= 0);
-    std.debug.assert(!std.math.isNan(p.kbd_top_y));
-    if (p.kbd_top_y >= 1e8) return p.kbd_top_y;
-    return p.kbd_top_y - p.kbd_riders_last;
+    return p.kbd_line();
 }
 
 // Culling: a scroll (or slide) draws only the children its viewport shows. Its content can

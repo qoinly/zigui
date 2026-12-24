@@ -168,6 +168,7 @@ pub const AndroidWindow = struct {
     // Frames left in which the renderer checks the surface caps again after a resize: some
     // drivers report a turn's new extent or transform a few frames late.
     settle: u32 = 0,
+    resize_seq: u32 = 0, // counts resizes, so a renderer that gave up on one tries the next
 
     // Refresh the cached point extent from the live surface. Android has no
     // buffer-scale negotiation (the surface is its pixel size), so points are

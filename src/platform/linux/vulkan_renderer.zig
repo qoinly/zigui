@@ -555,6 +555,10 @@ pub const Renderer = struct {
     logical_extent: vk.Extent2D = .{ .width = 0, .height = 0 },
     transform: u32 = vk.SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
     skipped_layouts: u8 = 0, // Android: frames not drawn in a row for a stale layout
+    // Android: rebuilds that failed since the resize numbered failed_seq; past a few the
+    // renderer draws on with what it has until the next resize.
+    failed_rebuilds: u8 = 0,
+    failed_seq: u32 = 0,
 
     render_pass: vk.RenderPass = vk.NULL_HANDLE,
     cmd_pool: vk.CommandPool = vk.NULL_HANDLE,
@@ -1142,11 +1146,18 @@ pub const Renderer = struct {
             const ce = if (rc == vk.SUCCESS) self.surface_extent(caps) else self.logical_extent;
             const t = if (rc == vk.SUCCESS) caps.current_transform else self.transform;
             const stale = rc != vk.SUCCESS and unknown;
-            if (stale or swapchain_moved(self.logical_extent, self.transform, ce, t)) {
+            const seq = backend.resize_seq(self.win);
+            if (seq != self.failed_seq) self.failed_rebuilds = 0;
+            const given_up = self.failed_rebuilds >= REBUILD_TRIES;
+            const moved = swapchain_moved(self.logical_extent, self.transform, ce, t);
+            if (!given_up and (stale or moved)) {
                 self.recreate_swapchain() catch {
+                    self.failed_rebuilds += 1;
+                    self.failed_seq = seq;
                     backend.request_relayout(self.win); // try again next frame
                     return true;
                 };
+                self.failed_rebuilds = 0;
                 self.dirty = true;
             } else if (unknown) {
                 // The bars moved, the surface did not: the same extent goes back to layout. A
@@ -1165,6 +1176,7 @@ pub const Renderer = struct {
     }
 
     const SKIPS_MAX: u8 = 4;
+    const REBUILD_TRIES: u8 = 8;
 
     // Whether a window `raw` pixels in its own terms matches a swapchain at `logical` with
     // transform `t` (a turned one may report its size either way round).

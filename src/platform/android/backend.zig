@@ -51,6 +51,10 @@ pub fn take_settle(target: *anyopaque) bool {
     return true;
 }
 
+pub fn resize_seq(target: *anyopaque) u32 {
+    return win(target).resize_seq;
+}
+
 // The pixel size this frame's layout used.
 pub fn laid_out_px(target: *anyopaque) [2]u32 {
     const w = win(target);

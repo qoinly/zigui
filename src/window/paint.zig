@@ -922,6 +922,15 @@ pub const PaintContext = struct {
         }
     }
 
+    // Where a focused field must stay above: the keyboard's top, less the controls the app
+    // floats on it (keyboard_riders, declared last frame). Huge when the keyboard is closed.
+    pub fn kbd_line(self: *const PaintContext) f32 {
+        std.debug.assert(self.kbd_riders_last >= 0);
+        std.debug.assert(!std.math.isNan(self.kbd_top_y));
+        if (self.kbd_top_y >= 1e8) return self.kbd_top_y;
+        return self.kbd_top_y - self.kbd_riders_last;
+    }
+
     // Starts a z-order layer: what is drawn from here on covers everything before it.
     pub fn mark_layer(self: *PaintContext, b: *const RenderBuilder) void {
         std.debug.assert(self.layer_count <= self.layer_marks.len);

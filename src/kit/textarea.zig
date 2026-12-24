@@ -1852,7 +1852,7 @@ fn apply_scroll(st: *TextAreaState, opts: TextAreaOptions, g: Geom, caret_moved:
     // Focused under a soft keyboard, only the rows above it count as shown, and the text can
     // scroll up past its end until its last line clears the keyboard. The caret is brought
     // back into view whenever the keyboard opens, moves or resizes.
-    const line = if (p.kbd_top_y >= 1e8) 1e9 else p.kbd_top_y - p.kbd_riders_last;
+    const line = p.kbd_line();
     const shown = if (st.focused) shown_h(g.text_y, g.view_h, g.line_h, line) else g.view_h;
     if (st.focused and line != st.kbd_seen) {
         st.kbd_seen = line;
