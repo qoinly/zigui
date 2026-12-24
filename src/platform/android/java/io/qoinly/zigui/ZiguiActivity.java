@@ -39,6 +39,8 @@ import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.TextView;
+import android.window.BackEvent;
+import android.window.OnBackAnimationCallback;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 import java.io.File;
@@ -184,22 +186,62 @@ public class ZiguiActivity extends NativeActivity {
         });
         // Predictive back (the default at targetSdk 36 on Android 16) retires
         // onBackPressed: the legacy key no longer reaches the Activity, so back must
-        // come from the OnBackInvokedDispatcher instead. native pops the route stack; if it does
-        // not consume the press (the root), background the app like the system would.
-        // When the soft keyboard is up it owns a higher-priority callback and hides
-        // first, so this only fires once the keyboard is down. onBackPressed below
-        // still covers API < 33, where this dispatcher does not exist.
-        if (Build.VERSION.SDK_INT >= 33) {
-            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-                new OnBackInvokedCallback() {
-                    public void onBackInvoked() {
-                        if (!nativeOnBack()) {
-                            moveTaskToBack(true);
-                        }
+        // come from the OnBackInvokedDispatcher instead. The callback is registered only while
+        // back has something to do in the app (a pushed page, an open sheet: native says so
+        // through setBackEnabled); at the root it is not, so the system plays its own
+        // back-to-home animation. From API 34 it is an OnBackAnimationCallback, whose progress
+        // drives the app's predictive back; a back key or button still arrives as a plain
+        // onBackInvoked. When the soft keyboard is up it owns a higher-priority callback and
+        // hides first. onBackPressed below still covers API < 33.
+        if (Build.VERSION.SDK_INT >= 34) {
+            backCallback = new OnBackAnimationCallback() {
+                public void onBackStarted(BackEvent e) {
+                    nativeOnBackGesture(0, e.getTouchX(), e.getTouchY(), e.getProgress(),
+                        e.getSwipeEdge());
+                }
+                public void onBackProgressed(BackEvent e) {
+                    nativeOnBackGesture(1, e.getTouchX(), e.getTouchY(), e.getProgress(),
+                        e.getSwipeEdge());
+                }
+                public void onBackCancelled() {
+                    nativeOnBackGesture(2, 0, 0, 0, 0);
+                }
+                public void onBackInvoked() {
+                    if (!nativeOnBack()) {
+                        moveTaskToBack(true);
                     }
-                });
+                }
+            };
+        } else if (Build.VERSION.SDK_INT >= 33) {
+            backCallback = new OnBackInvokedCallback() {
+                public void onBackInvoked() {
+                    if (!nativeOnBack()) {
+                        moveTaskToBack(true);
+                    }
+                }
+            };
         }
+    }
+
+    // The back callback, made once (null below API 33), and whether it is registered now.
+    private OnBackInvokedCallback backCallback;
+    private boolean backRegistered;
+
+    // Native: whether back has something to do in the app. Called only when that changes.
+    public void setBackEnabled(final boolean on) {
+        runOnUiThread(new Runnable() {
+            public void run() {
+                if (backCallback == null || on == backRegistered) return;
+                OnBackInvokedDispatcher d = getOnBackInvokedDispatcher();
+                if (on) {
+                    d.registerOnBackInvokedCallback(
+                        OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
+                } else {
+                    d.unregisterOnBackInvokedCallback(backCallback);
+                }
+                backRegistered = on;
+            }
+        });
     }
 
     // The JNI native methods below resolve only against libraries the ClassLoader
@@ -1284,6 +1326,10 @@ public class ZiguiActivity extends NativeActivity {
     private native void nativeOnTab(boolean shift);
 
     private native boolean nativeOnBack();
+
+    // A predictive back gesture: phase 0 started, 1 progressed, 2 cancelled; touch in pixels,
+    // progress 0 to 1, the swipe edge (BackEvent.EDGE_LEFT 0, EDGE_RIGHT 1).
+    private native void nativeOnBackGesture(int phase, float x, float y, float progress, int edge);
 
     private native void nativeOnFile(String name, String path);
 

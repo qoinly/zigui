@@ -327,6 +327,12 @@ fn on_tap(app: *App) void {
 `f.body` is already inset past the status and navigation bars. There is one
 fullscreen surface: no extra windows and no custom window chrome.
 
+Back reaches the app only while `handle_back` publishes something to pop or close (a page
+over the root, an overlay mirrored onto a `NavStack`): only then is the activity's back
+callback registered. At the root it is not, so the system plays its own back-to-home and
+the app goes to the background as any other. On API 34 and later the gesture's progress
+drives the app's predictive back (see [design-languages.md](design-languages.md)).
+
 `main` runs on every `onCreate`, and Android can create the activity again in the
 same process: a returning task, "Don't keep activities", a configuration change the
 manifest does not take. The App from the first run keeps going, and the new

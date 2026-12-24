@@ -185,6 +185,30 @@ pub const NodeExtra = struct {
     // A push transition: two full-width pages [base, pushed]; the base parallaxes left and
     // dims while pushed slides in over it. The eased progress 0..1. null = not a parallax.
     parallax_t: ?f32 = null,
+    // Android's predictive back: two full-width pages [under, top]; the top one drawn shrunk
+    // and shifted (kit.navigator.peek_transform) over the one under, as a rounded card.
+    peek: ?PeekDraw = null,
+    // Draw the one child scaled about a pivot (see ScaledDraw): a sheet following Android's
+    // predictive back. Input keeps the unscaled layout.
+    scaled: ?ScaledDraw = null,
+};
+
+pub const ScaledDraw = struct {
+    sx: f32,
+    sy: f32,
+    // The pivot, as fractions of the box.
+    px: f32,
+    py: f32,
+    // Everything after the child's own first shape (its backing) keeps its shape: it is
+    // scaled by sx both ways, from the backing's new top. A sheet's text stays unsquashed.
+    keep_content: bool = false,
+};
+
+pub const PeekDraw = struct {
+    scale: f32,
+    dx: f32,
+    dy: f32,
+    radius: f32, // the card's corners
 };
 
 // Wrap a kit component as a leaf node. The component's adapter passes its measure
@@ -389,7 +413,7 @@ fn own_kids(a: A, kids: []const *Node) []const *Node {
 fn box_has_extra(cfg: *const Cfg) bool {
     // A field added to either struct must be weighed here: Cfg fields that land in
     // NodeExtra need a term below, or the box drops them.
-    comptime std.debug.assert(@typeInfo(NodeExtra).@"struct".field_names.len == 24);
+    comptime std.debug.assert(@typeInfo(NodeExtra).@"struct".field_names.len == 26);
     comptime std.debug.assert(@typeInfo(Cfg).@"struct".field_names.len == 40);
     const dash = cfg.border_dash[0] != 0 or cfg.border_dash[1] != 0;
     const drag = cfg.on_drag != null or cfg.on_drag_end != null or cfg.on_drag_cancel != null;
@@ -619,6 +643,36 @@ pub fn parallax(a: A, width: f32, t: f32, base: *Node, pushed: *Node) *Node {
         .style = style_of(.{ .grow = 1, .width = width }, .row),
         .extra = extra_of(a, .{ .parallax_t = t }),
         .children = own_kids(a, &.{ base, pushed }),
+    });
+}
+
+// `child` drawn scaled as `sc` says.
+pub fn scaled(a: A, child: *Node, sc: ScaledDraw) *Node {
+    std.debug.assert(sc.sx > 0);
+    std.debug.assert(sc.sy > 0);
+    return make(a, .{
+        .kind = .box,
+        .style = style_of(.{ .shrink = 0 }, .column),
+        .extra = extra_of(a, .{ .scaled = sc }),
+        .children = own_kids(a, &.{child}),
+    });
+}
+
+// The predictive back viewport: [under, top] laid side by side like a parallax, the top page
+// drawn over the one under at `pk`'s scale and offset, on a rounded backing.
+pub fn peek(a: A, width: f32, pk: PeekDraw, under: *Node, top: *Node) *Node {
+    std.debug.assert(width > 0);
+    std.debug.assert(pk.scale > 0);
+    std.debug.assert(pk.scale <= 1);
+    under.style.width = .{ .px = width };
+    under.style.flex_shrink = 0;
+    top.style.width = .{ .px = width };
+    top.style.flex_shrink = 0;
+    return make(a, .{
+        .kind = .box,
+        .style = style_of(.{ .grow = 1, .width = width }, .row),
+        .extra = extra_of(a, .{ .peek = pk }),
+        .children = own_kids(a, &.{ under, top }),
     });
 }
 
@@ -947,6 +1001,27 @@ fn draw_tree(
         if (e.backdrop_mask) mask_backdrop(b, mask_from, view);
         return;
     }
+    if (e.scaled) |sc| {
+        const p0 = b.prims.items.len;
+        const s0 = b.sprites.items.len;
+        const c0 = b.color_sprites.items.len;
+        for (n.children) |child| try draw_tree(b, eng, theme, child, depth + 1, ox, oy, pc);
+        const pivot = [2]f32{ x + r.size.width * sc.px, y + r.size.height * sc.py };
+        transform_since(b, .{ p0, s0, c0 }, pivot, .{ sc.sx, sc.sy }, .{ 0, 0 });
+        if (sc.keep_content and b.prims.items.len > p0) {
+            const top = pivot[1] + (y - pivot[1]) * sc.sy;
+            const ky = sc.sx / sc.sy;
+            transform_since(b, .{ p0 + 1, s0, c0 }, .{ pivot[0], top }, .{ 1, ky }, .{ 0, 0 });
+        }
+        if (e.backdrop_mask) mask_backdrop(b, mask_from, .{ x, y, r.size.width, r.size.height });
+        return;
+    }
+    if (e.peek) |pk| {
+        const view = [4]f32{ x, y, r.size.width, r.size.height };
+        try draw_peek(b, eng, theme, n, depth, .{ ox, oy }, view, pk, pc);
+        if (e.backdrop_mask) mask_backdrop(b, mask_from, view);
+        return;
+    }
     if (n.clip) {
         // Draw children with the normal layout (no scroll offset), then clip everything they emitted
         // to this box: a plain overflow:hidden. Unlike scroll, layout is untouched, so a flex_grow
@@ -1076,6 +1151,113 @@ fn clip_since(b: *RenderBuilder, view: [4]f32, prim0: usize, spr0: usize, cspr0:
     };
     for (b.sprites.items[spr0..]) |*s| s.clip_bounds = clip_isect(s.clip_bounds, view);
     for (b.color_sprites.items[cspr0..]) |*s| s.clip_bounds = clip_isect(s.clip_bounds, view);
+}
+
+// The predictive back draw: the page under as it is, then the top page on its rounded backing,
+// scaled and moved as `pk` says and kept inside the view. Input is off (pc = null): the system
+// holds the touch for the gesture, and the settled page re-renders with its hitboxes.
+fn draw_peek(
+    b: *RenderBuilder,
+    eng: *LayoutEngine,
+    theme: *const Theme,
+    n: *Node,
+    depth: u32,
+    origin: [2]f32,
+    view: [4]f32,
+    pk: PeekDraw,
+    pc: ?*paint.PaintContext,
+) RenderError!void {
+    std.debug.assert(depth <= MAX_DEPTH);
+    std.debug.assert(n.children.len == 2); // [under, top]
+    const ox = origin[0];
+    const oy = origin[1];
+    const w = view[2];
+    const p0 = b.prims.items.len;
+    const s0 = b.sprites.items.len;
+    const c0 = b.color_sprites.items.len;
+    try draw_tree(b, eng, theme, n.children[0], depth + 1, ox, oy, null);
+    clip_since(b, view, p0, s0, c0);
+    if (pc) |p| p.mark_layer(b);
+    const p1 = b.prims.items.len;
+    const s1 = b.sprites.items.len;
+    const c1 = b.color_sprites.items.len;
+    const bg = theme.background;
+    var back = Quad.init(view[0], view[1], w, view[3]);
+    _ = back.set_background(.{ .r = bg.r, .g = bg.g, .b = bg.b, .a = 1 });
+    _ = back.set_corner_radius(pk.radius / @max(pk.scale, 0.01)); // the radius after the shrink
+    try b.append_quad(back);
+    try draw_tree(b, eng, theme, n.children[1], depth + 1, ox - w, oy, null);
+    clip_since(b, view, p1, s1, c1);
+    const cx = view[0] + w / 2;
+    const cy = view[1] + view[3] / 2;
+    transform_since(b, .{ p1, s1, c1 }, .{ cx, cy }, .{ pk.scale, pk.scale }, .{ pk.dx, pk.dy });
+    clip_since(b, view, p1, s1, c1); // a page leaving a pane stays out of the one beside it
+}
+
+// Scales everything drawn since the given buffer lengths by `scale` about `center`, then moves
+// it by `offset`: positions, sizes, corner radii and clips together.
+fn transform_since(
+    b: *RenderBuilder,
+    from: [3]usize,
+    center: [2]f32,
+    scale: [2]f32,
+    offset: [2]f32,
+) void {
+    std.debug.assert(scale[0] > 0);
+    std.debug.assert(scale[1] > 0);
+    const T = struct {
+        fn pt(v: f32, c: f32, k: f32, d: f32) f32 {
+            return c + (v - c) * k + d;
+        }
+        fn rect(r: *[4]f32, c: [2]f32, k: [2]f32, d: [2]f32) void {
+            r[0] = pt(r[0], c[0], k[0], d[0]);
+            r[1] = pt(r[1], c[1], k[1], d[1]);
+            r[2] *= k[0];
+            r[3] *= k[1];
+        }
+        fn pos(v: *[2]f32, c: [2]f32, k: [2]f32, d: [2]f32) void {
+            v[0] = pt(v[0], c[0], k[0], d[0]);
+            v[1] = pt(v[1], c[1], k[1], d[1]);
+        }
+    };
+    const k_min = @min(scale[0], scale[1]);
+    for (b.prims.items[from[0]..]) |*pr| switch (pr.*) {
+        .quad => |*q| {
+            T.rect(&q.bounds, center, scale, offset);
+            T.rect(&q.clip_bounds, center, scale, offset);
+            for (&q.corner_radii) |*cr| cr.* *= k_min;
+        },
+        .ring_chart => |*r| {
+            T.rect(&r.bounds, center, scale, offset);
+            T.rect(&r.clip_bounds, center, scale, offset);
+        },
+        .frame => |*f| {
+            T.rect(&f.bounds, center, scale, offset);
+            T.rect(&f.clip_bounds, center, scale, offset);
+        },
+        .polyline => |*l| {
+            T.pos(&l.pos_a, center, scale, offset);
+            T.pos(&l.pos_b, center, scale, offset);
+            T.rect(&l.clip_bounds, center, scale, offset);
+        },
+        .line_segment => |*l| {
+            T.pos(&l.pos_a, center, scale, offset);
+            T.pos(&l.pos_b, center, scale, offset);
+            T.rect(&l.clip_bounds, center, scale, offset);
+        },
+    };
+    for (b.sprites.items[from[1]..]) |*sp| {
+        T.pos(&sp.position, center, scale, offset);
+        sp.size[0] *= scale[0];
+        sp.size[1] *= scale[1];
+        T.rect(&sp.clip_bounds, center, scale, offset);
+    }
+    for (b.color_sprites.items[from[2]..]) |*sp| {
+        T.pos(&sp.position, center, scale, offset);
+        sp.size[0] *= scale[0];
+        sp.size[1] *= scale[1];
+        T.rect(&sp.clip_bounds, center, scale, offset);
+    }
 }
 
 // The push-transition draw (the native iOS feel): the leaving page parallaxes ~30% left

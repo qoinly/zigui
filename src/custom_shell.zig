@@ -331,6 +331,30 @@ pub fn register_back(cb: BackFn, ctx: *anyopaque) void {
     if (builtin.abi.isAndroid()) impl.register_back(cb, ctx);
 }
 
+// Android's predictive back gesture (API 34): started, progressed, cancelled, with the touch in
+// points, the progress (0 to 1) and the swipe edge (0 left, 1 right). A commit arrives as Back.
+pub const BackPhase = if (builtin.abi.isAndroid())
+    impl.BackPhase
+else
+    enum(u8) { started = 0, progressed = 1, cancelled = 2 };
+pub const BackGestureFn = *const fn (
+    ctx: *anyopaque,
+    phase: BackPhase,
+    x: f32,
+    y: f32,
+    progress: f32,
+    edge: u8,
+) void;
+pub fn register_back_gesture(cb: BackGestureFn, ctx: *anyopaque) void {
+    if (builtin.abi.isAndroid()) impl.register_back_gesture(cb, ctx);
+}
+
+// Whether back has something to do in the app (Android: the activity's back callback is
+// registered only then, so the root gets the system's own back-to-home).
+pub fn set_back_enabled(on: bool) void {
+    if (builtin.abi.isAndroid()) impl.set_back_enabled(on);
+}
+
 // Only Linux desktops keep the user's accent outside the app theme; the close
 // control there follows it.
 pub fn desktop_accent_color() ?@import("window/types.zig").Rgba {

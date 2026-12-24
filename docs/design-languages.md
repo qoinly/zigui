@@ -65,6 +65,16 @@ fn inbox(f: *zigui.Frame, app: *App) *zigui.Node {
   does a touch the system takes away (an alert, a system gesture), as UIKit's does. Call
   `handle_back` before `nav_page`, and only while no overlay holds Back (the swipe is off
   then too).
+- Android's predictive back (API 34 on): the activity's back callback is registered only
+  while back has something to do in the app (`handle_back` publishes a depth over 1), so at
+  the root the system plays its own back-to-home. While the gesture runs, `nav_page` draws
+  the top page as Material does (MaterialMainContainerBackHelper): shrinking to 90% along
+  the progress curve (0.1, 0.1, 0, 1), shifted toward the side the gesture came from (8dp
+  from the edge) and following the touch up or down by up to 24dp, over the page under it.
+  A commit pops it and the page leaves from there (250 ms, emphasized accelerate) toward that
+  side; a cancel eases it back in 100 ms. A back key or the 3-button bar pops with the usual
+  slide. An app showing a page in a pane of a wider layout, mirrored onto a `NavStack`, calls
+  `zigui.pane_pop` after `handle_back` and `zigui.pane_peek` to draw the same inside the pane.
 - `nav_page` builds whole pages: put each page's bar inside the dispatch, so a push, a pop
   and the swipe move each page with its own bar. A page that differs at the root (a large
   title, the tab bar) asks `nav.current_depth()` (1 = the root) instead of `nav.depth`, since

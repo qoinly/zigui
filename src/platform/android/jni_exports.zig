@@ -78,6 +78,24 @@ export fn Java_io_qoinly_zigui_ZiguiActivity_nativeOnBack(
     return @intFromBool(custom_shell.dispatch_back());
 }
 
+// The predictive back gesture (API 34): 0 started, 1 progressed, 2 cancelled, with the touch
+// in pixels, the progress and the swipe edge. Its end is nativeOnBack (committed) or phase 2.
+export fn Java_io_qoinly_zigui_ZiguiActivity_nativeOnBackGesture(
+    env: *anyopaque,
+    this: *anyopaque,
+    phase: i32,
+    x: f32,
+    y: f32,
+    progress: f32,
+    edge: i32,
+) callconv(.c) void {
+    _ = env;
+    _ = this;
+    if (phase < 0 or phase > 2) return;
+    const p: custom_shell.BackPhase = @fromBackingInt(@intCast(@as(u8, @intCast(phase))));
+    custom_shell.dispatch_back_gesture(p, x, y, progress, if (edge == 1) 1 else 0);
+}
+
 // The document picker's onActivityResult forwards the chosen file's display name +
 // local path here.
 export fn Java_io_qoinly_zigui_ZiguiActivity_nativeOnFile(

@@ -106,6 +106,85 @@ test "a second window counts from the first one's base, so its clock never start
     try std.testing.expect(second_now >= first_now);
 }
 
+// Android's predictive back gesture as the app draws it. `shown` is how far along it is for
+// drawing: the live progress while the finger is on, easing back to 0 after a cancel.
+pub const BackGesture = struct {
+    active: bool = false,
+    progress: f32 = 0,
+    x: f32 = 0,
+    y: f32 = 0,
+    start_y: f32 = 0,
+    edge: u8 = 0, // 0 left, 1 right
+    settling: bool = false, // cancelled: easing back to rest
+    from: f32 = 0,
+    t0: f64 = 0,
+    committed: bool = false, // ended in Back: the pop takes it from `progress`
+    // A cancel springs back in MDC's short2 (100 ms).
+    const CANCEL_S: f64 = 0.1;
+
+    fn start(self: *BackGesture, x: f32, y: f32, progress: f32, edge: u8) void {
+        std.debug.assert(progress >= 0);
+        std.debug.assert(progress <= 1);
+        self.* = .{
+            .active = true,
+            .progress = progress,
+            .x = x,
+            .y = y,
+            .start_y = y,
+            .edge = edge,
+        };
+    }
+
+    fn progress_to(self: *BackGesture, x: f32, y: f32, progress: f32) void {
+        if (!self.active) return; // a progress after a cancel or a commit is stale
+        self.progress = progress;
+        self.x = x;
+        self.y = y;
+    }
+
+    fn cancel(self: *BackGesture, now: f64) void {
+        if (!self.active) return;
+        self.active = false;
+        self.settling = true;
+        self.from = self.progress;
+        self.t0 = now;
+    }
+
+    fn commit(self: *BackGesture) void {
+        if (!self.active) {
+            self.committed = false; // a back key or button: no gesture to carry on from
+            return;
+        }
+        self.active = false;
+        self.committed = true;
+    }
+
+    // The progress to draw at `now`, or null when no gesture shows. A finished settle rests.
+    pub fn shown(self: *BackGesture, now: f64) ?f32 {
+        if (self.active) return self.progress;
+        if (!self.settling) return null;
+        const k = std.math.clamp((now - self.t0) / CANCEL_S, 0, 1);
+        if (k >= 1) {
+            self.settling = false;
+            return null;
+        }
+        const inv: f32 = @floatCast(1 - k);
+        return self.from * inv * inv; // fast out of the pull, then rests
+    }
+
+    // How far the touch moved down since the gesture began (negative: up), in points.
+    pub fn dy(self: *const BackGesture) f32 {
+        return self.y - self.start_y;
+    }
+
+    // Taken by the pop that follows a committed gesture: the progress it starts from, once.
+    pub fn take_commit(self: *BackGesture) ?f32 {
+        if (!self.committed) return null;
+        self.committed = false;
+        return self.progress;
+    }
+};
+
 // Scrolls coasting at once that a press can catch: far more than a screen holds.
 const COAST_MAX = 8;
 
@@ -496,6 +575,10 @@ pub const PaintContext = struct {
     // background the app (depth 1). back_pressed is set by that backend on a Back
     // it consumed; Esc on desktop arrives through the normal key queue instead.
     nav_depth: u32 = 1,
+    // Android's predictive back gesture (API 34), as the navigator and a sheet draw it: live
+    // while the finger is on, easing back after a cancel, and left as it was at a commit for
+    // the pop that follows to carry on from.
+    back_gesture: BackGesture = .{},
     back_pressed: bool = false,
     scale_factor: f32 = 2.0,
     last_pane_w: f32 = 0,
@@ -563,6 +646,7 @@ pub const PaintContext = struct {
         std.debug.assert(self.now_s >= 0);
         self.press_t = -10; // no press yet: nothing a first click could count on from
         self.touch_tracker = .{};
+        self.back_gesture = .{};
         self.touch_seq = 0;
         self.release_seq = 0;
         self.release_v = .{ 0, 0 };
@@ -1605,6 +1689,9 @@ pub const PaintContext = struct {
         const scrolling = self.mouse_inside and !self.touch_pending and self.drag_cb == null;
         const moving = scrolling or self.motion or self.coast_n > 0 or self.scroll_settling;
         if (touch_input) custom_shell.vote_frame_rate(moving);
+        // Back has something to do in the app while a page or an overlay is pushed (Android
+        // registers its back callback only then; told on a change).
+        custom_shell.set_back_enabled(self.nav_depth > 1);
         field_reach.age();
         const rebuilt = self.atlases_rebuilt();
         const again = !rebuilt and (self.atlases_waiting() or self.atlases_retrying());
@@ -2095,8 +2182,27 @@ fn back_thunk(ctx: *anyopaque) bool {
     const paint: *PaintContext = @ptrCast(@alignCast(ctx));
     if (paint.nav_depth <= 1) return false;
     paint.back_pressed = true;
+    paint.back_gesture.commit(); // a gesture that ends in Back: the pop starts from its frame
     paint.request_redraw();
     return true;
+}
+
+fn back_gesture_thunk(
+    ctx: *anyopaque,
+    phase: custom_shell.BackPhase,
+    x: f32,
+    y: f32,
+    progress: f32,
+    edge: u8,
+) void {
+    const paint: *PaintContext = @ptrCast(@alignCast(ctx));
+    const now = monotonic_seconds() - paint.base_s;
+    switch (phase) {
+        .started => paint.back_gesture.start(x, y, progress, edge),
+        .progressed => paint.back_gesture.progress_to(x, y, progress),
+        .cancelled => paint.back_gesture.cancel(now),
+    }
+    paint.request_redraw();
 }
 
 fn right_mouse_down_thunk(ctx: *anyopaque, x: f32, y: f32) void {
@@ -2180,6 +2286,7 @@ pub fn start_paint_loop(
     custom_shell.register_touch_move(touch_move_thunk, @ptrCast(paint));
     custom_shell.register_touch_sample(touch_sample_thunk, @ptrCast(paint));
     custom_shell.register_back(back_thunk, @ptrCast(paint));
+    custom_shell.register_back_gesture(back_gesture_thunk, @ptrCast(paint));
     custom_shell.bind_surface_ctx(paint.handle, @ptrCast(paint));
     var dl = try display_link.DisplayLink.init(
         display_link.get_main_display_id(),

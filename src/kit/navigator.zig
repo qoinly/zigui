@@ -58,6 +58,11 @@ pub const NavStack = struct {
     // A pop handed over from a back swipe starts this far along (0..1), where the finger
     // let go, instead of from the top page fully shown.
     trans_from: f32 = 0,
+    // A pop handed over from Android's predictive back gesture: the leaving page's transform as
+    // the gesture left it (its eased progress, edge and vertical pull), carried on to the exit.
+    trans_peek: ?Peek = null,
+    // This stack drew the gesture's peek last frame, so a pop that commits it leaves from there.
+    peeked: bool = false,
 
     // The interactive back swipe (iOS): the finger drags the top page right over its
     // parent; a release past half the width, or a flick, pops, else it springs back.
@@ -221,6 +226,7 @@ pub const NavStack = struct {
         self.trans_pop = is_pop;
         self.trans_start = -1; // stamped on the first render frame
         self.trans_from = 0; // a swipe's hand-over sets its own start after the pop
+        self.trans_peek = null; // and a predictive back's
         // Any push or pop ends a swipe. A finger still down stays ignored until it lifts, so
         // it cannot start dragging the next page without a fresh claim.
         self.swipe = .{ .ignore = self.swipe.on or self.swipe.ignore };
@@ -357,4 +363,74 @@ test "navigator: a back swipe tracks the finger and the depth each page is built
     nav.build_from = true;
     try std.testing.expect(nav.current_depth() == 2); // the leaving page
     try std.testing.expect(std.mem.eql(u8, nav.current(), "detail"));
+}
+
+// Android's predictive back on a full page, as Material draws it (MaterialMainContainerBackHelper):
+// the page shrinks to 90%, shifts toward the side the gesture came from as far as the room the
+// shrink leaves (less an 8dp gap) and follows the touch up or down by at most 24dp.
+pub const Peek = struct {
+    progress: f32, // eased, 0 to 1
+    edge: u8, // 0 left, 1 right
+    dy: f32, // the touch's vertical travel since the gesture began, in points
+};
+
+pub const PeekTransform = struct { scale: f32, dx: f32, dy: f32 };
+
+// Material's predictive back progress curve (MaterialBackAnimationHelper's PathInterpolator).
+pub fn peek_ease(raw: f32) f32 {
+    return @import("bottom_sheet.zig").cubic_bezier(.{ 0.1, 0.1, 0, 1 }, std.math.clamp(raw, 0, 1));
+}
+
+// The page leaving after the gesture commits: Material's emphasized accelerate.
+pub fn exit_ease(t: f32) f32 {
+    return @import("bottom_sheet.zig").cubic_bezier(.{ 0.3, 0, 0.8, 0.2 }, std.math.clamp(t, 0, 1));
+}
+
+// A bottom sheet under the gesture (MaterialBottomContainerBackHelper): it narrows by up to
+// 48dp and loses up to 24dp of height, held at its bottom edge.
+pub fn sheet_scale(progress: f32, w: f32, h: f32) [2]f32 {
+    std.debug.assert(progress >= 0);
+    std.debug.assert(progress <= 1);
+    const sx = if (w > 48) 1 - progress * 48 / w else 1;
+    const sy = if (h > 24) 1 - progress * 24 / h else 1;
+    return .{ sx, sy };
+}
+
+pub const PEEK_MIN_SCALE: f32 = 0.9;
+const PEEK_EDGE_GAP: f32 = 8;
+const PEEK_MAX_DY: f32 = 24;
+
+pub fn peek_transform(p: Peek, w: f32, h: f32) PeekTransform {
+    std.debug.assert(p.progress >= 0);
+    std.debug.assert(p.progress <= 1);
+    std.debug.assert(w >= 0);
+    std.debug.assert(h >= 0);
+    const scale = 1 + (PEEK_MIN_SCALE - 1) * p.progress;
+    const room_x = @max(0, (w - PEEK_MIN_SCALE * w) / 2 - PEEK_EDGE_GAP);
+    const side: f32 = if (p.edge == 0) 1 else -1; // from the left edge it moves right
+    const room_y = @min(@max(0, (h - scale * h) / 2 - PEEK_EDGE_GAP), PEEK_MAX_DY);
+    const pull = if (h > 0) @min(@abs(p.dy) / h, 1) else 0;
+    const sign: f32 = if (p.dy < 0) -1 else 1;
+    return .{ .scale = scale, .dx = room_x * p.progress * side, .dy = room_y * pull * sign };
+}
+
+test "the predictive back page shrinks to 90%, shifts toward its edge and follows the touch" {
+    const w: f32 = 400;
+    const h: f32 = 800;
+    const rest = peek_transform(.{ .progress = 0, .edge = 0, .dy = 0 }, w, h);
+    try std.testing.expectEqual(@as(f32, 1), rest.scale);
+    try std.testing.expectEqual(@as(f32, 0), rest.dx);
+    const full = peek_transform(.{ .progress = 1, .edge = 0, .dy = 200 }, w, h);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.9), full.scale, 1e-6);
+    // (400 - 360) / 2 - 8 = 12 to the right; the vertical pull is capped at 24.
+    try std.testing.expectApproxEqAbs(@as(f32, 12), full.dx, 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 6), full.dy, 1e-4); // 24 * 200 / 800
+    const right = peek_transform(.{ .progress = 1, .edge = 1, .dy = -800 }, w, h);
+    try std.testing.expectApproxEqAbs(@as(f32, -12), right.dx, 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, -24), right.dy, 1e-4);
+    const sheet = sheet_scale(1, 480, 300);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.9), sheet[0], 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.92), sheet[1], 1e-6);
+    try std.testing.expectEqual(@as(f32, 0), peek_ease(0));
+    try std.testing.expectApproxEqAbs(@as(f32, 1), peek_ease(1), 1e-4);
 }

@@ -714,6 +714,17 @@ pub fn handle_back(stack: *NavStack) void {
     if (fc.paint.take_back()) {
         stack.pop();
         fc.paint.move();
+        // A pop that ends Android's predictive back gesture carries on from where it left the
+        // page (nav_transition takes the page out from there).
+        if (comptime builtin.abi.isAndroid()) {
+            const g = &fc.paint.back_gesture;
+            if (g.take_commit()) |p| {
+                if (stack.peeked and stack.trans_active and stack.trans_pop) {
+                    stack.trans_peek = .{ .progress = peek_ease(p), .edge = g.edge, .dy = g.dy() };
+                }
+            }
+        }
+        stack.peeked = false;
     }
     // After the pop, else a pop that draws no further frame would leave the next Back
     // looking like one more page to close.
@@ -741,6 +752,19 @@ pub fn nav_page(
     const fc = frame_ctx.get();
     std.debug.assert(stack.depth <= kit.navigator.DEPTH_MAX);
     std.debug.assert(f.size.width >= 0);
+    if (comptime builtin.abi.isAndroid()) {
+        // Android's predictive back: while the gesture runs the page shrinks over the one under
+        // it (Material's main container motion); its commit or cancel takes it from there.
+        stack.peeked = false;
+        if (!stack.trans_active and stack.back_ok and stack.depth > 1) {
+            if (fc.paint.back_gesture.shown(fc.paint.now_s)) |raw| {
+                stack.back_ok = false;
+                stack.peeked = true;
+                return peek_page(f, State, stack, state, dispatch, raw);
+            }
+        }
+        stack.back_ok = false;
+    }
     if (comptime builtin.os.tag == .ios) {
         // iOS pops by a swipe from anywhere on the page; Android has the system Back gesture.
         if (stack.back_ok and stack.depth > 1 and !stack.trans_active) {
@@ -829,6 +853,47 @@ fn swipe_page(
     return node.parallax(fc.arena, w, shown, under, top);
 }
 
+const peek_ease = kit.navigator.peek_ease;
+
+// Material's corner for a page shrunk by predictive back, reached at the full pull.
+const PEEK_RADIUS: f32 = 28;
+
+// The page under the current one, and the current one shrunk and shifted over it, for the
+// predictive back gesture's frame at `raw` progress.
+fn peek_page(
+    f: *Frame,
+    comptime State: type,
+    stack: *NavStack,
+    state: *State,
+    comptime dispatch: fn (*Frame, *State, []const u8) *node.Node,
+    raw: f32,
+) *node.Node {
+    const fc = frame_ctx.get();
+    std.debug.assert(stack.depth > 1);
+    const w = @max(f.size.width, 1);
+    const g = &fc.paint.back_gesture;
+    const p = peek_ease(raw);
+    const pull = kit.navigator.Peek{ .progress = p, .edge = g.edge, .dy = g.dy() };
+    const tr = kit.navigator.peek_transform(pull, w, f.size.height);
+    fc.paint.move();
+    // The page under first, so whatever the app notes while building ends on the top's.
+    stack.above_route = stack.current();
+    stack.above_shown = 1 - p;
+    stack.above_on = true;
+    stack.build_parent = true;
+    const under = dispatch(f, state, stack.current());
+    stack.build_parent = false;
+    stack.above_on = false;
+    const top = dispatch(f, state, stack.current());
+    const pk = node.PeekDraw{
+        .scale = tr.scale,
+        .dx = tr.dx,
+        .dy = tr.dy,
+        .radius = PEEK_RADIUS * p,
+    };
+    return node.peek(fc.arena, w, pk, under, top);
+}
+
 // The drag's speed, smoothed over the frames it spans, for the flick on release.
 fn track_swipe(sw: *kit.navigator.Swipe, now: f64) void {
     std.debug.assert(sw.on);
@@ -856,6 +921,9 @@ fn nav_transition(
     std.debug.assert(stack.trans_start <= fc.paint.now_s); // the start is never in the future
     std.debug.assert(stack.trans_from >= 0);
     const ios = comptime builtin.os.tag == .ios;
+    if (stack.trans_pop) {
+        if (stack.trans_peek) |pk| return peek_exit(f, State, stack, state, dispatch, pk);
+    }
     const left = 1 - stack.trans_from;
     const dur: f64 = if (ios) 0.34 * @max(left, 0.3) else 0.22;
     const t = @min((fc.paint.now_s - stack.trans_start) / dur, 1.0);
@@ -898,6 +966,92 @@ fn nav_transition(
     // push: [leaving, destination]; the destination slides in from the right.
     const kids = [_]*node.Node{ from_node, to_node };
     return node.slide(fc.arena, .{ .width = w, .dx = -eased * w }, &kids);
+}
+
+// The pop that ends a predictive back gesture: the leaving page, as the gesture left it, slides
+// out toward the side the gesture came from over the page it reveals.
+fn peek_exit(
+    f: *Frame,
+    comptime State: type,
+    stack: *NavStack,
+    state: *State,
+    comptime dispatch: fn (*Frame, *State, []const u8) *node.Node,
+    pk: kit.navigator.Peek,
+) *node.Node {
+    const fc = frame_ctx.get();
+    std.debug.assert(stack.trans_pop);
+    const w = @max(f.size.width, 1);
+    const draw = exit_draw(stack, pk, w, f.size.height) orelse
+        return dispatch(f, state, stack.current());
+    const popped = stack.trans_route[0..stack.trans_route_len];
+    stack.above_route = popped;
+    stack.above_shown = 0;
+    stack.above_on = true; // the destination is the page underneath
+    const to_node = dispatch(f, state, stack.current());
+    stack.above_on = false;
+    stack.build_from = true;
+    const from_node = dispatch(f, state, stack.current());
+    stack.build_from = false;
+    return node.peek(fc.arena, w, draw, to_node, from_node);
+}
+
+// The leaving page's frame of the exit after a committed gesture (250 ms, accelerating out to
+// the side the gesture came from), or null once it is over (the stack's transition ends).
+fn exit_draw(stack: *NavStack, pk: kit.navigator.Peek, w: f32, h: f32) ?node.PeekDraw {
+    const fc = frame_ctx.get();
+    if (stack.trans_start < 0) stack.trans_start = fc.paint.now_s;
+    const dur: f64 = 0.25;
+    const t = @min((fc.paint.now_s - stack.trans_start) / dur, 1.0);
+    if (t >= 1) {
+        stack.trans_active = false;
+        stack.trans_peek = null;
+        return null;
+    }
+    fc.paint.move();
+    const k = kit.navigator.exit_ease(@floatCast(t));
+    const tr = kit.navigator.peek_transform(pk, w, h);
+    const side: f32 = if (pk.edge == 0) 1 else -1;
+    const dx = tr.dx + (side * w - tr.dx) * k;
+    return .{ .scale = tr.scale, .dx = dx, .dy = tr.dy, .radius = PEEK_RADIUS * pk.progress };
+}
+
+// A page an app shows inside one pane of a wider layout (not through nav_page), mirrored onto
+// `stack` at depth 2 so that handle_back closes it. Call it each frame the pane is built, after
+// handle_back, with `closes` true when Back would close this pane's page. While Android's
+// predictive back gesture runs it returns how to draw the page over the one under it (shrinking
+// within the pane, as nav_page's pages do); after the pop that gesture commits it returns the
+// closed page's exit. Then build both, the page under and the page on top (the closed one, during
+// the exit), and hand them to pane_peek. null: build the pane as usual. Elsewhere always null.
+pub fn pane_pop(f: *Frame, stack: *NavStack, w: f32, closes: bool) ?node.PeekDraw {
+    if (comptime !builtin.abi.isAndroid()) return null;
+    const fc = frame_ctx.get();
+    std.debug.assert(w >= 0);
+    std.debug.assert(stack.depth >= 1);
+    const h = f.size.height;
+    if (stack.trans_active and stack.trans_pop) {
+        if (stack.trans_peek) |pk| return exit_draw(stack, pk, @max(w, 1), h);
+    }
+    stack.trans_active = false; // a pop with no gesture to carry on from closes at once
+    const back_ok = stack.back_ok;
+    stack.back_ok = false;
+    stack.peeked = false;
+    if (!closes or !back_ok or stack.depth < 2) return null;
+    const raw = fc.paint.back_gesture.shown(fc.paint.now_s) orelse return null;
+    const p = peek_ease(raw);
+    const g = &fc.paint.back_gesture;
+    const pull = kit.navigator.Peek{ .progress = p, .edge = g.edge, .dy = g.dy() };
+    const tr = kit.navigator.peek_transform(pull, @max(w, 1), h);
+    fc.paint.move();
+    stack.peeked = true;
+    return .{ .scale = tr.scale, .dx = tr.dx, .dy = tr.dy, .radius = PEEK_RADIUS * p };
+}
+
+// The pane's two pages as pane_pop said to draw them, `w` wide.
+pub fn pane_peek(w: f32, draw: node.PeekDraw, under: *node.Node, top: *node.Node) *node.Node {
+    const n = node.peek(frame_ctx.get().arena, @max(w, 1), draw, under, top);
+    n.style.flex_grow = 0; // a pane keeps its own width beside the others
+    n.style.flex_shrink = 0;
+    return n;
 }
 
 // Caller-owned push-transition state: the live progress plus the running tween.

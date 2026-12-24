@@ -140,12 +140,56 @@ pub fn clear_window() void {
     g_touch = null;
     g_touch_sample = null;
     g_back = null;
+    g_back_gesture = null;
+    g_back_enabled = null; // told again with the next window (the activity may be new)
     g_rate_window = null; // a new surface starts without the vote
     g_rate_high = false;
 }
 
 pub fn register_back(cb: BackFn, ctx: *anyopaque) void {
     g_back = .{ .cb = cb, .ctx = ctx };
+}
+
+// The predictive back gesture (API 34): its phase, the touch in points, its progress and edge,
+// for the paint loop. Cleared on surface loss.
+pub const BackPhase = enum(u8) { started = 0, progressed = 1, cancelled = 2 };
+const BackGestureFn = *const fn (
+    ctx: *anyopaque,
+    phase: BackPhase,
+    x: f32,
+    y: f32,
+    p: f32,
+    edge: u8,
+) void;
+var g_back_gesture: ?struct { cb: BackGestureFn, ctx: *anyopaque } = null;
+
+pub fn register_back_gesture(cb: BackGestureFn, ctx: *anyopaque) void {
+    g_back_gesture = .{ .cb = cb, .ctx = ctx };
+}
+
+pub fn dispatch_back_gesture(phase: BackPhase, x_px: f32, y_px: f32, progress: f32, edge: u8) void {
+    const g = g_back_gesture orelse return;
+    const scale = surface_scale();
+    std.debug.assert(scale >= 1);
+    g.cb(g.ctx, phase, x_px / scale, y_px / scale, std.math.clamp(progress, 0, 1), edge);
+}
+
+// Whether back has something to do in the app, as last told to the activity: the callback is
+// registered only then, so at the root the system plays its own back-to-home. Told only on a
+// change, on the frame it changes.
+var g_back_enabled: ?bool = null;
+
+pub fn set_back_enabled(on: bool) void {
+    if (g_back_enabled == on) return;
+    const env = jni.thread_env() orelse return;
+    const activity = jni.thread_activity() orelse return;
+    const t = env.*;
+    const class = t.GetObjectClass(env, activity) orelse return;
+    defer t.DeleteLocalRef(env, class);
+    const method = t.GetMethodID(env, class, "setBackEnabled", "(Z)V") orelse return;
+    const args = [_]jni.jvalue{.{ .z = @intFromBool(on) }};
+    t.CallVoidMethodA(env, activity, method, &args);
+    g_back_enabled = on;
 }
 
 // Routes a Back press to the handler; returns whether it was consumed (else the
