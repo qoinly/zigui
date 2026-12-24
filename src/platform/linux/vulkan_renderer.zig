@@ -1091,6 +1091,20 @@ pub const Renderer = struct {
         }
     }
 
+    // The window is opaque, so OPAQUE where the surface offers it. An Android surface may offer
+    // only INHERIT (the window's own alpha setting); failing both, the first mode it does offer.
+    fn composite_alpha(supported: u32) u32 {
+        std.debug.assert(supported != 0); // the spec guarantees at least one mode
+        const opaque_bit = vk.COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+        const inherit_bit = vk.COMPOSITE_ALPHA_INHERIT_BIT_KHR;
+        if (supported & opaque_bit != 0) return opaque_bit;
+        if (supported & inherit_bit != 0) return inherit_bit;
+        const first = supported & (~supported +% 1); // the lowest set bit
+        std.debug.assert(first != 0);
+        std.debug.assert(supported & first != 0);
+        return first;
+    }
+
     fn create_swapchain(self: *Renderer) Error!void {
         std.debug.assert(self.device != null);
         std.debug.assert(self.surface != vk.NULL_HANDLE);
@@ -1122,6 +1136,7 @@ pub const Renderer = struct {
             .image_color_space = self.color_space,
             .image_extent = self.extent,
             .pre_transform = caps.current_transform,
+            .composite_alpha = composite_alpha(caps.supported_composite_alpha),
             .old_swapchain = old,
         };
         var swapchain: vk.SwapchainKHR = vk.NULL_HANDLE;
@@ -3988,4 +4003,18 @@ test "an image texture whose renderer was torn down reads as lost" {
     // Torn down (lose_frame_surfaces clears it), or never made on a device: lost.
     try std.testing.expect(surface.state.renderer == null);
     try std.testing.expect(Renderer.image_texture_lost(@ptrCast(&surface)));
+}
+
+test "the swapchain composites opaque where it can, else as the window says, else as offered" {
+    const R = Renderer;
+    const all = vk.COMPOSITE_ALPHA_OPAQUE_BIT_KHR | vk.COMPOSITE_ALPHA_INHERIT_BIT_KHR |
+        vk.COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR;
+    try std.testing.expectEqual(vk.COMPOSITE_ALPHA_OPAQUE_BIT_KHR, R.composite_alpha(all));
+    // What the Android emulator's surface offers.
+    const inherit = vk.COMPOSITE_ALPHA_INHERIT_BIT_KHR;
+    try std.testing.expectEqual(inherit, R.composite_alpha(inherit));
+    const pre_post = vk.COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR |
+        vk.COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR;
+    const pre = vk.COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR;
+    try std.testing.expectEqual(pre, R.composite_alpha(pre_post));
 }
