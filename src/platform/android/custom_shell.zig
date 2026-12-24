@@ -539,6 +539,11 @@ pub fn retake_text_delta() void {
     ime.show_keyboard_delta();
 }
 
+// The keyboard goes down; the field keeps its place and comes back with a tap.
+pub fn hide_soft_keyboard() void {
+    ime.hide_keyboard();
+}
+
 pub fn hide_text_field(handle: CustomShellHandle) void {
     _ = handle;
     std.debug.assert(g_field_special == null or g_field_id != 0); // a Return needs a field

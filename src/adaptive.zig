@@ -29,6 +29,9 @@ pub const Bar = struct {
     // The trailing control's width: with both set, the actions end this far (plus a gap)
     // before the bar's end, so the two stand side by side instead of on top of each other.
     trailing_width: f32 = 0,
+    // 0..1: how far the bar has gone for a view that wants the room (a code editor typing over
+    // a short window): material slides it up out of its band, cupertino drops it once gone.
+    hidden: f32 = 0,
 };
 
 // Between the actions and a trailing control beside them: on iOS two separate glass items with
@@ -65,6 +68,7 @@ fn page_nodes(f: anytype, bar: Bar, body: *node.Node) *node.Node {
             .end_room = if (both) bar.trailing_width + CUPERTINO_SPLIT else 0,
             .back_label = bar.back_label,
         });
+        if (bar.hidden >= 1) return body;
         const end = bar.trailing orelse return node.layers(fc.arena, &.{ body, nav });
         const top: f32 = f.body.origin.y;
         std.debug.assert(top >= 0);
@@ -84,8 +88,15 @@ fn page_nodes(f: anytype, bar: Bar, body: *node.Node) *node.Node {
         app_bar,
         trailing_row(0, material.app_bar_height - 1, material_edge, end),
     }) else app_bar;
+    // A hidden bar slides up out of its own band as the band closes.
+    const hidden = std.math.clamp(bar.hidden, 0, 1);
     return node.col(fc.arena, .{ .grow = 1 }, &.{
-        node.col(fc.arena, .{ .height = material.app_bar_height, .shrink = 0 }, &.{head}),
+        node.col(fc.arena, .{
+            .height = material.app_bar_height * (1 - hidden),
+            .shrink = 0,
+            .clip = hidden > 0,
+            .justify = .flex_end,
+        }, &.{node.col(fc.arena, .{ .height = material.app_bar_height, .shrink = 0 }, &.{head})}),
         node.col(fc.arena, .{ .grow = 1 }, &.{body}),
     });
 }

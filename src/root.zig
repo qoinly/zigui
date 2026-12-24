@@ -430,6 +430,18 @@ pub fn keyboard_line() f32 {
     return frame_ctx.get().paint.kbd_line();
 }
 
+// Whether a code editor (a textarea with code_edits) held the focus last frame: for a view
+// built before the editor, such as a page that gives the editor more room while it types.
+pub fn code_editor_focused() bool {
+    return frame_ctx.get().paint.code_focus_last;
+}
+
+// Puts the soft keyboard away and leaves the focus where it is: a tap on the field raises it
+// again (Android; elsewhere nothing).
+pub fn hide_keyboard() void {
+    custom_shell.hide_soft_keyboard();
+}
+
 // Android: the row of code keys flush above the soft keyboard while a code editor holds it,
 // for a hud built after the body; null otherwise. It rides on the keyboard
 // (code_keys_height): what else the app floats there goes above it.
@@ -437,6 +449,10 @@ pub fn code_keys(f: *Frame) ?*node.Node {
     return kit.code_keys.view(f);
 }
 pub const code_keys_height = kit.code_keys.HEIGHT;
+
+// The CSS cubic-bezier(x1, y1, x2, y2) at progress x in [0, 1]: Material's emphasized curves are
+// (0.1, 0.7, 0.1, 1) in and (0.3, 0, 0.8, 0.2) out.
+pub const cubic_bezier = kit.motion.cubic_bezier;
 
 pub fn kbd(keys: []const []const u8) *node.Node {
     const fc = frame_ctx.get();
