@@ -125,10 +125,9 @@ fn top_hitbox_index(hitboxes: []const HitBox, x: f32, y: f32) ?usize {
 // Which coasting scroll a press catches, given the index of the topmost hitbox under it.
 fn coast_caught(coasts: []const Coast, top: ?usize, x: f32, y: f32) usize {
     std.debug.assert(coasts.len <= COAST_MAX);
-    var i: usize = coasts.len;
-    while (i > 0) { // the innermost coasting scroll was drawn last
-        i -= 1;
-        const c = coasts[i];
+    // A scroll is recorded once its content is drawn, so one inside another comes first: the
+    // first that holds the press is the innermost.
+    for (coasts) |c| {
         const v = c.view;
         if (x < v[0] or x >= v[0] + v[2] or y < v[1] or y >= v[1] + v[3]) continue;
         const on_content = if (top) |t| t >= c.hit0 and t < c.hit1 else true;
@@ -147,6 +146,13 @@ test "a press catches a coast only on the scroll's own content, and none once it
     try std.testing.expectEqual(@as(usize, 0), coast_caught(&list, 0, 200, 50));
     // The frame the coast ended on recorded no coasting scroll: the next press clicks.
     try std.testing.expectEqual(@as(usize, 0), coast_caught(list[0..0], 3, 200, 300));
+    // A strip coasting inside the coasting list is recorded first, and a press on it is its.
+    const nested = [_]Coast{
+        .{ .view = .{ 0, 200, 400, 100 }, .owner = 2, .hit0 = 3, .hit1 = 5 },
+        .{ .view = .{ 0, 100, 400, 600 }, .owner = 1, .hit0 = 2, .hit1 = 6 },
+    };
+    try std.testing.expectEqual(@as(usize, 2), coast_caught(&nested, 4, 200, 250));
+    try std.testing.expectEqual(@as(usize, 1), coast_caught(&nested, 2, 200, 500));
 }
 
 // Per-frame key queue depth. Generous for human typing + key-repeat between two
@@ -1064,13 +1070,8 @@ pub const PaintContext = struct {
     }
 
     fn top_hitbox(self: *const PaintContext, x: f32, y: f32) ?HitBox {
-        var i: usize = self.hitboxes.items.len;
-        while (i > 0) {
-            i -= 1;
-            const hb = self.hitboxes.items[i];
-            if (x >= hb.x and x < hb.x + hb.w and y >= hb.y and y < hb.y + hb.h) return hb;
-        }
-        return null;
+        const i = top_hitbox_index(self.hitboxes.items, x, y) orelse return null;
+        return self.hitboxes.items[i];
     }
 
     // Run once a frame: fire the long-press when a still press crosses the delay.

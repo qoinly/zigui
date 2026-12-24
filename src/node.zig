@@ -1169,21 +1169,26 @@ fn scroll_step_android(
     std.debug.assert(!std.math.isNan(pos.*));
     const len = view[2 + @as(usize, axis)];
     const stretchy = len > 0 and p.stretch_ends;
-    if (p.pointer_over(view[0], view[1], view[2], view[3])) {
+    // A press on something drawn over a coasting scroll (a tab bar) is not on the scroll: the
+    // coast runs on under it. Only a press its own content caught stops it.
+    const over_other = st.fling.active and p.caught != @intFromPtr(st);
+    if (p.pointer_over(view[0], view[1], view[2], view[3]) and !over_other) {
         st.fling.active = false; // the finger caught it
-        if (delta != 0) {
-            st.dragged = true;
-            st.drag_seq = p.touch_seq;
-            // Drawn after any scroll it sits in, the innermost dragged scroll is the last to
-            // write: it is the one the release flings.
-            p.touch_owner = @intFromPtr(st);
-        }
+        const before = pos.*;
         var d = delta;
         // A stretch takes the drag first: further out, or back to rest before the content moves.
         if (stretchy and st.edge.distance != 0) d -= st.edge.pull(d, len);
         const want = pos.* + d;
         pos.* = std.math.clamp(want, 0, max);
         if (stretchy and want != pos.*) _ = st.edge.pull(want - pos.*, len);
+        if (delta != 0) {
+            st.dragged = true;
+            st.drag_seq = p.touch_seq;
+            // Drawn after any scroll it sits in, the innermost scroll the drag moves is the last
+            // to write: it is the one the release flings. One already at its end leaves it to
+            // the scroll around it that did move.
+            if (pos.* != before) p.touch_owner = @intFromPtr(st);
+        }
         return;
     }
     if (stretchy) st.edge.release(len, p.now_s);
