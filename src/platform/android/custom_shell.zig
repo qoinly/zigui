@@ -58,6 +58,21 @@ const TouchMoveFn = *const fn (ctx: *anyopaque, x: f32, y: f32) void;
 const TouchMove = struct { cb: TouchMoveFn, ctx: *anyopaque };
 var g_touch: ?TouchMove = null;
 
+// Every finger sample, with its event time, for the fling's velocity: the moves Android batched
+// into one event come through one by one here, oldest first. Cleared on surface loss.
+pub const TouchPhase = enum { down, move, up, cancel };
+const TouchSampleFn = *const fn (ctx: *anyopaque, phase: TouchPhase, t: f64, x: f32, y: f32) void;
+const TouchSample = struct { cb: TouchSampleFn, ctx: *anyopaque };
+var g_touch_sample: ?TouchSample = null;
+
+pub fn register_touch_sample(cb: TouchSampleFn, ctx: *anyopaque) void {
+    g_touch_sample = .{ .cb = cb, .ctx = ctx };
+}
+
+pub fn touch_sample() ?TouchSample {
+    return g_touch_sample;
+}
+
 // The back handler the paint loop registers; the input layer calls it on a Back
 // key. Returns whether the press was consumed (a route popped). Cleared on loss.
 const BackFn = *const fn (ctx: *anyopaque) bool;
@@ -73,6 +88,7 @@ pub fn clear_window() void {
     g_ime_moving = false; // an animation cut off with the window never reports its end
     g_dispatch = null;
     g_touch = null;
+    g_touch_sample = null;
     g_back = null;
 }
 

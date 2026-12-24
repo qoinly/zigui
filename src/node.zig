@@ -17,6 +17,7 @@
 // box bg/border are explicit Rgba (the caller already holds the theme).
 
 const std = @import("std");
+const fling_mod = @import("fling.zig");
 // The pointer shapes a box can ask for while the pointer is over it.
 pub const Cursor = @import("custom_shell.zig").CursorKind;
 const builtin = @import("builtin");
@@ -525,6 +526,11 @@ pub const ScrollState = struct {
     // moves the offset or resizes the viewport asks for one more to build the rows now shown.
     // Never cleared: the state belongs to that one list for its life.
     windowed: bool = false,
+    // Android: the coast a release left (fling.zig), and the touch that last dragged this
+    // scroll, which claims that touch's release velocity once.
+    fling: fling_mod.Fling = .{},
+    drag_seq: u32 = 0,
+    dragged: bool = false,
 };
 
 // hidden: wheel-scrollable but no thumb drawn. auto: thumb shows while overflowing.
@@ -1145,6 +1151,53 @@ fn scroll_overscroll(y: f32, max_y: f32) f32 {
     return 0;
 }
 
+// Android scroll feel, as its own lists have it: the finger drags the content, and on release
+// it coasts on the drag's velocity along OverScroller's spline (fling.zig), stopping at the
+// content's end. A new press stops a coast. `axis` is 0 for x, 1 for y; `delta` is
+// this frame's drag along it. The coast keeps the frame loop awake until it ends.
+fn scroll_step_android(
+    p: *paint.PaintContext,
+    st: *ScrollState,
+    pos: *f32,
+    delta: f32,
+    axis: u1,
+    max: f32,
+    view: [4]f32,
+) void {
+    std.debug.assert(max >= 0);
+    std.debug.assert(!std.math.isNan(pos.*));
+    if (p.pointer_over(view[0], view[1], view[2], view[3])) {
+        st.fling.active = false; // the finger caught it
+        if (delta != 0) {
+            st.dragged = true;
+            st.drag_seq = p.touch_seq;
+        }
+        pos.* = std.math.clamp(pos.* + delta, 0, max);
+        return;
+    }
+    if (st.dragged and p.release_seq == st.drag_seq) {
+        st.dragged = false;
+        st.fling = fling_mod.start(pos.*, -p.release_v[axis], p.now_s);
+    }
+    // A press since the coast set off caught it, even a tap too quick to be seen over the
+    // scroll on a frame of its own.
+    if (st.fling.active and p.touch_seq != st.drag_seq) st.fling.active = false;
+    if (st.fling.active) {
+        const step = fling_mod.at(st.fling, p.now_s);
+        pos.* = std.math.clamp(step.pos, 0, max);
+        const at_start = step.pos <= 0 and step.velocity <= 0;
+        const at_end = at_start or (step.pos >= max and step.velocity >= 0);
+        if (step.done or at_end) {
+            st.fling.active = false;
+        } else {
+            p.animating = true;
+            p.fling_coasting = true;
+        }
+    }
+    pos.* = std.math.clamp(pos.*, 0, max);
+    std.debug.assert(pos.* >= 0 and pos.* <= max);
+}
+
 // iOS scroll feel: a flick coasts (momentum) and the edges rubber-band, then
 // spring back. Run per frame off pc.now_s and the drag delta (-wheel_dy);
 // animating is re-armed so the loop keeps ticking through the coast and spring.
@@ -1431,6 +1484,8 @@ fn draw_scroll(
     st.viewport_h = vh;
     if (builtin.os.tag == .ios) {
         if (pc) |p| scroll_step_ios(p, st, eff_max_y, vh, view);
+    } else if (comptime builtin.abi.isAndroid()) {
+        if (pc) |p| scroll_step_android(p, st, &st.y, -p.wheel_dy, 1, eff_max_y, view);
     } else {
         if (pc) |p| if (p.pointer_over(view[0], view[1], vw, vh)) {
             st.y -= p.wheel_dy;
@@ -1525,6 +1580,8 @@ fn draw_hscroll(
             const hover = p.pointer_over(view[0], view[1], vw, view[3]);
             if (coast_step(st, &st.x, now, hover, -p.wheel_dx, max_x, vw)) p.animating = true;
         }
+    } else if (comptime builtin.abi.isAndroid()) {
+        if (pc) |p| scroll_step_android(p, st, &st.x, -p.wheel_dx, 0, max_x, view);
     } else {
         if (pc) |p| if (p.pointer_over(view[0], view[1], vw, view[3])) {
             st.x -= p.wheel_dx;

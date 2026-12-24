@@ -106,6 +106,11 @@ pub extern fn AInputEvent_getType(*const AInputEvent) i32;
 pub extern fn AMotionEvent_getAction(*const AInputEvent) i32;
 pub extern fn AMotionEvent_getX(*const AInputEvent, pointer_index: usize) f32;
 pub extern fn AMotionEvent_getY(*const AInputEvent, pointer_index: usize) f32;
+pub extern fn AMotionEvent_getEventTime(*const AInputEvent) i64; // ns, CLOCK_MONOTONIC
+pub extern fn AMotionEvent_getHistorySize(*const AInputEvent) usize;
+pub extern fn AMotionEvent_getHistoricalX(*const AInputEvent, pointer: usize, history: usize) f32;
+pub extern fn AMotionEvent_getHistoricalY(*const AInputEvent, pointer: usize, history: usize) f32;
+pub extern fn AMotionEvent_getHistoricalEventTime(*const AInputEvent, history_index: usize) i64;
 pub extern fn AKeyEvent_getAction(*const AInputEvent) i32;
 pub extern fn AKeyEvent_getKeyCode(*const AInputEvent) i32;
 pub extern fn AKeyEvent_getMetaState(*const AInputEvent) i32;

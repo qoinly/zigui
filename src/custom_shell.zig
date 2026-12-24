@@ -294,6 +294,23 @@ pub fn register_touch_move(cb: TouchMoveFn, ctx: *anyopaque) void {
     if (builtin.abi.isAndroid() or builtin.os.tag == .ios) impl.register_touch_move(cb, ctx);
 }
 
+// Each finger sample with its event time (seconds), for a release's fling velocity: Android
+// only, whose scrolls fling the way its own widgets do (fling.zig).
+pub const TouchPhase = if (builtin.abi.isAndroid())
+    impl.TouchPhase
+else
+    enum { down, move, up, cancel };
+pub const TouchSampleFn = *const fn (
+    ctx: *anyopaque,
+    phase: TouchPhase,
+    t: f64,
+    x: f32,
+    y: f32,
+) void;
+pub fn register_touch_sample(cb: TouchSampleFn, ctx: *anyopaque) void {
+    if (builtin.abi.isAndroid()) impl.register_touch_sample(cb, ctx);
+}
+
 // The platform Back button: only Android has one. The handler returns whether it
 // consumed the press (a route was popped); the backend backgrounds the app when
 // it returns false. Desktop Esc flows through the key queue instead, so this is a

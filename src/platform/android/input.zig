@@ -93,6 +93,32 @@ fn editing_key(event: *native.AInputEvent) bool {
     return true;
 }
 
+// An event time (nanoseconds) in seconds. Only differences are used, so the clock's origin
+// does not matter.
+fn seconds(ns: i64) f64 {
+    std.debug.assert(ns >= 0);
+    return @as(f64, @floatFromInt(ns)) * 1e-9;
+}
+
+fn sample(phase: custom_shell.TouchPhase, t: f64, x: f32, y: f32) void {
+    const s = custom_shell.touch_sample() orelse return;
+    s.cb(s.ctx, phase, t, x, y);
+}
+
+// The moves Android batched into this event since the last one, oldest first: the fling's
+// velocity reads them all, as VelocityTracker does, not just the newest.
+const HISTORY_MAX: usize = 64;
+fn sample_history(event: *native.AInputEvent, scale: f32) void {
+    std.debug.assert(scale >= 1);
+    const n = @min(native.AMotionEvent_getHistorySize(event), HISTORY_MAX);
+    for (0..n) |h| {
+        const ht = seconds(native.AMotionEvent_getHistoricalEventTime(event, h));
+        const hx = native.AMotionEvent_getHistoricalX(event, 0, h) / scale;
+        const hy = native.AMotionEvent_getHistoricalY(event, 0, h) / scale;
+        sample(.move, ht, hx, hy);
+    }
+}
+
 fn dispatch(event: *native.AInputEvent) bool {
     const etype = native.AInputEvent_getType(event);
     std.debug.assert(etype > 0);
@@ -104,17 +130,25 @@ fn dispatch(event: *native.AInputEvent) bool {
     std.debug.assert(scale >= 1);
     const x = native.AMotionEvent_getX(event, 0) / scale;
     const y = native.AMotionEvent_getY(event, 0) / scale;
+    const t = seconds(native.AMotionEvent_getEventTime(event));
     switch (native.AMotionEvent_getAction(event) & native.AMOTION_EVENT_ACTION_MASK) {
-        native.AMOTION_EVENT_ACTION_DOWN => d.on_down(d.ctx, x, y),
+        native.AMOTION_EVENT_ACTION_DOWN => {
+            d.on_down(d.ctx, x, y);
+            sample(.down, t, x, y);
+        },
         // Unlike the desktop on_drag, a touch move arbitrates scroll vs captured drag.
         native.AMOTION_EVENT_ACTION_MOVE => {
+            sample_history(event, scale);
+            sample(.move, t, x, y);
             if (custom_shell.touch_move()) |tm| tm.cb(tm.ctx, x, y);
         },
         native.AMOTION_EVENT_ACTION_UP => {
+            sample(.up, t, x, y); // before the release, which reads the velocity
             d.on_up(d.ctx);
             d.on_exit(d.ctx); // no hover on touch: clear the inside state down set
         },
         native.AMOTION_EVENT_ACTION_CANCEL => {
+            sample(.cancel, t, x, y);
             d.on_exit(d.ctx); // first, so the pending tap drops (a cancel is not a release)
             d.on_up(d.ctx);
         },

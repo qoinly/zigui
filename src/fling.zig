@@ -1,0 +1,275 @@
+// Android's touch fling, as its own widgets have it: the release velocity from the last
+// moments of the drag (VelocityTracker's default strategy for touch, a quadratic least squares
+// fit), and the coast after it along OverScroller's spline, which decelerates the way every
+// Android list does. Pure: times are seconds, distances points (Android's dp), and the caller
+// owns the clock, so the numbers are tested against Android's off a device.
+const std = @import("std");
+
+// VelocityTracker: how much of the drag counts, and when a still finger has stopped.
+pub const HISTORY = 20; // samples kept per touch
+const HORIZON_S: f64 = 0.1; // only the last 100 ms of samples count
+const STOPPED_S: f64 = 0.04; // a pause this long means the finger stopped (ASSUME_POINTER_STOPPED)
+
+// ViewConfiguration, in dp: below the minimum a release doesn't fling; the maximum caps it.
+pub const MIN_VELOCITY: f32 = 50;
+pub const MAX_VELOCITY: f32 = 8000;
+const SCROLL_FRICTION: f64 = 0.015;
+
+// OverScroller.SplineOverScroller.
+const DECELERATION_RATE: f64 = @log(0.78) / @log(0.9);
+const INFLEXION: f64 = 0.35;
+const START_TENSION: f64 = 0.5;
+const END_TENSION: f64 = 1.0;
+const P1: f64 = START_TENSION * INFLEXION;
+const P2: f64 = 1.0 - END_TENSION * (1.0 - INFLEXION);
+const SAMPLES = 100;
+// g (m/s^2) * inch/meter * pixels per inch * Android's look and feel tuning. In dp a pixel is a
+// point at 160 per inch, and the fling's distance scales with the density, so points work as is.
+const PHYSICAL_COEFF: f64 = 9.80665 * 39.37 * 160.0 * 0.84;
+
+// The fraction of the distance covered at each of SAMPLES + 1 even steps of the duration,
+// built the way OverScroller's static table is.
+const SPLINE_POSITION: [SAMPLES + 1]f32 = blk: {
+    @setEvalBranchQuota(200_000);
+    var table: [SAMPLES + 1]f32 = undefined;
+    var x_min: f64 = 0;
+    for (0..SAMPLES) |i| {
+        const alpha: f64 = @as(f64, @floatFromInt(i)) / SAMPLES;
+        var x_max: f64 = 1;
+        var x: f64 = 0;
+        var coef: f64 = 0;
+        // Bisection: at most 60 halvings reach the tolerance in f64.
+        for (0..60) |_| {
+            x = x_min + (x_max - x_min) / 2;
+            coef = 3 * x * (1 - x);
+            const tx = coef * ((1 - x) * P1 + x * P2) + x * x * x;
+            if (@abs(tx - alpha) < 1e-5) break;
+            if (tx > alpha) x_max = x else x_min = x;
+        }
+        table[i] = @floatCast(coef * ((1 - x) * START_TENSION + x) + x * x * x);
+    }
+    table[SAMPLES] = 1;
+    break :blk table;
+};
+
+comptime {
+    std.debug.assert(SPLINE_POSITION[0] >= 0 and SPLINE_POSITION[0] < 1e-4); // bisected, not exact
+    std.debug.assert(SPLINE_POSITION[SAMPLES] == 1);
+    for (1..SAMPLES + 1) |i| std.debug.assert(SPLINE_POSITION[i] >= SPLINE_POSITION[i - 1]);
+}
+
+// The last samples of one touch along both axes, oldest first.
+pub const Tracker = struct {
+    t: [HISTORY]f64 = undefined,
+    x: [HISTORY]f32 = undefined,
+    y: [HISTORY]f32 = undefined,
+    len: u8 = 0,
+
+    pub fn reset(self: *Tracker) void {
+        self.len = 0;
+    }
+
+    // A finger position at time t. A sample after a pause starts the history over, and one
+    // older than the horizon behind the newest drops out, as VelocityTracker's do.
+    pub fn add(self: *Tracker, t: f64, x: f32, y: f32) void {
+        std.debug.assert(self.len <= HISTORY);
+        if (self.len > 0) {
+            const last = self.t[self.len - 1];
+            if (t < last) return; // out of order: Android's input never sends it
+            if (t - last > STOPPED_S) self.len = 0;
+        }
+        var keep: usize = 0;
+        while (keep < self.len and t - self.t[keep] > HORIZON_S) keep += 1;
+        if (self.len == HISTORY and keep == 0) keep = 1; // full: the oldest goes
+        const n = self.len - keep;
+        std.mem.copyForwards(f64, self.t[0..n], self.t[keep..self.len]);
+        std.mem.copyForwards(f32, self.x[0..n], self.x[keep..self.len]);
+        std.mem.copyForwards(f32, self.y[0..n], self.y[keep..self.len]);
+        self.t[n] = t;
+        self.x[n] = x;
+        self.y[n] = y;
+        self.len = @intCast(n + 1);
+        std.debug.assert(self.len <= HISTORY);
+    }
+
+    // The velocity at a release at time `up`, points per second; zero when the finger had
+    // stopped before it lifted.
+    pub fn velocity(self: *const Tracker, up: f64) [2]f32 {
+        std.debug.assert(self.len <= HISTORY);
+        if (self.len < 2) return .{ 0, 0 };
+        const newest = self.t[self.len - 1];
+        if (up - newest > STOPPED_S) return .{ 0, 0 };
+        return .{
+            lsq2_slope(self.t[0..self.len], self.x[0..self.len]),
+            lsq2_slope(self.t[0..self.len], self.y[0..self.len]),
+        };
+    }
+};
+
+// The slope at the newest sample of the least squares quadratic through the samples (a line
+// when there are only two), unweighted, as VelocityTracker's LSQ2 has it. Time is measured from
+// the newest sample, so the slope at 0 is the fit's linear term.
+fn lsq2_slope(ts: []const f64, ps: []const f32) f32 {
+    std.debug.assert(ts.len == ps.len);
+    std.debug.assert(ts.len >= 2);
+    std.debug.assert(ts.len <= HISTORY);
+    const t0 = ts[ts.len - 1];
+    var s: [5]f64 = @splat(0); // sums of t^0..t^4
+    var sp: [3]f64 = @splat(0); // sums of p*t^0..p*t^2
+    for (ts, ps) |t_abs, p_f| {
+        const t = t_abs - t0;
+        const p: f64 = p_f;
+        var tk: f64 = 1;
+        for (0..5) |k| {
+            s[k] += tk;
+            if (k < 3) sp[k] += p * tk;
+            tk *= t;
+        }
+    }
+    if (ts.len >= 3) {
+        // Normal equations for p = a + b t + c t^2, solved for b by Cramer's rule.
+        const det = s[0] * (s[2] * s[4] - s[3] * s[3]) - s[1] * (s[1] * s[4] - s[2] * s[3]) +
+            s[2] * (s[1] * s[3] - s[2] * s[2]);
+        if (@abs(det) > 1e-18) {
+            const det_b = s[0] * (sp[1] * s[4] - s[3] * sp[2]) -
+                sp[0] * (s[1] * s[4] - s[2] * s[3]) +
+                s[2] * (s[1] * sp[2] - sp[1] * s[2]);
+            return @floatCast(det_b / det);
+        }
+    }
+    // A line: two samples, or three a quadratic can't separate.
+    const den = s[0] * s[2] - s[1] * s[1];
+    if (@abs(den) < 1e-18) return 0;
+    return @floatCast((s[0] * sp[1] - s[1] * sp[0]) / den);
+}
+
+// One coast: where it set off, how far and how long it runs, and when it began.
+pub const Fling = struct {
+    active: bool = false,
+    from: f32 = 0,
+    distance: f32 = 0, // signed, in the direction of the velocity
+    duration_s: f32 = 0,
+    t0: f64 = 0,
+};
+
+// The coast a release at `velocity` (points per second, signed) sets off at time `now`, from
+// `from`; inactive when the release is too slow to fling.
+pub fn start(from: f32, velocity: f32, now: f64) Fling {
+    const v = std.math.clamp(velocity, -MAX_VELOCITY, MAX_VELOCITY);
+    if (@abs(v) < MIN_VELOCITY) return .{};
+    const l = @log(INFLEXION * @abs(v) / (SCROLL_FRICTION * PHYSICAL_COEFF));
+    const decel_minus_one = DECELERATION_RATE - 1;
+    const duration = @exp(l / decel_minus_one);
+    const reach = @exp(DECELERATION_RATE / decel_minus_one * l);
+    const distance = SCROLL_FRICTION * PHYSICAL_COEFF * reach;
+    std.debug.assert(duration > 0 and duration < 10); // seconds, even at the maximum velocity
+    std.debug.assert(distance > 0);
+    return .{
+        .active = true,
+        .from = from,
+        .distance = @floatCast(if (v > 0) distance else -distance),
+        .duration_s = @floatCast(duration),
+        .t0 = now,
+    };
+}
+
+pub const Step = struct {
+    pos: f32,
+    velocity: f32, // points per second at this moment, for the edge to absorb
+    done: bool,
+};
+
+// Where the coast is at time `now`, along OverScroller's spline.
+pub fn at(f: Fling, now: f64) Step {
+    std.debug.assert(f.active);
+    std.debug.assert(f.duration_s > 0);
+    const t: f32 = @floatCast(@max(0, now - f.t0) / f.duration_s);
+    const index: usize = @intFromFloat(@min(@as(f32, SAMPLES), @floor(t * SAMPLES)));
+    if (index >= SAMPLES) return .{ .pos = f.from + f.distance, .velocity = 0, .done = true };
+    const t_inf: f32 = @as(f32, @floatFromInt(index)) / SAMPLES;
+    const t_sup: f32 = @as(f32, @floatFromInt(index + 1)) / SAMPLES;
+    const d_inf = SPLINE_POSITION[index];
+    const d_sup = SPLINE_POSITION[index + 1];
+    const velocity_coef = (d_sup - d_inf) / (t_sup - t_inf);
+    const distance_coef = d_inf + (t - t_inf) * velocity_coef;
+    return .{
+        .pos = f.from + distance_coef * f.distance,
+        .velocity = velocity_coef * f.distance / f.duration_s,
+        .done = false,
+    };
+}
+
+// Reference values from OverScroller's own formulas run in Java's arithmetic (double for the
+// distance and duration, the table in float), at density 1 so a pixel is a point.
+test "a fling's duration and distance are OverScroller's" {
+    const cases = [_]struct { v: f32, duration_ms: f32, distance: f32 }{
+        .{ .v = 1000, .duration_ms = 555.18, .distance = 194.31 },
+        .{ .v = 4000, .duration_ms = 1540.68, .distance = 2156.95 },
+        .{ .v = 8000, .duration_ms = 2566.56, .distance = 7186.36 },
+    };
+    for (cases) |c| {
+        const f = start(0, c.v, 0);
+        try std.testing.expect(f.active);
+        try std.testing.expectApproxEqRel(c.duration_ms, f.duration_s * 1000, 0.002);
+        try std.testing.expectApproxEqRel(c.distance, f.distance, 0.002);
+        const back = start(0, -c.v, 0);
+        try std.testing.expectApproxEqRel(-c.distance, back.distance, 0.002);
+    }
+    // Past the maximum it flings as the maximum; under the minimum not at all.
+    try std.testing.expectApproxEqRel(@as(f32, 7186.36), start(0, 20000, 0).distance, 0.002);
+    try std.testing.expect(!start(0, 49, 0).active);
+}
+
+test "the coast follows the spline: fast at first, slower each step, ending on the distance" {
+    const f = start(100, 4000, 10);
+    const quarter = at(f, 10 + f.duration_s * 0.25);
+    const half = at(f, 10 + f.duration_s * 0.5);
+    // OverScroller's table: a quarter of the time covers 0.584 of the way, half 0.858.
+    try std.testing.expectApproxEqAbs(@as(f32, 0.5838), (quarter.pos - 100) / f.distance, 0.003);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.8584), (half.pos - 100) / f.distance, 0.003);
+    try std.testing.expect(quarter.velocity > half.velocity);
+    // The release speed and the spline's first step agree to within the table's resolution.
+    try std.testing.expectApproxEqRel(@as(f32, 4000), at(f, 10).velocity, 0.01);
+    const end = at(f, 10 + f.duration_s + 0.001);
+    try std.testing.expect(end.done);
+    try std.testing.expectEqual(100 + f.distance, end.pos);
+}
+
+test "the tracker reads a steady drag's speed, and none from a finger that stopped" {
+    var tr: Tracker = .{};
+    // 60 Hz move samples, the finger going down at 2000 pt/s.
+    var i: usize = 0;
+    while (i < 30) : (i += 1) {
+        const t = @as(f64, @floatFromInt(i)) / 120.0;
+        tr.add(t, 5, @floatCast(t * 2000));
+    }
+    try std.testing.expect(tr.len <= HISTORY);
+    const last = 29.0 / 120.0;
+    const v = tr.velocity(last + 0.005);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), v[0], 0.5);
+    try std.testing.expectApproxEqRel(@as(f32, 2000), v[1], 0.001);
+    // Lifted 50 ms after the last move: it had stopped.
+    try std.testing.expectEqual([2]f32{ 0, 0 }, tr.velocity(last + 0.05));
+    // A slowing drag reads its speed at the end, not its average.
+    tr.reset();
+    i = 0;
+    while (i < 10) : (i += 1) {
+        const t = @as(f64, @floatFromInt(i)) / 100.0;
+        tr.add(t, 0, @floatCast(3000 * t - 10000 * t * t)); // speed 3000 - 20000 t
+    }
+    const slow = tr.velocity(0.09);
+    try std.testing.expectApproxEqRel(@as(f32, 3000 - 20000 * 0.09), slow[1], 0.01);
+}
+
+test "the tracker keeps at most 100 ms and starts over after a pause" {
+    var tr: Tracker = .{};
+    tr.add(0, 0, 0);
+    tr.add(0.01, 0, 10);
+    tr.add(0.2, 0, 20); // 190 ms later: a stop, the history starts over
+    try std.testing.expectEqual(@as(u8, 1), tr.len);
+    try std.testing.expectEqual([2]f32{ 0, 0 }, tr.velocity(0.2));
+    var i: usize = 1;
+    while (i <= 40) : (i += 1) tr.add(0.2 + @as(f64, @floatFromInt(i)) * 0.008, 0, 0);
+    try std.testing.expect(tr.len <= HISTORY);
+    try std.testing.expect(tr.t[tr.len - 1] - tr.t[0] <= HORIZON_S + 1e-9);
+}

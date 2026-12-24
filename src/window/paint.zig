@@ -1,6 +1,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const custom_shell = @import("../custom_shell.zig");
+const fling = @import("../fling.zig");
 const field_reach = @import("../field_reach.zig");
 const types = @import("types.zig");
 const renderer = @import("../renderer.zig");
@@ -353,6 +354,16 @@ pub const PaintContext = struct {
     touch_t0: f64 = 0,
     touch_long_checked: bool = false,
     touch_long_fired: bool = false,
+    // Android's fling (fling.zig): the finger's samples, which touch each one is (a scroll that
+    // was dragged by it claims the release's velocity once), and whether a scroll coasted on
+    // the last frame, so a press that catches a coast stops it without clicking.
+    touch_tracker: fling.Tracker = .{},
+    touch_seq: u32 = 0,
+    release_seq: u32 = 0,
+    release_v: [2]f32 = .{ 0, 0 },
+    fling_coasting: bool = false, // set by a scroll that coasts while this frame draws
+    fling_live: bool = false, // fling_coasting as of the last frame drawn
+    touch_stops_fling: bool = false,
     // A touch that turned into a scroll (or a long-press that took over) hides the press
     // highlight; the pointer itself stays inside so the scroll region keeps tracking it.
     hover_suppressed: bool = false,
@@ -489,6 +500,13 @@ pub const PaintContext = struct {
         self.now_s = monotonic_seconds() - self.base_s;
         std.debug.assert(self.now_s >= 0);
         self.press_t = -10; // no press yet: nothing a first click could count on from
+        self.touch_tracker = .{};
+        self.touch_seq = 0;
+        self.release_seq = 0;
+        self.release_v = .{ 0, 0 };
+        self.fling_coasting = false;
+        self.fling_live = false;
+        self.touch_stops_fling = false;
         self.press_x = -1e6;
         self.press_y = -1e6;
         self.press_run = 0;
@@ -990,7 +1008,7 @@ pub const PaintContext = struct {
     }
 
     fn touch_up(self: *PaintContext) void {
-        const tap = self.touch_pending and !self.touch_long_fired;
+        const tap = self.touch_pending and !self.touch_long_fired and !self.touch_stops_fling;
         self.touch_pending = false;
         if (tap) self.press_at(self.touch_x0, self.touch_y0);
     }
@@ -1145,6 +1163,43 @@ pub const PaintContext = struct {
         self.drag_yields = false;
     }
 
+    // A finger sample with its event time (Android). A press starts a new touch, and one that
+    // lands while a scroll coasts stops it and clicks nothing; the release leaves the
+    // velocity, along the axis the drag kept, for the scroll the touch dragged to fling with.
+    pub fn on_touch_sample(
+        self: *PaintContext,
+        phase: custom_shell.TouchPhase,
+        t: f64,
+        x: f32,
+        y: f32,
+    ) void {
+        std.debug.assert(!std.math.isNan(x) and !std.math.isNan(y));
+        switch (phase) {
+            .down => {
+                self.touch_seq +%= 1;
+                self.touch_tracker.reset();
+                self.touch_tracker.add(t, x, y);
+                self.touch_stops_fling = self.fling_live;
+                if (self.touch_stops_fling) self.touch_long_checked = true; // no long press either
+            },
+            .move => self.touch_tracker.add(t, x, y),
+            .up => {
+                const v = self.touch_tracker.velocity(t);
+                self.release_v = switch (self.touch_axis) {
+                    .across => .{ v[0], 0 },
+                    .down => .{ 0, v[1] },
+                    .free => v,
+                };
+                self.release_seq = self.touch_seq;
+                self.renderer.request_redraw();
+            },
+            .cancel => {
+                self.release_v = .{ 0, 0 };
+                self.release_seq = self.touch_seq;
+            },
+        }
+    }
+
     // Touch has no separate wheel: a finger drag scrolls the region under it,
     // UNLESS the press captured a draggable control (a slider rail), which then
     // drags instead. The mouse backends keep wheel and drag as distinct inputs and
@@ -1295,6 +1350,8 @@ pub const PaintContext = struct {
         // result. The edge is consumed here, on the loop's own thread.
         if (background.took_completion()) self.renderer.request_redraw();
         self.now_s = monotonic_seconds() - self.base_s;
+        self.fling_live = self.fling_coasting;
+        self.fling_coasting = false;
         if (touch_input) self.check_long_press();
         self.redraw_scheduled_only = false;
         if (self.redraw_at) |deadline| {
@@ -1917,6 +1974,17 @@ fn mouse_drag_thunk(ctx: *anyopaque, x: f32, y: f32) void {
     paint.on_mouse_dragged(x, y);
 }
 
+fn touch_sample_thunk(
+    ctx: *anyopaque,
+    phase: custom_shell.TouchPhase,
+    t: f64,
+    x: f32,
+    y: f32,
+) void {
+    const paint: *PaintContext = @ptrCast(@alignCast(ctx));
+    paint.on_touch_sample(phase, t, x, y);
+}
+
 fn touch_move_thunk(ctx: *anyopaque, x: f32, y: f32) void {
     const paint: *PaintContext = @ptrCast(@alignCast(ctx));
     paint.on_touch_move(x, y);
@@ -2011,6 +2079,7 @@ pub fn start_paint_loop(
     });
     custom_shell.register_raw_dispatch(.{ .on_event = raw_event_thunk, .ctx = @ptrCast(paint) });
     custom_shell.register_touch_move(touch_move_thunk, @ptrCast(paint));
+    custom_shell.register_touch_sample(touch_sample_thunk, @ptrCast(paint));
     custom_shell.register_back(back_thunk, @ptrCast(paint));
     custom_shell.bind_surface_ctx(paint.handle, @ptrCast(paint));
     var dl = try display_link.DisplayLink.init(

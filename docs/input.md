@@ -23,6 +23,13 @@ it is clearly sideways (more than twice as far across as down); otherwise it loc
 down, so a vertical list follows a thumb that starts out at a slant. On iOS a flick
 coasts and the ends rubber-band on both axes.
 
+On Android a release flings the way Android's own lists do (`src/fling.zig`): the velocity
+is fitted over the last 100 ms of the drag, every sample Android batched included, as its
+VelocityTracker does, and the scroll coasts along OverScroller's spline from that velocity
+(50 to 8000 dp/s) until it runs out or reaches the content's end. The frame loop stays awake
+for the coast and sleeps once it ends. A new press stops a coast, and that press clicks
+nothing and long-presses nothing.
+
 ## Grab
 
 While a window is *grabbed*, zigui hides the cursor and reports raw input
