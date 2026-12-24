@@ -450,10 +450,6 @@ pub fn code_keys(f: *Frame) ?*node.Node {
 }
 pub const code_keys_height = kit.code_keys.HEIGHT;
 
-// The CSS cubic-bezier(x1, y1, x2, y2) at progress x in [0, 1]: Material's emphasized curves are
-// (0.1, 0.7, 0.1, 1) in and (0.3, 0, 0.8, 0.2) out.
-pub const cubic_bezier = kit.motion.cubic_bezier;
-
 pub fn kbd(keys: []const []const u8) *node.Node {
     const fc = frame_ctx.get();
     return kit_nodes.kbd(fc.arena, fc.theme, keys);

@@ -556,7 +556,7 @@ pub const Renderer = struct {
     transform: u32 = vk.SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
     skipped_layouts: u8 = 0, // Android: frames not drawn in a row for a stale layout
     // Android: rebuilds that failed since the resize numbered failed_seq; past a few the
-    // renderer draws on with what it has until the next resize.
+    // renderer stops trying until the next resize.
     failed_rebuilds: u8 = 0,
     failed_seq: u32 = 0,
 
@@ -1389,8 +1389,9 @@ pub const Renderer = struct {
         const old = self.swapchain;
         self.destroy_swapchain_objects();
         self.create_swapchain() catch |err| {
-            // The old swapchain outlives a build that failed before replacing it: give it its
-            // images back, so the renderer draws on into it until a rebuild succeeds.
+            // A build that failed before replacing the old swapchain still retired it (it was
+            // the old_swapchain): its images come back for this frame's bookkeeping, and the
+            // next acquire, out of date, goes back to a rebuild.
             if (old != vk.NULL_HANDLE and self.swapchain == old) {
                 self.extent = kept[0];
                 self.logical_extent = kept[1];

@@ -377,12 +377,13 @@ pub fn window_controls_inset() @import("geometry.zig").Insets {
     return .{};
 }
 
-// The soft-keyboard inset in points (0 when hidden / not applicable), for keyboard-aware
-// scrolling and for a dialog with a text field to sit above it. Android and iOS report it.
+// Puts the soft keyboard away; the focused field keeps its place (Android).
 pub fn hide_soft_keyboard() void {
     if (comptime builtin.abi.isAndroid()) impl.hide_soft_keyboard();
 }
 
+// The soft-keyboard inset in points (0 when hidden / not applicable), for keyboard-aware
+// scrolling and for a dialog with a text field to sit above it. Android and iOS report it.
 pub fn keyboard_inset() f32 {
     if (comptime builtin.abi.isAndroid() or builtin.os.tag == .ios) return impl.keyboard_inset();
     return 0;

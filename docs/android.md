@@ -396,8 +396,8 @@ While a code editor (a `textarea` with `code_edits`) holds the keyboard, `zigui.
 gives a hud the row of code keys that sits flush on it, `zigui.code_keys_height` (44) tall:
 Tab, brackets, quotes and punctuation, and caret arrows that repeat while held. The keys type
 into the editor as the keyboard does, so its pairing rules apply, and a press on the row keeps
-the editor's focus; a drag across scrolls the row. The row rides on the keyboard: float other
-controls above it. For a view built before the editor, `zigui.code_editor_focused()` says
+the editor's focus; a drag across scrolls the row. The row rides on the keyboard: an app floating more there
+puts it above the row and declares its own height plus the row's 44 with `keyboard_riders`. For a view built before the editor, `zigui.code_editor_focused()` says
 whether one held the focus last frame (a page can give it more room then), and
 `zigui.hide_keyboard()` puts the keyboard away with the focus left in place, as a Done does.
 `adaptive.Bar.hidden` (0..1) slides a page's bar up out of its band for such a page.
