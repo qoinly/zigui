@@ -1385,8 +1385,21 @@ pub const Renderer = struct {
     fn recreate_swapchain(self: *Renderer) Error!void {
         std.debug.assert(self.device != null);
         _ = self.dfns.vkDeviceWaitIdle(self.device.?);
+        const kept = .{ self.extent, self.logical_extent, self.transform };
+        const old = self.swapchain;
         self.destroy_swapchain_objects();
-        try self.create_swapchain();
+        self.create_swapchain() catch |err| {
+            // The old swapchain outlives a build that failed before replacing it: give it its
+            // images back, so the renderer draws on into it until a rebuild succeeds.
+            if (old != vk.NULL_HANDLE and self.swapchain == old) {
+                self.extent = kept[0];
+                self.logical_extent = kept[1];
+                self.transform = kept[2];
+                backend.publish_logical_extent(self.win, self.logical_extent);
+                self.create_swapchain_objects() catch {};
+            }
+            return err;
+        };
     }
 
     // After a failed submit the fence is reset but never signals, and image_available was
