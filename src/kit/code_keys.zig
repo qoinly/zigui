@@ -60,7 +60,9 @@ const keys = [_]Key{
 // The row's touch and scroll, kept across frames (one row on screen at a time).
 const State = struct {
     scroll_x: f32 = 0,
+    down: bool = false, // a finger is on the row
     press_x: f32 = 0, // where the finger went down, in the row's own coordinates
+    press_y: f32 = 0,
     last_x: f32 = 0,
     pressed: ?usize = null, // the key under a press that has not moved past the slop
     scrolling: bool = false,
@@ -71,7 +73,11 @@ const State = struct {
     view_w: f32 = 0,
     pc: ?*paint.PaintContext = null, // where the keys go, as the keyboard's own do
 };
-var g: State = .{};
+var g_code_keys: State = .{};
+const g = &g_code_keys;
+
+// Repeats sent in one frame at most: what the next frame's key buffer takes.
+const CATCH_UP_MAX: u32 = 8;
 
 fn key_w(k: Key) f32 {
     return if (k.wide) WIDE_W else CHIP_W;
@@ -94,6 +100,11 @@ fn key_at(x: f32) ?usize {
     return null;
 }
 
+// A light tap under the finger as a key acts (Android only: the row is Android's).
+fn tap_feel() void {
+    if (comptime builtin.abi.isAndroid()) haptics.feedback(.selection);
+}
+
 fn send(i: usize) void {
     std.debug.assert(i < keys.len);
     const p = g.pc orelse return;
@@ -103,25 +114,32 @@ fn send(i: usize) void {
 
 fn on_drag(ctx: ?*anyopaque, x: f32, y: f32) void {
     _ = ctx;
-    _ = y;
+    std.debug.assert(!std.math.isNan(x));
+    std.debug.assert(!std.math.isNan(y));
     const local = x - g.row_x;
-    if (g.pressed == null and !g.scrolling) {
-        // The press itself: a repeating key acts at once, the others on release.
+    if (!g.down) {
+        // The press itself: a repeating key acts at once, the others on release. A press in
+        // the row's edges or gaps holds no key but can still scroll the row.
+        g.down = true;
+        g.scrolling = false;
         g.press_x = local;
+        g.press_y = y;
         g.last_x = local;
         g.pressed = key_at(local + g.scroll_x);
         if (g.pressed) |i| if (keys[i].repeats) {
             g.held_t0 = if (g.pc) |p| p.now_s else 0; // a callback: no frame to read
             g.repeats = 0;
-            haptics.feedback(.selection);
+            tap_feel();
             send(i);
         };
         return;
     }
+    // Past the slop the press is no key: across, it scrolls the row; down or up, it ends.
     if (!g.scrolling and @abs(local - g.press_x) > SLOP) {
         g.scrolling = true;
         g.pressed = null;
     }
+    if (@abs(y - g.press_y) > SLOP) g.pressed = null;
     if (g.scrolling) {
         const max = @max(0, g.content_w - g.view_w);
         g.scroll_x = std.math.clamp(g.scroll_x - (local - g.last_x), 0, max);
@@ -132,12 +150,14 @@ fn on_drag(ctx: ?*anyopaque, x: f32, y: f32) void {
 
 fn on_drag_end(ctx: ?*anyopaque) void {
     _ = ctx;
+    std.debug.assert(g.down or g.pressed == null);
     if (g.pressed) |i| if (!keys[i].repeats) {
-        haptics.feedback(.selection);
+        tap_feel();
         send(i);
     };
     g.pressed = null;
     g.scrolling = false;
+    g.down = false;
     if (g.pc) |p| p.request_redraw();
 }
 
@@ -145,6 +165,15 @@ fn on_drag_cancel(ctx: ?*anyopaque) void {
     _ = ctx;
     g.pressed = null;
     g.scrolling = false;
+    g.down = false;
+}
+
+// Off screen: no press can stand.
+fn hide() ?*Node {
+    g.pressed = null;
+    g.down = false;
+    g.scrolling = false;
+    return null;
 }
 
 // Repeats of a held arrow due by `now`, counted since it went down.
@@ -155,24 +184,31 @@ fn repeats_due(held_for: f64) u32 {
 
 // The row for a hud: null unless a code editor holds the soft keyboard on Android this frame
 // (build the hud after the body). Its height (HEIGHT) rides on the keyboard: anything else the
-// app floats there goes above it.
+// app floats there goes above it and declares its own height plus HEIGHT as a rider.
 pub fn view(f: anytype) ?*Node {
     if (comptime !builtin.abi.isAndroid()) return null;
     const fc = frame_ctx.get();
     const p = fc.paint;
+    std.debug.assert(f.size.width > 0);
+    // A new paint context (the surface came back) drops whatever press the old one held.
+    if (g.pc != p) g.* = .{ .scroll_x = g.scroll_x };
     const kbd = custom_shell.keyboard_inset();
-    const editor = p.text_focus_ctx orelse return null;
-    if (!p.code_focus or kbd <= 0) {
-        g.pressed = null;
-        return null;
-    }
+    const editor = p.text_focus_ctx orelse return hide();
+    if (!p.code_focus or kbd <= 0) return hide();
     // A held arrow repeats while the finger stays down.
     if (g.pressed) |i| if (keys[i].repeats) {
         const due = repeats_due(p.now_s - g.held_t0);
-        // A build has drained this frame's keys already: these reach the next one.
-        while (g.repeats < due) : (g.repeats += 1) p.on_key_next_frame(keys[i].ev);
+        // A build has drained this frame's keys already: these reach the next one, a few at
+        // most however long the frame took.
+        var sent: u32 = 0;
+        while (g.repeats < due and sent < CATCH_UP_MAX) : (sent += 1) {
+            p.on_key_next_frame(keys[i].ev);
+            g.repeats += 1;
+        }
+        g.repeats = @max(g.repeats, due -| CATCH_UP_MAX);
         p.move();
     };
+    std.debug.assert(g.pressed == null or g.down);
     p.kbd_riders = @max(p.kbd_riders, HEIGHT);
     g.pc = p;
     const t = fc.theme;
@@ -228,4 +264,26 @@ test "a held arrow waits, then repeats at its rate" {
     try std.testing.expectEqual(@as(u32, 0), repeats_due(0.39));
     try std.testing.expectEqual(@as(u32, 1), repeats_due(0.4));
     try std.testing.expectEqual(@as(u32, 3), repeats_due(0.5));
+}
+
+test "a press in the row's edge scrolls it, and a held arrow ends once the finger leaves it" {
+    g.* = .{ .content_w = 900, .view_w = 400 };
+    defer g.* = .{};
+    on_drag(null, 2, 10); // the edge: no key
+    try std.testing.expect(g.down and g.pressed == null);
+    on_drag(null, 40, 10); // across: the row scrolls back toward its start
+    try std.testing.expect(g.scrolling);
+    on_drag(null, 1, 10);
+    try std.testing.expect(g.scroll_x > 0);
+    on_drag_end(null);
+    try std.testing.expect(!g.down and !g.scrolling);
+    // An arrow pressed, then the finger moves up past the slop: its repeat ends.
+    g.scroll_x = 0;
+    var at: f32 = EDGE;
+    for (keys[0 .. keys.len - 2]) |k| at += key_w(k) + GAP;
+    on_drag(null, at + 1, 10);
+    try std.testing.expectEqual(@as(?usize, keys.len - 2), g.pressed);
+    on_drag(null, at + 1, 10 - SLOP - 1);
+    try std.testing.expectEqual(@as(?usize, null), g.pressed);
+    on_drag_cancel(null);
 }
