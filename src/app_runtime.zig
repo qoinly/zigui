@@ -380,6 +380,10 @@ const WarmKept = struct {
     wheel_dx: f32,
     wheel_dy: f32,
     animating: bool,
+    // What the 120 Hz vote reads (draw_frame): a warm pass's motion must not stand after it.
+    motion: bool,
+    coast_n: u8,
+    scroll_settling: bool,
     redraw_at: ?f64,
     cursor: custom_shell.CursorKind,
     blur_modal: bool,
@@ -405,6 +409,9 @@ const WarmKept = struct {
             .wheel_dx = pc.wheel_dx,
             .wheel_dy = pc.wheel_dy,
             .animating = pc.animating,
+            .motion = pc.motion,
+            .coast_n = pc.coast_n,
+            .scroll_settling = pc.scroll_settling,
             .redraw_at = pc.redraw_at,
             .cursor = pc.cursor,
             .blur_modal = pc.blur_modal,
@@ -429,6 +436,9 @@ const WarmKept = struct {
         pc.wheel_dx = self.wheel_dx;
         pc.wheel_dy = self.wheel_dy;
         pc.animating = self.animating;
+        pc.motion = self.motion;
+        pc.coast_n = self.coast_n;
+        pc.scroll_settling = self.scroll_settling;
         pc.redraw_at = self.redraw_at;
         pc.cursor = self.cursor;
         pc.blur_modal = self.blur_modal;
@@ -752,4 +762,47 @@ test "the arena waits for a held press to end before it shrinks, then shrinks on
     try std.testing.expect(arena_ratio(&pending, null, true) == null);
     try std.testing.expectEqual(@as(?f32, 0.2), arena_ratio(&pending, null, false));
     try std.testing.expect(arena_ratio(&pending, null, false) == null); // applied once
+}
+
+test "a warm pass's motion, coasts and spring-back do not outlive it" {
+    var prims: std.ArrayListUnmanaged(@import("primitives.zig").Primitive) = .empty;
+    var sprites: std.ArrayListUnmanaged(@import("primitives.zig").MonochromeSprite) = .empty;
+    var color: std.ArrayListUnmanaged(@import("primitives.zig").PolychromeSprite) = .empty;
+    var builder: paint.RenderBuilder = undefined;
+    builder.prims = &prims;
+    builder.sprites = &sprites;
+    builder.color_sprites = &color;
+    var pc: paint.PaintContext = undefined;
+    pc.hitboxes = .empty;
+    pc.semantics.collecting = false;
+    pc.block_hover = false;
+    pc.block_keys = false;
+    pc.wheel_dx = 0;
+    pc.wheel_dy = 0;
+    pc.animating = false;
+    pc.motion = false;
+    pc.coast_n = 0;
+    pc.scroll_settling = false;
+    pc.redraw_at = null;
+    pc.cursor = .default;
+    pc.blur_modal = false;
+    pc.backdrop_prims = 0;
+    pc.backdrop_sprites = 0;
+    pc.backdrop_color = 0;
+    pc.frost_count = 0;
+    pc.layer_count = 0;
+    pc.text_field_active = false;
+    pc.text_focus_ctx = null;
+    pc.text_focus_blur = null;
+    pc.kbd_riders = 0;
+    const kept = WarmKept.save(&builder, &pc);
+    // The warm pass draws a sheet sliding in and a list coasting.
+    pc.move();
+    pc.coast_n = 1;
+    pc.scroll_settling = true;
+    kept.restore(&builder, &pc);
+    try std.testing.expect(!pc.animating);
+    try std.testing.expect(!pc.motion);
+    try std.testing.expectEqual(@as(u8, 0), pc.coast_n);
+    try std.testing.expect(!pc.scroll_settling);
 }

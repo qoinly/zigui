@@ -194,14 +194,15 @@ const sheet_metrics = sheet_kit.Metrics{
     .glass = false,
     // On Android, the platform's own sheet motion: in over 400 ms on emphasized decelerate,
     // out over 200 ms on emphasized accelerate (M3 medium4 and short4), the release read from
-    // the touch's velocity with MDC's thresholds (half the height, 500 dp/s). Elsewhere the
-    // sheet keeps its ease-out.
+    // the touch's velocity with MDC's thresholds (half the height, or 500 pixels per second
+    // down: BottomSheetBehavior compares it unscaled). Elsewhere the sheet keeps its ease-out.
     .open_s = if (android) 0.4 else 0.3,
     .close_s = if (android) 0.2 else 0,
     .open_curve = if (android) .emphasized_decelerate else .out_cubic,
     .close_curve = if (android) .emphasized_accelerate else .out_cubic,
     .dismiss_frac = if (android) 0.5 else 0.3,
     .flick = if (android) 500 else 800,
+    .flick_px = android,
     .tracked_release = android,
 };
 

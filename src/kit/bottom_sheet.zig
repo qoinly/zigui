@@ -34,18 +34,22 @@ pub const Metrics = struct {
     open_curve: Curve = .out_cubic,
     close_curve: Curve = .out_cubic,
     // A release dismisses past this fraction of the panel's height, or faster down than this
-    // (points per second). With `tracked_release` the speed is the touch's own release velocity
-    // (the fling's tracker) instead of the drag's per-frame estimate.
+    // (points per second, or with `flick_px` pixels per second, as Android's sheets compare it).
+    // With `tracked_release` the speed is the touch's own release velocity (the fling's
+    // tracker) instead of the drag's per-frame estimate.
     dismiss_frac: f32 = DISMISS_FRAC,
     flick: f32 = FLICK,
+    flick_px: bool = false,
     tracked_release: bool = false,
 };
 
 // How an open or a close moves over its time.
 pub const Curve = enum {
     out_cubic,
-    // Material 3's emphasized decelerate and accelerate (MDC tokens.xml): a fast start that
-    // lands softly, for an entrance, and a gentle start that leaves quickly, for an exit.
+    // Material 3's emphasized decelerate and accelerate as MDC-Android runs them
+    // (lib/java/com/google/android/material/motion/res/values/tokens.xml: 0.1, 0.7, 0.1, 1 and
+    // 0.3, 0, 0.8, 0.2; the M3 site lists slightly different ones): a fast start that lands
+    // softly, for an entrance, and a gentle start that leaves quickly, for an exit.
     emphasized_decelerate,
     emphasized_accelerate,
 };
@@ -143,7 +147,7 @@ pub fn overlay(f: anytype, m: Metrics, o: Options) *Node {
     // panel measures anew this frame and needs one more to sit at the bottom; with no input
     // to bring it (the keyboard going down after Return), it would stay lifted.
     const pad = bottom_pad(f, m);
-    if (h != st.placed_h or pad != st.placed_pad) fc.paint.move();
+    if (h != st.placed_h or pad != st.placed_pad) fc.paint.animating = true;
     st.placed_h = h;
     st.placed_pad = pad;
     const top = f.size.height - m.inset - h + (1 - st.t) * travel + st.drag;
@@ -298,6 +302,11 @@ fn ease_on(curve: Curve, a: f32, b: f32, elapsed: f64, dur: f64) f32 {
 pub fn cubic_bezier(c: [4]f32, x: f32) f32 {
     std.debug.assert(x >= 0);
     std.debug.assert(x <= 1);
+    // The control points' x stay in [0, 1], so x along the curve only grows.
+    std.debug.assert(c[0] >= 0);
+    std.debug.assert(c[0] <= 1);
+    std.debug.assert(c[2] >= 0);
+    std.debug.assert(c[2] <= 1);
     const bx = struct {
         fn at(p1: f32, p2: f32, s: f32) f32 {
             const r = 1 - s;
@@ -365,7 +374,9 @@ fn release(st: *State, now: f64, m: Metrics) void {
         if (p.release_seq == p.touch_seq) st.vel = p.release_v[1];
     }
     const h = @max(st.rect[3], 1);
-    if (st.drag > h * m.dismiss_frac or st.vel > m.flick) {
+    const scale = @max(frame_ctx.get().paint.scale_factor, 1);
+    const flick = if (m.flick_px) m.flick / scale else m.flick;
+    if (st.drag > h * m.dismiss_frac or st.vel > flick) {
         // Hand the drag over to the close, so the panel leaves from where the finger let go.
         st.t = std.math.clamp(st.t - st.drag / (h + inset), 0, 1);
         st.drag = 0;
@@ -442,7 +453,9 @@ test "bottom sheet: opens, springs back from a short drag, closes once" {
     defer arena_state.deinit();
     const Theme = @import("../window/types.zig").Theme;
     const theme = Theme.default_dark();
-    var pc: @import("../window/paint.zig").PaintContext = undefined; // only `animating` is set
+    // The sheet reads only scale_factor (at a release) and sets animating and motion.
+    var pc: @import("../window/paint.zig").PaintContext = undefined;
+    pc.scale_factor = 1;
     var fc = frame_ctx.FrameCtx{ .arena = arena_state.allocator(), .theme = &theme, .paint = &pc };
     frame_ctx.enter(&fc);
     defer frame_ctx.leave();
@@ -489,7 +502,9 @@ test "bottom sheet: queued input between frames never trips or loses the close" 
     defer arena_state.deinit();
     const Theme = @import("../window/types.zig").Theme;
     const theme = Theme.default_light();
-    var pc: @import("../window/paint.zig").PaintContext = undefined; // only `animating` is set
+    // The sheet reads only scale_factor (at a release) and sets animating and motion.
+    var pc: @import("../window/paint.zig").PaintContext = undefined;
+    pc.scale_factor = 1;
     var fc = frame_ctx.FrameCtx{ .arena = arena_state.allocator(), .theme = &theme, .paint = &pc };
     frame_ctx.enter(&fc);
     defer frame_ctx.leave();
