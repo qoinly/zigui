@@ -130,7 +130,9 @@ fn coast_caught(coasts: []const Coast, top: ?usize, x: f32, y: f32) usize {
     for (coasts) |c| {
         const v = c.view;
         if (x < v[0] or x >= v[0] + v[2] or y < v[1] or y >= v[1] + v[3]) continue;
-        const on_content = if (top) |t| t >= c.hit0 and t < c.hit1 else true;
+        // Only a hitbox drawn after the scroll's content (a tab bar over it) is an overlay; one
+        // drawn before it (a sheet the list sits on) is under the press, not over it.
+        const on_content = if (top) |t| t < c.hit1 else true;
         return if (on_content) c.owner else 0;
     }
     return 0;
@@ -141,6 +143,8 @@ test "a press catches a coast only on the scroll's own content, and none once it
     const list = [_]Coast{.{ .view = .{ 0, 100, 400, 600 }, .owner = 1, .hit0 = 2, .hit1 = 6 }};
     try std.testing.expectEqual(@as(usize, 1), coast_caught(&list, 3, 200, 300));
     try std.testing.expectEqual(@as(usize, 1), coast_caught(&list, null, 200, 300));
+    // A plain row has no hitbox of its own; the topmost is the sheet the list sits on.
+    try std.testing.expectEqual(@as(usize, 1), coast_caught(&list, 1, 200, 300));
     // The tab bar over the list, and the toolbar above it, click as usual.
     try std.testing.expectEqual(@as(usize, 0), coast_caught(&list, 6, 200, 650));
     try std.testing.expectEqual(@as(usize, 0), coast_caught(&list, 0, 200, 50));
