@@ -368,8 +368,11 @@ return zigui.adaptive.sheet(f, .{ .state = &sheet, .content = rows, .on_dismiss 
   Android it moves as the platform's sheets do: in over 400ms on M3's emphasized decelerate,
   out over 200ms on emphasized accelerate, the scrim fading with it; a release dismisses past
   half the panel or faster than 500 pixels a second down (BottomSheetBehavior's threshold,
-  which it does not scale by density), read from the touch's own release velocity.
-  Elsewhere it keeps the 300ms ease-out and the 30% rule above.
+  which it does not scale by density), read from the touch's own release velocity. Under the
+  predictive back gesture it narrows by up to 48dp and loses up to 24dp of height from its
+  bottom edge, its content keeping its shape (MaterialBottomContainerBackHelper); a commit
+  closes it from there. The app's Back should close it with `sheet_dismiss`, so it slides
+  away. Elsewhere it keeps the 300ms ease-out and the 30% rule above.
 
 ## Pull-down menus
 

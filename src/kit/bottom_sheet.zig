@@ -41,6 +41,8 @@ pub const Metrics = struct {
     flick: f32 = FLICK,
     flick_px: bool = false,
     tracked_release: bool = false,
+    // Shrinks under Android's predictive back gesture (Material's bottom container motion).
+    predictive_back: bool = false,
 };
 
 // How an open or a close moves over its time.
@@ -75,6 +77,9 @@ pub const State = struct {
     placed_h: f32 = 0,
     placed_pad: f32 = 0,
     dismissed: bool = false, // on_dismiss has run
+    // Android's predictive back, eased: how far the open sheet has shrunk under the gesture.
+    // A close that the gesture commits keeps it as it was let go.
+    back: f32 = 0,
 };
 
 pub const Options = struct {
@@ -153,7 +158,19 @@ pub fn overlay(f: anytype, m: Metrics, o: Options) *Node {
     const top = f.size.height - m.inset - h + (1 - st.t) * travel + st.drag;
     var kids: Kids(2) = .{};
     kids.add(node.col(fc.arena, .{ .height = @max(top, 0), .shrink = 0 }, &.{}));
-    kids.add(node.row(fc.arena, .{ .justify = .center, .shrink = 0 }, &.{panel(f, m, o)}));
+    if (m.predictive_back) follow_back(st);
+    var body = panel(f, m, o);
+    if (st.back > 0 and h > 0) {
+        const k = @import("navigator.zig").sheet_scale(st.back, width(f, m), h);
+        body = node.scaled(fc.arena, body, .{
+            .sx = k[0],
+            .sy = k[1],
+            .px = 0.5,
+            .py = 1,
+            .keep_content = true,
+        });
+    }
+    kids.add(node.row(fc.arena, .{ .justify = .center, .shrink = 0 }, &.{body}));
     const black = Rgba{ .r = 0, .g = 0, .b = 0, .a = m.scrim * (1 - hidden) };
     const page = node.col(fc.arena, .{
         .grow = 1,
@@ -178,6 +195,20 @@ pub fn overlay(f: anytype, m: Metrics, o: Options) *Node {
         .semantics = &.{ .hidden = true },
     }, &.{});
     return node.layers(fc.arena, &.{ page, block });
+}
+
+// An open sheet follows the back gesture as it runs and as a cancel eases it back. When the
+// gesture ends in Back the close starts this frame or the next: the shrink stays as it was.
+fn follow_back(st: *State) void {
+    const fc = frame_ctx.get();
+    if (st.phase != .open or st.dragging) return;
+    const g = &fc.paint.back_gesture;
+    if (g.shown(fc.paint.now_s)) |raw| {
+        st.back = @import("navigator.zig").peek_ease(raw);
+        fc.paint.move();
+    } else if (!g.committed) st.back = 0;
+    std.debug.assert(st.back >= 0);
+    std.debug.assert(st.back <= 1);
 }
 
 // How far the panel moves to hide: its height and the gap under it (the screen's height

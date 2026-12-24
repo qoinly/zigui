@@ -203,6 +203,7 @@ const sheet_metrics = sheet_kit.Metrics{
     .dismiss_frac = if (android) 0.5 else 0.3,
     .flick = if (android) 500 else 800,
     .flick_px = android,
+    .predictive_back = android,
     .tracked_release = android,
 };
 
