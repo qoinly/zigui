@@ -1115,12 +1115,15 @@ pub const Renderer = struct {
     // After a fold/unfold resize the emulator's caps still report the old surface size while
     // the window already has the new one, and a swapchain at the stale size gets squeezed into
     // the window. Android accepts any extent within min..max (the compositor scales), so build
-    // at the window's real size. A swap of width and height is a rotation, which the caps
-    // already report correctly; keep them then.
+    // at the window's real size. A swap of width and height under a 90 or 270 transform is the
+    // pre-rotation the caps report, so they are right then. Under no turn it is a window that
+    // turned without them: a foldable's outer screen keeps reporting the old size and no
+    // transform, and building at it leaves the frame squeezed into the turned window.
     fn android_extent(caps: vk.SurfaceCapabilitiesKHR, px: [2]u32) vk.Extent2D {
         const c = caps.current_extent;
         if (px[0] == c.width and px[1] == c.height) return c;
-        if (px[0] == c.height and px[1] == c.width) return c;
+        const turned = px[0] == c.height and px[1] == c.width;
+        if (turned and is_rotated(caps.current_transform)) return c;
         if (px[0] < caps.min_image_extent.width or px[0] > caps.max_image_extent.width) return c;
         if (px[1] < caps.min_image_extent.height or px[1] > caps.max_image_extent.height) return c;
         return .{ .width = px[0], .height = px[1] };
@@ -4299,7 +4302,7 @@ test "a renderer past the live table fails to start, and the next after a free s
     taken[n - 1] = take_generation().?; // a slot given back is taken again
 }
 
-test "android_extent keeps the caps unless the window really took another size" {
+test "android_extent keeps the caps unless the window really took another size or turn" {
     var caps = std.mem.zeroes(vk.SurfaceCapabilitiesKHR);
     caps.current_extent = .{ .width = 1080, .height = 2400 };
     caps.min_image_extent = .{ .width = 1, .height = 1 };
@@ -4312,8 +4315,13 @@ test "android_extent keeps the caps unless the window really took another size" 
     }.f;
     const tall = E{ .width = 1080, .height = 2400 };
     try std.testing.expect(eq(Renderer.android_extent(caps, .{ 1080, 2400 }), tall));
-    // A rotated swapchain transposes the window: the caps are right.
+    // A window turned under no transform: the caps have not followed, the window's size wins.
+    const wide = E{ .width = 2400, .height = 1080 };
+    try std.testing.expect(eq(Renderer.android_extent(caps, .{ 2400, 1080 }), wide));
+    // A pre-rotated swapchain transposes the window: the caps are right.
+    caps.current_transform = vk.SURFACE_TRANSFORM_ROTATE_90_BIT_KHR;
     try std.testing.expect(eq(Renderer.android_extent(caps, .{ 2400, 1080 }), tall));
+    caps.current_transform = vk.SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
     // A fold the caps have not caught up with: the window's size.
     const unfolded = E{ .width = 2208, .height = 1840 };
     try std.testing.expect(eq(Renderer.android_extent(caps, .{ 2208, 1840 }), unfolded));
