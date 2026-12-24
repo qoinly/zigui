@@ -68,6 +68,22 @@ pub const ClearColor = extern struct {
     }
 };
 
+// Image textures one renderer holds at a time; far more than an app shows. Past it a new one
+// is refused (draws nothing) rather than grow without bound.
+const IMAGE_TEXTURES_MAX = 64;
+
+fn image_texture_slot(slots: *const [IMAGE_TEXTURES_MAX]?*FrameSurface) ?usize {
+    for (slots, 0..) |s, i| if (s == null) return i;
+    return null;
+}
+
+const ImageTextures = [IMAGE_TEXTURES_MAX]?*FrameSurface;
+
+fn image_texture_find(slots: *const ImageTextures, surface: *const FrameSurface) ?usize {
+    for (slots, 0..) |s, i| if (s == surface) return i;
+    return null;
+}
+
 // Embedded SPIR-V must reach Vulkan 4-byte aligned; @embedFile alone is not.
 const quad_vert_spv align(@alignOf(u32)) = @embedFile("shaders/quad.vert.spv").*;
 const quad_frag_spv align(@alignOf(u32)) = @embedFile("shaders/quad.frag.spv").*;
@@ -456,6 +472,10 @@ pub const Renderer = struct {
     sprite_mapped: ?[*]MonochromeSprite = null,
     sprite_cap: u32 = MAX_SPRITES, // the glyphs sprite_buffer holds; grows with fit_buffers
     sampler: vk.Sampler = vk.NULL_HANDLE,
+    // The image textures (ImageSource) made on this device, destroyed with it before the device
+    // goes: an app-owned image outlives a renderer torn down with its surface (Android), and
+    // then reads as lost instead of sampling a view of a device that is gone.
+    image_textures: [IMAGE_TEXTURES_MAX]?*FrameSurface = @splat(null),
     bound_atlas_view: vk.ImageView = vk.NULL_HANDLE,
     bound_color_view: vk.ImageView = vk.NULL_HANDLE,
 
@@ -614,6 +634,7 @@ pub const Renderer = struct {
             return;
         };
         _ = self.dfns.vkDeviceWaitIdle(device);
+        self.lose_image_textures();
         self.destroy_swapchain_objects();
         if (self.swapchain != vk.NULL_HANDLE)
             self.dfns.vkDestroySwapchainKHR(device, self.swapchain, null);
@@ -3502,6 +3523,7 @@ pub const Renderer = struct {
     pub fn create_image_texture(self: *Renderer, bgra: []const u8, width: u32, height: u32) ?*anyopaque {
         if (width == 0 or height == 0 or width > MAX_FRAME_DIM or height > MAX_FRAME_DIM) return null;
         if (bgra.len < @as(usize, width) * height * 4) return null;
+        const slot = image_texture_slot(&self.image_textures) orelse return null; // all taken
         const surface = std.heap.page_allocator.create(FrameSurface) catch return null;
         surface.* = FrameSurface.init_bgra(width, height, width * 4, bgra.ptr);
         if (!self.ensure_frame_planes(surface)) {
@@ -3519,7 +3541,28 @@ pub const Renderer = struct {
             std.heap.page_allocator.destroy(surface);
             return null;
         }
+        std.debug.assert(self.image_textures[slot] == null);
+        self.image_textures[slot] = surface;
         return @ptrCast(surface);
+    }
+
+    // Whether an image texture's device is gone (its renderer was torn down): the handle is
+    // left with no GPU side, for its owner to drop and make again.
+    pub fn image_texture_lost(handle: *anyopaque) bool {
+        const surface: *const FrameSurface = @ptrCast(@alignCast(handle));
+        return surface.state.renderer == null;
+    }
+
+    // Every image texture made on this device, destroyed while the device still is, each left
+    // lost for its owner.
+    fn lose_image_textures(self: *Renderer) void {
+        for (&self.image_textures) |*slot| {
+            const surface = slot.* orelse continue;
+            std.debug.assert(surface.state.renderer == self);
+            surface.deinit(); // destroys the planes and staging, and clears state.renderer
+            std.debug.assert(surface.state.renderer == null);
+            slot.* = null;
+        }
     }
 
     // The sampleable texture handle for primitives.Frame.tex.
@@ -3528,9 +3571,17 @@ pub const Renderer = struct {
         return @ptrCast(&surface.state.luma.view);
     }
 
+    // Destroys an image texture, or, when it was lost with its device, frees only the handle:
+    // there is no GPU side left, and no other device to touch.
     pub fn destroy_image_texture(handle: *anyopaque) void {
         const surface: *FrameSurface = @ptrCast(@alignCast(handle));
-        surface.deinit();
+        if (surface.state.renderer) |r| {
+            const slot = image_texture_find(&r.image_textures, surface);
+            std.debug.assert(slot != null);
+            if (slot) |i| r.image_textures[i] = null;
+            surface.deinit();
+        }
+        std.debug.assert(surface.state.renderer == null);
         std.heap.page_allocator.destroy(surface);
     }
 
@@ -3844,4 +3895,28 @@ fn copy_frame_rows(
         const src_at = @as(usize, row) * src_stride;
         @memcpy(dst[dst_at .. dst_at + row_bytes], src[src_at .. src_at + row_bytes]);
     }
+}
+
+test "image textures take free slots up to the cap and are found to be released" {
+    var slots: [IMAGE_TEXTURES_MAX]?*FrameSurface = @splat(null);
+    var surfaces: [IMAGE_TEXTURES_MAX]FrameSurface = undefined;
+    for (&surfaces, 0..) |*surface, i| {
+        const slot = image_texture_slot(&slots).?;
+        try std.testing.expectEqual(i, slot);
+        slots[slot] = surface;
+    }
+    // Full: a new image is refused rather than grow the table.
+    try std.testing.expectEqual(@as(?usize, null), image_texture_slot(&slots));
+    try std.testing.expectEqual(@as(?usize, 7), image_texture_find(&slots, &surfaces[7]));
+    slots[7] = null;
+    try std.testing.expectEqual(@as(?usize, 7), image_texture_slot(&slots));
+    try std.testing.expectEqual(@as(?usize, null), image_texture_find(&slots, &surfaces[7]));
+}
+
+test "an image texture whose renderer was torn down reads as lost" {
+    var pixels: [16]u8 = @splat(0);
+    var surface = FrameSurface.init_bgra(2, 2, 8, &pixels);
+    // Torn down (lose_image_textures clears it), or never made on a device: lost.
+    try std.testing.expect(surface.state.renderer == null);
+    try std.testing.expect(Renderer.image_texture_lost(@ptrCast(&surface)));
 }

@@ -78,7 +78,19 @@ The decoders are pure Zig, no C dependency (PNG and baseline JPEG).
 | `decode(gpa, bytes) !ImageSource` | decode PNG / baseline JPEG bytes into an image source |
 | `init_rgba(gpa, rgba, width, height) !ImageSource` | take already-decoded 8-bit RGBA (`width*height*4`); the input is not retained |
 | `dims() [2]f32` | source pixel size |
+| `lost() bool` | the texture went with its GPU device; the image draws nothing until `reload` |
+| `reload(bytes) !void` | decode the encoded bytes again after a loss; uploaded on the next draw |
 | `deinit()` | free the CPU copy and destroy the GPU texture (call when off-screen) |
+
+An image can lose its texture. On Android the GPU device goes with the surface when the app is
+left, and every texture made on it goes too; macOS, iOS and Windows keep theirs. An image keeps
+no pixels once uploaded, so its owner hands the encoded bytes over again: check `lost()` while
+building the view and call `reload` with the same bytes, and the image is back on that frame.
+Keep the bytes as long as the image is shown (an embedded file, the response a view shows).
+
+```zig
+if (app.logo.lost()) app.logo.reload(@embedFile("logo.png")) catch {};
+```
 
 `image(source, opts)` takes the same `FrameOpts` (`fit`, `opacity`) and `FrameFit`
 values as `frame` above; it fills its cell (`grow` 1) and letterboxes per `fit`

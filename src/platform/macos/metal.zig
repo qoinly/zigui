@@ -615,6 +615,14 @@ pub const Renderer = struct {
         return @ptrCast(tex);
     }
 
+    // Never lost: the texture belongs to the system's default MTLDevice, the one every Renderer
+    // uses, and holds its own reference, so a renderer rebuilt (an iOS surface lost and back)
+    // samples it as it is.
+    pub fn image_texture_lost(handle: *anyopaque) bool {
+        _ = handle;
+        return false;
+    }
+
     // The MTLTexture is directly sampleable; the handle is the view.
     pub fn image_texture_view(handle: *anyopaque) *anyopaque {
         return handle;
