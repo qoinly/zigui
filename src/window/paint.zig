@@ -377,6 +377,10 @@ pub const PaintContext = struct {
     // (drives time-based animation; draw_frame otherwise clears dirty and the
     // loop idles until the next input event).
     animating: bool = false,
+    // Set with animating by what moves on screen this frame (a sheet, a page, the tab pill, a
+    // scroll): the motion Android asks a high refresh rate for. A spinner, a progress bar or a
+    // countdown keeps animating without it, so waiting does not hold the panel at 120 Hz.
+    motion: bool = false,
     // Set by the consumer each frame: lay the body out to the surface's bottom edge, under
     // the system navigation bar, instead of stopping at the safe area.
     body_to_bottom: bool = false,
@@ -547,6 +551,7 @@ pub const PaintContext = struct {
         self.raw_len = 0;
         self.cursor = .default;
         self.animating = false;
+        self.motion = false;
         // Read at the first frame's start, before any view could declare riders.
         self.kbd_riders = 0;
         self.kbd_riders_last = 0;
@@ -638,6 +643,13 @@ pub const PaintContext = struct {
         const out: i32 = @intFromFloat(@min(ms, 3_600_000.0));
         std.debug.assert(out >= 0);
         return if (self.animating) @min(out, step_ms) else out;
+    }
+
+    // This frame moves something on screen and the next must come: animating, and the motion a
+    // high refresh rate is asked for while it lasts (Android). Timed redraws never ask.
+    pub fn move(self: *PaintContext) void {
+        self.animating = true;
+        self.motion = true;
     }
 
     // Schedule one redraw ~seconds from now. Cheaper than animating every vsync
@@ -1591,7 +1603,7 @@ pub const PaintContext = struct {
         // A finger scrolling, a coast or an end springing back on this frame: 120 Hz while it
         // moves, withdrawn on the frame the motion ends, before the loop goes idle.
         const scrolling = self.mouse_inside and !self.touch_pending and self.drag_cb == null;
-        const moving = scrolling or self.coast_n > 0 or self.scroll_settling;
+        const moving = scrolling or self.motion or self.coast_n > 0 or self.scroll_settling;
         if (touch_input) custom_shell.vote_frame_rate(moving);
         field_reach.age();
         const rebuilt = self.atlases_rebuilt();

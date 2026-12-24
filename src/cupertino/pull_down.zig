@@ -364,7 +364,7 @@ pub fn step(st: *State, now: f64, tm: Timing, on_close: CloseFn, ctx: ?*anyopaqu
     if (st.phase != .open) {
         st.k = @floatCast(std.math.clamp((now - st.t0) / dur, 0, 1));
         // The frame after a close ends must come, to run on_close.
-        frame_ctx.get().paint.animating = true;
+        frame_ctx.get().paint.move();
     }
     if (st.k >= 1) switch (st.phase) {
         .opening => st.phase = .open,

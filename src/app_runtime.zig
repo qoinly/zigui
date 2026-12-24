@@ -253,6 +253,7 @@ pub fn WindowRunner(comptime State: type, comptime views: Views(State)) type {
             // frames (animate(), a focused editor) re-arms it during the build, so
             // an idle window stops driving its loop instead of spinning forever.
             pc.animating = false;
+            pc.motion = false;
             pc.body_to_bottom = false;
             keyboard_frame_start(pc, raw.height);
             // A typed key joins this frame's key queue before the views read it, as a real
@@ -728,7 +729,7 @@ fn keyboard_frame_start(pc: *paint.PaintContext, height: f32) void {
     pc.kbd_riders = 0;
     // A redraw asked for mid-build is cleared by draw_frame, so a moving keyboard
     // keeps the loop going this way instead.
-    if (custom_shell.keyboard_moving()) pc.animating = true;
+    if (custom_shell.keyboard_moving()) pc.move();
 }
 
 test "the frame arena keeps its room, or shrinks as far as the engine's pool did" {

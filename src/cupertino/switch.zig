@@ -185,7 +185,7 @@ pub fn advance(st: *State, p: *custom_paint.PaintContext, on: bool) void {
     const want: f32 = if (st.pressed or st.pos != st.to) 1 else 0;
     step_lens(st, now, want);
     // A finger holding the thumb part way redraws on its own moves, not every frame.
-    if ((!st.dragged and st.pos != st.to) or st.lens != want) p.animating = true;
+    if ((!st.dragged and st.pos != st.to) or st.lens != want) p.move();
 }
 
 fn step_lens(st: *State, now: f64, want: f32) void {

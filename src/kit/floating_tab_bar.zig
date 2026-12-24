@@ -236,7 +236,7 @@ fn slide(now: f64, st: *State, active: usize) f32 {
         const k: f32 = @floatCast(@min((now - st.t0) / SLIDE_S, 1.0));
         const inv = 1 - k;
         st.pos = st.from + (st.to - st.from) * (1 - inv * inv * inv);
-        if (k >= 1) st.pos = st.to else frame_ctx.get().paint.animating = true;
+        if (k >= 1) st.pos = st.to else frame_ctx.get().paint.move();
     }
     return st.pos;
 }

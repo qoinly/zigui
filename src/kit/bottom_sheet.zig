@@ -124,7 +124,7 @@ pub fn overlay(f: anytype, m: Metrics, o: Options) *Node {
     // panel measures anew this frame and needs one more to sit at the bottom; with no input
     // to bring it (the keyboard going down after Return), it would stay lifted.
     const pad = bottom_pad(f, m);
-    if (h != st.placed_h or pad != st.placed_pad) fc.paint.animating = true;
+    if (h != st.placed_h or pad != st.placed_pad) fc.paint.move();
     st.placed_h = h;
     st.placed_pad = pad;
     const top = f.size.height - m.inset - h + (1 - st.t) * travel + st.drag;
@@ -249,7 +249,7 @@ fn advance(st: *State, now: f64, m: Metrics, o: Options) bool {
     };
     // The frame after a close ends must come, to run on_dismiss.
     if (!done or st.phase == .closing) {
-        if (st.phase != .open) frame_ctx.get().paint.animating = true;
+        if (st.phase != .open) frame_ctx.get().paint.move();
     }
     if (done) st.phase = if (st.phase == .closing) .closed else .open;
     return false;

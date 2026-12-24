@@ -160,6 +160,12 @@ live:
 zigui.animate(); // keep the loading spinners advancing
 ```
 
+Something that moves across the screen (a slide, a fade between pages) calls
+`zigui.animate_motion()` instead. It keeps the loop awake the same way, and on Android it
+also asks the panel for 120 Hz while it lasts, as zigui's own sheets, page transitions, tab
+pill and scrolls do. A spinner, a progress bar or a countdown stays with `animate()`, so
+waiting on something never holds the panel at its top rate.
+
 While the window is hidden or fully covered (macOS), an animation steps four times a
 second instead of every vsync: nothing it draws can be seen, and a view that polls a
 result through its spinner still lands it. Work that finishes on another thread should

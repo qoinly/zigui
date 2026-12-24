@@ -207,7 +207,7 @@ fn widen(now: f64, st: *tab_kit.State, active: usize) f32 {
     }
     const k: f32 = @floatCast(std.math.clamp((now - st.t0) / GROW_S, 0, 1));
     st.pos = if (k >= 1) st.to else st.from;
-    if (k < 1) frame_ctx.get().paint.animating = true;
+    if (k < 1) frame_ctx.get().paint.move();
     const inv = 1 - k;
     return 1 - inv * inv * inv;
 }

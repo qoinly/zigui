@@ -3671,7 +3671,7 @@ const SheetSpec = struct {
             .on_close = o.on_close,
             .ctx = o.ctx,
         });
-        if (o.open_t < 0.999) pc.animating = true; // keep ticking mid-slide
+        if (o.open_t < 0.999) pc.move(); // keep ticking mid-slide
     }
 };
 

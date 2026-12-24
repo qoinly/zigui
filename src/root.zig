@@ -109,6 +109,13 @@ pub fn warm(root: *Node, size: SizeF) void {
 pub fn animate() void {
     frame_ctx.get().paint.animating = true;
 }
+
+// animate() for motion: something moves on screen this frame (a slide, a fade between pages).
+// Android then asks the panel for a high refresh rate while it lasts; a spinner or a countdown
+// that only needs frames keeps to animate(), so waiting does not run the panel fast.
+pub fn animate_motion() void {
+    frame_ctx.get().paint.move();
+}
 // Edge-to-edge at the bottom for this frame: the body runs under the navigation bar while
 // f.body stays the safe rect, so the view pads its controls by the difference itself.
 pub fn extend_body_to_bottom() void {
@@ -706,7 +713,7 @@ pub fn handle_back(stack: *NavStack) void {
     // page in a pane) re-syncs it there, so the depth published then is the one Back meets.
     if (fc.paint.take_back()) {
         stack.pop();
-        fc.paint.animating = true;
+        fc.paint.move();
     }
     // After the pop, else a pop that draws no further frame would leave the next Back
     // looking like one more page to close.
@@ -804,7 +811,7 @@ fn swipe_page(
             sw.* = .{};
             return null;
         }
-        fc.paint.animating = true;
+        fc.paint.move();
     } else return null;
     std.debug.assert(shown >= 0);
     std.debug.assert(shown <= 1);
@@ -856,7 +863,7 @@ fn nav_transition(
         stack.trans_active = false;
         return dispatch(f, state, stack.current());
     }
-    fc.paint.animating = true; // keep presenting through the slide
+    fc.paint.move(); // keep presenting through the slide
 
     // ease-out cubic: quick then settling.
     const inv: f32 = 1 - @as(f32, @floatCast(t));
@@ -952,7 +959,7 @@ pub fn push_slide(
             std.debug.assert(t >= 0); // the start is never in the future
             const inv: f32 = 1 - @as(f32, @floatCast(t));
             st.anim = st.from + (st.to - st.from) * (1 - inv * inv * inv); // ease-out cubic
-            if (t >= 1) st.anim = st.to else fc.paint.animating = true;
+            if (t >= 1) st.anim = st.to else fc.paint.move();
         }
     }
     // The left-edge back-swipe region (only while the pushed page is up). Registered in
@@ -1035,7 +1042,7 @@ pub fn carousel(
     if (!cstate.dragging and cstate.dx != 0) {
         cstate.dx += (0 - cstate.dx) * 0.22;
         if (@abs(cstate.dx) < 0.5) cstate.dx = 0;
-        if (cstate.dx != 0) fc.paint.animating = true;
+        if (cstate.dx != 0) fc.paint.move();
     }
 
     // The drag layer over the body, registered now (build phase) so the dots/buttons

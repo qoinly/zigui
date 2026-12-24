@@ -34,9 +34,10 @@ From Android 12 (API 31) an end stretches the way EdgeEffect's does: a drag past
 stretches the content away from that end, the drag back unwinds the stretch before the
 content moves, and letting go or a coast running into the end springs it back. Before
 Android 12 the end is a plain stop. While a finger scrolls, a
-coast runs or an end springs back, the surface asks for 120 Hz (ANativeWindow_setFrameRate,
-Android 11 and later), which a 120 Hz panel then runs at, and withdraws the vote on the frame
-the motion ends.
+coast runs, an end springs back or anything else moves on screen (a sheet, a page transition,
+the tab pill: see `animate_motion` in rendering.md), the surface asks for 120 Hz
+(ANativeWindow_setFrameRate, Android 11 and later), which a 120 Hz panel then runs at, and
+withdraws the vote on the frame the motion ends. A spinner or a progress bar does not ask.
 
 ## Grab
 

@@ -127,7 +127,7 @@ fn place(st: *State, s: *Slot, now: f64) ?f32 {
     const gone = -(@max(st.rect[3], H) + 60); // well above the screen's top and the status bar
     const pc = frame_ctx.get().paint;
     if (el < ENTER_S) {
-        pc.animating = true;
+        pc.move();
         const k: f32 = @floatCast(el / ENTER_S);
         const u = 1 - k;
         return gone * u * u * u - st.pull;
@@ -139,7 +139,7 @@ fn place(st: *State, s: *Slot, now: f64) ?f32 {
         return -st.pull;
     }
     if (el < ENTER_S + hold + EXIT_S) {
-        pc.animating = true;
+        pc.move();
         const k: f32 = @floatCast((el - ENTER_S - hold) / EXIT_S);
         return -st.pull + (gone + st.pull) * k * k;
     }

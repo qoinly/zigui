@@ -1215,13 +1215,13 @@ fn scroll_step_android(
             // Run into an end, the coast's speed goes into the stretch there.
             if (stretchy and !step.done) st.edge.absorb(step.velocity, p.now_s);
         } else {
-            p.animating = true;
+            p.move();
         }
     }
     if (stretchy and st.edge.active()) {
         st.edge.step(len, p.now_s);
         if (st.edge.active()) {
-            p.animating = true;
+            p.move();
             p.scroll_settling = true;
         }
     }
@@ -1344,12 +1344,12 @@ fn scroll_step_ios(
         const target = st.y - over;
         st.y += (target - st.y) * @min(@as(f32, 1.0), dt * SCROLL_SPRING_RATE);
         st.vel = 0;
-        if (@abs(st.y - target) > SCROLL_SNAP_EPS) p.animating = true else st.y = target;
+        if (@abs(st.y - target) > SCROLL_SNAP_EPS) p.move() else st.y = target;
     } else if (@abs(st.vel) >= SCROLL_COAST_MIN_VEL) {
         st.y += st.vel * dt;
         st.vel *= @exp(-dt * SCROLL_FLICK_DECEL);
         st.y = std.math.clamp(st.y, -vh, max_y + vh);
-        p.animating = true;
+        p.move();
     } else {
         st.vel = 0;
         scroll_snap(p, st, max_y, dt);
@@ -1449,7 +1449,7 @@ fn scroll_snap(p: *paint.PaintContext, st: *ScrollState, max_y: f32, dt: f32) vo
     if (!(zone > 0) or st.y <= 0 or st.y >= zone) return;
     const target: f32 = if (st.y < zone / 2) 0 else zone;
     st.y += (target - st.y) * @min(@as(f32, 1.0), dt * SCROLL_SPRING_RATE);
-    if (@abs(st.y - target) > SCROLL_SNAP_EPS) p.animating = true else st.y = target;
+    if (@abs(st.y - target) > SCROLL_SNAP_EPS) p.move() else st.y = target;
 }
 
 // Where a focused field must stay above: the keyboard's top, less the controls the app
@@ -1690,7 +1690,7 @@ fn draw_hscroll(
         if (pc) |p| {
             const now: f64 = p.now_s;
             const hover = p.pointer_over(view[0], view[1], vw, view[3]);
-            if (coast_step(st, &st.x, now, hover, -p.wheel_dx, max_x, vw)) p.animating = true;
+            if (coast_step(st, &st.x, now, hover, -p.wheel_dx, max_x, vw)) p.move();
         }
     } else if (comptime builtin.abi.isAndroid()) {
         if (pc) |p| scroll_step_android(p, st, &st.x, -p.wheel_dx, 0, max_x, view);

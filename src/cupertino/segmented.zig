@@ -155,7 +155,7 @@ fn slide(st: *State, now: f64, held: ?f32) void {
     const k: f32 = @floatCast(std.math.clamp((now - st.t0) / SLIDE_S, 0, 1));
     const u = 1 - k;
     st.shown = if (k >= 1) st.to else st.from + (st.to - st.from) * (1 - u * u * u);
-    frame_ctx.get().paint.animating = true;
+    frame_ctx.get().paint.move();
 }
 
 // The lens grows while the thumb is held and shrinks back once it is let go.
@@ -171,7 +171,7 @@ fn step_lens(st: *State, now: f64) void {
     if (st.lens == want) return;
     const k: f32 = @floatCast(std.math.clamp((now - st.lens_t0) / LENS_S, 0, 1));
     st.lens = if (k >= 1) want else st.lens_from + (want - st.lens_from) * k;
-    frame_ctx.get().paint.animating = true;
+    frame_ctx.get().paint.move();
 }
 
 fn thumb_fill(light: bool) Rgba {
