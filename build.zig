@@ -53,6 +53,13 @@ pub fn build(b: *std.Build) void {
 
     const test_step = b.step("test", "Run zigui tests");
     test_step.dependOn(&run_zigui_tests.step);
+    // The Android bundle's 16 KB alignment check, a host tool.
+    const page_align_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("tools/android/page_align.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    }) });
+    test_step.dependOn(&b.addRunArtifact(page_align_tests).step);
 
     add_examples(b, zigui, target, optimize);
     add_icongen(b);
@@ -284,6 +291,9 @@ pub const AndroidApkOptions = struct {
     activity: []const u8 = "io.qoinly.zigui.ZiguiActivity",
     // The installed APK file name under zig-out/bin.
     out_name: []const u8 = "app.apk",
+    // The Play upload bundle's file name under zig-out/bin, built unsigned by
+    // `zig build android-bundle` (docs/android.md); "" registers no bundle step.
+    bundle_name: []const u8 = "",
     // SDK knobs (match the example defaults).
     ndk_version: []const u8 = "29.0.14206865",
     build_tools: []const u8 = "36.0.0",
@@ -343,6 +353,9 @@ pub const AndroidRes = struct {
 
 // More than this many Java dirs, jars, res dirs or rule files means a runaway build.
 const android_extra_max = 256;
+
+// The page size native libraries are linked and checked for (tools/android/page_align.zig).
+const android_page_size: u64 = 16 * 1024;
 
 // The SDK tools one APK build runs, resolved once from the environment.
 const AndroidTools = struct {
@@ -442,6 +455,17 @@ pub fn androidApk(b: *std.Build, opts: AndroidApkOptions) ?*std.Build.Step {
     // is what the consumer wires into the `run` dispatcher.
     const build_step = b.step("android", "Build the Android APK");
     build_step.dependOn(install_apk);
+    if (opts.bundle_name.len > 0) {
+        const libs = [_]std.Build.LazyPath{ lib_x86.getEmittedBin(), lib_arm.getEmittedBin() };
+        const bundle = android_bundle(b, opts, tools, zigui_files, .{
+            .libs = &libs,
+            .lib_tree = tree.getDirectory(),
+            .dex_dir = dex_dir,
+            .ids = linked.ids.?,
+        });
+        b.step("android-bundle", "Build the Play upload bundle (.aab), unsigned")
+            .dependOn(bundle);
+    }
     return android_launch(b, opts, b.fmt("{s}/platform-tools/adb", .{sdk}), app_apk);
 }
 
@@ -606,6 +630,9 @@ const AndroidLinked = struct {
     r_java: ?std.Build.LazyPath,
     // Keep rules for what the manifest and resources name; null unless shrinking.
     rules: ?std.Build.LazyPath,
+    // The resource ids this link assigned, which the bundle's link reuses so the dexed R
+    // classes match its resources; null unless a bundle is built.
+    ids: ?std.Build.LazyPath,
 };
 
 // aapt2 links the manifest (+ the accessibility config resource when on, + the app's
@@ -642,7 +669,134 @@ fn android_link(
         link.addArg("--proguard");
         rules = link.addOutputFileArg("aapt2-rules.pro");
     }
-    return .{ .base_apk = base_apk, .r_java = r_java, .rules = rules };
+    var ids: ?std.Build.LazyPath = null;
+    if (opts.bundle_name.len > 0) {
+        link.addArg("--emit-ids");
+        ids = link.addOutputFileArg("ids.txt");
+    }
+    return .{ .base_apk = base_apk, .r_java = r_java, .rules = rules, .ids = ids };
+}
+
+// The bundle's resources: the same link as android_link, in protobuf form (what bundletool
+// reads), with the APK link's resource ids so the R classes already dexed stay right.
+fn android_link_proto(
+    b: *std.Build,
+    opts: AndroidApkOptions,
+    tools: AndroidTools,
+    zigui_files: *std.Build.Dependency,
+    ids: std.Build.LazyPath,
+) std.Build.LazyPath {
+    std.debug.assert(opts.extra_res.len <= android_extra_max);
+    std.debug.assert(opts.bundle_name.len > 0);
+    const link = b.addSystemCommand(&.{ tools.aapt2, "link", "--proto-format" });
+    link.addArgs(&.{ "-I", tools.android_jar });
+    link.addArg("--manifest");
+    link.addFileArg(opts.manifest);
+    link.addArg("--stable-ids");
+    link.addFileArg(ids);
+    link.addArg("-o");
+    const proto_apk = link.addOutputFileArg("base-proto.apk");
+    if (opts.include_accessibility) {
+        link.addFileArg(aapt2_compile(b, tools, zigui_files.path("src/platform/android/res")));
+    }
+    if (opts.extra_res.len > 0) {
+        link.addArg("--auto-add-overlay");
+        for (opts.extra_res) |res| {
+            link.addArgs(&.{ "--extra-packages", res.package, "-R" });
+            link.addFileArg(aapt2_compile(b, tools, res.dir));
+        }
+    }
+    return proto_apk;
+}
+
+const AndroidBundleParts = struct {
+    // Each ABI's library, checked for 16 KB alignment before it is packed.
+    libs: []const std.Build.LazyPath,
+    // The lib/<abi>/lib<name>.so tree the APK packs.
+    lib_tree: std.Build.LazyPath,
+    dex_dir: std.Build.LazyPath,
+    ids: std.Build.LazyPath,
+};
+
+// bundletool keeps native libraries uncompressed in the APKs it makes from the bundle, on
+// 16 KB boundaries, so they load in place on a 16 KB page device.
+const bundle_config_json =
+    \\{
+    \\  "optimizations": {
+    \\    "uncompressNativeLibraries": { "enabled": true, "alignment": "PAGE_ALIGNMENT_16K" }
+    \\  }
+    \\}
+    \\
+;
+
+// The base module laid out as bundletool reads it: manifest/AndroidManifest.xml, resources.pb
+// and res/ from the protobuf link, dex/classes*.dex, lib/<abi>/.
+const bundle_module_script =
+    \\set -e; abs() { echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
+    \\PROTO="$(abs "$1")"; DEX="$(abs "$2")"; LIBS="$(abs "$3")"; OUT="$(abs "$4")"
+    \\W="$OUT.d"; rm -rf "$W"; mkdir -p "$W/manifest" "$W/dex"
+    \\cd "$W"; unzip -q "$PROTO"; mv AndroidManifest.xml manifest/
+    \\cp "$DEX"/classes*.dex dex/
+    \\cp -R "$LIBS/lib" .
+    \\rm -f "$OUT"
+    \\zip -X -q -r "$OUT" manifest dex lib resources.pb $(ls -d res assets 2>/dev/null)
+    \\cd /; rm -rf "$W"
+;
+
+// bundletool builds the bundle, which must then ask for 16 KB alignment: without it Play's
+// APKs from the bundle will not install on a 16 KB page device, though a local test looks fine.
+// The jar is found when the step runs, and the step runs on every build (the cache does not see
+// BUNDLETOOL_JAR), so a changed jar needs no reconfigure and the check is never skipped.
+const bundle_build_script =
+    \\set -e; JAVA="$1"; MODULE="$2"; CONFIG="$3"; OUT="$4"
+    \\BT="${BUNDLETOOL_JAR:?set BUNDLETOOL_JAR to bundletool-all-<version>.jar (docs/android.md)}"
+    \\rm -f "$OUT"
+    \\"$JAVA" -jar "$BT" build-bundle --modules="$MODULE" --config="$CONFIG" --output="$OUT"
+    \\"$JAVA" -jar "$BT" dump config --bundle="$OUT" | grep -q PAGE_ALIGNMENT_16K || {
+    \\  echo "the bundle does not ask for 16 KB native library alignment" >&2; exit 1; }
+;
+
+// `zig build android-bundle`: the Play upload bundle (.aab) into zig-out/bin, unsigned. It
+// shares the APK's libraries and dex and checks each library's 16 KB alignment and the bundle's
+// alignment request. The build never sees the upload key: tools/android/sign-bundle.sh signs
+// the bundle afterwards, as a separate step that runs no build code.
+fn android_bundle(
+    b: *std.Build,
+    opts: AndroidApkOptions,
+    tools: AndroidTools,
+    zigui_files: *std.Build.Dependency,
+    parts: AndroidBundleParts,
+) *std.Build.Step {
+    std.debug.assert(opts.bundle_name.len > 0);
+    std.debug.assert(parts.libs.len > 0);
+    const page_align = b.addExecutable(.{
+        .name = "page_align",
+        .root_module = b.createModule(.{
+            .root_source_file = zigui_files.path("tools/android/page_align.zig"),
+            .target = b.graph.host,
+            .optimize = .ReleaseSafe,
+        }),
+    });
+    const align_check = b.addRunArtifact(page_align);
+    for (parts.libs) |lib| align_check.addFileArg(lib);
+
+    const module = b.addSystemCommand(&.{ "sh", "-c", bundle_module_script, "bundle_module" });
+    module.addFileArg(android_link_proto(b, opts, tools, zigui_files, parts.ids)); // $1
+    module.addDirectoryArg(parts.dex_dir); // $2
+    module.addDirectoryArg(parts.lib_tree); // $3
+    const base_zip = module.addOutputFileArg("base.zip"); // $4
+    module.step.dependOn(&align_check.step);
+
+    const config = b.addWriteFiles().add("BundleConfig.json", bundle_config_json);
+    const build_bundle = b.addSystemCommand(&.{ "sh", "-c", bundle_build_script, "bundle_build" });
+    build_bundle.addArg(tools.java); // $1
+    build_bundle.addFileArg(base_zip); // $2
+    build_bundle.addFileArg(config); // $3
+    const unsigned_aab = build_bundle.addOutputFileArg("unsigned.aab"); // $4
+    build_bundle.has_side_effects = true;
+
+    const install = b.addInstallBinFile(unsigned_aab, opts.bundle_name);
+    return &install.step;
 }
 
 // The res dir is staged through a WriteFile first: a directory argument is cached by its path
@@ -782,6 +936,14 @@ fn android_lib(
     lib.root_module.linkSystemLibrary("log", .{});
     lib.root_module.linkSystemLibrary("jnigraphics", .{});
     lib.root_module.link_libc = true;
+    // Loadable segments on 16 KB boundaries for every ABI, so the library loads on a 16 KB page
+    // device (Google Play requires it); the linker's own default differs by architecture. LLVM
+    // and LLD in every mode: Zig's own backend and linker, which a Debug x86_64 build would use,
+    // ignore the page size.
+    lib.link_z_max_page_size = android_page_size;
+    lib.link_z_common_page_size = android_page_size;
+    lib.use_llvm = true;
+    lib.use_lld = true;
     return lib;
 }
 

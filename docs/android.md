@@ -28,6 +28,12 @@ The default `build-tools` is `36.0.0` and the default NDK is `29.0.14206865`;
 override them through `androidApk` options if your SDK has different versions
 installed. The APK is signed with the Android debug key.
 
+Every ABI's library is linked with 16 KB pages (`-z max-page-size=16384` and
+`-z common-page-size=16384`), so it loads on a 16 KB page device, which Google Play requires
+of apps that target API 35 or higher. The libraries build with LLVM and LLD in every mode,
+because Zig's own backend and linker ignore the page size; a Debug Android build is slower for
+it than one with Zig's backend would be.
+
 ## Building an APK
 
 A consumer build.zig declares the target with one `zigui.app` call (this is what the
@@ -77,6 +83,7 @@ common fields (`name`, `manifest`, `package_name`, `out_name`, `activity`, the
 | `optimize` | required | the optimize mode; every mode keeps frame pointers, so a release crash's stack walk names its callers (about 53 KB on arm64) |
 | `activity` | `io.qoinly.zigui.ZiguiActivity` | the launch activity (the shipped shell) |
 | `out_name` | `app.apk` | the installed APK file name under `zig-out/bin` |
+| `bundle_name` | `""` | the Play upload bundle's file name under `zig-out/bin`; set, it registers `zig build android-bundle`, which builds it unsigned (see [Publishing to Google Play](#publishing-to-google-play)) |
 | `ndk_version` | `29.0.14206865` | NDK version under `$ANDROID_HOME/ndk` |
 | `build_tools` | `36.0.0` | build-tools version |
 | `api` | `36` | the compile/target API |
@@ -195,6 +202,83 @@ out of backups with `android:fullBackupContent` (API 30 and lower) and
 A blob an older build kept in the files dir itself moves into the folder on its next read. The
 move is one way: a build from before it looks for the blob in the files dir, finds none and
 makes a new key, so what the old key sealed no longer opens after a downgrade.
+
+## Publishing to Google Play
+
+Play takes an Android App Bundle (`.aab`) signed with the app's upload key, not an APK. With
+`bundle_name` set, `zig build android-bundle` builds the bundle unsigned into `zig-out/bin`:
+
+1. links the manifest and resources again in protobuf form (`aapt2 link --proto-format`), with
+   the resource ids of the APK's link, so the R classes already dexed still match;
+2. checks that every library's loadable segments are aligned to a multiple of 16 KB
+   (`tools/android/page_align.zig`), and fails the build if one is not;
+3. lays out the base module (`manifest/`, `dex/`, `lib/<abi>/`, `res/`, `resources.pb`) and runs
+   `bundletool build-bundle` with native libraries kept uncompressed on 16 KB boundaries
+   (`PAGE_ALIGNMENT_16K`), then fails unless `bundletool dump config` shows that alignment.
+
+It needs `BUNDLETOOL_JAR`, the path to `bundletool-all-<version>.jar` from
+github.com/google/bundletool/releases, read when the step runs (the step runs on every build, so
+a changed jar is picked up). The toolchain variables above (`ANDROID_HOME`, `JAVA_HOME`,
+`ANDROID_NDK_HOME`, `ANDROID_DEBUG_KEYSTORE`) are read when the build is configured instead, and
+Zig reuses a configuration for the same arguments, so after changing one, change an argument or
+clear `.zig-cache` to configure again. The APK path (`zig build android`) is unchanged and still
+signs with the debug key.
+
+### Signing the bundle
+
+The build never holds the upload key: a build runs build.zig, every dependency and every
+package it pulls in, and none of that should run where the key is. `tools/android/sign-bundle.sh`
+signs the unsigned bundle on its own, running only `jarsigner` and `keytool`:
+
+```sh
+tools/android/sign-bundle.sh zig-out/bin/my-app.aab my-app-signed.aab
+```
+
+The script ships in zigui's `tools/android/`. An app that pulls zigui with `zig fetch` finds it in
+the package cache, under the zigui package's folder, which is not a stable path: copy the script
+into the app's own tree (and update it with zigui), or run it from a zigui checkout at the same
+version.
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `ZIGUI_UPLOAD_KEYSTORE` | yes | the upload keystore (PKCS12 or JKS) |
+| `ZIGUI_UPLOAD_KEY_ALIAS` | yes | the key's alias in it |
+| `ZIGUI_UPLOAD_CERT_SHA256` | yes | the upload certificate's SHA-256 fingerprint, as Play Console shows it under App signing |
+| `ZIGUI_UPLOAD_STORE_PASS` | yes | the keystore password |
+| `ZIGUI_UPLOAD_KEY_PASS` | no | the key password; defaults to the keystore's (one password in PKCS12) |
+| `JAVA_HOME` | no | the JDK whose `jarsigner` and `keytool` run |
+
+The script refuses a key whose certificate is not the pinned one, before and after signing, and
+always refuses the Android debug key (alias `androiddebugkey` or certificate `CN=Android Debug`),
+which is public. After signing it checks that the bundle has exactly one signer, that it
+verifies, and that the signer's fingerprint is the pinned one; only then does it write the
+output. The passwords go to `jarsigner` and `keytool` by variable name (`-storepass:env`), so
+they are never in an argument or on disk, and the script prints no key material.
+
+In CI, keep the two apart: a job without secrets builds the unsigned bundle and passes it on as
+an artifact; a job in a protected environment writes the keystore to a temporary file readable
+only by its user, runs the script, and deletes the file whether the job passes or fails. Set the
+signing variables on the signing step alone, and sign only on a fresh hosted runner: another
+process of the same user can read a process's environment.
+
+Play's own rules the app sets in its manifest and build, as Google's pages state them in
+December 2026: a `targetSdkVersion` of 36 or higher for a new app or an update (required since
+August 31, 2026; the level rises each year), and a `versionCode` above every earlier upload and
+at most 2100000000.
+
+To try the bundle on a device before uploading, make the APKs Play would serve and install
+them, signed with a test key (bundletool takes the password only as `pass:` or `file:`, so keep
+the upload key out of this):
+
+```sh
+java -jar "$BUNDLETOOL_JAR" build-apks --local-testing --bundle=my-app-signed.aab \
+  --output=my-app.apks --ks=<a test keystore> --ks-key-alias=<alias> --ks-pass=file:<password file>
+java -jar "$BUNDLETOOL_JAR" install-apks --apks=my-app.apks
+```
+
+From one bundle bundletool makes APK sets for ranges of Android versions (here 26 and up, 29 and
+up, 32 and up); a device gets the newest set it can run, so `dumpsys package` on a recent device
+reports that set's `minSdk`, not the manifest's.
 
 ## App shape
 
