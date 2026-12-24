@@ -664,10 +664,13 @@ pub fn peek(a: A, width: f32, pk: PeekDraw, under: *Node, top: *Node) *Node {
     std.debug.assert(width > 0);
     std.debug.assert(pk.scale > 0);
     std.debug.assert(pk.scale <= 1);
-    under.style.width = .{ .px = width };
-    under.style.flex_shrink = 0;
-    top.style.width = .{ .px = width };
-    top.style.flex_shrink = 0;
+    // Each page exactly `width` wide, whatever grow or basis it came with (a pane's sheet).
+    for ([_]*Node{ under, top }) |k| {
+        k.style.width = .{ .px = width };
+        k.style.flex_shrink = 0;
+        k.style.flex_grow = 0;
+        k.style.flex_basis = .auto;
+    }
     return make(a, .{
         .kind = .box,
         .style = style_of(.{ .grow = 1, .width = width }, .row),
