@@ -2,7 +2,8 @@
 // its Zig, waiting for take(). Posted from any thread; taken on the UI thread. A full inbox
 // drops what arrives, and one channel holds at most CHANNEL_QUEUE_MAX, so a channel nobody
 // reads can't starve the others. A body can be a secret (a sign-in code, an invite), so every
-// heap copy of one is zeroed before it is freed.
+// heap copy of one is zeroed before it is freed. take() hands the caller the last copy, in its
+// own buffer: zeroing that one, and anything copied from it, is the caller's.
 
 const std = @import("std");
 

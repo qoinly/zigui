@@ -329,7 +329,9 @@ while (zigui.napi.swift.take("store", &buf)) |body| handle(body);
   bigger body, or one arriving when its channel or the queue is full, is dropped and logged,
   and `napi.swift.dropped()` counts them. Each arrival wakes the loop and draws a frame.
 - `take(channel, out)` returns the oldest message on that channel, in order. Drain each
-  channel with a loop every frame, as above.
+  channel with a loop every frame, as above. The inbox zeroes its own copy of a message once
+  taken, so `out` holds the last one: when the body is a secret (a sign-in code), zero `out`
+  and anything copied from it after use (`std.crypto.secureZero`).
 - Swift finds the app's window, for a sheet it presents, from
   `UIApplication.shared.connectedScenes`: the app has one scene and one key window.
 - `examples/ios-app` calls a Swift class from its Native tab.

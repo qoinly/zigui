@@ -24,7 +24,8 @@ pub fn call(class: []const u8, method: []const u8, arg: []const u8) bool {
 
 // The oldest message the app's Java posted on `channel`, copied into `out` (BODY_MAX bytes
 // always fit); null when none waits. Each arrival draws a frame; drain each channel with a
-// loop every frame. One channel holds at most 16 waiting messages, the queue 32.
+// loop every frame. One channel holds at most 16 waiting messages, the queue 32. The inbox
+// zeroes its own copy, so `out` is the last: zero it, and any copy, after a secret.
 pub fn take(channel: []const u8, out: []u8) ?[]const u8 {
     std.debug.assert(channel.len > 0 and channel.len <= CHANNEL_MAX);
     std.debug.assert(out.len > 0);
