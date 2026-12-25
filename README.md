@@ -174,9 +174,10 @@ Thanks to the projects zigui learned from:
 - [shadcn/ui](https://ui.shadcn.com/): the design we based ours on.
 - [Clay](https://github.com/nicbarker/clay): the inspiration for the
   immediate-mode layout.
-- [Lucide](https://lucide.dev/): the bundled icons, used under the
-  [ISC license](https://github.com/lucide-icons/lucide/blob/main/LICENSE).
+- [Lucide](https://lucide.dev/): the bundled icons, used under the ISC license
+  ([licenses/Lucide-ISC.txt](licenses/Lucide-ISC.txt)).
 
 ## License
 
-[MIT](LICENSE). Bundled Lucide icons are ISC (see Acknowledgments).
+[MIT](LICENSE). Bundled Lucide icons are ISC, with the notice in
+[licenses/Lucide-ISC.txt](licenses/Lucide-ISC.txt).

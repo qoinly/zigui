@@ -76,6 +76,7 @@
         "src",
         "tools",
         "LICENSE",
+        "licenses",
         "README.md",
     },
 }
