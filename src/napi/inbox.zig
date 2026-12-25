@@ -1,7 +1,8 @@
 // The messages an app's own platform code (napi.java's Java, napi.swift's Swift) posted for
 // its Zig, waiting for take(). Posted from any thread; taken on the UI thread. A full inbox
 // drops what arrives, and one channel holds at most CHANNEL_QUEUE_MAX, so a channel nobody
-// reads can't starve the others.
+// reads can't starve the others. A body can be a secret (a sign-in code, an invite), so every
+// heap copy of one is zeroed before it is freed.
 
 const std = @import("std");
 
@@ -63,7 +64,7 @@ pub const Inbox = struct {
         std.debug.assert(box.len <= QUEUE_MAX);
         box.unlock();
         if (!full) return null;
-        gpa.free(body);
+        free_body(gpa, body);
         return box.record(.full);
     }
 
@@ -92,7 +93,7 @@ pub const Inbox = struct {
         std.debug.assert(box.len < QUEUE_MAX or found == null);
         box.unlock();
         const m = found orelse return .none;
-        defer gpa.free(m.body);
+        defer free_body(gpa, m.body);
         if (m.body.len > out.len) return .{ .dropped = box.record(.longer_than_buffer) };
         @memcpy(out[0..m.body.len], m.body);
         return .{ .body = out[0..m.body.len] };
@@ -102,6 +103,13 @@ pub const Inbox = struct {
         return box.dropped.load(.monotonic);
     }
 };
+
+// A body may hold a secret: nothing of it is left in freed memory. rawFree, as free would only
+// write its debug filler over the zeros.
+fn free_body(gpa: std.mem.Allocator, body: []u8) void {
+    std.crypto.secureZero(u8, body);
+    if (body.len > 0) gpa.rawFree(body, .@"1", @returnAddress());
+}
 
 pub fn describe(why: Drop) []const u8 {
     return switch (why) {
@@ -143,4 +151,53 @@ test "too big, too long for the buffer, and no channel are dropped" {
     try testing.expect(box.post(gpa, "a", "long") == null);
     try testing.expectEqual(Drop.longer_than_buffer, box.take(gpa, "a", &small).dropped);
     try testing.expectEqual(@as(u64, 3), box.dropped_count());
+}
+
+// Fails the test when a buffer is freed with any byte still set: what it held is gone by then.
+const ZeroOnFree = struct {
+    inner: std.mem.Allocator,
+    freed: usize = 0,
+
+    fn allocator(self: *ZeroOnFree) std.mem.Allocator {
+        return .{ .ptr = self, .vtable = &.{
+            .alloc = alloc,
+            .resize = resize,
+            .remap = remap,
+            .free = free,
+        } };
+    }
+    fn alloc(ctx: *anyopaque, len: usize, a: std.mem.Alignment, ra: usize) ?[*]u8 {
+        const self: *ZeroOnFree = @ptrCast(@alignCast(ctx));
+        return self.inner.rawAlloc(len, a, ra);
+    }
+    fn resize(ctx: *anyopaque, m: []u8, a: std.mem.Alignment, n: usize, ra: usize) bool {
+        const self: *ZeroOnFree = @ptrCast(@alignCast(ctx));
+        return self.inner.rawResize(m, a, n, ra);
+    }
+    fn remap(ctx: *anyopaque, m: []u8, a: std.mem.Alignment, n: usize, ra: usize) ?[*]u8 {
+        const self: *ZeroOnFree = @ptrCast(@alignCast(ctx));
+        return self.inner.rawRemap(m, a, n, ra);
+    }
+    fn free(ctx: *anyopaque, m: []u8, a: std.mem.Alignment, ra: usize) void {
+        const self: *ZeroOnFree = @ptrCast(@alignCast(ctx));
+        for (m) |b| if (b != 0) @panic("a message body was freed unzeroed");
+        self.freed += 1;
+        self.inner.rawFree(m, a, ra);
+    }
+};
+
+test "a message body is zeroed before it is freed, taken or dropped" {
+    var check: ZeroOnFree = .{ .inner = testing.allocator };
+    const gpa = check.allocator();
+    var box: Inbox = .{};
+    var out: [16]u8 = undefined;
+    var small: [2]u8 = undefined;
+    try testing.expect(box.post(gpa, "auth", "code=secret") == null);
+    try testing.expectEqualStrings("code=secret", box.take(gpa, "auth", &out).body);
+    try testing.expect(box.post(gpa, "auth", "long secret") == null);
+    try testing.expectEqual(Drop.longer_than_buffer, box.take(gpa, "auth", &small).dropped);
+    for (0..CHANNEL_QUEUE_MAX) |_| try testing.expect(box.post(gpa, "c", "secret") == null);
+    try testing.expectEqual(@as(?Drop, .full), box.post(gpa, "c", "secret")); // freed on the spot
+    while (box.take(gpa, "c", &out) != .none) {}
+    try testing.expectEqual(@as(usize, 3 + CHANNEL_QUEUE_MAX), check.freed);
 }
