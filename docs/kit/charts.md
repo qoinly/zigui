@@ -56,7 +56,7 @@ zigui.line_chart(o: ch.LineChartOptions, height: f32) *Node
 | `labels` | `[]const []const u8` | `&.{}` | X-axis category labels |
 | `curve` | `ch.Curve` | `.linear` | `.linear` or `.step` |
 | `fill` | `bool` | `false` | Area fill under each series |
-| `gradient` | `bool` | `false` | Fade the fill toward the baseline (implies `fill`) |
+| `gradient` | `bool` | `false` | Fade the fill from the series' highest point down to the baseline, the same alpha across each row (implies `fill`) |
 | `axes` | `bool` | `false` | Draw solid left + bottom axis lines |
 | `stacked` | `bool` | `false` | Stack the series' areas (implies `fill`) |
 | `expand` | `bool` | `false` | Normalise each stack to 100% (implies `stacked`) |
@@ -91,6 +91,10 @@ zigui.line_chart(.{
     .fill = true,
     .gradient = true,
 }, 168)
+
+// A custom draw with Polyline segments gets the same even fade by giving every
+// segment one top: `pl.set_gradient(1).set_fade_top(top_y)`. Left unset
+// (`FADE_TOP_OWN`), a segment fades from its own point farthest from the baseline.
 
 // stacked area normalised to 100%
 zigui.line_chart(.{

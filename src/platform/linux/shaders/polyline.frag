@@ -1,11 +1,11 @@
-// Polyline fragment: the alpha fades from the line (full) to the baseline (1 - gradient), by
-// how far down the pixel sits under the line at its own x. Per pixel, not per vertex: a
-// per-vertex fade bends at the segment's diagonal where the line is steep.
+// Polyline fragment: the alpha fades from the fade top (full) to the baseline (1 - gradient),
+// so every pixel at the same y gets the same alpha. A per-vertex fade bends at the quad's
+// diagonal, and one keyed to the line's height at each x streaks at sharp turns.
 #version 450
 
 layout(location = 0) in vec4 v_color;
 layout(location = 1) in float v_pixel_y;
-layout(location = 2) in float v_top_y;
+layout(location = 2) flat in float v_top_y;
 layout(location = 3) flat in float v_baseline_y;
 layout(location = 4) flat in float v_gradient;
 

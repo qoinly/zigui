@@ -19,7 +19,8 @@ struct Polyline {
     vec4 clip_bounds;
     float baseline_y;
     float gradient;
-    vec2 pad;
+    float fade_top_y;
+    float pad;
 };
 
 layout(set = 0, binding = 0, std430) readonly buffer Polylines {
@@ -27,10 +28,9 @@ layout(set = 0, binding = 0, std430) readonly buffer Polylines {
 };
 
 layout(location = 0) out vec4 v_color;
-// The fade is worked out per pixel (see polyline.frag) from these; both are affine across
-// the quad, so their interpolation is exact.
+// The fade is worked out per pixel from its y alone (see polyline.frag).
 layout(location = 1) out float v_pixel_y;
-layout(location = 2) out float v_top_y;
+layout(location = 2) flat out float v_top_y;
 layout(location = 3) flat out float v_baseline_y;
 layout(location = 4) flat out float v_gradient;
 
@@ -59,7 +59,12 @@ void main() {
 
     v_color = seg.fill_color;
     v_pixel_y = pixel_pos.y;
-    v_top_y = top.y;
+    // A fade_top_y past 1e30 (FADE_TOP_OWN) means this segment's point farthest from the
+    // baseline.
+    float da = abs(seg.pos_a.y - seg.baseline_y);
+    float db = abs(seg.pos_b.y - seg.baseline_y);
+    float own = da > db ? seg.pos_a.y : seg.pos_b.y;
+    v_top_y = seg.fade_top_y < 1e30 ? seg.fade_top_y : own;
     v_baseline_y = seg.baseline_y;
     v_gradient = seg.gradient;
 }

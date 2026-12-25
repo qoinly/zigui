@@ -14,6 +14,7 @@ pub const Rgba = color.Rgba;
 pub const Quad = primitives.Quad;
 pub const RingChart = primitives.RingChart;
 pub const Polyline = primitives.Polyline;
+pub const FADE_TOP_OWN = primitives.FADE_TOP_OWN;
 pub const LineSegment = primitives.LineSegment;
 
 const RingStyle = struct {
@@ -400,10 +401,20 @@ fn point_at(p: Plot, values: []const f32, idx: usize) [2]f32 {
     return .{ x_at(p, idx), val_to_y(p, values[idx]) };
 }
 
+// The highest point of a series (smallest y): an area fill fades from here to the baseline,
+// the same alpha across each row of the plot.
+fn series_top(p: Plot, values: []const f32) f32 {
+    std.debug.assert(values.len > 0);
+    var top = val_to_y(p, values[0]);
+    for (values[1..]) |v| top = @min(top, val_to_y(p, v));
+    return top;
+}
+
 fn draw_series(b: *RenderBuilder, p: Plot, opts: LineChartOptions, s: Series) !void {
     const n = s.values.len;
     if (n == 0) return;
     const base = p.y + p.h;
+    const top = series_top(p, s.values);
     var i: usize = 0;
     while (i + 1 < n) : (i += 1) {
         const a = point_at(p, s.values, i);
@@ -415,14 +426,14 @@ fn draw_series(b: *RenderBuilder, p: Plot, opts: LineChartOptions, s: Series) !v
             .linear => {
                 if (opts.fill) {
                     var pl = Polyline.init(a[0], a[1], c[0], c[1], base, fc);
-                    try b.append_polyline(pl.set_gradient(g).*);
+                    try b.append_polyline(pl.set_gradient(g).set_fade_top(top).*);
                 }
                 try b.append_line(LineSegment.init(a[0], a[1], c[0], c[1], LINE_TH, s.color));
             },
             .step => {
                 if (opts.fill) {
                     var pl = Polyline.init(a[0], a[1], c[0], a[1], base, fc);
-                    try b.append_polyline(pl.set_gradient(g).*);
+                    try b.append_polyline(pl.set_gradient(g).set_fade_top(top).*);
                 }
                 try b.append_line(LineSegment.init(a[0], a[1], c[0], a[1], LINE_TH, s.color));
                 try b.append_line(LineSegment.init(c[0], a[1], c[0], c[1], LINE_TH, s.color));
@@ -1138,4 +1149,34 @@ test "edge points span the plot; slot points sit mid-slot" {
     var one = edge;
     one.n = 1;
     try std.testing.expectEqual(@as(f32, 50), x_at(one, 0)); // a lone point stays centered
+}
+
+test "a gradient fill fades from the series top in every segment" {
+    const gpa = std.testing.allocator;
+    var prims: std.ArrayListUnmanaged(primitives.Primitive) = .empty;
+    defer prims.deinit(gpa);
+    var b: RenderBuilder = .{
+        .prims = &prims,
+        .sprites = undefined,
+        .color_sprites = undefined,
+        .color_atlas = undefined,
+        .text_system = undefined,
+        .allocator = gpa,
+        .scale_factor = 2,
+    };
+    const p: Plot = .{ .x = 0, .y = 10, .w = 90, .h = 40, .minv = 0, .maxv = 8, .n = 4 };
+    const s: Series = .{ .color = .{ .r = 1, .g = 1, .b = 1, .a = 1 }, .values = &.{ 1, 4, 0, 2 } };
+    const opts: LineChartOptions = .{ .theme = undefined, .series = &.{}, .fill = true };
+    var faded = opts;
+    faded.gradient = true;
+    try draw_series(&b, p, faded, s);
+    var seen: usize = 0;
+    for (prims.items) |prim| switch (prim) {
+        .polyline => |pl| {
+            try std.testing.expectEqual(val_to_y(p, 4), pl.fade_top_y);
+            seen += 1;
+        },
+        else => {},
+    };
+    try std.testing.expectEqual(@as(usize, 3), seen);
 }

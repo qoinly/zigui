@@ -171,6 +171,10 @@ pub const PolychromeSprite = extern struct {
     }
 };
 
+// Polyline.fade_top_y default; the shaders read anything past 1e30 as unset (finite, since
+// fast-math shader compilers may fold isinf away).
+pub const FADE_TOP_OWN: f32 = std.math.floatMax(f32);
+
 // 64-byte stride, float4s on 16-byte boundaries: Metal's per-instance
 // read stride must match Zig @sizeOf.
 pub const Polyline = extern struct {
@@ -180,7 +184,11 @@ pub const Polyline = extern struct {
     clip_bounds: [4]f32 = no_clip, // 32..48
     baseline_y: f32, // 48..52
     gradient: f32 = 0, // 52..56 (0 = solid; 1 = fade alpha to 0 at the baseline)
-    _pad: [2]f32 = .{ 0, 0 }, // 56..64
+    // 56..60: where the fade starts at full alpha. Every pixel at the same y gets the same
+    // alpha, so a chart passes its series' highest point here for all its segments.
+    // FADE_TOP_OWN means this segment's point farthest from the baseline.
+    fade_top_y: f32 = FADE_TOP_OWN,
+    _pad: f32 = 0, // 60..64
     pub fn init(ax: f32, ay: f32, bx: f32, by: f32, baseline: f32, rgba: color.Rgba) Polyline {
         return .{
             .pos_a = .{ ax, ay },
@@ -192,6 +200,11 @@ pub const Polyline = extern struct {
 
     pub fn set_gradient(self: *Polyline, g: f32) *Polyline {
         self.gradient = g;
+        return self;
+    }
+
+    pub fn set_fade_top(self: *Polyline, y: f32) *Polyline {
+        self.fade_top_y = y;
         return self;
     }
 };

@@ -244,20 +244,28 @@ struct Polyline {
     float4 clip_bounds;
     float  baseline_y;
     float  gradient;
-    float  _pad1;
-    float  _pad2;
+    float  fade_top_y;
+    float  _pad;
 };
+
+// A fade_top_y past 1e30 (FADE_TOP_OWN) means this segment's point farthest from the
+// baseline.
+static inline float polyline_fade_top(Polyline seg) {
+    if (seg.fade_top_y < 1e30) return seg.fade_top_y;
+    float da = abs(seg.pos_a.y - seg.baseline_y);
+    float db = abs(seg.pos_b.y - seg.baseline_y);
+    return da > db ? seg.pos_a.y : seg.pos_b.y;
+}
 
 struct PolylineFragmentIn {
     float4 position [[position]];
     float4 fill_color;
-    // The fade is worked out per pixel from these: a per-vertex fade, interpolated across the
-    // segment's two triangles, bends at their shared diagonal where the line is steep. Both
-    // are affine across the quad, so the interpolation is exact.
+    // The fade is worked out per pixel from its y alone: a per-vertex fade bends at the quad's
+    // diagonal, and one keyed to the line's height at each x streaks at sharp turns.
     float pixel_y;
-    float top_y;
-    float baseline_y;
-    float gradient;
+    float top_y [[flat]];
+    float baseline_y [[flat]];
+    float gradient [[flat]];
 };
 
 struct PolylineVertexOut {
@@ -283,7 +291,7 @@ vertex PolylineVertexOut polyline_vertex(
     out.frag.position = to_device_position(pixel_pos, *viewport_size);
     out.frag.fill_color = seg.fill_color;
     out.frag.pixel_y = pixel_pos.y;
-    out.frag.top_y = top.y;
+    out.frag.top_y = polyline_fade_top(seg);
     out.frag.baseline_y = seg.baseline_y;
     out.frag.gradient = seg.gradient;
 
@@ -296,8 +304,8 @@ vertex PolylineVertexOut polyline_vertex(
     return out;
 }
 
-// The alpha fades from the line (full) to the baseline (1 - gradient), by how far down the
-// pixel sits under the line at its own x, so a filled area can dissolve toward the axis.
+// The alpha fades from the fade top (full) to the baseline (1 - gradient), so a filled area
+// can dissolve toward the axis; every pixel at the same y gets the same alpha.
 fragment float4 polyline_fragment(PolylineFragmentIn in [[stage_in]]) {
     float span = in.baseline_y - in.top_y;
     float t = abs(span) > 0.001 ? clamp((in.pixel_y - in.top_y) / span, 0.0, 1.0) : 0.0;

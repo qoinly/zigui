@@ -253,9 +253,18 @@ struct Polyline {
     float4 clip_bounds;
     float baseline_y;
     float gradient;
+    float fade_top_y;
     float pad1;
-    float pad2;
 };
+
+// A fade_top_y past 1e30 (FADE_TOP_OWN) means this segment's point farthest from the
+// baseline.
+float polyline_fade_top(Polyline seg) {
+    if (seg.fade_top_y < 1e30) return seg.fade_top_y;
+    float da = abs(seg.pos_a.y - seg.baseline_y);
+    float db = abs(seg.pos_b.y - seg.baseline_y);
+    return da > db ? seg.pos_a.y : seg.pos_b.y;
+}
 
 StructuredBuffer<Polyline> polylines : register(t0);
 
@@ -263,10 +272,9 @@ struct PolylineOut {
     float4 position : SV_Position;
     float4 fill_color : COLOR0;
     float4 clip : SV_ClipDistance0;
-    // The fade is worked out per pixel from these; both are affine across the quad, so their
-    // interpolation is exact.
+    // The fade is worked out per pixel from its y alone.
     float pixel_y : TEXCOORD0;
-    float top_y : TEXCOORD1;
+    nointerpolation float top_y : TEXCOORD1;
     nointerpolation float baseline_y : TEXCOORD2;
     nointerpolation float gradient : TEXCOORD3;
 };
@@ -284,15 +292,15 @@ PolylineOut polyline_vertex(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     o.fill_color = seg.fill_color;
     o.clip = compute_clip_distance(pixel_pos, seg.clip_bounds);
     o.pixel_y = pixel_pos.y;
-    o.top_y = top.y;
+    o.top_y = polyline_fade_top(seg);
     o.baseline_y = seg.baseline_y;
     o.gradient = seg.gradient;
     return o;
 }
 
-// The alpha fades from the line (full) to the baseline (1 - gradient), by how far down the
-// pixel sits under the line at its own x. Per pixel: a per-vertex fade bends at the segment's
-// diagonal where the line is steep.
+// The alpha fades from the fade top (full) to the baseline (1 - gradient), so every pixel at
+// the same y gets the same alpha. A per-vertex fade bends at the quad's diagonal, and one keyed
+// to the line's height at each x streaks at sharp turns.
 float4 polyline_fragment(PolylineOut input) : SV_Target {
     float span = input.baseline_y - input.top_y;
     float t = abs(span) > 0.001 ? saturate((input.pixel_y - input.top_y) / span) : 0.0;
