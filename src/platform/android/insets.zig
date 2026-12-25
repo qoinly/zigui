@@ -9,15 +9,19 @@ fn none(i: Insets) bool {
     return i.left == 0 and i.top == 0 and i.right == 0 and i.bottom == 0;
 }
 
-fn non_negative(i: Insets) bool {
-    return i.left >= 0 and i.top >= 0 and i.right >= 0 and i.bottom >= 0;
+fn assert_non_negative(i: Insets) void {
+    std.debug.assert(i.left >= 0);
+    std.debug.assert(i.top >= 0);
+    std.debug.assert(i.right >= 0);
+    std.debug.assert(i.bottom >= 0);
 }
 
 // The insets after a read of the window's own (a new surface, a content rect change). One of
 // none, while insets are known, is a window between states (its bars hidden for a moment): the
 // known ones stay until the listener reports the new ones.
 pub fn after_read(have: Insets, read: Insets) Insets {
-    std.debug.assert(non_negative(have));
+    assert_non_negative(have);
+    assert_non_negative(read);
     if (none(read) and !none(have)) return have;
     return read;
 }
@@ -25,8 +29,8 @@ pub fn after_read(have: Insets, read: Insets) Insets {
 // The insets after the insets listener's report, which is how the bars are now, none included;
 // null when nothing changed, so no frame is laid out again for it.
 pub fn after_report(have: Insets, report: Insets) ?Insets {
-    std.debug.assert(non_negative(have));
-    std.debug.assert(non_negative(report));
+    assert_non_negative(have);
+    assert_non_negative(report);
     if (std.meta.eql(have, report)) return null;
     return report;
 }

@@ -229,8 +229,11 @@ pub fn set_insets(insets: jni.Insets) void {
 // The insets listener's report: the bars as they are now, none included. A change lays the
 // frame out again.
 pub fn report_bar_insets(insets: jni.Insets) void {
-    std.debug.assert(insets.left >= 0 and insets.top >= 0); // the export drops a negative
-    std.debug.assert(insets.right >= 0 and insets.bottom >= 0);
+    // The export drops a negative one.
+    std.debug.assert(insets.left >= 0);
+    std.debug.assert(insets.top >= 0);
+    std.debug.assert(insets.right >= 0);
+    std.debug.assert(insets.bottom >= 0);
     g_insets_px = bar_insets.after_report(g_insets_px, insets) orelse return;
     request_redraw();
 }
