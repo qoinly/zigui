@@ -211,6 +211,11 @@ const Parser = struct {
     }
 
     // Endpoint arc -> center parameterisation -> cubic segments (<=90deg each).
+    fn on_axis(v: f32, r: f32) f32 {
+        std.debug.assert(r > 0);
+        return if (@abs(v) < r * 1e-5) 0 else v;
+    }
+
     fn arc(p: *Parser, rx_in: f32, ry_in: f32, rot_deg: f32, large: bool, sweep: bool, ex: f32, ey: f32) !void {
         const x1 = p.cx;
         const y1 = p.cy;
@@ -269,15 +274,24 @@ const Parser = struct {
             const sinT1 = @sin(t);
             const cosT2 = @cos(t2);
             const sinT2 = @sin(t2);
-            const e1x = cx + rx * cosp * cosT1 - ry * sinp * sinT1;
-            const e1y = cy + rx * sinp * cosT1 + ry * cosp * sinT1;
-            const e2x = cx + rx * cosp * cosT2 - ry * sinp * sinT2;
-            const e2y = cy + rx * sinp * cosT2 + ry * cosp * sinT2;
-            const d1x = -rx * cosp * sinT1 - ry * sinp * cosT1;
-            const d1y = -rx * sinp * sinT1 + ry * cosp * cosT1;
-            const d2x = -rx * cosp * sinT2 - ry * sinp * cosT2;
-            const d2y = -rx * sinp * sinT2 + ry * cosp * cosT2;
-            try p.cubicTo(e1x + alpha * d1x, e1y + alpha * d1y, e2x - alpha * d2x, e2y - alpha * d2y, e2x, e2y);
+            // The arc starts and ends on its own points, not a float's way off them, so a corner
+            // of a rounded rect ends at 2 and not 1.9999999 (and so do its handles along a side).
+            const first = k == 0;
+            const last = k + 1 == segs;
+            const e1x = if (first) x1 else cx + rx * cosp * cosT1 - ry * sinp * sinT1;
+            const e1y = if (first) y1 else cy + rx * sinp * cosT1 + ry * cosp * sinT1;
+            const e2x = if (last) ex else cx + rx * cosp * cosT2 - ry * sinp * sinT2;
+            const e2y = if (last) ey else cy + rx * sinp * cosT2 + ry * cosp * sinT2;
+            // A tangent that is a rounding error off an axis is on it, so a handle along a
+            // side stays on that side.
+            const r = @max(rx, ry);
+            const d1x = on_axis(-rx * cosp * sinT1 - ry * sinp * cosT1, r);
+            const d1y = on_axis(-rx * sinp * sinT1 + ry * cosp * cosT1, r);
+            const d2x = on_axis(-rx * cosp * sinT2 - ry * sinp * cosT2, r);
+            const d2y = on_axis(-rx * sinp * sinT2 + ry * cosp * cosT2, r);
+            const c1x = e1x + alpha * d1x;
+            const c1y = e1y + alpha * d1y;
+            try p.cubicTo(c1x, c1y, e2x - alpha * d2x, e2y - alpha * d2y, e2x, e2y);
             t = t2;
         }
         p.cx = ex;
@@ -363,7 +377,24 @@ fn each_tag(src: []const u8, comptime name: []const u8, alloc: std.mem.Allocator
             const y = tag_attr(tag, "y") orelse 0;
             const w = tag_attr(tag, "width") orelse continue;
             const h = tag_attr(tag, "height") orelse continue;
-            const d = try std.fmt.bufPrint(&buf, "M{d} {d}h{d}v{d}h{d}Z", .{ x, y, w, h, -w });
+            // Rounded corners as SVG draws them: ry follows rx when only one is given, and
+            // each is at most half the side.
+            const rx_in = tag_attr(tag, "rx") orelse tag_attr(tag, "ry") orelse 0;
+            const ry_in = tag_attr(tag, "ry") orelse rx_in;
+            const rx = @min(@max(rx_in, 0), w / 2);
+            const ry = @min(@max(ry_in, 0), h / 2);
+            const d = if (rx == 0 or ry == 0)
+                try std.fmt.bufPrint(&buf, "M{d} {d}h{d}v{d}h{d}Z", .{ x, y, w, h, -w })
+            else
+                try std.fmt.bufPrint(&buf, "M{d} {d}h{d}a{d} {d} 0 0 1 {d} {d}" ++
+                    "v{d}a{d} {d} 0 0 1 {d} {d}" ++
+                    "h{d}a{d} {d} 0 0 1 {d} {d}" ++
+                    "v{d}a{d} {d} 0 0 1 {d} {d}Z", .{
+                    x + rx,     y,   w - 2 * rx, rx,            ry, rx,            ry,
+                    h - 2 * ry, rx,  ry,         -rx,           ry, -(w - 2 * rx), rx,
+                    ry,         -rx, -ry,        -(h - 2 * ry), rx, ry,            rx,
+                    -ry,
+                });
             try append_parsed(alloc, list, d);
         } else if (std.mem.eql(u8, name, "polyline") or std.mem.eql(u8, name, "polygon")) {
             const pts = quoted_value(tag, "points=\"") orelse continue;
@@ -650,4 +681,28 @@ test "arc emits cubics, ends at target" {
     try std.testing.expectEqual(Cmd.cubic, std.meta.activeTag(last));
     // endpoint x = 4 + 16 = 20, y = 12
     try std.testing.expect(@abs(last.cubic[4] - 20) < 0.01 and @abs(last.cubic[5] - 12) < 0.01);
+}
+
+test "a rect with rx rounds its corners, each radius held to half its side" {
+    const a = std.testing.allocator;
+    const phone = "<rect x=\"6\" y=\"2\" width=\"12\" height=\"20\" rx=\"2\" ry=\"2\" />";
+    const round = try extract_svg(a, phone);
+    defer a.free(round);
+    try std.testing.expectEqual(@as(f32, 8), round[0].move[0]);
+    try std.testing.expectEqual(@as(f32, 2), round[0].move[1]);
+    var cubics: usize = 0;
+    for (round) |c| cubics += @intFromBool(c == .cubic);
+    try std.testing.expectEqual(@as(usize, 4), cubics);
+    try std.testing.expect(round[round.len - 1] == .close);
+    // Each corner ends exactly where the side after it starts, its first handle on the side
+    // before it.
+    try std.testing.expectEqual(@as(f32, 18), round[2].cubic[4]);
+    try std.testing.expectEqual(@as(f32, 4), round[2].cubic[5]);
+    try std.testing.expectEqual(@as(f32, 2), round[2].cubic[1]);
+    const square = try extract_svg(a, "<rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" />");
+    defer a.free(square);
+    for (square) |c| try std.testing.expect(c != .cubic);
+    const pill = try extract_svg(a, "<rect x=\"0\" y=\"0\" width=\"10\" height=\"4\" rx=\"9\" />");
+    defer a.free(pill);
+    try std.testing.expectEqual(@as(f32, 5), pill[0].move[0]); // rx held to half the width
 }
