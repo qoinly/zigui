@@ -290,11 +290,31 @@ pub const TextAreaState = struct {
     // Insert text at the caret (snippet / programmatic), replacing any selection.
     // Funnels through the same recorded chokepoint, so a caller can cmd-Z it.
     // Move the caret to a byte offset (clearing any selection) and request a scroll so the
-    // target row comes into view next render. Used by find navigation to jump to a match.
+    // target row comes into view next render. Used by find navigation to jump to a match. A fold
+    // hiding the offset opens first (reveal), so the caret never lands in a hidden body.
     pub fn goto(self: *TextAreaState, off: usize) void {
         self.sel_anchor = null;
         self.caret = @min(off, self.buf.len);
+        self.reveal(self.caret);
         self.scroll_to_caret = true;
+    }
+
+    // Open every collapsed fold whose hidden body holds byte offset `off`, the outer ones of a
+    // nest too, so its row shows. A header line itself is never hidden, and is left as it is.
+    pub fn reveal(self: *TextAreaState, off: usize) void {
+        if (self.collapsed.count() == 0) return;
+        if (self.index_seq != self.buf.edit_seq) rebuild_line_index(self);
+        if (self.fold_seq != self.buf.edit_seq) rebuild_folds(self);
+        const line = row_of_offset(self, @min(off, self.buf.len));
+        var opened = false;
+        for (self.folds[0..self.fold_n]) |f| {
+            if (line <= f.open or line > f.close) continue;
+            if (f.open >= self.collapsed.bit_length or !self.collapsed.isSet(f.open)) continue;
+            self.collapsed.unset(f.open);
+            opened = true;
+        }
+        if (opened) self.collapse_seq += 1;
+        std.debug.assert(!opened or self.collapse_seq > 0);
     }
 
     // Replace bytes [a, b) with `text` (line index + undo maintained). Used by find & replace.
@@ -2980,4 +3000,48 @@ test "tables grow to a large body, fold anywhere in it and shrink when it gets s
     try std.testing.expect(st.vis_starts.len <= INDEX_MIN_CAP);
     try std.testing.expect(st.folds.len <= INDEX_MIN_CAP);
     try std.testing.expect(st.collapsed.bit_length <= INDEX_MIN_CAP);
+}
+
+test "going to a match inside folded blocks opens every one of them and shows its row" {
+    const text = "{\n  \"a\": {\n    \"needle\": 1\n  },\n  \"b\": 2\n}";
+    var st: TextAreaState = .{
+        .buf = .{ .bytes = @constCast(text), .len = text.len },
+        .alloc = std.testing.allocator,
+    };
+    defer st.deinit();
+    rebuild_line_index(&st);
+    rebuild_vis_index(&st, 0, true);
+    try std.testing.expectEqual(@as(usize, 2), st.fold_n); // the object and "a"'s block
+    toggle_fold(&st, 1); // "a": { ... } shut
+    toggle_fold(&st, 0); // the whole object shut around it
+    rebuild_vis_index(&st, 0, true);
+    try std.testing.expectEqual(@as(usize, 1), st.vis_count);
+    const at = std.mem.indexOf(u8, text, "needle").?;
+    st.goto(at);
+    try std.testing.expect(!line_is_collapsed(&st, 0));
+    try std.testing.expect(!line_is_collapsed(&st, 1));
+    rebuild_vis_index(&st, 0, true);
+    try std.testing.expectEqual(st.line_count, st.vis_count); // nothing hidden now
+    // The caret's row is its own line, on screen.
+    const row = vis_row_of_offset(&st, st.caret);
+    try std.testing.expectEqual(@as(usize, 2), row_of_offset(&st, vis_start(&st, row)));
+    try std.testing.expect(st.scroll_to_caret);
+}
+
+test "a fold whose header holds the offset, or that holds it not, stays as it is" {
+    const text = "{\n  1\n}\n{\n  2\n}";
+    var st: TextAreaState = .{
+        .buf = .{ .bytes = @constCast(text), .len = text.len },
+        .alloc = std.testing.allocator,
+    };
+    defer st.deinit();
+    rebuild_line_index(&st);
+    rebuild_vis_index(&st, 0, true);
+    toggle_fold(&st, 0);
+    toggle_fold(&st, 3);
+    st.goto(0); // the first header
+    try std.testing.expect(line_is_collapsed(&st, 0));
+    st.goto(std.mem.indexOf(u8, text, "2").?); // inside the second block only
+    try std.testing.expect(line_is_collapsed(&st, 0));
+    try std.testing.expect(!line_is_collapsed(&st, 3));
 }

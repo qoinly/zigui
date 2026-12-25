@@ -306,7 +306,8 @@ nothing. A highlighter that keeps its lexer state every few KB (dropping the sta
 `changed_since` after an edit) colours any length in time proportional to the window.
 
 `TextAreaState` methods for programmatic edits (find/replace, go-to-line,
-snippet insert): `goto(off)` moves the caret and scrolls it into view;
+snippet insert): `goto(off)` moves the caret and scrolls it into view, opening any folds
+that hide it, nested ones too (`reveal(off)` opens them alone);
 `replace_range(a, b, text)` swaps bytes `[a, b)`; `insert_at_caret(text)` inserts
 at the caret. These keep undo history and the line index consistent.
 
