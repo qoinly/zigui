@@ -317,7 +317,15 @@ struct LineOut {
     float4 position : SV_Position;
     float4 color : COLOR0;
     float4 clip : SV_ClipDistance0;
+    float2 pixel_pos : TEXCOORD0;
+    nointerpolation float2 pos_a : TEXCOORD1;
+    nointerpolation float2 pos_b : TEXCOORD2;
+    nointerpolation float half_thick : TEXCOORD3;
+    nointerpolation float soft : TEXCOORD4;
 };
+
+// How far, in drawing units, a soft line's quad reaches past its stroke.
+static const float LINE_AA_PAD = 1.0;
 
 LineOut line_segment_vertex(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     float2 unit_pos = UNIT[vid];
@@ -328,20 +336,40 @@ LineOut line_segment_vertex(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     float2 norm_dir = len > 0.0 ? dir / len : float2(1.0, 0.0);
     float2 perp = float2(-norm_dir.y, norm_dir.x);
     float half_thick = seg.thickness * 0.5;
+    // A slanted segment is drawn as a capsule with a soft edge, so the quad grows past the
+    // stroke. Axis-aligned ones stay hard-edged so a 1-unit line on a pixel boundary doesn't
+    // blur over two rows.
+    bool soft = abs(dir.x) > 0.001 && abs(dir.y) > 0.001;
+    float reach = soft ? half_thick + LINE_AA_PAD : 0.0;
+    float across = half_thick + (soft ? LINE_AA_PAD : 0.0);
 
-    float2 along = lerp(seg.pos_a, seg.pos_b, unit_pos.x);
+    float2 along = lerp(seg.pos_a - norm_dir * reach, seg.pos_b + norm_dir * reach, unit_pos.x);
     float side = unit_pos.y * 2.0 - 1.0;
-    float2 pixel_pos = along + perp * side * half_thick;
+    float2 pixel_pos = along + perp * side * across;
 
     LineOut o;
     o.position = to_device_position(pixel_pos);
     o.color = seg.color;
     o.clip = compute_clip_distance(pixel_pos, seg.clip_bounds);
+    o.pixel_pos = pixel_pos;
+    o.pos_a = seg.pos_a;
+    o.pos_b = seg.pos_b;
+    o.half_thick = half_thick;
+    o.soft = soft ? 1.0 : 0.0;
     return o;
 }
 
+// Coverage from the pixel's distance to the segment, softened over about one device pixel.
+// Each segment ends in a round cap, so neighbouring segments join round.
 float4 line_segment_fragment(LineOut input) : SV_Target {
-    return input.color;
+    if (input.soft < 0.5) return input.color;
+    float2 pa = input.pixel_pos - input.pos_a;
+    float2 ba = input.pos_b - input.pos_a;
+    float h = saturate(dot(pa, ba) / dot(ba, ba));
+    float d = length(pa - ba * h);
+    float w = max(fwidth(d), 0.0001);
+    float cover = 1.0 - smoothstep(input.half_thick - 0.5 * w, input.half_thick + 0.5 * w, d);
+    return float4(input.color.rgb, input.color.a * cover);
 }
 
 struct RingChart {

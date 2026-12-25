@@ -1,10 +1,27 @@
-// Line-segment fragment: flat color resolved in the vertex stage.
+// Line-segment fragment: a slanted segment's coverage comes from the pixel's distance to it,
+// softened over about one device pixel; each segment ends in a round cap, so neighbours join
+// round. Axis-aligned segments are drawn flat.
 #version 450
 
 layout(location = 0) in vec4 v_color;
+layout(location = 1) in vec2 v_pixel_pos;
+layout(location = 2) flat in vec2 v_pos_a;
+layout(location = 3) flat in vec2 v_pos_b;
+layout(location = 4) flat in float v_half_thick;
+layout(location = 5) flat in float v_soft;
 
 layout(location = 0) out vec4 out_color;
 
 void main() {
-    out_color = v_color;
+    if (v_soft < 0.5) {
+        out_color = v_color;
+        return;
+    }
+    vec2 pa = v_pixel_pos - v_pos_a;
+    vec2 ba = v_pos_b - v_pos_a;
+    float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+    float d = length(pa - ba * h);
+    float w = max(fwidth(d), 0.0001);
+    float cover = 1.0 - smoothstep(v_half_thick - 0.5 * w, v_half_thick + 0.5 * w, d);
+    out_color = vec4(v_color.rgb, v_color.a * cover);
 }

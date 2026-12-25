@@ -305,6 +305,9 @@ fragment float4 polyline_fragment(PolylineFragmentIn in [[stage_in]]) {
     return float4(in.fill_color.rgb, in.fill_color.a * fade);
 }
 
+// How far, in drawing units, a soft line's quad reaches past its stroke.
+constant float LINE_AA_PAD = 1.0;
+
 struct LineSegment {
     float2 pos_a;
     float2 pos_b;
@@ -319,6 +322,11 @@ struct LineSegment {
 struct LineFragmentIn {
     float4 position [[position]];
     float4 color;
+    float2 pixel_pos;
+    float2 pos_a [[flat]];
+    float2 pos_b [[flat]];
+    float half_thick [[flat]];
+    float soft [[flat]];
 };
 
 struct LineVertexOut {
@@ -341,14 +349,25 @@ vertex LineVertexOut line_segment_vertex(
     float2 norm_dir = len > 0.0 ? dir / len : float2(1.0, 0.0);
     float2 perp = float2(-norm_dir.y, norm_dir.x);
     float half_thick = seg.thickness * 0.5;
+    // A slanted segment is drawn as a capsule with a soft edge, so the quad grows by
+    // LINE_AA_PAD past the stroke on every side. Axis-aligned ones (dividers, grid, axes)
+    // stay hard-edged so a 1-unit line on a pixel boundary doesn't blur over two rows.
+    bool soft = abs(dir.x) > 0.001 && abs(dir.y) > 0.001;
+    float reach = soft ? half_thick + LINE_AA_PAD : 0.0;
+    float across = half_thick + (soft ? LINE_AA_PAD : 0.0);
 
-    float2 along = mix(seg.pos_a, seg.pos_b, unit_pos.x);
+    float2 along = mix(seg.pos_a - norm_dir * reach, seg.pos_b + norm_dir * reach, unit_pos.x);
     float side = unit_pos.y * 2.0 - 1.0; // -1 or +1 across the line
-    float2 pixel_pos = along + perp * side * half_thick;
+    float2 pixel_pos = along + perp * side * across;
 
     LineVertexOut out;
     out.frag.position = to_device_position(pixel_pos, *viewport_size);
     out.frag.color = seg.color;
+    out.frag.pixel_pos = pixel_pos;
+    out.frag.pos_a = seg.pos_a;
+    out.frag.pos_b = seg.pos_b;
+    out.frag.half_thick = half_thick;
+    out.frag.soft = soft ? 1.0 : 0.0;
 
     float4 clip = compute_clip_distance(pixel_pos, seg.clip_bounds);
     out.clip_distance[0] = clip.x;
@@ -359,8 +378,17 @@ vertex LineVertexOut line_segment_vertex(
     return out;
 }
 
+// Coverage from the pixel's distance to the segment, softened over about one device pixel.
+// Each segment ends in a round cap, so neighbouring segments join round.
 fragment float4 line_segment_fragment(LineFragmentIn in [[stage_in]]) {
-    return in.color;
+    if (in.soft < 0.5) return in.color;
+    float2 pa = in.pixel_pos - in.pos_a;
+    float2 ba = in.pos_b - in.pos_a;
+    float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+    float d = length(pa - ba * h);
+    float w = max(fwidth(d), 0.0001);
+    float cover = 1.0 - smoothstep(in.half_thick - 0.5 * w, in.half_thick + 0.5 * w, d);
+    return float4(in.color.rgb, in.color.a * cover);
 }
 
 struct RingChart {
