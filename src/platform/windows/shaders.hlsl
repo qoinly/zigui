@@ -370,14 +370,14 @@ LineOut line_segment_vertex(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
 // Coverage from the pixel's distance to the segment, softened over about one device pixel.
 // Each segment ends in a round cap, so neighbouring segments join round.
 float4 line_segment_fragment(LineOut input) : SV_Target {
-    if (input.soft < 0.5) return input.color;
     float2 pa = input.pixel_pos - input.pos_a;
     float2 ba = input.pos_b - input.pos_a;
-    float h = saturate(dot(pa, ba) / dot(ba, ba));
+    float h = saturate(dot(pa, ba) / max(dot(ba, ba), 0.0001));
     float d = length(pa - ba * h);
     float w = max(fwidth(d), 0.0001);
     float cover = 1.0 - smoothstep(input.half_thick - 0.5 * w, input.half_thick + 0.5 * w, d);
-    return float4(input.color.rgb, input.color.a * cover);
+    // Worked out before choosing, so fwidth stays out of flow control.
+    return float4(input.color.rgb, input.color.a * (input.soft < 0.5 ? 1.0 : cover));
 }
 
 struct RingChart {
