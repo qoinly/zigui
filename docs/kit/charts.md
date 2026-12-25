@@ -67,8 +67,19 @@ zigui.line_chart(o: ch.LineChartOptions, height: f32) *Node
 | `label_color` | `?Rgba` | `null` | Override the point-label colour |
 | `max` | `f32` | `0` | Fixed y-axis max; `0` = auto |
 | `grid` | `bool` | `true` | Draw the y-grid + value labels |
+| `gutter` | `?f32` | `null` | Left room for the y labels; `null` = the default 36 px, `0` = none |
+| `edge` | `bool` | `false` | First and last points on the plot's edges instead of mid-slot |
 
 ```zig
+// a sparkline: no grid, no gutter, the line from edge to edge
+zigui.line_chart(.{
+    .theme = f.theme,
+    .series = &series,
+    .grid = false,
+    .gutter = 0,
+    .edge = true,
+}, 24)
+
 // plain line
 zigui.line_chart(.{ .theme = f.theme, .series = &series, .labels = &labels }, 168)
 

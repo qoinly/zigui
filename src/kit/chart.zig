@@ -77,7 +77,29 @@ fn nice_max(raw: f32) f32 {
     return nice * mag;
 }
 
-const Plot = struct { x: f32, y: f32, w: f32, h: f32, minv: f32, maxv: f32, n: usize };
+const Plot = struct {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    minv: f32,
+    maxv: f32,
+    n: usize,
+    edge: bool = false, // the first and last points sit on the plot's edges
+};
+
+// Where point `idx` sits across the plot: the middle of its category slot, or with `edge` set,
+// spread so the first and last points touch the plot's sides (a sparkline's line).
+fn x_at(p: Plot, idx: usize) f32 {
+    std.debug.assert(p.n > 0);
+    std.debug.assert(idx < p.n);
+    if (p.edge and p.n > 1) {
+        const step = p.w / @as(f32, @floatFromInt(p.n - 1));
+        return p.x + step * @as(f32, @floatFromInt(idx));
+    }
+    const slot = p.w / @as(f32, @floatFromInt(p.n));
+    return p.x + slot * (@as(f32, @floatFromInt(idx)) + 0.5);
+}
 
 fn val_to_y(p: Plot, v: f32) f32 {
     const span = p.maxv - p.minv;
@@ -93,6 +115,8 @@ const PlotCfg = struct {
     n: usize,
     labels: []const []const u8 = &.{},
     grid: bool = true,
+    gutter: f32 = PAD_L,
+    edge: bool = false,
 };
 
 fn begin_plot_cfg(b: *RenderBuilder, x: f32, y: f32, w: f32, h: f32, cfg: PlotCfg) !Plot {
@@ -101,8 +125,11 @@ fn begin_plot_cfg(b: *RenderBuilder, x: f32, y: f32, w: f32, h: f32, cfg: PlotCf
     std.debug.assert(cfg.n <= MAX_POINTS);
     std.debug.assert(cfg.labels.len <= MAX_POINTS);
     const has_axis = cfg.labels.len > 0;
-    const px = x + PAD_L;
-    const pw = w - PAD_L;
+    // Clamped both ways: a negative gutter would draw left of the chart, one past its width
+    // would leave no plot.
+    const gutter = std.math.clamp(cfg.gutter, 0, @max(0, w - 1));
+    const px = x + gutter;
+    const pw = w - gutter;
     const ph = h - (if (has_axis) PAD_B else 0);
     const plot = Plot{
         .x = px,
@@ -112,6 +139,7 @@ fn begin_plot_cfg(b: *RenderBuilder, x: f32, y: f32, w: f32, h: f32, cfg: PlotCf
         .minv = cfg.minv,
         .maxv = cfg.maxv,
         .n = cfg.n,
+        .edge = cfg.edge,
     };
 
     if (cfg.grid) {
@@ -158,7 +186,7 @@ fn draw_x_labels(
     const stride = label_stride(b, p, labels, sty, slot);
     var i: usize = 0;
     while (i < p.n and i < labels.len) : (i += stride) {
-        const cx = p.x + slot * (@as(f32, @floatFromInt(i)) + 0.5);
+        const cx = x_at(p, i);
         const m = label.measure(b, labels[i], sty);
         _ = try label.render(b, cx - m.width / 2, p.y + p.h + 6, labels[i], sty);
     }
@@ -213,6 +241,11 @@ pub const LineChartOptions = struct {
     label_color: ?Rgba = null, // override the point-label colour
     max: f32 = 0,
     grid: bool = true,
+    // Left room for the y labels. Null: the default, kept with or without a grid; 0 for a
+    // chart with no labels (a sparkline) that should start at its left edge.
+    gutter: ?f32 = null,
+    // The first and last points on the plot's left and right edges, not mid-slot.
+    edge: bool = false,
     paint: ?*custom_paint.PaintContext = null,
 };
 
@@ -249,6 +282,8 @@ pub fn line_chart(
         .n = n,
         .labels = opts.labels,
         .grid = opts.grid,
+        .gutter = opts.gutter orelse PAD_L,
+        .edge = opts.edge,
     });
     if (opts.axes) {
         const ac = opts.theme.muted_foreground;
@@ -298,17 +333,18 @@ fn line_stacked(
         .n = n,
         .labels = opts.labels,
         .grid = opts.grid,
+        .gutter = opts.gutter orelse PAD_L,
+        .edge = opts.edge,
     });
     const base = p.y + p.h;
-    const slot = p.w / @as(f32, @floatFromInt(n));
 
     var k: usize = sc;
     while (k > 0) {
         k -= 1;
         var seg: usize = 0;
         while (seg + 1 < n) : (seg += 1) {
-            const ax = p.x + slot * (@as(f32, @floatFromInt(seg)) + 0.5);
-            const bx = p.x + slot * (@as(f32, @floatFromInt(seg + 1)) + 0.5);
+            const ax = x_at(p, seg);
+            const bx = x_at(p, seg + 1);
             const ay = val_to_y(p, stacked_val(series, k, seg, opts.expand, maxv));
             const by = val_to_y(p, stacked_val(series, k, seg + 1, opts.expand, maxv));
             try b.append_polyline(Polyline.init(ax, ay, bx, by, base, series[k].color));
@@ -338,8 +374,7 @@ fn stacked_tip(
     bx: f32,
     bw: f32,
 ) !void {
-    const slot = p.w / @as(f32, @floatFromInt(p.n));
-    const gx = p.x + slot * (@as(f32, @floatFromInt(idx)) + 0.5);
+    const gx = x_at(p, idx);
     var gc = opts.theme.muted_foreground;
     gc.a *= 0.4;
     try b.append_line(LineSegment.init(gx, p.y, gx, p.y + p.h, 1, gc));
@@ -362,9 +397,7 @@ fn stacked_tip(
 fn point_at(p: Plot, values: []const f32, idx: usize) [2]f32 {
     std.debug.assert(p.n > 0); // slot divides by p.n
     std.debug.assert(idx < values.len);
-    const slot = p.w / @as(f32, @floatFromInt(p.n));
-    const cx = p.x + slot * (@as(f32, @floatFromInt(idx)) + 0.5);
-    return .{ cx, val_to_y(p, values[idx]) };
+    return .{ x_at(p, idx), val_to_y(p, values[idx]) };
 }
 
 fn draw_series(b: *RenderBuilder, p: Plot, opts: LineChartOptions, s: Series) !void {
@@ -466,8 +499,7 @@ fn line_tip(
 ) !void {
     // Area marks the point with lighter dots only; a plain line adds a faint guide.
     if (!opts.fill) {
-        const slot = p.w / @as(f32, @floatFromInt(p.n));
-        const gx = p.x + slot * (@as(f32, @floatFromInt(idx)) + 0.5);
+        const gx = x_at(p, idx);
         var gc = opts.theme.muted_foreground;
         gc.a *= 0.4;
         try b.append_line(LineSegment.init(gx, p.y, gx, p.y + p.h, 1, gc));
@@ -495,8 +527,10 @@ fn line_tip(
 
 fn hover_idx(p: Plot, pp: *custom_paint.PaintContext) ?usize {
     if (p.n == 0 or !pp.is_hovered(p.x, p.y, p.w, p.h)) return null;
-    const slot = p.w / @as(f32, @floatFromInt(p.n));
-    var fi = (pp.mouse_x - p.x) / slot;
+    // Edge points: the nearest one; slot points: the slot under the pointer.
+    const edge = p.edge and p.n > 1;
+    const step = p.w / @as(f32, @floatFromInt(if (edge) p.n - 1 else p.n));
+    var fi = (pp.mouse_x - p.x) / step + (if (edge) @as(f32, 0.5) else 0);
     if (fi < 0) fi = 0;
     var idx: usize = @intFromFloat(fi);
     if (idx >= p.n) idx = p.n - 1;
@@ -1091,4 +1125,17 @@ pub fn pie_stacked(
             cum += frac;
         }
     }
+}
+
+test "edge points span the plot; slot points sit mid-slot" {
+    const slot: Plot = .{ .x = 0, .y = 0, .w = 100, .h = 10, .minv = 0, .maxv = 1, .n = 4 };
+    try std.testing.expectEqual(@as(f32, 12.5), x_at(slot, 0));
+    try std.testing.expectEqual(@as(f32, 87.5), x_at(slot, 3));
+    var edge = slot;
+    edge.edge = true;
+    try std.testing.expectEqual(@as(f32, 0), x_at(edge, 0));
+    try std.testing.expectEqual(@as(f32, 100), x_at(edge, 3));
+    var one = edge;
+    one.n = 1;
+    try std.testing.expectEqual(@as(f32, 50), x_at(one, 0)); // a lone point stays centered
 }
