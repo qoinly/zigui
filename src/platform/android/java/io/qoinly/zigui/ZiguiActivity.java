@@ -21,6 +21,7 @@ import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.telephony.SmsManager;
 import android.text.Editable;
 import android.text.InputFilter;
@@ -1351,4 +1352,11 @@ public class ZiguiActivity extends NativeActivity {
     private native void nativeOnBiometric(int result);
 
     private native void nativeOnBroadcast(String action, String[] kv);
+
+    // Remove animations, or the animator duration scale at 0: zigui.reduce_motion() reads it.
+    public boolean reduceMotion() {
+        float scale = Settings.Global.getFloat(
+                getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1f);
+        return scale == 0f;
+    }
 }

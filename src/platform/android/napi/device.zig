@@ -25,6 +25,31 @@ pub fn battery_level() u8 {
     return @intCast(@min(v, 100));
 }
 
+// The activity's reduceMotion(): Settings.Global.ANIMATOR_DURATION_SCALE is 0. A miss (no
+// activity, a lookup that threw) keeps motion on. UI thread only; the facade reads it at most
+// once a frame, and the method id is looked up once (it stays valid while the class is loaded).
+var g_reduce_motion: jni.jmethodID = null;
+
+pub fn reduce_motion() bool {
+    const c = util.ctx() orelse return false;
+    const env = c.env;
+    const t = env.*;
+    if (g_reduce_motion == null) {
+        const cls = t.GetObjectClass(env, c.activity) orelse return false;
+        defer t.DeleteLocalRef(env, cls);
+        g_reduce_motion = t.GetMethodID(env, cls, "reduceMotion", "()Z") orelse {
+            t.ExceptionClear(env);
+            return false;
+        };
+    }
+    const on = t.CallBooleanMethodA(env, c.activity, g_reduce_motion, null) != 0;
+    if (t.ExceptionCheck(env) != 0) {
+        t.ExceptionClear(env);
+        return false;
+    }
+    return on;
+}
+
 // BatteryManager.isCharging() (API 23+).
 pub fn charging() bool {
     const c = util.ctx() orelse return false;

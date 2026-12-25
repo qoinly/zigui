@@ -250,6 +250,15 @@ fn paint_now(hwnd: win32.HWND) void {
 const RESIZE_BORDER_PX: i32 = 6;
 const CLASS_NAME = win32.L("ZiguiCustomShell");
 
+// Settings > Accessibility > Visual effects > Animation effects, off: SPI_GETCLIENTAREAANIMATION
+// reads false. A failed read keeps motion on.
+pub fn reduce_motion() bool {
+    const SPI_GETCLIENTAREAANIMATION: u32 = 0x1042;
+    var on: win32.BOOL = win32.TRUE;
+    if (win32.SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0) == 0) return false;
+    return on == 0;
+}
+
 fn scale_for(hwnd: win32.HWND) f32 {
     const dpi = win32.GetDpiForWindow(hwnd);
     if (dpi == 0) return 1.0;

@@ -71,6 +71,12 @@ pub fn touch_move() ?TouchMove {
 }
 
 extern "c" fn UIAccessibilityIsReduceTransparencyEnabled() bool;
+extern "c" fn UIAccessibilityIsReduceMotionEnabled() bool;
+
+// Settings > Accessibility > Motion > Reduce Motion.
+pub fn reduce_motion() bool {
+    return UIAccessibilityIsReduceMotionEnabled();
+}
 
 pub fn system_dark() ?bool {
     return ios_app.system_dark();

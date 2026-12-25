@@ -125,6 +125,11 @@ fn sdk_level() i32 {
     return v;
 }
 
+// Remove animations (Accessibility) or an animator duration scale of 0 (Developer options).
+pub fn reduce_motion() bool {
+    return @import("napi/device.zig").reduce_motion();
+}
+
 // Android 12 (API 31) stretches a scroll's end; before it the end is a plain stop.
 pub fn edge_stretch() bool {
     return sdk_level() >= 31;

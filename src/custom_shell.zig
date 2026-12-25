@@ -99,6 +99,17 @@ pub fn cupertino_glass() bool {
     return true;
 }
 
+// Whether the system asks apps to move less: Reduce Motion on macOS and iOS, animations off on
+// Windows and Android. Linux has no setting to read, so it is false there. Read live, so a
+// change applies on the next call.
+pub fn reduce_motion() bool {
+    if (comptime builtin.abi.isAndroid()) return impl.reduce_motion();
+    return switch (builtin.os.tag) {
+        .macos, .ios, .windows => impl.reduce_motion(),
+        else => false,
+    };
+}
+
 // The system's light/dark mode where the platform reports one (iOS so far), else null.
 pub fn system_dark() ?bool {
     if (comptime builtin.os.tag == .ios) return impl.system_dark();

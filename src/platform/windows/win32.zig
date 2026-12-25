@@ -511,6 +511,12 @@ pub extern "user32" fn DefWindowProcW(
     l: LPARAM,
 ) callconv(.winapi) LRESULT;
 pub extern "user32" fn DestroyWindow(hwnd: HWND) callconv(.winapi) BOOL;
+pub extern "user32" fn SystemParametersInfoW(
+    action: u32,
+    param: u32,
+    value: ?*anyopaque,
+    win_ini: u32,
+) callconv(.winapi) BOOL;
 pub extern "user32" fn ShowWindow(hwnd: HWND, cmd: i32) callconv(.winapi) BOOL;
 pub extern "user32" fn SetWindowPos(
     hwnd: HWND,

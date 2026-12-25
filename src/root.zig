@@ -1657,6 +1657,26 @@ pub fn system_dark() ?bool {
     return custom_shell.system_dark();
 }
 
+// Whether the system asks apps to move less (Reduce Motion, animations off). Swap a growing or
+// sliding transition for a plain fade when it does. Always false on Linux. UI thread only.
+// Read from the system at most once a frame, so a change applies on the next frame; outside a
+// frame each call reads it.
+pub fn reduce_motion() bool {
+    const now: ?f64 = if (frame_ctx.active()) |fc| fc.paint.now_s else null;
+    if (now) |t| if (motion_read) if (t == motion_at) return motion_on;
+    const asked = custom_shell.reduce_motion();
+    if (now) |t| {
+        motion_at = t;
+        motion_on = asked;
+        motion_read = true;
+    }
+    return asked;
+}
+
+var motion_read = false;
+var motion_at: f64 = 0; // the frame time it was last read at
+var motion_on = false;
+
 // Swap the window theme at runtime (e.g. a light/dark toggle). Safe to call from
 // a click handler; the runtime applies it at the top of the next frame and the
 // window repaints (the input that triggered the handler already drives a redraw).

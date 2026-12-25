@@ -245,6 +245,7 @@ Act on the window drawing the current frame:
 | `window_occluded()` | whether the window is fully hidden (covered, minimized, or on another Space) |
 | `set_theme(t)` | swap the window's theme (content and chrome) at runtime; see [Theming](theming.md) |
 | `system_dark()` | the system's light/dark mode where reported (iOS), else null; see [Theming](theming.md) |
+| `reduce_motion()` | whether the system asks for less motion: Reduce Motion (macOS, iOS), animations off (Windows, Android); always false on Linux. Swap a growing or sliding transition for a fade when it is true. UI thread only; read at most once a frame |
 
 Fullscreen and display enumeration live in [System](system.md).
 `window_occluded()` pairs with `zigui.request_redraw_after`: a periodic view parks

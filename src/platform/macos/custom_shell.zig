@@ -11,12 +11,20 @@ const debug = @import("../../debug.zig");
 const Id = objc.Id;
 const Sel = objc.Sel;
 const Class = objc.Class;
+
 const NSRect = objc.NSRect;
 const NSPoint = objc.NSPoint;
 const NSSize = objc.NSSize;
 const NSUInteger = objc.NSUInteger;
 const NSInteger = objc.NSInteger;
 const CGFloat = objc.CGFloat;
+
+// System Settings > Accessibility > Display > Reduce motion. UI thread only.
+pub fn reduce_motion() bool {
+    const cls = objc.get_class("NSWorkspace") orelse return false;
+    const ws = objc.msg_send(?Id, cls, "sharedWorkspace", .{}) orelse return false;
+    return objc.msg_send(objc.BOOL, ws, "accessibilityDisplayShouldReduceMotion", .{}) == objc.YES;
+}
 
 const NSWindowStyleMaskTitled: NSUInteger = 1 << 0;
 const NSWindowStyleMaskClosable: NSUInteger = 1 << 1;
