@@ -69,6 +69,7 @@ zigui.line_chart(o: ch.LineChartOptions, height: f32) *Node
 | `grid` | `bool` | `true` | Draw the y-grid + value labels |
 | `gutter` | `?f32` | `null` | Left room for the y labels; `null` = the default 36 px, `0` = none |
 | `edge` | `bool` | `false` | First and last points on the plot's edges instead of mid-slot |
+| `tips` | `[]const ch.Tip` | `&.{}` | Per point, its own hover tooltip in place of the default |
 
 ```zig
 // a sparkline: no grid, no gutter, the line from edge to edge
@@ -95,6 +96,14 @@ zigui.line_chart(.{
 // A custom draw with Polyline segments gets the same even fade by giving every
 // segment one top: `pl.set_gradient(1).set_fade_top(top_y)`. Left unset
 // (`FADE_TOP_OWN`), a segment fades from its own point farthest from the baseline.
+
+// your own tooltip per point: a title (an empty one drops the header band) over
+// rows; a row can hide its colour square and colour its value
+const tips = [_]ch.Tip{.{ .title = "01:35:17", .rows = &.{
+    .{ .color = c, .name = "amount", .value = "1,250.00", .swatch = false },
+    .{ .color = c, .name = "Change", .value = "+50.00", .swatch = false, .value_color = up },
+} }};
+zigui.line_chart(.{ .theme = f.theme, .series = &series, .tips = &tips }, 150)
 
 // stacked area normalised to 100%
 zigui.line_chart(.{

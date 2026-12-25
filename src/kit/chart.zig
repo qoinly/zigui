@@ -247,6 +247,8 @@ pub const LineChartOptions = struct {
     gutter: ?f32 = null,
     // The first and last points on the plot's left and right edges, not mid-slot.
     edge: bool = false,
+    // Per point: its tooltip, in place of the default. A point past the end: the default.
+    tips: []const Tip = &.{},
     paint: ?*custom_paint.PaintContext = null,
 };
 
@@ -392,7 +394,10 @@ fn stacked_tip(
         rn += 1;
     }
     const header = if (idx < opts.labels.len) opts.labels[idx] else "";
-    try draw_tip(b, opts.theme, pp.mouse_x, pp.mouse_y, header, rows_buf[0..rn], bx, bw);
+    try draw_tip(b, opts.theme, pp.mouse_x, pp.mouse_y, header, rows_buf[0..rn], .{
+        .x = bx,
+        .w = bw,
+    });
 }
 
 fn point_at(p: Plot, values: []const f32, idx: usize) [2]f32 {
@@ -520,6 +525,15 @@ fn line_tip(
         const pt = point_at(p, s.values, idx);
         try draw_halo(b, pt[0], pt[1], s.color);
     }
+    var area: TipArea = .{ .x = bx, .y = p.y, .w = bw, .h = p.h };
+    if (opts.series.len > 0 and idx < opts.series[0].values.len) {
+        area.clear = point_at(p, opts.series[0].values, idx);
+    }
+    if (idx < opts.tips.len) {
+        const tip = opts.tips[idx];
+        std.debug.assert(tip.rows.len <= MAX_SERIES);
+        return draw_tip(b, opts.theme, pp.mouse_x, pp.mouse_y, tip.title, tip.rows, area);
+    }
     var rows_buf: [MAX_SERIES]TipRow = undefined;
     var vbufs: [MAX_SERIES][24]u8 = undefined;
     var rn: usize = 0;
@@ -533,32 +547,61 @@ fn line_tip(
         rn += 1;
     }
     const header = if (idx < opts.labels.len) opts.labels[idx] else "";
-    try draw_tip(b, opts.theme, pp.mouse_x, pp.mouse_y, header, rows_buf[0..rn], bx, bw);
+    try draw_tip(b, opts.theme, pp.mouse_x, pp.mouse_y, header, rows_buf[0..rn], area);
 }
 
 fn hover_idx(p: Plot, pp: *custom_paint.PaintContext) ?usize {
     if (p.n == 0 or !pp.is_hovered(p.x, p.y, p.w, p.h)) return null;
-    // Edge points: the nearest one; slot points: the slot under the pointer.
-    const edge = p.edge and p.n > 1;
-    const step = p.w / @as(f32, @floatFromInt(if (edge) p.n - 1 else p.n));
-    var fi = (pp.mouse_x - p.x) / step + (if (edge) @as(f32, 0.5) else 0);
-    if (fi < 0) fi = 0;
-    var idx: usize = @intFromFloat(fi);
-    if (idx >= p.n) idx = p.n - 1;
-    return idx;
+    return nearest_idx(p, pp.mouse_x);
+}
+
+// The point drawn nearest to x, by the same x_at the drawing uses (for slot points that is
+// the slot under x). A tie goes to the earlier point.
+fn nearest_idx(p: Plot, x: f32) usize {
+    std.debug.assert(p.n > 0);
+    std.debug.assert(p.n <= MAX_POINTS);
+    var best: usize = 0;
+    var best_d = @abs(x - x_at(p, 0));
+    var i: usize = 1;
+    while (i < p.n) : (i += 1) {
+        const d = @abs(x - x_at(p, i));
+        if (d < best_d) {
+            best = i;
+            best_d = d;
+        }
+    }
+    return best;
 }
 
 const TIP_PAD: f32 = 10;
 const TIP_DOT: f32 = 9;
 const TIP_HEAD: f32 = 22; // header band height
 const TIP_ROW: f32 = 19; // per-series row height
+const TIP_TOP: f32 = 6; // above the first row when there is no header
 
-pub const TipRow = struct { color: Rgba, name: []const u8, value: []const u8 };
+pub const TipRow = struct {
+    color: Rgba,
+    name: []const u8,
+    value: []const u8,
+    swatch: bool = true, // the colour square before the name
+    value_color: ?Rgba = null, // null: the theme's foreground
+};
+
+// A point's own tooltip in place of the chart's default (the point's label over one row per
+// series with its raw value). An empty title leaves out the header band.
+pub const Tip = struct {
+    title: []const u8 = "",
+    rows: []const TipRow = &.{},
+};
 
 // All quads flush before all glyphs, so the box alone can't hide what's
 // behind it; mask those glyphs first. bx..bx+bw bounds the tooltip
 // horizontally so it can't spill into a neighbouring card (whose glyphs
 // draw later and would paint over the box). bw <= 0 disables the clamp.
+// Where a tooltip may sit; a zero width or height leaves that axis free.
+// `clear`: a point the tooltip should leave visible (the hovered dot), if it can.
+const TipArea = struct { x: f32 = 0, y: f32 = 0, w: f32 = 0, h: f32 = 0, clear: ?[2]f32 = null };
+
 fn draw_tip(
     b: *RenderBuilder,
     theme: *const Theme,
@@ -566,8 +609,7 @@ fn draw_tip(
     my: f32,
     header: []const u8,
     rows: []const TipRow,
-    bx: f32,
-    bw: f32,
+    area: TipArea,
 ) !void {
     std.debug.assert(rows.len <= MAX_SERIES);
     const hs = label.Style{
@@ -590,15 +632,16 @@ fn draw_tip(
     for (rows) |r| {
         const nm = label.measure(b, r.name, ns);
         const vm = label.measure(b, r.value, vs);
-        const rw = TIP_DOT + 8 + (if (r.name.len > 0) nm.width + 24 else 0) + vm.width;
+        const dot: f32 = if (r.swatch) TIP_DOT + 8 else 0;
+        const rw = dot + (if (r.name.len > 0) nm.width + 24 else 0) + vm.width;
         roww = @max(roww, rw);
     }
     const tw = @max(hm.width, roww) + TIP_PAD * 2;
-    const th = TIP_HEAD + @as(f32, @floatFromInt(rows.len)) * TIP_ROW + 8;
-    var tx = mx + 14;
-    if (bw > 0 and tx + tw > bx + bw) tx = mx - 14 - tw; // flip left of the cursor
-    if (bw > 0 and tx < bx) tx = bx;
-    const ty = if (my - th - 6 < 0) my + 14 else my - th - 6;
+    const head: f32 = if (header.len > 0) TIP_HEAD + 5 else TIP_TOP;
+    const th = head + @as(f32, @floatFromInt(rows.len)) * TIP_ROW + 3;
+    const spot = tip_spot(mx, my, tw, th, area);
+    const tx = spot[0];
+    const ty = spot[1];
 
     for (b.sprites.items) |*s| {
         const sx = s.position[0];
@@ -614,17 +657,46 @@ fn draw_tip(
         .set_border_color(theme.border)
         .set_border_width(1);
     try b.append_quad(bg);
-    _ = try label.render(b, tx + TIP_PAD, ty + 8, header, hs);
-    var ry = ty + TIP_HEAD + 5;
+    if (header.len > 0) _ = try label.render(b, tx + TIP_PAD, ty + 8, header, hs);
+    var ry = ty + head;
     for (rows) |r| {
-        var d = Quad.init(tx + TIP_PAD, ry + 3, TIP_DOT, TIP_DOT);
-        _ = d.set_background(r.color).set_corner_radius(2);
-        try b.append_quad(d);
-        if (r.name.len > 0) _ = try label.render(b, tx + TIP_PAD + TIP_DOT + 8, ry, r.name, ns);
-        const vm = label.measure(b, r.value, vs);
-        _ = try label.render(b, tx + tw - TIP_PAD - vm.width, ry, r.value, vs);
+        var nx = tx + TIP_PAD;
+        if (r.swatch) {
+            var d = Quad.init(nx, ry + 3, TIP_DOT, TIP_DOT);
+            _ = d.set_background(r.color).set_corner_radius(2);
+            try b.append_quad(d);
+            nx += TIP_DOT + 8;
+        }
+        if (r.name.len > 0) _ = try label.render(b, nx, ry, r.name, ns);
+        var rvs = vs;
+        if (r.value_color) |c| rvs.color = c;
+        const vm = label.measure(b, r.value, rvs);
+        _ = try label.render(b, tx + tw - TIP_PAD - vm.width, ry, r.value, rvs);
         ry += TIP_ROW;
     }
+}
+
+// Beside the pointer (right, or left when that runs out of the area), above it unless that
+// leaves the area's top, then kept inside the area where the tooltip fits.
+fn tip_spot(mx: f32, my: f32, tw: f32, th: f32, area: TipArea) [2]f32 {
+    var tx = mx + 14;
+    if (area.w > 0 and tx + tw > area.x + area.w) tx = mx - 14 - tw;
+    if (area.w > 0 and tx < area.x) tx = area.x;
+    const top = if (area.h > 0) area.y else 0;
+    var ty = if (my - th - 6 < top) my + 14 else my - th - 6;
+    if (area.h > 0 and th <= area.h) ty = std.math.clamp(ty, area.y, area.y + area.h - th);
+    if (area.clear) |c| {
+        const r = TIP_DOT; // the dot's halo
+        const across = c[0] + r > tx and c[0] - r < tx + tw;
+        if (across and c[1] + r > ty and c[1] - r < ty + th) {
+            const below = c[1] + r + 6;
+            const above = c[1] - r - 6 - th;
+            const fits_below = area.h <= 0 or below + th <= area.y + area.h;
+            const fits_above = area.h <= 0 or above >= area.y;
+            if (fits_below) ty = below else if (fits_above) ty = above;
+        }
+    }
+    return .{ tx, ty };
 }
 
 // Bar charts, multi-series.
@@ -706,7 +778,10 @@ fn bar_tip(b: *RenderBuilder, opts: BarChartOptions, idx: usize, bx: f32, bw: f3
         };
         rn += 1;
     }
-    try draw_tip(b, opts.theme, pp.mouse_x, pp.mouse_y, header, rows_buf[0..rn], bx, bw);
+    try draw_tip(b, opts.theme, pp.mouse_x, pp.mouse_y, header, rows_buf[0..rn], .{
+        .x = bx,
+        .w = bw,
+    });
 }
 
 pub fn bar_chart(
@@ -1033,7 +1108,7 @@ pub fn donut(
             const pct = s.value / total * 100;
             const vstr = std.fmt.bufPrint(&vb, "{d:.0} ({d:.0}%)", .{ s.value, pct }) catch "";
             const rows = [_]TipRow{.{ .color = s.color, .name = "", .value = vstr }};
-            try draw_tip(b, theme, pp.mouse_x, pp.mouse_y, s.label, &rows, 0, 0);
+            try draw_tip(b, theme, pp.mouse_x, pp.mouse_y, s.label, &rows, .{});
         }
     }
 }
@@ -1179,4 +1254,41 @@ test "a gradient fill fades from the series top in every segment" {
         else => {},
     };
     try std.testing.expectEqual(@as(usize, 3), seen);
+}
+
+test "the hover picks the point drawn nearest the pointer" {
+    var p: Plot = .{ .x = 40, .y = 0, .w = 700, .h = 150, .minv = 0, .maxv = 1, .n = 8 };
+    p.edge = true;
+    var i: usize = 0;
+    while (i < p.n) : (i += 1) {
+        try std.testing.expectEqual(i, nearest_idx(p, x_at(p, i)));
+        if (i + 1 == p.n) break;
+        const mid = (x_at(p, i) + x_at(p, i + 1)) / 2;
+        try std.testing.expectEqual(i, nearest_idx(p, mid - 0.5));
+        try std.testing.expectEqual(i + 1, nearest_idx(p, mid + 0.5));
+    }
+    try std.testing.expectEqual(@as(usize, 0), nearest_idx(p, p.x - 30));
+    try std.testing.expectEqual(p.n - 1, nearest_idx(p, p.x + p.w + 30));
+    p.edge = false;
+    try std.testing.expectEqual(@as(usize, 3), nearest_idx(p, x_at(p, 3) + 40));
+}
+
+test "a tooltip stays inside its chart" {
+    const area: TipArea = .{ .x = 100, .y = 50, .w = 400, .h = 150 };
+    const right = tip_spot(480, 60, 120, 60, area); // near the top right corner
+    try std.testing.expect(right[0] >= area.x);
+    try std.testing.expect(right[0] + 120 <= area.x + area.w);
+    try std.testing.expect(right[1] >= area.y);
+    try std.testing.expect(right[1] + 60 <= area.y + area.h);
+    const low = tip_spot(150, 199, 120, 60, area); // near the bottom left corner
+    try std.testing.expect(low[0] >= area.x);
+    try std.testing.expect(low[1] + 60 <= area.y + area.h);
+}
+
+test "a tooltip leaves the hovered dot visible when it can" {
+    var area: TipArea = .{ .x = 0, .y = 0, .w = 600, .h = 150 };
+    area.clear = .{ 330, 20 }; // a dot just right of the pointer, near the top
+    const spot = tip_spot(300, 40, 160, 60, area);
+    try std.testing.expect(spot[1] > 20 + TIP_DOT);
+    try std.testing.expect(spot[1] + 60 <= area.y + area.h);
 }
