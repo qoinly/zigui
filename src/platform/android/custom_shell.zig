@@ -17,6 +17,7 @@ const shell_types = @import("../linux/shell_types.zig");
 const types = @import("../../window/types.zig");
 const geometry = @import("../../geometry.zig");
 const jni = @import("jni.zig");
+const bar_insets = @import("insets.zig");
 const ime = @import("ime.zig");
 const display_link = @import("display_link.zig");
 const clipboard = @import("napi/clipboard.zig");
@@ -220,24 +221,18 @@ pub fn surface_scale() f32 {
     return w.scale;
 }
 
-// A read of the window's insets (a new surface, a content rect change). One of none, while
-// insets are known, is a window between states (its bars hidden for a moment): the last known
-// stay until the insets listener reports the new ones.
+// A read of the window's insets (a new surface, a content rect change); see insets.after_read.
 pub fn set_insets(insets: jni.Insets) void {
-    if (insets_none(insets) and !insets_none(g_insets_px)) return;
-    g_insets_px = insets;
+    g_insets_px = bar_insets.after_read(g_insets_px, insets);
 }
 
 // The insets listener's report: the bars as they are now, none included. A change lays the
 // frame out again.
 pub fn report_bar_insets(insets: jni.Insets) void {
-    if (std.meta.eql(insets, g_insets_px)) return;
-    g_insets_px = insets;
+    std.debug.assert(insets.left >= 0 and insets.top >= 0); // the export drops a negative
+    std.debug.assert(insets.right >= 0 and insets.bottom >= 0);
+    g_insets_px = bar_insets.after_report(g_insets_px, insets) orelse return;
     request_redraw();
-}
-
-fn insets_none(i: jni.Insets) bool {
-    return i.left == 0 and i.top == 0 and i.right == 0 and i.bottom == 0;
 }
 
 // The soft-keyboard (IME) bottom inset in pixels, pushed from Java's window-insets listener.

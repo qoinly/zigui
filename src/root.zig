@@ -1735,6 +1735,7 @@ test {
     _ = @import("kit/bottom_sheet.zig");
     _ = @import("kit/motion.zig");
     _ = @import("kit/code_keys.zig");
+    _ = @import("platform/android/insets.zig");
     _ = @import("kit/floating_tab_bar.zig");
     _ = @import("window/paint.zig");
     if (builtin.os.tag == .macos) _ = @import("platform/macos/custom_shell.zig");

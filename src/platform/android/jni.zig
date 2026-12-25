@@ -201,7 +201,7 @@ pub extern fn AndroidBitmap_getInfo(JNIEnv, jobject, *AndroidBitmapInfo) c_int;
 pub extern fn AndroidBitmap_lockPixels(JNIEnv, jobject, *?*anyopaque) c_int;
 pub extern fn AndroidBitmap_unlockPixels(JNIEnv, jobject) c_int;
 
-pub const Insets = struct { left: i32 = 0, top: i32 = 0, right: i32 = 0, bottom: i32 = 0 };
+pub const Insets = @import("insets.zig").Insets;
 
 // Reads the system-bar insets in pixels, or null when unavailable (the view is
 // not laid out, or the API predates the systemBars type). A null return leaves
