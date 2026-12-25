@@ -251,6 +251,13 @@ struct Polyline {
 struct PolylineFragmentIn {
     float4 position [[position]];
     float4 fill_color;
+    // The fade is worked out per pixel from these: a per-vertex fade, interpolated across the
+    // segment's two triangles, bends at their shared diagonal where the line is steep. Both
+    // are affine across the quad, so the interpolation is exact.
+    float pixel_y;
+    float top_y;
+    float baseline_y;
+    float gradient;
 };
 
 struct PolylineVertexOut {
@@ -274,10 +281,11 @@ vertex PolylineVertexOut polyline_vertex(
 
     PolylineVertexOut out;
     out.frag.position = to_device_position(pixel_pos, *viewport_size);
-    // unit_pos.y runs 0 at the line to 1 at the baseline; fade the alpha across
-    // that span so a filled area can dissolve toward the axis (gradient = 1).
-    float fade = mix(1.0, 1.0 - seg.gradient, unit_pos.y);
-    out.frag.fill_color = float4(seg.fill_color.rgb, seg.fill_color.a * fade);
+    out.frag.fill_color = seg.fill_color;
+    out.frag.pixel_y = pixel_pos.y;
+    out.frag.top_y = top.y;
+    out.frag.baseline_y = seg.baseline_y;
+    out.frag.gradient = seg.gradient;
 
     float4 clip = compute_clip_distance(pixel_pos, seg.clip_bounds);
     out.clip_distance[0] = clip.x;
@@ -288,8 +296,13 @@ vertex PolylineVertexOut polyline_vertex(
     return out;
 }
 
+// The alpha fades from the line (full) to the baseline (1 - gradient), by how far down the
+// pixel sits under the line at its own x, so a filled area can dissolve toward the axis.
 fragment float4 polyline_fragment(PolylineFragmentIn in [[stage_in]]) {
-    return in.fill_color;
+    float span = in.baseline_y - in.top_y;
+    float t = abs(span) > 0.001 ? clamp((in.pixel_y - in.top_y) / span, 0.0, 1.0) : 0.0;
+    float fade = mix(1.0, 1.0 - in.gradient, t);
+    return float4(in.fill_color.rgb, in.fill_color.a * fade);
 }
 
 struct LineSegment {

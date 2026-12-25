@@ -27,6 +27,12 @@ layout(set = 0, binding = 0, std430) readonly buffer Polylines {
 };
 
 layout(location = 0) out vec4 v_color;
+// The fade is worked out per pixel (see polyline.frag) from these; both are affine across
+// the quad, so their interpolation is exact.
+layout(location = 1) out float v_pixel_y;
+layout(location = 2) out float v_top_y;
+layout(location = 3) flat out float v_baseline_y;
+layout(location = 4) flat out float v_gradient;
 
 out gl_PerVertex {
     vec4 gl_Position;
@@ -51,6 +57,9 @@ void main() {
     gl_ClipDistance[2] = pixel_pos.y - seg.clip_bounds.y;
     gl_ClipDistance[3] = seg.clip_bounds.y + seg.clip_bounds.w - pixel_pos.y;
 
-    float fade = mix(1.0, 1.0 - seg.gradient, unit_pos.y);
-    v_color = vec4(seg.fill_color.rgb, seg.fill_color.a * fade);
+    v_color = seg.fill_color;
+    v_pixel_y = pixel_pos.y;
+    v_top_y = top.y;
+    v_baseline_y = seg.baseline_y;
+    v_gradient = seg.gradient;
 }
