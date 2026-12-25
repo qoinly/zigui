@@ -531,7 +531,6 @@ fn line_tip(
     }
     if (idx < opts.tips.len) {
         const tip = opts.tips[idx];
-        std.debug.assert(tip.rows.len <= MAX_SERIES);
         return draw_tip(b, opts.theme, pp.mouse_x, pp.mouse_y, tip.title, tip.rows, area);
     }
     var rows_buf: [MAX_SERIES]TipRow = undefined;
@@ -594,24 +593,24 @@ pub const Tip = struct {
     rows: []const TipRow = &.{},
 };
 
-// All quads flush before all glyphs, so the box alone can't hide what's
-// behind it; mask those glyphs first. bx..bx+bw bounds the tooltip
-// horizontally so it can't spill into a neighbouring card (whose glyphs
-// draw later and would paint over the box). bw <= 0 disables the clamp.
 // Where a tooltip may sit; a zero width or height leaves that axis free.
 // `clear`: a point the tooltip should leave visible (the hovered dot), if it can.
 const TipArea = struct { x: f32 = 0, y: f32 = 0, w: f32 = 0, h: f32 = 0, clear: ?[2]f32 = null };
 
+// All quads flush before all glyphs, so the box alone can't hide what's behind it; mask those
+// glyphs first. `area` keeps the tooltip inside its chart, so it can't spill into a
+// neighbouring card (whose glyphs draw later and would paint over the box). At most
+// MAX_SERIES rows are drawn; any past that are left out.
 fn draw_tip(
     b: *RenderBuilder,
     theme: *const Theme,
     mx: f32,
     my: f32,
     header: []const u8,
-    rows: []const TipRow,
+    all_rows: []const TipRow,
     area: TipArea,
 ) !void {
-    std.debug.assert(rows.len <= MAX_SERIES);
+    const rows = all_rows[0..@min(all_rows.len, MAX_SERIES)];
     const hs = label.Style{
         .font_size = theme.font_size - 1,
         .weight = .semi_bold,

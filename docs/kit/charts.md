@@ -69,7 +69,7 @@ zigui.line_chart(o: ch.LineChartOptions, height: f32) *Node
 | `grid` | `bool` | `true` | Draw the y-grid + value labels |
 | `gutter` | `?f32` | `null` | Left room for the y labels; `null` = the default 36 px, `0` = none |
 | `edge` | `bool` | `false` | First and last points on the plot's edges instead of mid-slot |
-| `tips` | `[]const ch.Tip` | `&.{}` | Per point, its own hover tooltip in place of the default |
+| `tips` | `[]const ch.Tip` | `&.{}` | Per point, its own hover tooltip in place of the default; up to `ch.MAX_SERIES` rows each, any more are left out |
 
 ```zig
 // a sparkline: no grid, no gutter, the line from edge to edge
