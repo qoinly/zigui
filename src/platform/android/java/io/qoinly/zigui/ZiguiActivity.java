@@ -1185,6 +1185,12 @@ public class ZiguiActivity extends NativeActivity {
                         if (!imeAnimating) {
                             nativeOnImeInset(insets.getInsets(WindowInsets.Type.ime()).bottom);
                         }
+                        // The bars too: a window made again while they were hidden (coming back
+                        // from a full-screen app) reads none, and they come back with no other
+                        // callback, so the top bar would stay under the status bar.
+                        android.graphics.Insets bars =
+                            insets.getInsets(WindowInsets.Type.systemBars());
+                        nativeOnBarInsets(bars.left, bars.top, bars.right, bars.bottom);
                         noteImeVisible(insets.isVisible(WindowInsets.Type.ime()));
                         if (!insets.isVisible(WindowInsets.Type.ime())) attachImeRide();
                     } catch (Throwable t) {}
@@ -1280,6 +1286,9 @@ public class ZiguiActivity extends NativeActivity {
     private native void nativeOnImeMoving(boolean moving);
 
     private native void nativeOnImeInset(int px);
+
+    // The system bars' insets in pixels, each time the window's insets change.
+    private native void nativeOnBarInsets(int left, int top, int right, int bottom);
 
     // The keyboard went away and stayed away: the user put it down (Back, the hide key). A
     // moment's grace first, as a field switch restarts the keyboard's session and can hide it

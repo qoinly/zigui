@@ -108,6 +108,22 @@ export fn Java_io_qoinly_zigui_ZiguiActivity_nativeOnFile(
     picker.on_native_file(env, name, path);
 }
 
+// The window-insets listener forwards the system bars' insets in pixels here, each time they
+// change: a surface laid out while they were hidden lays out again under them.
+export fn Java_io_qoinly_zigui_ZiguiActivity_nativeOnBarInsets(
+    env: *anyopaque,
+    this: *anyopaque,
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+) callconv(.c) void {
+    _ = env;
+    _ = this;
+    if (left < 0 or top < 0 or right < 0 or bottom < 0) return;
+    custom_shell.report_bar_insets(.{ .left = left, .top = top, .right = right, .bottom = bottom });
+}
+
 // The window-insets listener forwards the soft-keyboard (IME) bottom inset in pixels here,
 // so a scroll can keep a focused field above the keyboard.
 export fn Java_io_qoinly_zigui_ZiguiActivity_nativeOnImeInset(

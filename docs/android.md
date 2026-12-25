@@ -324,8 +324,9 @@ fn on_tap(app: *App) void {
 }
 ```
 
-`f.body` is already inset past the status and navigation bars. There is one
-fullscreen surface: no extra windows and no custom window chrome.
+`f.body` is already inset past the status and navigation bars, and follows them when they
+show or hide (coming back from a full-screen app, the bars return under a layout made without
+them). There is one fullscreen surface: no extra windows and no custom window chrome.
 
 Back reaches the app only while `handle_back` publishes something to pop or close (a page
 over the root, an overlay mirrored onto a `NavStack`): only then is the activity's back
