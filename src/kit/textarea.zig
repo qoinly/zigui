@@ -306,6 +306,7 @@ pub const TextAreaState = struct {
         if (self.index_seq != self.buf.edit_seq) rebuild_line_index(self);
         if (self.fold_seq != self.buf.edit_seq) rebuild_folds(self);
         const line = row_of_offset(self, @min(off, self.buf.len));
+        std.debug.assert(line < self.line_count);
         var opened = false;
         for (self.folds[0..self.fold_n]) |f| {
             if (line <= f.open or line > f.close) continue;
