@@ -1609,6 +1609,15 @@ const @"scan-qr-code" = [_]Cmd{
     .{ .line = .{ 7, 12 } },
     .close,
 };
+const smartphone = [_]Cmd{
+    .{ .move = .{ 12, 18 } },
+    .{ .line = .{ 12.01, 18 } },
+    .{ .move = .{ 5, 2 } },
+    .{ .line = .{ 19, 2 } },
+    .{ .line = .{ 19, 22 } },
+    .{ .line = .{ 5, 22 } },
+    .close,
+};
 
 pub fn for_icon(ic: Icon) ?[]const Cmd {
     return switch (ic) {
@@ -1710,6 +1719,7 @@ pub fn for_icon(ic: Icon) ?[]const Cmd {
         .key => &@"key-round",
         .lock_open => &@"lock-open",
         .scan_qr => &@"scan-qr-code",
+        .smartphone => &smartphone,
         .arrow_up_to_line => &@"arrow-up-to-line",
         else => null,
     };

@@ -483,6 +483,7 @@ const MAP = [_]Map{
     .{ .icon = "toy_brick", .lucide = "toy-brick" },
     .{ .icon = "keyboard", .lucide = "keyboard" },
     .{ .icon = "laptop", .lucide = "laptop" },
+    .{ .icon = "smartphone", .lucide = "smartphone" },
     .{ .icon = "download", .lucide = "download" },
     .{ .icon = "database", .lucide = "database" },
     .{ .icon = "folder_plus", .lucide = "folder-plus" },

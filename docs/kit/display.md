@@ -96,7 +96,7 @@ Some members:
 ```zig
 .search  .gear  .bell  .info  .warning  .trash  .folder
 .chevron_down  .arrow_right  .plus  .check  .close  .heart  .copy
-.scan_qr  .key  .lock_open  .people
+.scan_qr  .key  .lock_open  .people  .laptop  .smartphone
 ```
 
 `*_fill` members (`.gear_fill`, `.check_circle_fill`, ...) are native-only. The

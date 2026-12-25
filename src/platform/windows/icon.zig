@@ -180,6 +180,7 @@ pub const WinIconSystem = struct {
             .key => "\u{E8D7}", // Permissions (a key)
             .lock_open => "\u{E785}", // Unlock
             .scan_qr => "\u{ED14}", // QRCode
+            .smartphone => "", // bundled Lucide, as laptop beside it
             .arrow_up_to_line => "\u{E898}", // Upload
         };
     }

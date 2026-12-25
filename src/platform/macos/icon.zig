@@ -144,6 +144,7 @@ pub const MacIconSystem = struct {
             .key => "key",
             .lock_open => "lock.open",
             .scan_qr => "qrcode.viewfinder",
+            .smartphone => "iphone",
             .arrow_up_to_line => "arrow.up.to.line",
         };
     }
