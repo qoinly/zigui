@@ -644,7 +644,7 @@ pub fn select_overlay(o: kit_nodes.SelectOverlay) *node.Node {
 pub fn line_chart(o: kit.chart.LineChartOptions, height: f32) *node.Node {
     const fc = frame_ctx.get();
     var oo = o;
-    oo.paint = fc.paint;
+    oo.paint = if (o.hover) fc.paint else null;
     return kit_nodes.line_chart(fc.arena, oo, height);
 }
 pub fn bar_chart(o: kit.chart.BarChartOptions, height: f32) *node.Node {

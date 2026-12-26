@@ -70,6 +70,7 @@ zigui.line_chart(o: ch.LineChartOptions, height: f32) *Node
 | `gutter` | `?f32` | `null` | Left room for the y labels; `null` = the default 36 px, `0` = none |
 | `edge` | `bool` | `false` | First and last points on the plot's edges instead of mid-slot |
 | `tips` | `[]const ch.Tip` | `&.{}` | Per point, its own hover tooltip in place of the default; up to `ch.MAX_SERIES` rows each, any more are left out |
+| `hover` | `bool` | `true` | `false`: no hover dot or tooltip, for a chart too small to hold one, such as a sparkline |
 
 ```zig
 // a sparkline: no grid, no gutter, the line from edge to edge

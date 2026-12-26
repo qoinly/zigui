@@ -249,8 +249,15 @@ pub const LineChartOptions = struct {
     edge: bool = false,
     // Per point: its tooltip, in place of the default. A point past the end: the default.
     tips: []const Tip = &.{},
+    // False: no hover dot or tooltip, for a chart too small to hold one (a sparkline).
+    hover: bool = true,
     paint: ?*custom_paint.PaintContext = null,
 };
+
+// The paint context to hover with, or null when the chart was built without a hover.
+fn hover_paint(opts: LineChartOptions) ?*custom_paint.PaintContext {
+    return if (opts.hover) opts.paint else null;
+}
 
 fn series_max(series: []const Series) f32 {
     std.debug.assert(series.len <= MAX_SERIES);
@@ -294,7 +301,7 @@ pub fn line_chart(
         try b.append_line(LineSegment.init(p.x, p.y + p.h, p.x + p.w, p.y + p.h, 1, ac));
     }
     for (opts.series) |s| try draw_series(b, p, opts, s);
-    if (opts.paint) |pp| {
+    if (hover_paint(opts)) |pp| {
         if (hover_idx(p, pp)) |idx| try line_tip(b, p, opts, pp, idx, x, w);
     }
 }
@@ -354,7 +361,7 @@ fn line_stacked(
             try b.append_line(LineSegment.init(ax, ay, bx, by, LINE_TH, series[k].color));
         }
     }
-    if (opts.paint) |pp| {
+    if (hover_paint(opts)) |pp| {
         if (hover_idx(p, pp)) |idx| try stacked_tip(b, p, opts, pp, idx, x, w);
     }
 }
@@ -1253,6 +1260,16 @@ test "a gradient fill fades from the series top in every segment" {
         else => {},
     };
     try std.testing.expectEqual(@as(usize, 3), seen);
+}
+
+test "a line chart built without a hover never hovers, even given a paint context" {
+    var pc: custom_paint.PaintContext = undefined;
+    var t: Theme = undefined; // never read: only the hover pick is under test
+    const on: LineChartOptions = .{ .theme = &t, .series = &.{}, .paint = &pc };
+    try std.testing.expect(hover_paint(on) == &pc);
+    var off = on;
+    off.hover = false;
+    try std.testing.expect(hover_paint(off) == null);
 }
 
 test "the hover picks the point drawn nearest the pointer" {
