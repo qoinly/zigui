@@ -236,6 +236,13 @@ pub const TextAreaState = struct {
     focus_ctx: ?*anyopaque = null,
     on_pick: ?*const fn (ctx: ?*anyopaque, offset: usize) void = null,
     pick_ctx: ?*anyopaque = null,
+    // The window's paint context, stashed each frame so the click handler can count a double
+    // or triple press, and whether a double press takes a whole quoted string (code_edits).
+    // Valid while the window it was last rendered in lives: don't press a state after that.
+    paint: ?*custom_paint.PaintContext = null,
+    strings_on: bool = false,
+    // What a double or triple press took, so a drag that follows grows by it and keeps it.
+    press_span: ?[2]usize = null,
 
     // Points the state at new text and starts it over (caret, selection, undo, scroll, folds),
     // keeping its allocator and table memory for the new text's index. Reseed an editor with
@@ -1099,6 +1106,31 @@ fn click_thunk(ctx: ?*anyopaque, px: f32, py: f32) void {
 
     if (!st.dragging) {
         st.dragging = true;
+        st.press_span = null;
+        const run: u8 = if (touch_input) 1 else if (st.paint) |p| p.press_run else 1;
+        if (run >= 2 and st.focused) {
+            // The char under the pointer, not the nearest caret gap, decides what a
+            // double press takes: the right half of a closing quote is still the string.
+            const hit_col: usize =
+                if (rel_x <= 0 or st.char_w <= 0) 0 else @intFromFloat(rel_x / st.char_w);
+            var hit = byte_offset_at_vis_col(st, row, hit_col);
+            // Past the end of a row the press takes its last char, not the next row's first.
+            if (hit == vis_line_end(st, row) and hit > vis_start(st, row)) {
+                hit = prev_boundary(st.buf.slice(), hit);
+            }
+            const line = row_of_offset(st, hit);
+            const lo = line_start(st, line);
+            const hi = line_end(st, line);
+            const span = press_span(st.buf.slice(), lo, hi, hit, run, st.strings_on);
+            st.sel_anchor = span[0];
+            st.caret = span[1];
+            st.press_span = span;
+            refresh_goal(st);
+            st.blink_phase_t0 = st.now_cached;
+            st.drag_autoscroll_dy = 0;
+            st.undo_coalesce = false;
+            return;
+        }
         if (custom_shell.current_shift_down() and st.focused) {
             if (st.sel_anchor == null) st.sel_anchor = st.caret; // extend from the live caret
             st.caret = off;
@@ -1116,7 +1148,21 @@ fn click_thunk(ctx: ?*anyopaque, px: f32, py: f32) void {
         if (st.on_focus) |cb| cb(st.focus_ctx); // caller unfocuses its other areas
         if (st.on_pick) |cb| cb(st.pick_ctx, off); // report the clicked byte for a read-only viewer
     } else {
-        st.caret = off;
+        if (st.press_span) |span| {
+            // A drag after a double or triple press keeps what it took and grows from its far end.
+            if (off < span[0]) {
+                st.sel_anchor = span[1];
+                st.caret = off;
+            } else if (off > span[1]) {
+                st.sel_anchor = span[0];
+                st.caret = off;
+            } else {
+                st.sel_anchor = span[0];
+                st.caret = span[1];
+            }
+        } else {
+            st.caret = off;
+        }
         st.goal_col = col;
         const top = st.last_text_y;
         const bot = st.last_text_y + st.last_view_h;
@@ -1473,6 +1519,65 @@ const INDENT = "  "; // code-editor indent unit (two spaces)
 fn is_word(c: u8) bool {
     return std.ascii.isAlphanumeric(c) or c == '_';
 }
+
+// What a press of `run` presses at byte `hit` takes on the line [lo, hi). Three take the line
+// and its newline. Two take the inside of the "..." string the press falls in (a press on
+// either quote counts) when `strings` is on, so a JSON value comes out whole to paste over;
+// else the word, else the one char under the pointer.
+fn press_span(
+    bytes: []const u8,
+    lo: usize,
+    hi: usize,
+    hit_in: usize,
+    run: u8,
+    strings: bool,
+) [2]usize {
+    std.debug.assert(lo <= hi);
+    std.debug.assert(hi <= bytes.len);
+    std.debug.assert(run >= 2);
+    if (run >= 3) return .{ lo, if (hi < bytes.len) hi + 1 else hi };
+    const hit = std.math.clamp(hit_in, lo, hi);
+    if (strings) if (string_around(bytes[lo..hi], hit - lo)) |s| return .{ lo + s[0], lo + s[1] };
+    if (hit == hi) return .{ hi, hi };
+    if (!is_word_byte(bytes[hit])) return .{ hit, next_boundary(bytes, hit) };
+    var a = hit;
+    var b = hit;
+    while (a > lo and is_word_byte(bytes[a - 1])) a -= 1;
+    while (b < hi and is_word_byte(bytes[b])) b += 1;
+    std.debug.assert(lo <= a);
+    std.debug.assert(a <= hit);
+    std.debug.assert(hit < b);
+    std.debug.assert(b <= hi);
+    return .{ a, b };
+}
+
+// A word char for a double press: ASCII letters, digits, '_', and any byte of a non-ASCII
+// char, so a press never splits a UTF-8 sequence.
+fn is_word_byte(c: u8) bool {
+    return is_word(c) or c >= 0x80;
+}
+
+// The inside of the double-quoted string on `line` whose text or quotes hold the char at `at`,
+// or null when it falls outside every string. Backslash escapes count;
+// a string left open runs to the end of the line.
+fn string_around(line: []const u8, at: usize) ?[2]usize {
+    var i: usize = 0;
+    while (i < line.len) {
+        if (line[i] != '"') {
+            i += 1;
+            continue;
+        }
+        const open = i;
+        i += 1;
+        while (i < line.len and line[i] != '"') i += if (line[i] == '\\') 2 else 1;
+        const close = @min(i, line.len);
+        if (at >= open and at <= close and at < line.len) return .{ open + 1, close };
+        if (at < open) return null;
+        i = close + 1;
+    }
+    return null;
+}
+
 fn is_quote(c: u8) bool {
     return c == '"' or c == '\'' or c == '`';
 }
@@ -2476,6 +2581,8 @@ pub fn render(
     st.on_pick = opts.on_pick;
     st.pick_ctx = opts.ctx;
     st.folding_on = opts.folding;
+    st.paint = p;
+    st.strings_on = opts.code_edits;
 
     snap_caret(st);
     const g = prepare(b, st, opts, x, y, w, h);
@@ -2567,6 +2674,59 @@ fn rand_text(rng: std.Random, buf: []u8) []const u8 {
         b.* = if (rng.uintLessThan(u8, 4) == 0) '\n' else 'a' + rng.uintLessThan(u8, 26);
     }
     return buf[0..m];
+}
+
+test "a double press in a code editor takes a whole string value" {
+    const text = "{\n  \"coreRefId\": \"ab-12.x/y z\",\n  \"n\": 42\n}";
+    const lo = 2;
+    const hi = std.mem.indexOfScalarPos(u8, text, lo, '\n').?;
+    const value = std.mem.indexOf(u8, text, "ab-12").?;
+    const want = text[value .. value + "ab-12.x/y z".len];
+    // Anywhere in the value, on either of its quotes, and past its punctuation.
+    for ([_]usize{ value, value + 3, value + 9, value - 1, value + want.len }) |at| {
+        const s = press_span(text, lo, hi, at, 2, true);
+        try std.testing.expectEqualStrings(want, text[s[0]..s[1]]);
+    }
+    const key = std.mem.indexOf(u8, text, "coreRefId").?;
+    const k = press_span(text, lo, hi, key + 4, 2, true);
+    try std.testing.expectEqualStrings("coreRefId", text[k[0]..k[1]]);
+    // Off the strings: the word, then one char.
+    const n = std.mem.indexOf(u8, text, "42").?;
+    const nl = std.mem.lastIndexOfScalar(u8, text, '\n').?;
+    const w = press_span(text, std.mem.indexOf(u8, text, "  \"n\"").?, nl, n + 1, 2, true);
+    try std.testing.expectEqualStrings("42", text[w[0]..w[1]]);
+    const colon = std.mem.indexOfScalarPos(u8, text, key, ':').?;
+    const c = press_span(text, lo, hi, colon, 2, true);
+    try std.testing.expectEqualStrings(":", text[c[0]..c[1]]);
+}
+
+test "a double press keeps to words without strings, and three take the line" {
+    const text = "say \"hello world\" now\nnext";
+    const hi = std.mem.indexOfScalar(u8, text, '\n').?;
+    const at = std.mem.indexOf(u8, text, "world").?;
+    const plain = press_span(text, 0, hi, at + 2, 2, false);
+    try std.testing.expectEqualStrings("world", text[plain[0]..plain[1]]);
+    const code = press_span(text, 0, hi, at + 2, 2, true);
+    try std.testing.expectEqualStrings("hello world", text[code[0]..code[1]]);
+    const line = press_span(text, 0, hi, at, 3, true);
+    try std.testing.expectEqualStrings("say \"hello world\" now\n", text[line[0]..line[1]]);
+    const last = press_span(text, hi + 1, text.len, text.len, 3, false);
+    try std.testing.expectEqualStrings("next", text[last[0]..last[1]]);
+}
+
+test "a string's escaped quotes, empty strings and an open string" {
+    const esc = "\"a \\\"b\\\" c\", \"\"";
+    const s = press_span(esc, 0, esc.len, 4, 2, true);
+    try std.testing.expectEqualStrings("a \\\"b\\\" c", esc[s[0]..s[1]]);
+    const empty_at = std.mem.lastIndexOfScalar(u8, esc, '"').?;
+    const e = press_span(esc, 0, esc.len, empty_at, 2, true);
+    try std.testing.expectEqual(e[0], e[1]);
+    const open = "x: \"half done";
+    const o = press_span(open, 0, open.len, 6, 2, true);
+    try std.testing.expectEqualStrings("half done", open[o[0]..o[1]]);
+    const utf = "caf\xc3\xa9 ok";
+    const u = press_span(utf, 0, utf.len, 1, 2, false);
+    try std.testing.expectEqualStrings("caf\xc3\xa9", utf[u[0]..u[1]]);
 }
 
 // The incrementally maintained line index must equal a from-scratch rebuild after

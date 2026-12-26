@@ -336,6 +336,11 @@ gutter and `folding` to collapse multi-line `{...}` / `[...]` blocks. Word and
 document caret jumps work regardless (Cmd/Option+arrow on macOS, Ctrl+arrow /
 Ctrl+Home/End elsewhere).
 
+With a mouse, a double press selects a word and a triple press the line, and a drag that
+follows grows the selection from it. In a code editor a double press inside a `"..."`
+string, or on one of its quotes, selects the whole string between the quotes, so a JSON
+value can be pasted over in one go.
+
 There is no built-in find UI; you drive it. Highlight matches by handing byte
 ranges to `match_ranges` and the current one to `active_match`; jump to a match or
 a line with `state.goto(offset)`; do a find/replace with `state.replace_range`.
