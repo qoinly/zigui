@@ -87,10 +87,12 @@ fn add_cli(b: *std.Build) void {
 
 // Recompiles the Linux GLSL to the committed SPIR-V (the icongen pattern: a
 // manual step needing glslang on PATH; consumer builds embed the .spv files).
+// The clipped stages build twice: as is, and with FRAGMENT_CLIP for GPUs that
+// lack shaderClipDistance (`<stage>.fragment_clip.spv`).
 fn add_shadergen(b: *std.Build) void {
     const step = b.step("shadergen", "Recompile src/platform/linux/shaders/*.spv from GLSL");
     const dir = "src/platform/linux/shaders/";
-    const stages = [_][]const u8{
+    const clipped_stages = [_][]const u8{
         "quad.vert",         "quad.frag",
         "text.vert",         "text.frag",
         "frame.vert",        "frame_rgba.frag",
@@ -99,18 +101,35 @@ fn add_shadergen(b: *std.Build) void {
         "polyline.vert",     "polyline.frag",
         "line.vert",         "line.frag",
         "ring.vert",         "ring.frag",
-        "blit.vert",         "blit.frag",
-        "blur_h.frag",       "blur_v.frag",
     };
-    for (stages) |stage| {
-        const run = b.addSystemCommand(&.{ "glslang", "-V" });
-        run.addFileArg(b.path(b.fmt("{s}{s}", .{ dir, stage })));
-        run.addArg("-o");
-        run.addArg(b.fmt("{s}{s}.spv", .{ dir, stage }));
-        run.setCwd(b.path("."));
-        run.has_side_effects = true; // rewrites committed source artifacts
-        step.dependOn(&run.step);
+    const unclipped_stages = [_][]const u8{
+        "blit.vert",   "blit.frag",
+        "blur_h.frag", "blur_v.frag",
+    };
+    for (clipped_stages) |stage| {
+        add_shadergen_stage(b, step, b.fmt("{s}{s}", .{ dir, stage }), false);
+        add_shadergen_stage(b, step, b.fmt("{s}{s}", .{ dir, stage }), true);
     }
+    for (unclipped_stages) |stage| {
+        add_shadergen_stage(b, step, b.fmt("{s}{s}", .{ dir, stage }), false);
+    }
+}
+
+fn add_shadergen_stage(
+    b: *std.Build,
+    step: *std.Build.Step,
+    source: []const u8,
+    fragment_clip: bool,
+) void {
+    const run = b.addSystemCommand(&.{ "glslang", "-V" });
+    if (fragment_clip) run.addArg("-DFRAGMENT_CLIP");
+    run.addFileArg(b.path(source));
+    run.addArg("-o");
+    const suffix = if (fragment_clip) ".fragment_clip.spv" else ".spv";
+    run.addArg(b.fmt("{s}{s}", .{ source, suffix }));
+    run.setCwd(b.path("."));
+    run.has_side_effects = true; // rewrites committed source artifacts
+    step.dependOn(&run.step);
 }
 
 fn link_platform(b: *std.Build, zigui: *std.Build.Module, target: std.Build.ResolvedTarget) void {

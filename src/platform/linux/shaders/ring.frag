@@ -12,6 +12,10 @@ layout(location = 4) in float v_outer_radius;
 layout(location = 5) in float v_inner_radius;
 layout(location = 6) in float v_progress;
 layout(location = 7) in float v_start_angle_rad;
+#ifdef FRAGMENT_CLIP
+layout(location = 8) in vec2 v_clip_pixel_pos;
+layout(location = 9) flat in vec4 v_clip_bounds;
+#endif
 
 layout(location = 0) out vec4 out_color;
 
@@ -37,4 +41,11 @@ void main() {
     vec4 col = (t < v_progress) ? v_fill_color : v_track_color;
     col.a *= band;
     out_color = col;
+#ifdef FRAGMENT_CLIP
+    vec2 clip_max = v_clip_bounds.xy + v_clip_bounds.zw;
+    if (any(lessThan(v_clip_pixel_pos, v_clip_bounds.xy)) ||
+        any(greaterThanEqual(v_clip_pixel_pos, clip_max))) {
+        discard;
+    }
+#endif
 }

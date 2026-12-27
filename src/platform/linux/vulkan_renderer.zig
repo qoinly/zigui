@@ -157,6 +157,146 @@ const blit_vert_spv align(@alignOf(u32)) = @embedFile("shaders/blit.vert.spv").*
 const blit_frag_spv align(@alignOf(u32)) = @embedFile("shaders/blit.frag.spv").*;
 const blur_h_frag_spv align(@alignOf(u32)) = @embedFile("shaders/blur_h.frag.spv").*;
 const blur_v_frag_spv align(@alignOf(u32)) = @embedFile("shaders/blur_v.frag.spv").*;
+const quad_vert_fragment_clip_spv align(@alignOf(u32)) =
+    @embedFile("shaders/quad.vert.fragment_clip.spv").*;
+const quad_frag_fragment_clip_spv align(@alignOf(u32)) =
+    @embedFile("shaders/quad.frag.fragment_clip.spv").*;
+const text_vert_fragment_clip_spv align(@alignOf(u32)) =
+    @embedFile("shaders/text.vert.fragment_clip.spv").*;
+const text_frag_fragment_clip_spv align(@alignOf(u32)) =
+    @embedFile("shaders/text.frag.fragment_clip.spv").*;
+const frame_vert_fragment_clip_spv align(@alignOf(u32)) =
+    @embedFile("shaders/frame.vert.fragment_clip.spv").*;
+const frame_rgba_frag_fragment_clip_spv align(@alignOf(u32)) =
+    @embedFile("shaders/frame_rgba.frag.fragment_clip.spv").*;
+const frame_nv12_frag_fragment_clip_spv align(@alignOf(u32)) =
+    @embedFile("shaders/frame_nv12.frag.fragment_clip.spv").*;
+const frame_ycbcr_frag_fragment_clip_spv align(@alignOf(u32)) =
+    @embedFile("shaders/frame_ycbcr.frag.fragment_clip.spv").*;
+const color_vert_fragment_clip_spv align(@alignOf(u32)) =
+    @embedFile("shaders/color_sprite.vert.fragment_clip.spv").*;
+const color_frag_fragment_clip_spv align(@alignOf(u32)) =
+    @embedFile("shaders/color_sprite.frag.fragment_clip.spv").*;
+const polyline_vert_fragment_clip_spv align(@alignOf(u32)) =
+    @embedFile("shaders/polyline.vert.fragment_clip.spv").*;
+const polyline_frag_fragment_clip_spv align(@alignOf(u32)) =
+    @embedFile("shaders/polyline.frag.fragment_clip.spv").*;
+const line_vert_fragment_clip_spv align(@alignOf(u32)) =
+    @embedFile("shaders/line.vert.fragment_clip.spv").*;
+const line_frag_fragment_clip_spv align(@alignOf(u32)) =
+    @embedFile("shaders/line.frag.fragment_clip.spv").*;
+const ring_vert_fragment_clip_spv align(@alignOf(u32)) =
+    @embedFile("shaders/ring.vert.fragment_clip.spv").*;
+const ring_frag_fragment_clip_spv align(@alignOf(u32)) =
+    @embedFile("shaders/ring.frag.fragment_clip.spv").*;
+
+// gl_ClipDistance needs the optional shaderClipDistance feature, which some mobile GPUs lack.
+// Without it the clipped pipelines use the fragment_clip builds, which discard outside the
+// clip rect in the fragment stage and never declare gl_ClipDistance.
+const ClipMode = enum { clip_distance, fragment };
+
+const ShaderSet = struct {
+    quad_vert: []const u8,
+    quad_frag: []const u8,
+    text_vert: []const u8,
+    text_frag: []const u8,
+    frame_vert: []const u8,
+    frame_rgba_frag: []const u8,
+    frame_nv12_frag: []const u8,
+    frame_ycbcr_frag: []const u8,
+    color_vert: []const u8,
+    color_frag: []const u8,
+    polyline_vert: []const u8,
+    polyline_frag: []const u8,
+    line_vert: []const u8,
+    line_frag: []const u8,
+    ring_vert: []const u8,
+    ring_frag: []const u8,
+};
+
+const clip_distance_shaders = ShaderSet{
+    .quad_vert = &quad_vert_spv,
+    .quad_frag = &quad_frag_spv,
+    .text_vert = &text_vert_spv,
+    .text_frag = &text_frag_spv,
+    .frame_vert = &frame_vert_spv,
+    .frame_rgba_frag = &frame_rgba_frag_spv,
+    .frame_nv12_frag = &frame_nv12_frag_spv,
+    .frame_ycbcr_frag = &frame_ycbcr_frag_spv,
+    .color_vert = &color_vert_spv,
+    .color_frag = &color_frag_spv,
+    .polyline_vert = &polyline_vert_spv,
+    .polyline_frag = &polyline_frag_spv,
+    .line_vert = &line_vert_spv,
+    .line_frag = &line_frag_spv,
+    .ring_vert = &ring_vert_spv,
+    .ring_frag = &ring_frag_spv,
+};
+
+const fragment_clip_shaders = ShaderSet{
+    .quad_vert = &quad_vert_fragment_clip_spv,
+    .quad_frag = &quad_frag_fragment_clip_spv,
+    .text_vert = &text_vert_fragment_clip_spv,
+    .text_frag = &text_frag_fragment_clip_spv,
+    .frame_vert = &frame_vert_fragment_clip_spv,
+    .frame_rgba_frag = &frame_rgba_frag_fragment_clip_spv,
+    .frame_nv12_frag = &frame_nv12_frag_fragment_clip_spv,
+    .frame_ycbcr_frag = &frame_ycbcr_frag_fragment_clip_spv,
+    .color_vert = &color_vert_fragment_clip_spv,
+    .color_frag = &color_frag_fragment_clip_spv,
+    .polyline_vert = &polyline_vert_fragment_clip_spv,
+    .polyline_frag = &polyline_frag_fragment_clip_spv,
+    .line_vert = &line_vert_fragment_clip_spv,
+    .line_frag = &line_frag_fragment_clip_spv,
+    .ring_vert = &ring_vert_fragment_clip_spv,
+    .ring_frag = &ring_frag_fragment_clip_spv,
+};
+
+// stderr goes nowhere on Android, so std.log there never reaches logcat.
+fn log_renderer(comptime level: std.log.Level, comptime format: []const u8, args: anytype) void {
+    if (comptime builtin.abi.isAndroid()) {
+        var buffer: [256]u8 = undefined;
+        const line = std.fmt.bufPrintSentinel(&buffer, "vulkan: " ++ format, args, 0) catch
+            return;
+        const priority: c_int = switch (level) {
+            .err => 6,
+            .warn => 5,
+            .info => 4,
+            .debug => 3,
+        };
+        _ = __android_log_write(priority, "zigui", line);
+        return;
+    }
+    switch (level) {
+        .err => std.log.err("zigui: vulkan: " ++ format, args),
+        .warn => std.log.warn("zigui: vulkan: " ++ format, args),
+        .info => std.log.info("zigui: vulkan: " ++ format, args),
+        .debug => std.log.debug("zigui: vulkan: " ++ format, args),
+    }
+}
+
+extern fn __android_log_write(prio: c_int, tag: [*:0]const u8, text: [*:0]const u8) c_int;
+
+fn clip_mode_supported(supported: *const vk.PhysicalDeviceFeatures) ClipMode {
+    std.debug.assert(supported.shader_clip_distance <= 1);
+    return if (supported.shader_clip_distance == 1) .clip_distance else .fragment;
+}
+
+fn clip_mode_features(mode: ClipMode) vk.PhysicalDeviceFeatures {
+    const features: vk.PhysicalDeviceFeatures = switch (mode) {
+        .clip_distance => .{ .shader_clip_distance = 1 },
+        .fragment => .{},
+    };
+    std.debug.assert(features.shader_cull_distance == 0);
+    return features;
+}
+
+fn clip_mode_shaders(mode: ClipMode) *const ShaderSet {
+    return switch (mode) {
+        .clip_distance => &clip_distance_shaders,
+        .fragment => &fragment_clip_shaders,
+    };
+}
 
 // What get_device() hands the atlas/text layers on this backend: enough of the
 // renderer to allocate and upload GPU resources, never a bare VkDevice.
@@ -537,6 +677,8 @@ pub const Renderer = struct {
     dfns: vk.DeviceFns = undefined,
     queue: ?*vk.Queue = null,
     queue_family: u32 = 0,
+    // Settled at device create from the GPU's features; picks every clipped pipeline's shaders.
+    clip_mode: ClipMode = .clip_distance,
     surface: vk.SurfaceKHR = vk.NULL_HANDLE,
 
     swapchain: vk.SwapchainKHR = vk.NULL_HANDLE,
@@ -714,36 +856,37 @@ pub const Renderer = struct {
         try self.build_quad_pipeline();
         try self.build_text_pipeline();
         try self.build_frame_pipelines();
+        const shaders = clip_mode_shaders(self.clip_mode);
         try self.build_prim_pipe(
             &self.color_pipe,
             PolychromeSprite,
             MAX_COLOR_SPRITES,
-            &color_vert_spv,
-            &color_frag_spv,
+            shaders.color_vert,
+            shaders.color_frag,
             true,
         );
         try self.build_prim_pipe(
             &self.polyline_pipe,
             Polyline,
             MAX_POLYLINES,
-            &polyline_vert_spv,
-            &polyline_frag_spv,
+            shaders.polyline_vert,
+            shaders.polyline_frag,
             false,
         );
         try self.build_prim_pipe(
             &self.line_pipe,
             LineSegment,
             MAX_LINES,
-            &line_vert_spv,
-            &line_frag_spv,
+            shaders.line_vert,
+            shaders.line_frag,
             false,
         );
         try self.build_prim_pipe(
             &self.ring_pipe,
             RingChart,
             MAX_RINGS,
-            &ring_vert_spv,
-            &ring_frag_spv,
+            shaders.ring_vert,
+            shaders.ring_frag,
             false,
         );
         try self.build_blit_pipelines();
@@ -951,11 +1094,17 @@ pub const Renderer = struct {
     fn create_device(self: *Renderer) Error!void {
         std.debug.assert(self.physical_device != null);
         std.debug.assert(self.device == null);
+        var supported: vk.PhysicalDeviceFeatures = .{};
+        self.ifns.vkGetPhysicalDeviceFeatures(self.physical_device.?, &supported);
+        self.clip_mode = clip_mode_supported(&supported);
+        if (self.clip_mode == .fragment) {
+            log_renderer(.info, "no shaderClipDistance, clipping in the fragment stage", .{});
+        }
         // The dmabuf-capable device is an attempt, never a requirement: when
         // the create fails (missing extension or feature on this driver) the
         // plain device serves everything except zero-copy import.
         if (self.instance_11 and self.ycbcr_feature_present()) {
-            if (self.try_create_device(true)) {
+            if (self.try_create_device(true) == vk.SUCCESS) {
                 if (builtin.abi.isAndroid()) {
                     self.ahb_capable = self.resolve_ahb_fns();
                 } else {
@@ -964,7 +1113,11 @@ pub const Renderer = struct {
                 return self.finish_device_setup();
             }
         }
-        if (!self.try_create_device(false)) return error.DeviceCreateFailed;
+        const rc = self.try_create_device(false);
+        if (rc != vk.SUCCESS) {
+            log_renderer(.err, "vkCreateDevice failed: VkResult {d}", .{rc});
+            return error.DeviceCreateFailed;
+        }
         return self.finish_device_setup();
     }
 
@@ -981,7 +1134,7 @@ pub const Renderer = struct {
         return ycbcr.sampler_ycbcr_conversion == 1;
     }
 
-    fn try_create_device(self: *Renderer, with_dmabuf: bool) bool {
+    fn try_create_device(self: *Renderer, with_dmabuf: bool) vk.Result {
         std.debug.assert(self.device == null);
         const priorities = [_]f32{1.0};
         const queue_info = vk.DeviceQueueCreateInfo{
@@ -1004,8 +1157,7 @@ pub const Renderer = struct {
             "VK_EXT_image_drm_format_modifier",
             "VK_EXT_queue_family_foreign",
         };
-        // Per-instance clip rects ride on gl_ClipDistance, an opt-in feature.
-        const features = vk.PhysicalDeviceFeatures{ .shader_clip_distance = 1 };
+        const features = clip_mode_features(self.clip_mode);
         var ycbcr = vk.PhysicalDeviceSamplerYcbcrConversionFeatures{
             .sampler_ycbcr_conversion = 1,
         };
@@ -1020,9 +1172,9 @@ pub const Renderer = struct {
         };
         var device: *vk.Device = undefined;
         const rc = self.ifns.vkCreateDevice(self.physical_device.?, &info, null, &device);
-        if (rc != vk.SUCCESS) return false;
+        if (rc != vk.SUCCESS) return rc;
         self.device = device;
-        return true;
+        return rc;
     }
 
     fn resolve_dmabuf_fns(self: *Renderer) bool {
@@ -1586,9 +1738,10 @@ pub const Renderer = struct {
         std.debug.assert(self.quad_pipeline == vk.NULL_HANDLE);
         try self.build_quad_descriptors();
 
-        const vert = try self.make_shader_module(&quad_vert_spv);
+        const shaders = clip_mode_shaders(self.clip_mode);
+        const vert = try self.make_shader_module(shaders.quad_vert);
         defer self.dfns.vkDestroyShaderModule(self.device.?, vert, null);
-        const frag = try self.make_shader_module(&quad_frag_spv);
+        const frag = try self.make_shader_module(shaders.quad_frag);
         defer self.dfns.vkDestroyShaderModule(self.device.?, frag, null);
 
         const push_range = vk.PushConstantRange{
@@ -1689,9 +1842,10 @@ pub const Renderer = struct {
         if (self.dfns.vkCreateSampler(self.device.?, &sampler_info, null, &self.sampler) !=
             vk.SUCCESS) return error.PipelineCreateFailed;
 
-        const vert = try self.make_shader_module(&text_vert_spv);
+        const shaders = clip_mode_shaders(self.clip_mode);
+        const vert = try self.make_shader_module(shaders.text_vert);
         defer self.dfns.vkDestroyShaderModule(self.device.?, vert, null);
-        const frag = try self.make_shader_module(&text_frag_spv);
+        const frag = try self.make_shader_module(shaders.text_frag);
         defer self.dfns.vkDestroyShaderModule(self.device.?, frag, null);
 
         const push_range = vk.PushConstantRange{
@@ -1759,11 +1913,12 @@ pub const Renderer = struct {
         std.debug.assert(self.frame_pipeline == vk.NULL_HANDLE);
         try self.build_frame_descriptors();
 
-        const vert = try self.make_shader_module(&frame_vert_spv);
+        const shaders = clip_mode_shaders(self.clip_mode);
+        const vert = try self.make_shader_module(shaders.frame_vert);
         defer self.dfns.vkDestroyShaderModule(self.device.?, vert, null);
-        const frag_rgba = try self.make_shader_module(&frame_rgba_frag_spv);
+        const frag_rgba = try self.make_shader_module(shaders.frame_rgba_frag);
         defer self.dfns.vkDestroyShaderModule(self.device.?, frag_rgba, null);
-        const frag_nv12 = try self.make_shader_module(&frame_nv12_frag_spv);
+        const frag_nv12 = try self.make_shader_module(shaders.frame_nv12_frag);
         defer self.dfns.vkDestroyShaderModule(self.device.?, frag_nv12, null);
 
         // One range over the whole 112-byte block: the vertex stage reads the
@@ -1854,7 +2009,8 @@ pub const Renderer = struct {
             null,
             &self.ycbcr_pipeline_layout,
         ) != vk.SUCCESS) return error.PipelineCreateFailed;
-        const frag = try self.make_shader_module(&frame_ycbcr_frag_spv);
+        const frag_code = clip_mode_shaders(self.clip_mode).frame_ycbcr_frag;
+        const frag = try self.make_shader_module(frag_code);
         defer self.dfns.vkDestroyShaderModule(device, frag, null);
         self.ycbcr_pipeline = try self.make_pipeline(vert, frag, self.ycbcr_pipeline_layout);
     }
@@ -3655,7 +3811,8 @@ pub const Renderer = struct {
         };
         const ext_format = vk.ExternalFormatANDROID{ .external_format = fmt_props.external_format };
         if (fmt_props.external_format != 0) conv_info.p_next = &ext_format;
-        const vert = self.make_shader_module(&frame_vert_spv) catch return false;
+        const vert_code = clip_mode_shaders(self.clip_mode).frame_vert;
+        const vert = self.make_shader_module(vert_code) catch return false;
         defer self.dfns.vkDestroyShaderModule(self.device.?, vert, null);
         self.build_ycbcr_pipeline(vert, &conv_info) catch return false;
         std.debug.assert(self.ycbcr_pipeline != vk.NULL_HANDLE); // built before any import samples it
@@ -4360,4 +4517,32 @@ test "a frame laid out at another size waits a few frames at most for the layout
     try std.testing.expect(!Renderer.window_fits(.{ 2400, 1080 }, logical, 1));
     try std.testing.expect(Renderer.window_fits(.{ 2400, 1080 }, logical, T));
     try std.testing.expect(Renderer.window_fits(.{ 1080, 2400 }, logical, 1));
+}
+
+test "a GPU without shaderClipDistance clips in the fragment stage and enables no feature" {
+    const without: vk.PhysicalDeviceFeatures = .{};
+    try std.testing.expectEqual(ClipMode.fragment, clip_mode_supported(&without));
+    try std.testing.expectEqual(
+        @as(vk.Bool32, 0),
+        clip_mode_features(.fragment).shader_clip_distance,
+    );
+    try std.testing.expect(clip_mode_shaders(.fragment) == &fragment_clip_shaders);
+
+    const with: vk.PhysicalDeviceFeatures = .{ .shader_clip_distance = 1 };
+    try std.testing.expectEqual(ClipMode.clip_distance, clip_mode_supported(&with));
+    try std.testing.expectEqual(
+        @as(vk.Bool32, 1),
+        clip_mode_features(.clip_distance).shader_clip_distance,
+    );
+    try std.testing.expect(clip_mode_shaders(.clip_distance) == &clip_distance_shaders);
+}
+
+test "every clipped stage has a fragment_clip build distinct from its clip distance one" {
+    inline for (@typeInfo(ShaderSet).@"struct".field_names) |name| {
+        const clip_distance = @field(clip_distance_shaders, name);
+        const fragment = @field(fragment_clip_shaders, name);
+        try std.testing.expect(clip_distance.len % 4 == 0);
+        try std.testing.expect(fragment.len % 4 == 0);
+        try std.testing.expect(!std.mem.eql(u8, clip_distance, fragment));
+    }
 }

@@ -9,6 +9,10 @@ layout(location = 2) flat in vec2 v_pos_a;
 layout(location = 3) flat in vec2 v_pos_b;
 layout(location = 4) flat in float v_half_thick;
 layout(location = 5) flat in float v_soft;
+#ifdef FRAGMENT_CLIP
+layout(location = 8) in vec2 v_clip_pixel_pos;
+layout(location = 9) flat in vec4 v_clip_bounds;
+#endif
 
 layout(location = 0) out vec4 out_color;
 
@@ -21,4 +25,11 @@ void main() {
     float cover = 1.0 - smoothstep(v_half_thick - 0.5 * w, v_half_thick + 0.5 * w, d);
     // Worked out before choosing, so fwidth stays out of flow control.
     out_color = vec4(v_color.rgb, v_color.a * (v_soft < 0.5 ? 1.0 : cover));
+#ifdef FRAGMENT_CLIP
+    vec2 clip_max = v_clip_bounds.xy + v_clip_bounds.zw;
+    if (any(lessThan(v_clip_pixel_pos, v_clip_bounds.xy)) ||
+        any(greaterThanEqual(v_clip_pixel_pos, clip_max))) {
+        discard;
+    }
+#endif
 }

@@ -1109,6 +1109,10 @@ pub const InstanceFns = struct {
         *PhysicalDevice,
         *PhysicalDeviceProperties,
     ) callconv(.c) void,
+    vkGetPhysicalDeviceFeatures: *const fn (
+        *PhysicalDevice,
+        *PhysicalDeviceFeatures,
+    ) callconv(.c) void,
     vkCreateDevice: *const fn (
         *PhysicalDevice,
         *const DeviceCreateInfo,

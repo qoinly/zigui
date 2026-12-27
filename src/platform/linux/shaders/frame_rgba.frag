@@ -16,10 +16,21 @@ layout(push_constant) uniform FrameParams {
 layout(set = 0, binding = 0) uniform sampler2D frame_tex;
 
 layout(location = 0) in vec2 v_uv;
+#ifdef FRAGMENT_CLIP
+layout(location = 8) in vec2 v_clip_pixel_pos;
+layout(location = 9) flat in vec4 v_clip_bounds;
+#endif
 
 layout(location = 0) out vec4 out_color;
 
 void main() {
     vec4 c = texture(frame_tex, v_uv);
     out_color = vec4(c.rgb, c.a * pc.opacity_pad.x);
+#ifdef FRAGMENT_CLIP
+    vec2 clip_max = v_clip_bounds.xy + v_clip_bounds.zw;
+    if (any(lessThan(v_clip_pixel_pos, v_clip_bounds.xy)) ||
+        any(greaterThanEqual(v_clip_pixel_pos, clip_max))) {
+        discard;
+    }
+#endif
 }

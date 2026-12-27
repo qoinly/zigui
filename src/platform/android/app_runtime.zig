@@ -127,7 +127,7 @@ pub const App = struct {
             .chrome = .custom,
             .feel = self.opts.feel,
             .theme = theme,
-        }) catch return;
+        }) catch |err| return log_build_failure("window", err);
         self.win = .{
             .handle = handle,
             .pc = undefined,
@@ -142,7 +142,8 @@ pub const App = struct {
         // pc is the last undefined field; on its init failure free only what is
         // live (handle/eng/arena) - teardown() would deinit the still-undefined
         // pc. Once init succeeds, pc is valid and teardown() is safe (dl null).
-        w.pc.init(w.handle, self.alloc) catch {
+        w.pc.init(w.handle, self.alloc) catch |err| {
+            log_build_failure("renderer", err);
             w.eng.deinit();
             w.arena.deinit();
             w.handle.deinit();
@@ -150,11 +151,24 @@ pub const App = struct {
             return;
         };
         w.pc.icon_system.set_source(.bundled);
-        w.dl = paint.start_paint_loop(&w.run_state, &w.pc, @ptrCast(w), cb) catch {
+        w.dl = paint.start_paint_loop(&w.run_state, &w.pc, @ptrCast(w), cb) catch |err| {
+            log_build_failure("paint loop", err);
             self.teardown();
             return;
         };
         w.pc.request_redraw();
+    }
+
+    // The activity stays black after a failed build, so say why in logcat.
+    fn log_build_failure(comptime step: []const u8, err: anyerror) void {
+        var buffer: [128]u8 = undefined;
+        const line = std.fmt.bufPrintSentinel(
+            &buffer,
+            "window build failed at the " ++ step ++ ": {s}",
+            .{@errorName(err)},
+            0,
+        ) catch return;
+        _ = __android_log_write(ANDROID_LOG_ERROR, "zigui", line);
     }
 
     // Releases the Window. Unlike the desktop close, this fully deinits the vsync
@@ -170,3 +184,6 @@ pub const App = struct {
         self.win = null;
     }
 };
+
+const ANDROID_LOG_ERROR: c_int = 6;
+extern fn __android_log_write(prio: c_int, tag: [*:0]const u8, text: [*:0]const u8) c_int;

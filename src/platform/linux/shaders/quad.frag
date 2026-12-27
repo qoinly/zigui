@@ -9,6 +9,10 @@ layout(location = 3) in vec4 v_corner_radii;
 layout(location = 4) in vec4 v_border_widths;
 layout(location = 5) in vec2 v_quad_size;
 layout(location = 6) in vec4 v_border_dash;
+#ifdef FRAGMENT_CLIP
+layout(location = 8) in vec2 v_clip_pixel_pos;
+layout(location = 9) flat in vec4 v_clip_bounds;
+#endif
 
 layout(location = 0) out vec4 out_color;
 
@@ -31,7 +35,14 @@ float pick_border_width(vec2 center_pos, vec4 widths) {
     return center_pos.x > 0.0 ? widths.y : widths.w;
 }
 
-void main() {
+#ifdef FRAGMENT_CLIP
+// Shading returns early, so the clip test wraps it: a discard ahead of the shading would
+// put fwidth in non-uniform control flow.
+#define SHADE_ENTRY shade
+#else
+#define SHADE_ENTRY main
+#endif
+void SHADE_ENTRY() {
     vec2 half_size = v_quad_size * 0.5;
     vec2 center_pos = (v_quad_pos - 0.5) * v_quad_size;
 
@@ -97,3 +108,14 @@ void main() {
     vec4 color = bg + border;
     out_color = vec4(color.rgb, color.a * outer_alpha);
 }
+
+#ifdef FRAGMENT_CLIP
+void main() {
+    shade();
+    vec2 clip_max = v_clip_bounds.xy + v_clip_bounds.zw;
+    if (any(lessThan(v_clip_pixel_pos, v_clip_bounds.xy)) ||
+        any(greaterThanEqual(v_clip_pixel_pos, clip_max))) {
+        discard;
+    }
+}
+#endif

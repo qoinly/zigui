@@ -38,10 +38,19 @@ layout(location = 5) out float v_inner_radius;
 layout(location = 6) out float v_progress;
 layout(location = 7) out float v_start_angle_rad;
 
+#ifdef FRAGMENT_CLIP
+layout(location = 8) out vec2 v_clip_pixel_pos;
+layout(location = 9) flat out vec4 v_clip_bounds;
+
+out gl_PerVertex {
+    vec4 gl_Position;
+};
+#else
 out gl_PerVertex {
     vec4 gl_Position;
     float gl_ClipDistance[4];
 };
+#endif
 
 void main() {
     vec2 unit = UNIT[gl_VertexIndex];
@@ -55,10 +64,15 @@ void main() {
                ndc.x * pc.rot.y + ndc.y * pc.rot.x);
     gl_Position = vec4(ndc, 0.0, 1.0);
 
+#ifdef FRAGMENT_CLIP
+    v_clip_pixel_pos = pixel_pos;
+    v_clip_bounds = c.clip_bounds;
+#else
     gl_ClipDistance[0] = pixel_pos.x - c.clip_bounds.x;
     gl_ClipDistance[1] = c.clip_bounds.x + c.clip_bounds.z - pixel_pos.x;
     gl_ClipDistance[2] = pixel_pos.y - c.clip_bounds.y;
     gl_ClipDistance[3] = c.clip_bounds.y + c.clip_bounds.w - pixel_pos.y;
+#endif
 
     v_pixel_pos = pixel_pos;
     v_fill_color = c.fill_color;

@@ -18,6 +18,10 @@ layout(set = 0, binding = 0) uniform sampler2D frame_tex;
 layout(set = 0, binding = 1) uniform sampler2D frame_chroma_tex;
 
 layout(location = 0) in vec2 v_uv;
+#ifdef FRAGMENT_CLIP
+layout(location = 8) in vec2 v_clip_pixel_pos;
+layout(location = 9) flat in vec4 v_clip_bounds;
+#endif
 
 layout(location = 0) out vec4 out_color;
 
@@ -30,4 +34,11 @@ void main() {
         dot(pc.csc1.xyz, yuv) + pc.csc1.w,
         dot(pc.csc2.xyz, yuv) + pc.csc2.w);
     out_color = vec4(clamp(rgb, 0.0, 1.0), pc.opacity_pad.x);
+#ifdef FRAGMENT_CLIP
+    vec2 clip_max = v_clip_bounds.xy + v_clip_bounds.zw;
+    if (any(lessThan(v_clip_pixel_pos, v_clip_bounds.xy)) ||
+        any(greaterThanEqual(v_clip_pixel_pos, clip_max))) {
+        discard;
+    }
+#endif
 }

@@ -21,10 +21,19 @@ layout(push_constant) uniform FrameParams {
 
 layout(location = 0) out vec2 v_uv;
 
+#ifdef FRAGMENT_CLIP
+layout(location = 8) out vec2 v_clip_pixel_pos;
+layout(location = 9) flat out vec4 v_clip_bounds;
+
+out gl_PerVertex {
+    vec4 gl_Position;
+};
+#else
 out gl_PerVertex {
     vec4 gl_Position;
     float gl_ClipDistance[4];
 };
+#endif
 
 void main() {
     vec2 unit_vertex = UNIT[gl_VertexIndex];
@@ -35,10 +44,15 @@ void main() {
                ndc.x * pc.rot.y + ndc.y * pc.rot.x);
     gl_Position = vec4(ndc, 0.0, 1.0);
 
+#ifdef FRAGMENT_CLIP
+    v_clip_pixel_pos = pixel_pos;
+    v_clip_bounds = pc.clip_bounds;
+#else
     gl_ClipDistance[0] = pixel_pos.x - pc.clip_bounds.x;
     gl_ClipDistance[1] = pc.clip_bounds.x + pc.clip_bounds.z - pixel_pos.x;
     gl_ClipDistance[2] = pixel_pos.y - pc.clip_bounds.y;
     gl_ClipDistance[3] = pc.clip_bounds.y + pc.clip_bounds.w - pixel_pos.y;
+#endif
 
     v_uv = unit_vertex;
 }
