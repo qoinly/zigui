@@ -4,6 +4,7 @@
 // measured on iOS 27's share sheet, material from the M3 modal bottom sheet).
 
 const std = @import("std");
+const builtin = @import("builtin");
 const motion = @import("motion.zig");
 const node = @import("../node.zig");
 const frame_ctx = @import("../frame_ctx.zig");
@@ -11,11 +12,14 @@ const custom_shell = @import("../custom_shell.zig");
 const mix = @import("theme_resolve.zig").mix;
 const Rgba = @import("../color.zig").Rgba;
 const Kids = @import("kids.zig").Kids;
+const geometry = @import("../geometry.zig");
+const builder = @import("../render/builder.zig");
 
 const Node = node.Node;
 const FLICK: f32 = 800; // pt/s down: a release this fast dismisses whatever the distance
 const DISMISS_FRAC: f32 = 0.3; // a release this far down (of the panel's height) dismisses
 const SETTLE_S: f64 = 0.24;
+const RESIZE_EPS: f32 = 0.5; // a content height change smaller than this is not followed
 
 pub const Metrics = struct {
     inset: f32, // the gap to the screen's sides and bottom (0: flush to them)
@@ -44,6 +48,9 @@ pub const Metrics = struct {
     tracked_release: bool = false,
     // Shrinks under Android's predictive back gesture (Material's bottom container motion).
     predictive_back: bool = false,
+    // How the open panel follows its content to a new height.
+    resize_s: f64 = 0.25,
+    resize_curve: Curve = .out_cubic,
 };
 
 // How an open or a close moves over its time.
@@ -73,10 +80,14 @@ pub const State = struct {
     last_drag: f32 = 0,
     last_time: f64 = 0,
     rect: [4]f32 = .{ 0, 0, 0, 0 }, // the panel's rect as last drawn
-    // What the last build placed the panel with: its height (rect lags a frame, measured
-    // while drawing) and the bottom pad (the keyboard), so a change draws once more.
-    placed_h: f32 = 0,
-    placed_pad: f32 = 0,
+    // The content's own rect as last drawn, and how much of its height the panel shows: on a
+    // change it eases from `resize_from` to `resize_to`, begun at `resize_t0`.
+    content_rect: [4]f32 = .{ 0, 0, 0, 0 },
+    shown: f32 = 0,
+    resize_from: f32 = 0,
+    resize_to: f32 = 0,
+    resize_t0: f64 = 0,
+    room_h: f32 = 0, // room() at the last build
     dismissed: bool = false, // on_dismiss has run
     // Android's predictive back, eased: how far the open sheet has shrunk under the gesture.
     // A close that the gesture commits keeps it as it was let go.
@@ -146,21 +157,20 @@ pub fn overlay(f: anytype, m: Metrics, o: Options) *Node {
     std.debug.assert(f.size.width > 0);
     // Once on_dismiss has run the caller may have dropped the state: build nothing on it.
     if (advance(st, f.time, m, o)) return node.col(fc.arena, .{ .grow = 1 }, &.{});
-    const travel = travel_of(f, m, st);
-    const hidden = std.math.clamp((1 - st.t) + st.drag / travel, 0, 1);
-    const h = st.rect[3];
-    // The panel is placed with last frame's height. When that or the keyboard pad moved, the
-    // panel measures anew this frame and needs one more to sit at the bottom; with no input
-    // to bring it (the keyboard going down after Return), it would stay lifted.
+    const still = resize_pending(st) and holds_still();
+    resize(st, st.content_rect[3], f.time, m, still);
+    fit_room(st, room(f, m));
+    // Placed with the height it draws at this frame; before its first draw the content's
+    // height is unknown and the panel starts a screen's height down.
     const pad = bottom_pad(f, m);
-    if (h != st.placed_h or pad != st.placed_pad) fc.paint.animating = true;
-    st.placed_h = h;
-    st.placed_pad = pad;
+    const h = m.header + st.shown + pad;
+    const travel = travel_of(f, m, st, h);
+    const hidden = std.math.clamp((1 - st.t) + st.drag / travel, 0, 1);
     const top = f.size.height - m.inset - h + (1 - st.t) * travel + st.drag;
     var kids: Kids(2) = .{};
     kids.add(node.col(fc.arena, .{ .height = @max(top, 0), .shrink = 0 }, &.{}));
     if (m.predictive_back) follow_back(st);
-    var body = panel(f, m, o);
+    var body = panel(f, m, o, pad);
     if (st.back > 0 and h > 0) {
         const k = @import("navigator.zig").sheet_scale(st.back, width(f, m), h);
         body = node.scaled(fc.arena, body, .{
@@ -212,19 +222,109 @@ fn follow_back(st: *State) void {
     std.debug.assert(st.back <= 1);
 }
 
-// How far the panel moves to hide: its height and the gap under it (the screen's height
+// How far the panel moves to hide: its height `h` and the gap under it (the screen's height
 // before the first frame has measured it).
-fn travel_of(f: anytype, m: Metrics, st: *const State) f32 {
+fn travel_of(f: anytype, m: Metrics, st: *const State, h: f32) f32 {
     std.debug.assert(st.rect[3] >= 0);
+    std.debug.assert(h >= 0);
     std.debug.assert(m.inset >= 0);
-    return if (st.rect[3] > 0) st.rect[3] + m.inset else f.size.height;
+    return if (st.rect[3] > 0) h + m.inset else f.size.height;
 }
 
-fn panel(f: anytype, m: Metrics, o: Options) *Node {
+// Moves the shown content height toward the content's natural one, as measured by the last
+// draw. An open sheet eases there; an opening or closing one snaps, and so does one told to
+// hold `still` (Reduce Motion, or a moving keyboard: content that fits itself to the room it
+// leaves must follow the pad at once, or the panel's top bounces).
+fn resize(st: *State, natural: f32, now: f64, m: Metrics, still: bool) void {
+    std.debug.assert(natural >= 0);
+    std.debug.assert(m.resize_s > 0);
+    std.debug.assert(now >= st.resize_t0);
+    if (@abs(natural - st.resize_to) > RESIZE_EPS) {
+        const open = st.phase == .open or st.phase == .settling;
+        const eases = open and st.resize_to > 0 and !still;
+        st.resize_from = if (eases) st.shown else natural;
+        st.resize_to = natural;
+        st.resize_t0 = now;
+    }
+    const low = @min(st.resize_from, st.resize_to);
+    const high = @max(st.resize_from, st.resize_to);
+    const elapsed = now - st.resize_t0;
+    const eased = ease_on(m.resize_curve, st.resize_from, st.resize_to, elapsed, m.resize_s);
+    st.shown = std.math.clamp(eased, low, high);
+    if (st.shown != st.resize_to) frame_ctx.get().paint.move();
+    std.debug.assert(st.shown >= 0);
+}
+
+// Whether the last draw measured the content at a height the panel does not follow yet.
+fn resize_pending(st: *const State) bool {
+    std.debug.assert(st.content_rect[3] >= 0);
+    std.debug.assert(st.resize_to >= 0);
+    return @abs(st.content_rect[3] - st.resize_to) > RESIZE_EPS;
+}
+
+// When the room changes (the keyboard), content that filled the old room, or fitted it and
+// no longer fits the new one, takes the new room this frame: it is measured a frame late, but
+// the pad moves now. Content that never kept to the room is left as it is.
+fn fit_room(st: *State, room_h: f32) void {
+    std.debug.assert(room_h > 0);
+    std.debug.assert(st.shown >= 0);
+    const old = st.room_h;
+    st.room_h = room_h;
+    if (old == 0 or old == room_h) return;
+    if (st.shown > old + RESIZE_EPS) return;
+    // Content a constant short of the room is not told apart from content that just fits.
+    const filled = @abs(st.shown - old) <= RESIZE_EPS;
+    if (!filled and st.shown <= room_h) return;
+    st.shown = room_h;
+    st.resize_from = room_h;
+    st.resize_to = room_h;
+    std.debug.assert(st.shown == st.resize_to);
+}
+
+// Tests answer for the system, so they do not depend on the host's settings.
+const holds_still = if (builtin.is_test) test_holds_still else system_holds_still;
+var test_still = false;
+
+fn system_holds_still() bool {
+    return custom_shell.keyboard_moving() or custom_shell.reduce_motion();
+}
+
+fn test_holds_still() bool {
+    return test_still;
+}
+
+// Drawn right after the content: the content's height is known only while drawing, so a
+// change found there asks for the frame that starts the panel's resize, with no input to
+// bring one.
+const Probe = struct {
+    fn measure(b: *builder.RenderBuilder, ctx: *anyopaque) geometry.SizeF {
+        _ = b;
+        const st: *const State = @ptrCast(@alignCast(ctx));
+        std.debug.assert(st.shown >= 0);
+        std.debug.assert(st.content_rect[3] >= 0);
+        return geometry.SizeF.init(0, 0);
+    }
+
+    fn draw(
+        b: *builder.RenderBuilder,
+        ctx: *anyopaque,
+        r: geometry.BoundsF,
+    ) builder.RenderError!void {
+        _ = b;
+        const st: *const State = @ptrCast(@alignCast(ctx));
+        std.debug.assert(r.size.height >= 0);
+        std.debug.assert(st.shown >= 0);
+        if (!resize_pending(st)) return;
+        if (frame_ctx.active()) |fc| fc.paint.move();
+    }
+};
+
+fn panel(f: anytype, m: Metrics, o: Options, pad_h: f32) *Node {
     const fc = frame_ctx.get();
     const t = fc.theme;
+    const st = o.state;
     std.debug.assert(m.radius_top >= 0);
-    std.debug.assert(m.radius_bottom >= 0);
+    std.debug.assert(pad_h >= 0);
     const light = t.background.is_light();
     var fill = mix(t.background, t.foreground, if (m.glass) (if (light) 0.04 else 0.14) else 0.06);
     if (m.glass) fill.a = if (light) 0.9 else 0.86;
@@ -248,7 +348,19 @@ fn panel(f: anytype, m: Metrics, o: Options) *Node {
             .bg = grab,
         }, &.{}),
     });
-    const pad = node.col(fc.arena, .{ .height = bottom_pad(f, m), .shrink = 0 }, &.{});
+    // The content at its own height, top-anchored in a box of the shown height that clips it.
+    const natural = node.col(fc.arena, .{
+        .shrink = 0,
+        .rect_out = &st.content_rect,
+        .name = "bottom_sheet_content",
+    }, &.{o.content});
+    const probe = node.leaf(fc.arena, Probe.measure, Probe.draw, st);
+    const view = node.col(fc.arena, .{
+        .height = if (st.rect[3] > 0) st.shown else null,
+        .shrink = 0,
+        .clip = true,
+    }, &.{ natural, probe });
+    const pad = node.col(fc.arena, .{ .height = pad_h, .shrink = 0 }, &.{});
     const r = m.radius_top;
     const rb = m.radius_bottom;
     return node.col(fc.arena, .{
@@ -266,7 +378,7 @@ fn panel(f: anytype, m: Metrics, o: Options) *Node {
         .click_ctx = o.state,
         .name = "bottom_sheet",
         .semantics = &.{ .role = .none },
-    }, &.{ strip, o.content, pad });
+    }, &.{ strip, view, pad });
 }
 
 // Steps the animation for this frame. The frame after the close ends runs `on_dismiss`,
@@ -289,7 +401,12 @@ fn advance(st: *State, now: f64, m: Metrics, o: Options) bool {
     if (st.released) release(st, now, m);
     switch (st.phase) {
         .start => {
-            st.* = .{ .phase = .opening, .t0 = now, .rect = st.rect };
+            st.* = .{
+                .phase = .opening,
+                .t0 = now,
+                .rect = st.rect,
+                .content_rect = st.content_rect,
+            };
         },
         .opening => st.t = ease_on(m.open_curve, st.from, 1, now - st.t0, m.open_s),
         .settling => st.drag = ease(st.from, 0, now - st.t0, SETTLE_S),
@@ -541,6 +658,235 @@ test "bottom sheet: queued input between frames never trips or loses the close" 
     tiny.body.size.height = 90;
     tiny.body.origin.y = 0;
     try std.testing.expect(room(tiny, m) <= 100);
+}
+
+test "bottom sheet: an open sheet eases to its content's new height, then asks no frames" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const Theme = @import("../window/types.zig").Theme;
+    const theme = Theme.default_dark();
+    var pc: @import("../window/paint.zig").PaintContext = undefined;
+    pc.scale_factor = 1;
+    var fc = frame_ctx.FrameCtx{ .arena = arena_state.allocator(), .theme = &theme, .paint = &pc };
+    frame_ctx.enter(&fc);
+    defer frame_ctx.leave();
+    const m = test_metrics();
+    var st = State{ .phase = .open, .t = 1, .rect = .{ 9, 600, 384, 265 } };
+    st.content_rect[3] = 200;
+    const short = node.col(fc.arena, .{ .height = 200 }, &.{});
+    const tall = node.col(fc.arena, .{ .height = 500 }, &.{});
+    var f = TestFrame{ .time = 1 };
+    pc.animating = false;
+    _ = overlay(f, m, .{ .state = &st, .content = short, .on_dismiss = test_dismiss });
+    try std.testing.expectEqual(@as(f32, 200), st.shown);
+    try std.testing.expect(!pc.animating);
+    try std.testing.expect(!resize_pending(&st));
+    // The taller content's first draw measures it: the probe asks for the next frame.
+    st.content_rect[3] = 500;
+    try std.testing.expect(resize_pending(&st));
+    var rb: builder.RenderBuilder = undefined; // the probe draws nothing
+    const spot = geometry.BoundsF{
+        .origin = .{ .x = 9, .y = 818 },
+        .size = .{ .width = 384, .height = 0 },
+    };
+    try Probe.draw(&rb, &st, spot);
+    try std.testing.expect(pc.animating);
+    const o = Options{ .state = &st, .content = tall, .on_dismiss = test_dismiss };
+    var frames: u32 = 0;
+    var last = st.shown;
+    f.time = 2;
+    while (frames < 120 and st.shown != 500) : (frames += 1) {
+        pc.animating = false;
+        const root = overlay(f, m, o);
+        try std.testing.expect(st.shown >= last);
+        last = st.shown;
+        if (st.shown != 500) try std.testing.expect(pc.animating);
+        if (frames == 6) {
+            const box = try test_layout(arena_state.allocator(), root);
+            try std.testing.expectEqual(@as(f32, 500), box[1]);
+            try std.testing.expect(box[0] < m.header + 500 + bottom_pad(f, m));
+            try std.testing.expect(box[0] > m.header + 200 + bottom_pad(f, m));
+        }
+        f.time += 1.0 / 120.0;
+    }
+    try std.testing.expect(frames > 20);
+    try std.testing.expect(frames < 40);
+    try std.testing.expectEqual(@as(f32, 500), st.shown);
+    pc.animating = false;
+    f.time += 1;
+    const root = overlay(f, m, o);
+    try Probe.draw(&rb, &st, spot);
+    try std.testing.expect(!pc.animating);
+    const box = try test_layout(arena_state.allocator(), root);
+    try std.testing.expectEqual(m.header + 500 + bottom_pad(f, m), box[0]);
+    try std.testing.expectEqual(@as(f32, 500), box[1]);
+}
+
+test "bottom sheet: an opening sheet takes its content's height at once, a shrink eases down" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const Theme = @import("../window/types.zig").Theme;
+    const theme = Theme.default_light();
+    var pc: @import("../window/paint.zig").PaintContext = undefined;
+    pc.scale_factor = 1;
+    var fc = frame_ctx.FrameCtx{ .arena = arena_state.allocator(), .theme = &theme, .paint = &pc };
+    frame_ctx.enter(&fc);
+    defer frame_ctx.leave();
+    const m = test_metrics();
+    var st = State{};
+    const content = node.col(fc.arena, .{ .height = 300 }, &.{});
+    const o = Options{ .state = &st, .content = content, .on_dismiss = test_dismiss };
+    test_dismissed = 0;
+    var f = TestFrame{};
+    _ = overlay(f, m, o);
+    try std.testing.expect(st.phase == .opening);
+    st.rect = .{ 9, 600, 384, 343 };
+    st.content_rect = .{ 9, 618, 384, 300 };
+    f.time = 0.05;
+    _ = overlay(f, m, o);
+    try std.testing.expect(st.phase == .opening);
+    try std.testing.expectEqual(@as(f32, 300), st.shown);
+    try std.testing.expect(st.t > 0);
+    try std.testing.expect(st.t < 1);
+    f.time = 1;
+    _ = overlay(f, m, o);
+    try std.testing.expect(st.phase == .open);
+    try std.testing.expect(cover(&st, m) > 0);
+    st.content_rect[3] = 100;
+    f.time = 2;
+    _ = overlay(f, m, o);
+    try std.testing.expectEqual(@as(f32, 300), st.shown);
+    f.time = 2 + m.resize_s / 2;
+    _ = overlay(f, m, o);
+    try std.testing.expect(st.shown < 300);
+    try std.testing.expect(st.shown > 100);
+    f.time = 3;
+    _ = overlay(f, m, o);
+    try std.testing.expectEqual(@as(f32, 100), st.shown);
+    // The close runs as before, and on_dismiss once.
+    dismiss(&st);
+    f.time = 4;
+    _ = overlay(f, m, o);
+    try std.testing.expect(st.phase == .closing);
+    f.time = 5;
+    _ = overlay(f, m, o);
+    _ = overlay(f, m, o);
+    try std.testing.expect(st.phase == .closed);
+    try std.testing.expect(test_dismissed == 1);
+}
+
+test "bottom sheet: content capped at the room keeps the panel's top put as the keyboard moves" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const Theme = @import("../window/types.zig").Theme;
+    const theme = Theme.default_dark();
+    var pc: @import("../window/paint.zig").PaintContext = undefined;
+    pc.scale_factor = 1;
+    var fc = frame_ctx.FrameCtx{ .arena = arena_state.allocator(), .theme = &theme, .paint = &pc };
+    frame_ctx.enter(&fc);
+    defer frame_ctx.leave();
+    const m = test_metrics();
+    var st = State{ .phase = .open, .t = 1, .rect = .{ 9, 100, 384, 765 } };
+    var f = TestFrame{ .time = 1 };
+    st.content_rect[3] = room(f, m);
+    // The keyboard covers more, then less, of the body: the pad follows it the same frame.
+    const bodies = [_]f32{ 778, 578, 378, 578, 778 };
+    var tops: [bodies.len]f32 = undefined;
+    for (bodies, 0..) |body_h, i| {
+        f.body.size.height = body_h;
+        f.time += 1.0 / 120.0;
+        const content = node.col(fc.arena, .{ .height = room(f, m) }, &.{});
+        const o = Options{ .state = &st, .content = content, .on_dismiss = test_dismiss };
+        const root = overlay(f, m, o);
+        const box = try test_layout(arena_state.allocator(), root);
+        try std.testing.expectEqual(room(f, m), st.shown);
+        try std.testing.expectEqual(room(f, m), box[1]);
+        tops[i] = m.header + st.shown + bottom_pad(f, m);
+        try std.testing.expectEqual(tops[i], box[0]);
+        st.content_rect[3] = box[1]; // what this frame's draw measures
+    }
+    for (tops) |top| try std.testing.expectEqual(tops[0], top);
+}
+
+test "bottom sheet: content past the room, or just short of it, rests without frames" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const Theme = @import("../window/types.zig").Theme;
+    const theme = Theme.default_dark();
+    var pc: @import("../window/paint.zig").PaintContext = undefined;
+    pc.scale_factor = 1;
+    var fc = frame_ctx.FrameCtx{ .arena = arena_state.allocator(), .theme = &theme, .paint = &pc };
+    frame_ctx.enter(&fc);
+    defer frame_ctx.leave();
+    const m = test_metrics();
+    var f = TestFrame{ .time = 1 };
+    const heights = [_]f32{ room(f, m) + 100, room(f, m) - 0.3 };
+    var rb: builder.RenderBuilder = undefined; // the probe draws nothing
+    const spot = geometry.BoundsF{
+        .origin = .{ .x = 9, .y = 818 },
+        .size = .{ .width = 384, .height = 0 },
+    };
+    for (heights) |content_h| {
+        var st = State{ .phase = .open, .t = 1, .rect = .{ 9, 100, 384, 765 } };
+        st.content_rect[3] = content_h;
+        const content = node.col(fc.arena, .{ .height = content_h }, &.{});
+        const o = Options{ .state = &st, .content = content, .on_dismiss = test_dismiss };
+        var frame: u32 = 0;
+        while (frame < 4) : (frame += 1) {
+            pc.animating = false;
+            f.time += 1.0 / 120.0;
+            const root = overlay(f, m, o);
+            try Probe.draw(&rb, &st, spot);
+            try std.testing.expectEqual(content_h, st.shown);
+            try std.testing.expect(!pc.animating);
+            const box = try test_layout(arena_state.allocator(), root);
+            try std.testing.expectEqual(content_h, box[1]);
+            try std.testing.expectEqual(m.header + content_h + bottom_pad(f, m), box[0]);
+        }
+    }
+}
+
+test "bottom sheet: told to hold still, an open sheet takes a new height at once" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const Theme = @import("../window/types.zig").Theme;
+    const theme = Theme.default_dark();
+    var pc: @import("../window/paint.zig").PaintContext = undefined;
+    pc.scale_factor = 1;
+    var fc = frame_ctx.FrameCtx{ .arena = arena_state.allocator(), .theme = &theme, .paint = &pc };
+    frame_ctx.enter(&fc);
+    defer frame_ctx.leave();
+    const m = test_metrics();
+    var st = State{ .phase = .open, .t = 1, .rect = .{ 9, 600, 384, 265 } };
+    st.content_rect[3] = 200;
+    const content = node.col(fc.arena, .{ .height = 200 }, &.{});
+    const o = Options{ .state = &st, .content = content, .on_dismiss = test_dismiss };
+    var f = TestFrame{ .time = 1 };
+    _ = overlay(f, m, o);
+    st.content_rect[3] = 400;
+    test_still = true;
+    defer test_still = false;
+    pc.animating = false;
+    f.time = 2;
+    _ = overlay(f, m, o);
+    try std.testing.expectEqual(@as(f32, 400), st.shown);
+    try std.testing.expect(!pc.animating);
+}
+
+// The laid-out heights of the panel and of its content.
+fn test_layout(a: std.mem.Allocator, root: *Node) ![2]f32 {
+    var eng = @import("../layout.zig").LayoutEngine.init(std.testing.allocator);
+    defer eng.deinit();
+    var rects: std.ArrayList(node.Rect) = .empty;
+    try node.layout_rects(&eng, a, root, .{ .width = 402, .height = 874 }, &rects);
+    var out: [2]f32 = .{ -1, -1 };
+    for (rects.items) |r| {
+        if (std.mem.eql(u8, r.name, "bottom_sheet")) out[0] = r.h;
+        if (std.mem.eql(u8, r.name, "bottom_sheet_content")) out[1] = r.h;
+    }
+    std.debug.assert(rects.items.len > 0);
+    std.debug.assert(rects.items.len < 1000);
+    return out;
 }
 
 test "a sheet is the window less its insets on a phone, and stops at its widest on a tablet" {

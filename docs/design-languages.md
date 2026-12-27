@@ -334,7 +334,10 @@ zigui.material.footer_note("Your notes are end-to-end encrypted.")
 ## Sheets
 
 A modal bottom sheet: a panel that rises from the bottom edge over a dimmed page, sized to
-its content. A tap on the page, or a drag down on the grabber strip past 30% of the panel
+its content. When the content changes height while the sheet is open (a list swapped for a
+row's detail), the panel eases to the new height, the content pinned to its top and clipped
+by the panel on the way; it snaps instead under Reduce Motion and while the keyboard moves.
+A tap on the page, or a drag down on the grabber strip past 30% of the panel
 (or a flick), dismisses it; a shorter, slower drag springs back. It is a full-size layer for
 `layers` and starts a z-order layer (`.layer`), so the page's text stays under its scrim.
 
@@ -352,7 +355,9 @@ return zigui.adaptive.sheet(f, .{ .state = &sheet, .content = rows, .on_dismiss 
   `ctx` (default: the run state). `on_dismiss` runs once, in the frame after the panel has
   gone and before anything is built on the state; a row that acts on a tap should act
   there, the way a native sheet acts after it leaves. The state must live as long as any
-  frame that draws the sheet (a global or the page's own state, not the frame arena).
+  frame that draws the sheet (a global or the page's own state, not the frame arena). Its
+  fields are the sheet's own bookkeeping, not API: create it as `.{}` and read it only
+  through `sheet_cover`.
 - `sheet_room(f)`: the tallest content a sheet holds on this screen; give a longer list a
   scroll view of at most that height.
 - `sheet_width(f)`: the panel's width on this screen (the window less the side insets, up to
@@ -372,8 +377,10 @@ return zigui.adaptive.sheet(f, .{ .state = &sheet, .content = rows, .on_dismiss 
   predictive back gesture it narrows by up to 48dp and loses up to 24dp of height from its
   bottom edge, its content keeping its shape (MaterialBottomContainerBackHelper); a commit
   closes it from there. The app's Back should close it with `sheet_dismiss`, so it slides
-  away. `zigui.kit.motion.cubic_bezier(c, x)` evaluates such a curve for an app's own motion.
-  Elsewhere it keeps the 300ms ease-out and the 30% rule above.
+  away. A content height change eases over 300ms on emphasized decelerate.
+  `zigui.kit.motion.cubic_bezier(c, x)` evaluates such a curve for an app's own motion.
+  Elsewhere it keeps the 300ms ease-out and the 30% rule above, and a 250ms ease-out for a
+  height change, as cupertino does.
 
 ## Pull-down menus
 

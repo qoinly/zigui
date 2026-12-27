@@ -205,6 +205,9 @@ const sheet_metrics = sheet_kit.Metrics{
     .flick_px = android,
     .predictive_back = android,
     .tracked_release = android,
+    // A content height change: M3's medium2 on emphasized decelerate on Android.
+    .resize_s = if (android) 0.3 else 0.25,
+    .resize_curve = if (android) .emphasized_decelerate else .out_cubic,
 };
 
 const android = @import("builtin").abi.isAndroid();
