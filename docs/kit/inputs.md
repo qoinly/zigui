@@ -341,6 +341,10 @@ follows grows the selection from it. In a code editor a double press inside a `"
 string, or on one of its quotes, selects the whole string between the quotes, so a JSON
 value can be pasted over in one go.
 
+On a touch screen a finger drag scrolls the text. A tap places the caret (and reports
+`on_pick`) when the finger lifts, and a press held still takes the word or string under it
+the way a double press does, with a drag that follows growing the selection.
+
 There is no built-in find UI; you drive it. Highlight matches by handing byte
 ranges to `match_ranges` and the current one to `active_match`; jump to a match or
 a line with `state.goto(offset)`; do a find/replace with `state.replace_range`.

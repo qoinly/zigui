@@ -1179,7 +1179,7 @@ pub const PaintContext = struct {
         self.hover_suppressed = false;
         self.touch_cancelled = false;
         self.touch_axis = .free;
-        if (self.top_hitbox(x, y)) |hb| if (hb.on_point != null) {
+        if (self.top_hitbox(x, y)) |hb| if (hb.on_point != null and !hb.hold_to_drag) {
             self.touch_pending = false;
             self.touch_x0 = x; // a yielding control measures its slop from here
             self.touch_y0 = y;
@@ -1213,10 +1213,24 @@ pub const PaintContext = struct {
         if (held < LONG_PRESS_S) return self.request_redraw_after(LONG_PRESS_S - held);
         self.touch_long_checked = true; // no handler under the finger: the release still taps
         const hb = self.top_hitbox(self.touch_x0, self.touch_y0) orelse return;
+        if (hb.hold_to_drag and hb.on_point != null) return self.hold_capture(hb);
         const cb = hb.on_long_press orelse return;
         self.touch_long_fired = true;
         cb(hb.ctx);
         self.hover_suppressed = true; // drop the press highlight once the action took over
+        self.renderer.request_redraw();
+    }
+
+    // A press held still on a hold_to_drag box: it takes the touch from here, as a press on a
+    // capturing box does at once, so the release ends its drag rather than tapping.
+    fn hold_capture(self: *PaintContext, hb: HitBox) void {
+        std.debug.assert(hb.hold_to_drag);
+        std.debug.assert(self.touch_pending);
+        self.touch_long_fired = true;
+        self.touch_pending = false;
+        if (hb.on_long_press) |cb| cb(hb.ctx);
+        self.press_at(self.touch_x0, self.touch_y0);
+        self.hover_suppressed = true;
         self.renderer.request_redraw();
     }
 

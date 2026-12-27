@@ -252,6 +252,10 @@ pub const HitBox = struct {
     // Touch: a press that leaves the slop vertically early, before it moved across, hands the
     // touch back to the scroll under it (a switch in a list), as UIKit's scroll views do.
     yield_vertical: bool = false,
+    // Touch: the press does not capture. A drag scrolls what is under it; a tap runs on_point
+    // and on_drag_end on the release; a press held past the long-press delay runs
+    // on_long_press, then on_point, and keeps the drag (a text area selecting).
+    hold_to_drag: bool = false,
     on_context: ?*const fn (ctx: ?*anyopaque, x: f32, y: f32) void = null,
     // Middle-button press (e.g. middle-click a tab to close it).
     on_middle: ?*const fn (ctx: ?*anyopaque) void = null,

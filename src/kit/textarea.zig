@@ -165,6 +165,7 @@ pub const TextAreaState = struct {
     // the range is [min(sel_anchor,caret), max). null or ==caret means none.
     sel_anchor: ?usize = null,
     dragging: bool = false, // press sets anchor; drag re-feeds extend caret only
+    touch_hold: bool = false, // touch: the press about to land was held, so it takes a word
     blink_phase_t0: f64 = 0, // now_s at last caret reset; visibility is a pure fn of the delta
     now_cached: f64 = 0, // paint.now_s copied at render top so the mouse thunks can read it
     drag_autoscroll_dy: f32 = 0, // points/frame a held edge-drag wants to scroll
@@ -1083,6 +1084,9 @@ fn toggle_fold(st: *TextAreaState, line: usize) void {
 
 fn click_thunk(ctx: ?*anyopaque, px: f32, py: f32) void {
     const st: *TextAreaState = @ptrCast(@alignCast(ctx orelse return));
+    // Read first: a held press on a fold chevron returns early and must not leave it set.
+    const held = touch_input and st.touch_hold;
+    st.touch_hold = false;
     // A click in the fold-chevron column toggles that row's region instead of moving the caret.
     if (st.folding_on and st.last_fold_w > 0 and px >= st.last_fold_x and px < st.last_fold_x + st.last_fold_w) {
         const fy = py - st.last_text_y + st.scroll_y;
@@ -1107,7 +1111,12 @@ fn click_thunk(ctx: ?*anyopaque, px: f32, py: f32) void {
     if (!st.dragging) {
         st.dragging = true;
         st.press_span = null;
-        const run: u8 = if (touch_input) 1 else if (st.paint) |p| p.press_run else 1;
+        if (held and !st.focused) {
+            st.focused = true;
+            if (st.on_focus) |cb| cb(st.focus_ctx);
+        }
+        const mouse_run: u8 = if (st.paint) |p| p.press_run else 1;
+        const run: u8 = if (held) 2 else if (touch_input) 1 else mouse_run;
         if (run >= 2 and st.focused) {
             // The char under the pointer, not the nearest caret gap, decides what a
             // double press takes: the right half of a closing quote is still the string.
@@ -1169,6 +1178,11 @@ fn click_thunk(ctx: ?*anyopaque, px: f32, py: f32) void {
         st.drag_autoscroll_dy =
             if (py < top) -st.last_line_h else if (py > bot) st.last_line_h else 0;
     }
+}
+
+fn hold_thunk(ctx: ?*anyopaque) void {
+    const st: *TextAreaState = @ptrCast(@alignCast(ctx orelse return));
+    st.touch_hold = true;
 }
 
 fn drag_end_thunk(ctx: ?*anyopaque) void {
@@ -1985,7 +1999,8 @@ fn apply_scroll(st: *TextAreaState, opts: TextAreaOptions, g: Geom, caret_moved:
         if (line < 1e8) st.scroll_to_caret = true;
     }
     const max_scroll = @max(0, content_h - shown);
-    if (max_scroll > 0 and p.wheel_dy != 0 and p.is_hovered(g.x, g.y, g.w, g.h)) {
+    // pointer_over, as a scroll node: a finger drag suppresses hover but still scrolls the text.
+    if (max_scroll > 0 and p.wheel_dy != 0 and p.pointer_over(g.x, g.y, g.w, g.h)) {
         st.scroll_y -= p.wheel_dy;
         p.wheel_dy = 0;
     }
@@ -2551,6 +2566,10 @@ fn add_body_hitbox(st: *TextAreaState, opts: TextAreaOptions, g: Geom) RenderErr
         .h = g.h,
         .on_point = click_thunk,
         .on_drag_end = drag_end_thunk,
+        // A finger drag scrolls the text; a tap places the caret (or picks) on its release, and
+        // a held press takes a word and drags the selection from it.
+        .hold_to_drag = touch_input,
+        .on_long_press = if (touch_input) hold_thunk else null,
         .ctx = st,
     });
 }
