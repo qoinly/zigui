@@ -59,6 +59,7 @@ public class ZiguiA11y extends View {
         ByteBuffer.allocateDirect(64 * 1024).order(ByteOrder.nativeOrder());
     private final AccessibilityManager am;
     private final int[] location = new int[2];
+    private final int[] inWindow = new int[2];
     private Provider provider;
     private int focused = NONE; // the node holding the screen reader's focus
     private int hovered = 0; // the element a finger exploring the screen is on (0: none)
@@ -463,11 +464,15 @@ public class ZiguiA11y extends View {
         return new String(bytes, StandardCharsets.UTF_8);
     }
 
+    // A node's rect is in the native surface's pixels, and the surface fills the window. This
+    // view sits in the content frame, which may start lower (under the theme's action bar), so
+    // the rect is placed from the window's origin on screen, not from this view's.
     private void bounds(AccessibilityNodeInfo info) {
         getLocationOnScreen(location);
+        getLocationInWindow(inWindow);
         Rect r = new Rect(buf.getInt(LEFT * 4), buf.getInt(TOP * 4),
             buf.getInt(RIGHT * 4), buf.getInt(BOTTOM * 4));
-        r.offset(location[0], location[1]);
+        r.offset(location[0] - inWindow[0], location[1] - inWindow[1]);
         info.setBoundsInScreen(r);
     }
 
