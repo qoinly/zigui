@@ -278,8 +278,7 @@ fn log_renderer(comptime level: std.log.Level, comptime format: []const u8, args
 extern fn __android_log_write(prio: c_int, tag: [*:0]const u8, text: [*:0]const u8) c_int;
 
 fn clip_mode_supported(supported: *const vk.PhysicalDeviceFeatures) ClipMode {
-    std.debug.assert(supported.shader_clip_distance <= 1);
-    return if (supported.shader_clip_distance == 1) .clip_distance else .fragment;
+    return if (supported.shader_clip_distance != 0) .clip_distance else .fragment;
 }
 
 fn clip_mode_features(mode: ClipMode) vk.PhysicalDeviceFeatures {
