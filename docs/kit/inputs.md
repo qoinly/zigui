@@ -343,7 +343,9 @@ value can be pasted over in one go.
 
 On a touch screen a finger drag scrolls the text. A tap places the caret (and reports
 `on_pick`) when the finger lifts, and a press held still takes the word or string under it
-the way a double press does, with a drag that follows growing the selection.
+the way a double press does, with a drag that follows growing the selection. On Android a
+flick coasts on and eases to a stop, and a press on the moving text only stops it. `on_pick`
+gets the byte of the char under the pointer, with a mouse as with a finger.
 
 There is no built-in find UI; you drive it. Highlight matches by handing byte
 ranges to `match_ranges` and the current one to `active_match`; jump to a match or

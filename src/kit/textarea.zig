@@ -12,6 +12,7 @@ const custom_paint = @import("../window/paint.zig");
 const custom_shell = @import("../custom_shell.zig");
 const semantics = @import("../semantics.zig");
 const tr = @import("theme_resolve.zig");
+const fling = @import("../fling.zig");
 
 pub const RenderBuilder = builder.RenderBuilder;
 pub const Theme = types.Theme;
@@ -23,6 +24,8 @@ pub const Rgba = color.Rgba;
 const is_mac = builtin.os.tag == .macos;
 // Typing arrives from the soft keyboard, raised while focused.
 const touch_input = builtin.abi.isAndroid() or builtin.os.tag == .ios;
+// Only Android reports a release velocity (custom_shell's touch samples); iOS text stops dead.
+const coasts = builtin.abi.isAndroid();
 pub const Quad = primitives.Quad;
 pub const SizeF = @import("../geometry.zig").SizeF;
 const BoundsF = @import("../geometry.zig").BoundsF;
@@ -166,6 +169,11 @@ pub const TextAreaState = struct {
     sel_anchor: ?usize = null,
     dragging: bool = false, // press sets anchor; drag re-feeds extend caret only
     touch_hold: bool = false, // touch: the press about to land was held, so it takes a word
+    // Android: the coast a finger drag leaves on release, the touch that dragged the text, and
+    // the touch whose release set the coast off (a press after it may catch it).
+    coast: fling.Fling = .{},
+    drag_touch: ?u32 = null,
+    coast_touch: u32 = 0,
     blink_phase_t0: f64 = 0, // now_s at last caret reset; visibility is a pure fn of the delta
     now_cached: f64 = 0, // paint.now_s copied at render top so the mouse thunks can read it
     drag_autoscroll_dy: f32 = 0, // points/frame a held edge-drag wants to scroll
@@ -218,7 +226,6 @@ pub const TextAreaState = struct {
     collapsed: std.DynamicBitSetUnmanaged = .{},
     collapse_seq: u64 = 0, // bumped on every fold toggle so the visual index rebuilds
     vis_collapse_seq: u64 = std.math.maxInt(u64), // collapse_seq the current vis index reflects
-    vis_eof_folded: bool = false, // a collapsed region reached the last line; gutter draws a trailing number
     folding_on: bool = false, // stashed from opts each render so edit-path re-indexing folds too
 
     char_w: f32 = 0, // mono advance, cached per font size
@@ -798,7 +805,6 @@ fn fold_cchar_at(st: *const TextAreaState, line: usize) u8 {
 // re-wrap would only pay off for huge bodies.
 fn rebuild_vis_index(st: *TextAreaState, cols_max: usize, folding: bool) void {
     if (folding) rebuild_folds(st); // cheap no-op unless the buffer changed
-    st.vis_eof_folded = false;
     st.vis_short = false;
     if (cols_max == 0) {
         _ = fit(u32, st, &st.vis_starts, st.line_count); // a row per line at most, unwrapped
@@ -819,7 +825,6 @@ fn rebuild_vis_index(st: *TextAreaState, cols_max: usize, folding: bool) void {
                 v += 1;
                 if (line_is_collapsed(st, r)) {
                     const close = fold_end_at(st, r).?;
-                    if (close == st.line_count - 1) st.vis_eof_folded = true;
                     r = close + 1;
                 } else r += 1;
             }
@@ -858,7 +863,6 @@ fn rebuild_vis_index(st: *TextAreaState, cols_max: usize, folding: bool) void {
         // A collapsed header shows its own (wrapped) rows; jump past the hidden body to the closer.
         if (folding and line_is_collapsed(st, r)) {
             const close = fold_end_at(st, r).?;
-            if (close == st.line_count - 1) st.vis_eof_folded = true;
             r = close;
         }
     }
@@ -1120,13 +1124,7 @@ fn click_thunk(ctx: ?*anyopaque, px: f32, py: f32) void {
         if (run >= 2 and st.focused) {
             // The char under the pointer, not the nearest caret gap, decides what a
             // double press takes: the right half of a closing quote is still the string.
-            const hit_col: usize =
-                if (rel_x <= 0 or st.char_w <= 0) 0 else @intFromFloat(rel_x / st.char_w);
-            var hit = byte_offset_at_vis_col(st, row, hit_col);
-            // Past the end of a row the press takes its last char, not the next row's first.
-            if (hit == vis_line_end(st, row) and hit > vis_start(st, row)) {
-                hit = prev_boundary(st.buf.slice(), hit);
-            }
+            const hit = char_under(st, row, rel_x);
             const line = row_of_offset(st, hit);
             const lo = line_start(st, line);
             const hi = line_end(st, line);
@@ -1155,7 +1153,9 @@ fn click_thunk(ctx: ?*anyopaque, px: f32, py: f32) void {
         st.drag_autoscroll_dy = 0;
         st.undo_coalesce = false; // a click ends the typing run
         if (st.on_focus) |cb| cb(st.focus_ctx); // caller unfocuses its other areas
-        if (st.on_pick) |cb| cb(st.pick_ctx, off); // report the clicked byte for a read-only viewer
+        // A viewer gets the char under the pointer, not the nearest caret gap: a tap on the right
+        // half of a one-digit value is still that value, not the comma after it.
+        if (st.on_pick) |cb| cb(st.pick_ctx, char_under(st, row, rel_x));
     } else {
         if (st.press_span) |span| {
             // A drag after a double or triple press keeps what it took and grows from its far end.
@@ -1178,6 +1178,17 @@ fn click_thunk(ctx: ?*anyopaque, px: f32, py: f32) void {
         st.drag_autoscroll_dy =
             if (py < top) -st.last_line_h else if (py > bot) st.last_line_h else 0;
     }
+}
+
+// The byte of the char under a pointer `rel_x` into visual row `row`. Past the end of a row it
+// is the row's last char, not the next row's first.
+fn char_under(st: *const TextAreaState, row: usize, rel_x: f32) usize {
+    const col: usize = if (rel_x <= 0 or st.char_w <= 0) 0 else @intFromFloat(rel_x / st.char_w);
+    const hit = byte_offset_at_vis_col(st, row, col);
+    if (hit == vis_line_end(st, row) and hit > vis_start(st, row)) {
+        return prev_boundary(st.buf.slice(), hit);
+    }
+    return hit;
 }
 
 fn hold_thunk(ctx: ?*anyopaque) void {
@@ -2001,9 +2012,17 @@ fn apply_scroll(st: *TextAreaState, opts: TextAreaOptions, g: Geom, caret_moved:
     const max_scroll = @max(0, content_h - shown);
     // pointer_over, as a scroll node: a finger drag suppresses hover but still scrolls the text.
     if (max_scroll > 0 and p.wheel_dy != 0 and p.pointer_over(g.x, g.y, g.w, g.h)) {
-        st.scroll_y -= p.wheel_dy;
+        const before = st.scroll_y;
+        st.scroll_y = std.math.clamp(st.scroll_y - p.wheel_dy, 0, max_scroll);
         p.wheel_dy = 0;
+        if (coasts) {
+            st.coast.active = false; // the finger caught it
+            st.drag_touch = p.touch_seq;
+            // The innermost scroll the drag moved takes the release's velocity.
+            if (st.scroll_y != before) p.touch_owner = @intFromPtr(st);
+        }
     }
+    if (coasts) coast_step(st, p, max_scroll);
     if (st.dragging and st.drag_autoscroll_dy != 0) st.scroll_y += st.drag_autoscroll_dy;
     if (caret_moved or st.scroll_to_caret) {
         const top = @as(f32, @floatFromInt(vis_row_of_offset(st, st.caret))) * g.line_h;
@@ -2012,6 +2031,38 @@ fn apply_scroll(st: *TextAreaState, opts: TextAreaOptions, g: Geom, caret_moved:
         st.scroll_to_caret = false;
     }
     st.scroll_y = std.math.clamp(st.scroll_y, 0, max_scroll);
+}
+
+// Android: on the release of a drag that moved the text, it coasts on the finger's velocity as
+// a scroll node does (fling.zig), and stops at either end or on a later press that caught it.
+fn coast_step(st: *TextAreaState, p: *custom_paint.PaintContext, max_scroll: f32) void {
+    std.debug.assert(coasts);
+    std.debug.assert(max_scroll >= 0);
+    if (st.drag_touch) |seq| if (p.release_seq == seq) {
+        st.drag_touch = null;
+        if (p.touch_owner == @intFromPtr(st)) {
+            p.touch_owner = 0;
+            st.coast = fling.start(st.scroll_y, -p.release_v[1], p.now_s);
+            st.coast_touch = seq;
+        }
+    };
+    if (!st.coast.active) return;
+    // `caught` stays set until the next press: only a press after the release that set this
+    // coast off stops it, not the one that caught the last coast and then flicked again.
+    if (coast_caught(p.caught, p.touch_seq, @intFromPtr(st), st.coast_touch)) {
+        st.coast.active = false;
+        return;
+    }
+    const step = fling.at(st.coast, p.now_s);
+    st.scroll_y = std.math.clamp(step.pos, 0, max_scroll);
+    const at_start = step.pos <= 0 and step.velocity <= 0;
+    const at_end = step.pos >= max_scroll and step.velocity >= 0;
+    if (step.done or at_start or at_end) st.coast.active = false else p.move();
+}
+
+fn coast_caught(caught: usize, touch_seq: u32, self: usize, coast_touch: u32) bool {
+    std.debug.assert(self != 0);
+    return caught == self and touch_seq != coast_touch;
 }
 
 // How much of a text band `view_h` tall from `top` shows above a keyboard whose top is at
@@ -2231,21 +2282,6 @@ fn draw_gutter(b: *RenderBuilder, st: *TextAreaState, opts: TextAreaOptions, g: 
                 .color = theme.muted_foreground,
             });
             for (b.sprites.items[c0..]) |*sp| sp.clip_bounds = tr.clip_intersect(sp.clip_bounds, band);
-        }
-    }
-    // A region collapsed to the last line has no real row after it; draw the trailing line number
-    // below the header so the fold still reads as "one line, then the rest" (matches an editor that
-    // keeps the closing line's slot).
-    if (st.folding_on and st.vis_eof_folded) {
-        const yy = g.text_y + @as(f32, @floatFromInt(st.vis_count)) * g.line_h - st.scroll_y;
-        if (yy + g.line_h > g.text_y and yy < g.text_y + g.view_h) {
-            var nbuf: [12]u8 = undefined;
-            if (std.fmt.bufPrint(&nbuf, "{d}", .{st.line_count + 1})) |s| {
-                const nw = @as(f32, @floatFromInt(s.len)) * st.char_w;
-                const t0 = b.sprites.items.len;
-                _ = try label.render(b, g.num_right_x - nw, yy, s, num_style);
-                for (b.sprites.items[t0..]) |*sp| sp.clip_bounds = tr.clip_intersect(sp.clip_bounds, band);
-            } else |_| {}
         }
     }
 }
@@ -2649,7 +2685,12 @@ pub fn render(
     try draw_error_squiggles(b, st, opts, g, first_row, last_row, band);
     try draw_caret(b, st, opts, g, band);
     try draw_error_tooltip(b, st, opts, g, band); // last: overlays the glyphs
+    const hit0 = p.hitboxes.items.len;
     try add_body_hitbox(st, opts, g);
+    // A press on the coasting text stops it and does nothing else (no caret, no pick).
+    if (coasts and st.coast.active) {
+        p.note_coast(.{ g.x, g.y, g.w, g.h }, @intFromPtr(st), hit0);
+    }
 
     // A held edge-drag autoscrolls, so it needs every vsync. A focused caret only
     // changes at its blink edges: schedule a single wakeup at the next one instead of
@@ -3224,4 +3265,32 @@ test "a fold whose header holds the offset, or that holds it not, stays as it is
     st.goto(std.mem.indexOf(u8, text, "2").?); // inside the second block only
     try std.testing.expect(line_is_collapsed(&st, 0));
     try std.testing.expect(!line_is_collapsed(&st, 3));
+}
+
+test "a pick takes the char under the pointer, even on the right half of a one-digit value" {
+    const text = "{\n  \"n\": 1,\n  \"s\": \"ab\"\n}";
+    var st: TextAreaState = .{
+        .buf = .{ .bytes = @constCast(text), .len = text.len },
+        .alloc = std.testing.allocator,
+        .char_w = 10,
+    };
+    defer st.deinit();
+    rebuild_line_index(&st);
+    rebuild_vis_index(&st, 0, true);
+    const one = std.mem.indexOfScalar(u8, text, '1').?;
+    const col: f32 = @floatFromInt(one - line_start(&st, 1));
+    try std.testing.expectEqual(one, char_under(&st, 1, col * 10 + 2));
+    try std.testing.expectEqual(one, char_under(&st, 1, col * 10 + 8)); // the right half
+    try std.testing.expectEqual(one + 1, char_under(&st, 1, col * 10 + 12)); // the comma
+    // Past the end of a row: its last char, not the next row's first.
+    try std.testing.expectEqual(one + 1, char_under(&st, 1, 500));
+}
+
+test "a coast stops for a press after its release, not for the press that set it off" {
+    const self: usize = 0x1000;
+    // The flick that set this coast off caught the last one: `caught` still names this text.
+    try std.testing.expect(!coast_caught(self, 7, self, 7));
+    try std.testing.expect(coast_caught(self, 8, self, 7)); // a new press on it
+    try std.testing.expect(!coast_caught(0x2000, 8, self, 7)); // a press on something else
+    try std.testing.expect(!coast_caught(0, 8, self, 7));
 }
