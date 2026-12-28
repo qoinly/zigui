@@ -111,6 +111,8 @@ test "a box drawn under a modal is never the hovered one" {
     try pc.add_hitbox(.{ .x = 0, .y = 0, .w = 10, .h = 10 });
     pc.refresh_hover();
     try std.testing.expectEqualStrings("", pc.hovered_id);
+    try pc.add_hitbox(.{ .x = 0, .y = 0, .w = 10, .h = 10, .hover_id = "row" });
+    try std.testing.expectEqualStrings("row", pc.hitboxes.items[2].hover_id);
 }
 
 test "a second window counts from the first one's base, so its clock never starts behind" {
