@@ -95,6 +95,20 @@ fn process_base_s() f64 {
     return base;
 }
 
+test "a box drawn under a modal is never the hovered one" {
+    var pc: PaintContext = undefined;
+    pc.allocator = std.testing.allocator;
+    pc.hitboxes = .empty;
+    defer pc.hitboxes.deinit(std.testing.allocator);
+    pc.hit_clip = null;
+    pc.block_hover = true;
+    try pc.add_hitbox(.{ .x = 0, .y = 0, .w = 10, .h = 10, .hover_id = "chip" });
+    pc.block_hover = false;
+    try pc.add_hitbox(.{ .x = 0, .y = 0, .w = 10, .h = 10, .hover_id = "row" });
+    try std.testing.expectEqualStrings("", pc.hitboxes.items[0].hover_id);
+    try std.testing.expectEqualStrings("row", pc.hitboxes.items[1].hover_id);
+}
+
 test "a second window counts from the first one's base, so its clock never starts behind" {
     const first = process_base_s();
     const first_now = monotonic_seconds() - first;
@@ -814,6 +828,8 @@ pub const PaintContext = struct {
             h.w = x1 - x0;
             h.h = y1 - y0;
         }
+        // refresh_hover skips boxes with no hover_id, so a modal over the body would not hide one.
+        if (self.block_hover) h.hover_id = "";
         try self.hitboxes.append(self.allocator, h);
     }
 
