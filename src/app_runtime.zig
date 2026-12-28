@@ -301,6 +301,9 @@ pub fn WindowRunner(comptime State: type, comptime views: Views(State)) type {
                 null;
             pc.block_hover = ov_root != null;
             pc.block_keys = ov_root != null; // a modal owns the keyboard; body text areas go inert
+            // The hovered id is last frame's: on the frame a modal opens it still names a body box.
+            const hovered = f.hovered_id;
+            if (ov_root != null) f.hovered_id = "";
             // No band this frame (fullscreen drops it): the view would lay out in an
             // empty rect and spill over the body, so it is not built at all.
             const band_shown = raw.titlebar.size.width > 0 and raw.titlebar.size.height > 0;
@@ -329,6 +332,7 @@ pub fn WindowRunner(comptime State: type, comptime views: Views(State)) type {
             }
             // Non-modal layer on top; block_hover stays as-is so the body keeps
             // its hover (a tooltip needs its trigger live to stay visible).
+            f.hovered_id = hovered;
             if (views.hud) |hud_view| if (hud_view(&f, st)) |hud_root| {
                 const full = geometry.BoundsF{ .origin = .{ .x = 0, .y = 0 }, .size = f.size };
                 try node.render_at(&w.eng, &builder, &w.theme, hud_root, full, pc);
