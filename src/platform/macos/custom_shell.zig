@@ -483,9 +483,13 @@ fn custom_body_scroll_wheel_imp(self: Id, _: Sel, event: Id) callconv(.c) void {
     d.on_scroll(view_ctx(self, d.ctx), @floatCast(dx), @floatCast(dy));
 }
 
-// YES so the body view gets keyDown: while it's the window's first responder.
-fn accepts_first_responder_yes_imp(_: Id, _: Sel) callconv(.c) bool {
-    return true;
+// YES so the body view gets keyDown: while it's the window's first responder. NO while it
+// hosts the field being edited: AppKit hands first responder to the view a click lands in,
+// which would end the field's editing on every click the app does not treat as a blur, and the
+// field would draw plain until it was put back.
+fn accepts_first_responder_imp(self: Id, _: Sel) callconv(.c) bool {
+    const owner = g_field_owner orelse return true;
+    return !(g_visible and @intFromPtr(owner) == @intFromPtr(self));
 }
 
 pub const CursorKind = enum { default, col_resize, row_resize, text };
@@ -933,7 +937,7 @@ fn ensure_custom_body_class() ?Class {
     _ = objc.class_addMethod(
         cls,
         objc.sel("acceptsFirstResponder"),
-        @ptrCast(&accepts_first_responder_yes_imp),
+        @ptrCast(&accepts_first_responder_imp),
         "B@:",
     );
     _ = objc.class_addMethod(
@@ -1484,8 +1488,33 @@ pub fn show_text_field(
         // setStringValue: above reset the storage to the plain text color; force the
         // next color_text_field to reapply the token colors + mono font.
         g_recolor_hash = 0;
+        g_kept_sel = .{ .location = 0, .length = 0 }; // never the last field's caret
     }
+    keep_editing(handle.window, f);
     return true;
+}
+
+// The caret of the field being edited, as of the last frame it was.
+var g_kept_sel: NSRange = .{ .location = 0, .length = 0 };
+
+// Anything that ends the editing while the app still has this field focused (the canvas no
+// longer takes first responder from it, but another path might) gets the editor back, caret and
+// colours too.
+fn keep_editing(window: Id, f: Id) void {
+    std.debug.assert(@intFromPtr(window) != 0);
+    std.debug.assert(@intFromPtr(f) != 0);
+    if (objc.msg_send(?Id, f, "currentEditor", .{})) |editor| {
+        g_kept_sel = objc.msg_send(NSRange, editor, "selectedRange", .{});
+        return;
+    }
+    objc.msg_send(void, window, "makeFirstResponder:", .{f});
+    const editor = objc.msg_send(?Id, f, "currentEditor", .{}) orelse return;
+    const str = objc.msg_send(Id, editor, "string", .{});
+    const n = objc.msg_send(objc.NSUInteger, str, "length", .{});
+    const at = @min(g_kept_sel.location, n);
+    const sel = NSRange{ .location = at, .length = @min(g_kept_sel.length, n - at) };
+    objc.msg_send(void, editor, "setSelectedRange:", .{sel});
+    g_recolor_hash = 0; // becoming the editor again restyled the text plain
 }
 
 pub fn hide_text_field(handle: CustomShellHandle) void {
@@ -1499,6 +1528,9 @@ pub fn hide_text_field(handle: CustomShellHandle) void {
     if (g_secure_field) |f| objc.msg_send(void, f, "setHidden:", .{objc.YES});
     g_visible = false;
     g_field_owner = null;
+    // The canvas would not take first responder while the field was up, so it takes it back
+    // here; keys would otherwise go on to the hidden field.
+    _ = objc.msg_send(bool, handle.window, "makeFirstResponder:", .{handle.content_view});
 }
 
 pub fn text_field_value(buf: []u8) []const u8 {
@@ -2308,6 +2340,57 @@ test "a live resize AppKit never ends is ended by the paint tick, for that view 
     // With the mode off the tick does nothing.
     end_missed_live_resize(body);
     try std.testing.expect(g_live_resize_view == null);
+}
+
+test "a field whose editing a canvas click ended gets its editor and caret back" {
+    const NSWindow = objc.get_class("NSWindow") orelse return error.SkipZigTest;
+    const NSTextField = objc.get_class("NSTextField") orelse return error.SkipZigTest;
+    const NSString = objc.get_class("NSString") orelse return error.SkipZigTest;
+    const NSView = objc.get_class("NSView") orelse return error.SkipZigTest;
+    const rect = NSRect{ .origin = .{ .x = 0, .y = 0 }, .size = .{ .width = 300, .height = 80 } };
+    const init_sel = "initWithContentRect:styleMask:backing:defer:";
+    const win = objc.msg_send(Id, objc.alloc(NSWindow), init_sel, .{
+        rect, @as(objc.NSUInteger, 1), @as(objc.NSUInteger, 2), objc.NO,
+    });
+    defer objc.msg_send(void, win, "close", .{});
+    objc.msg_send(void, win, "setReleasedWhenClosed:", .{objc.NO});
+    const content = objc.msg_send(Id, win, "contentView", .{});
+    const f = objc.msg_send(Id, objc.alloc(NSTextField), "initWithFrame:", .{rect});
+    objc.msg_send(void, content, "addSubview:", .{f});
+    const other = objc.msg_send(Id, objc.alloc(NSView), "initWithFrame:", .{rect});
+    objc.msg_send(void, content, "addSubview:", .{other});
+    const text = objc.msg_send(Id, NSString, "stringWithUTF8String:", .{"https://a/b"});
+    objc.msg_send(void, f, "setStringValue:", .{text});
+    if (!objc.msg_send(bool, win, "makeFirstResponder:", .{f})) return error.SkipZigTest;
+    const editor = objc.msg_send(?Id, f, "currentEditor", .{}) orelse return error.SkipZigTest;
+    objc.msg_send(void, editor, "setSelectedRange:", .{NSRange{ .location = 4, .length = 0 }});
+    keep_editing(win, f);
+    _ = objc.msg_send(bool, win, "makeFirstResponder:", .{@as(?Id, null)});
+    try std.testing.expect(objc.msg_send(?Id, f, "currentEditor", .{}) == null);
+    keep_editing(win, f);
+    const back = objc.msg_send(?Id, f, "currentEditor", .{}) orelse
+        return error.TestUnexpectedResult;
+    const sel = objc.msg_send(NSRange, back, "selectedRange", .{});
+    try std.testing.expectEqual(@as(objc.NSUInteger, 4), sel.location);
+}
+
+test "the canvas will not take first responder from the field it hosts" {
+    const NSView = objc.get_class("NSView") orelse return error.SkipZigTest;
+    const view = objc.msg_send(Id, objc.alloc(NSView), "init", .{});
+    const other = objc.msg_send(Id, objc.alloc(NSView), "init", .{});
+    const saved = .{ g_visible, g_field_owner };
+    defer {
+        g_visible = saved[0];
+        g_field_owner = saved[1];
+    }
+    const s = objc.sel("acceptsFirstResponder");
+    g_visible = false;
+    g_field_owner = null;
+    try std.testing.expect(accepts_first_responder_imp(view, s));
+    g_visible = true;
+    g_field_owner = view;
+    try std.testing.expect(!accepts_first_responder_imp(view, s));
+    try std.testing.expect(accepts_first_responder_imp(other, s)); // another window's canvas
 }
 
 test "the field editor is built on TextKit 1" {

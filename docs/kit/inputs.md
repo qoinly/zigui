@@ -69,6 +69,10 @@ fn blur(app: *App) void { app.focused = false; }
 zigui.col(.{ .grow = 1, .on_click = zigui.on(App, blur) }, &.{ ... })
 ```
 
+While a `text_input` is focused it keeps the keyboard, even when a click lands elsewhere in
+the window, so it can stay focused while you switch a tab under it. When another editor (a
+`textarea`) takes focus, blur the input in the same handler, or the keys keep going to it.
+
 `TextField`:
 
 | Field | Type | Default |
