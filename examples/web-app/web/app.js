@@ -1,26 +1,6 @@
-const canvas = document.querySelector("canvas");
-const output = document.querySelector("output");
+import { load } from "./zigui.js";
 
-const { instance } = await WebAssembly.instantiateStreaming(fetch("app.wasm"), {
-  zigui: { now_ms: () => performance.now() },
+const app = await load(document.querySelector("canvas"), "app.wasm", (reason) => {
+  document.body.textContent = `The GPU stopped: ${reason}. Reload the page to go on.`;
 });
-const app = instance.exports;
-
-let scale = 0;
-
-function resize() {
-  scale = devicePixelRatio;
-  app.zigui_resize(canvas.clientWidth, canvas.clientHeight, scale);
-}
-
-function frame() {
-  if (scale !== devicePixelRatio) resize();
-  app.zigui_frame();
-  output.textContent = `${app.prims_drawn()} primitives`;
-  requestAnimationFrame(frame);
-}
-
-resize();
 if (!app.start()) throw new Error("the app did not start");
-new ResizeObserver(resize).observe(canvas);
-requestAnimationFrame(frame);

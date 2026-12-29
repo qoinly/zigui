@@ -7,7 +7,7 @@ pub fn build(b: *std.Build) void {
     const zigui = b.dependency("zigui", .{
         .target = target,
         .optimize = optimize,
-    }).module("zigui");
+    });
 
     const exe = b.addExecutable(.{
         .name = "app",
@@ -16,7 +16,7 @@ pub fn build(b: *std.Build) void {
             .target = target,
             .optimize = optimize,
             .strip = optimize != .debug,
-            .imports = &.{.{ .name = "zigui", .module = zigui }},
+            .imports = &.{.{ .name = "zigui", .module = zigui.module("zigui") }},
         }),
     });
     exe.entry = .disabled;
@@ -25,6 +25,8 @@ pub fn build(b: *std.Build) void {
         .dest_dir = .{ .override = .{ .custom = "web" } },
     });
     b.getInstallStep().dependOn(&install.step);
+    const host = b.addInstallFile(zigui.path("src/platform/web/host.js"), "web/zigui.js");
+    b.getInstallStep().dependOn(&host.step);
     b.installDirectory(.{
         .source_dir = b.path("web"),
         .install_dir = .{ .custom = "web" },

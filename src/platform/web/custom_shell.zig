@@ -19,7 +19,7 @@ pub const CAPTION_CLUSTER_W: f32 = 0;
 
 pub const Error = error{CanvasInUse};
 
-const Surface = struct {
+pub const Surface = struct {
     width: f32 = 0,
     height: f32 = 0,
     scale: f32 = 1,

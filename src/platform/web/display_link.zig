@@ -5,7 +5,7 @@ pub const CGDirectDisplayID = u32;
 
 pub const Error = error{};
 
-// The host drives one canvas, so there is one link: the window that started last.
+// The host drives one canvas, so there is one link.
 var g_running: ?DisplayLink = null;
 
 pub fn get_main_display_id() CGDirectDisplayID {

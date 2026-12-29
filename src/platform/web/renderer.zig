@@ -1,10 +1,24 @@
 const std = @import("std");
 const primitives = @import("../../primitives.zig");
 const layers = @import("../../render/layers.zig");
+const host = @import("host.zig");
+const Surface = @import("custom_shell.zig").Surface;
 
 const Primitive = primitives.Primitive;
 const MonochromeSprite = primitives.MonochromeSprite;
 const PolychromeSprite = primitives.PolychromeSprite;
+const Quad = primitives.Quad;
+
+const QUAD_CEIL: usize = 1 << 18; // 32 MiB of quads
+const QUAD_CHUNK: usize = 128;
+const QUAD_WGSL = @embedFile("shaders/quad.wgsl");
+
+comptime {
+    std.debug.assert(@sizeOf(Quad) == 128);
+}
+
+// Prims are a tagged union, so quads are packed here before the host copies them out.
+var g_quad_chunk: [QUAD_CHUNK]Quad = undefined;
 
 pub const max_frames_in_flight: u32 = 1;
 
@@ -22,11 +36,11 @@ pub const Renderer = struct {
     surface: *anyopaque,
     dirty: bool = true,
     layer_marks: []const layers.Mark = &.{},
-    prims_drawn: u32 = 0,
 
     pub const Error = error{};
 
     pub fn init(surface: *anyopaque) Error!Renderer {
+        host.create_quad_pipeline(QUAD_WGSL.ptr, QUAD_WGSL.len);
         return .{ .surface = surface };
     }
 
@@ -74,7 +88,7 @@ pub const Renderer = struct {
 
     pub fn draw_frame(
         self: *Renderer,
-        _: ClearColor,
+        clear: ClearColor,
         prims: []const Primitive,
         _: []const MonochromeSprite,
         _: ?*anyopaque,
@@ -83,8 +97,46 @@ pub const Renderer = struct {
     ) void {
         if (!self.dirty) return;
         std.debug.assert(self.layer_marks.len <= layers.MAX);
-        self.prims_drawn = @intCast(prims.len);
+        const surface: *const Surface = @ptrCast(@alignCast(self.surface));
+        const quads = @min(count_quads(prims), QUAD_CEIL);
+        const rgba = clear.rgba;
+        host.begin_frame(
+            rgba[0],
+            rgba[1],
+            rgba[2],
+            surface.width,
+            surface.height,
+            surface.scale,
+            @intCast(quads),
+        );
+        draw_quads(prims, quads);
+        host.end_frame();
         self.dirty = false;
+    }
+
+    fn count_quads(prims: []const Primitive) usize {
+        var count: usize = 0;
+        for (prims) |prim| count += @intFromBool(prim == .quad);
+        std.debug.assert(count <= prims.len);
+        return count;
+    }
+
+    fn draw_quads(prims: []const Primitive, quads_max: usize) void {
+        std.debug.assert(quads_max <= prims.len);
+        var drawn: usize = 0;
+        var held: usize = 0;
+        for (prims) |prim| {
+            if (prim != .quad) continue;
+            if (drawn + held == quads_max) break;
+            g_quad_chunk[held] = prim.quad;
+            held += 1;
+            if (held < QUAD_CHUNK) continue;
+            host.draw_quads(@ptrCast(&g_quad_chunk), QUAD_CHUNK);
+            drawn += held;
+            held = 0;
+        }
+        if (held > 0) host.draw_quads(@ptrCast(&g_quad_chunk), @intCast(held));
+        std.debug.assert(drawn + held == quads_max);
     }
 
     pub fn draw_frame_modal(
