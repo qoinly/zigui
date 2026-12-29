@@ -126,6 +126,7 @@ pub fn submit(
         }
     };
     task.status.store(@backingInt(Status.queued), .release);
+    if (comptime builtin.single_threaded) return Thunk.run(@ptrCast(task));
 
     // Claim an in-flight slot; over the cap or on a spawn failure, run inline so the
     // job is never dropped (it just costs the calling thread this once).
@@ -160,6 +161,7 @@ pub fn nudge() void {
 // Wait for in-flight jobs to finish. Desktop App.deinit calls this before tearing
 // down state a detached job might still write; Android leaves it to process teardown.
 pub fn drain() void {
+    if (comptime builtin.single_threaded) return;
     var spins: usize = 0;
     while (g_inflight.load(.acquire) > 0) : (spins += 1) {
         std.debug.assert(spins < 1 << 40); // a job that never returns is a caller bug
