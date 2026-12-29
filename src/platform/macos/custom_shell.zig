@@ -1601,11 +1601,46 @@ pub fn set_field_intercept(on: bool) void {
 // YES to swallow the key so the single-line editor does not act on it (the app does).
 fn field_do_command_imp(_: Id, _: Sel, control: Id, _: Id, command: Sel) callconv(.c) bool {
     std.debug.assert(@intFromPtr(command) != 0);
-    const taken = field_command(command);
+    const dropped = command == objc.sel("noop:");
+    const taken = field_command(command) or (dropped and forward_shortcut(control));
     // The app reads the key on its next frame, and a focused field does not redraw every
     // frame: wake its window now, or the key waits for the backstop and a fast repeat is lost.
     if (taken) wake_field_window(control);
     return taken;
+}
+
+// A Cmd or Ctrl key the field editor has no use for comes here as noop: and stops, where the
+// canvas would have taken it as a shortcut (Cmd+Enter to send). Hand it to the canvas.
+fn forward_shortcut(control: Id) bool {
+    std.debug.assert(@intFromPtr(control) != 0);
+    const NSApp = objc.get_class("NSApplication") orelse return false;
+    const app = objc.msg_send(Id, NSApp, "sharedApplication", .{});
+    const event = objc.msg_send(?Id, app, "currentEvent", .{}) orelse return false;
+    const canvas = objc.msg_send(?Id, control, "superview", .{}) orelse return false;
+    // An input method can send its noop: after the key that caused it; the event then is another.
+    if (objc.msg_send(?Id, control, "currentEditor", .{})) |ed| {
+        if (objc.msg_send(objc.BOOL, ed, "hasMarkedText", .{}) != objc.NO) return false;
+    }
+    std.debug.assert(@intFromPtr(canvas) != @intFromPtr(control));
+    return forward_shortcut_event(canvas, event);
+}
+
+const NS_EVENT_KEY_DOWN: NSUInteger = 10;
+
+fn forward_shortcut_event(canvas: Id, event: Id) bool {
+    std.debug.assert(@intFromPtr(canvas) != 0);
+    std.debug.assert(@intFromPtr(event) != 0);
+    const kind = objc.msg_send(NSUInteger, event, "type", .{});
+    const flags: NSUInteger = objc.msg_send(NSUInteger, event, "modifierFlags", .{});
+    if (!is_shortcut(kind, flags)) return false;
+    custom_body_key_down_imp(canvas, objc.sel("keyDown:"), event);
+    return true;
+}
+
+fn is_shortcut(kind: NSUInteger, flags: NSUInteger) bool {
+    std.debug.assert(kind < 64);
+    std.debug.assert(MOD_COMMAND & MOD_CONTROL == 0);
+    return kind == NS_EVENT_KEY_DOWN and flags & (MOD_COMMAND | MOD_CONTROL) != 0;
 }
 
 fn field_command(command: Sel) bool {
@@ -2391,6 +2426,14 @@ test "the canvas will not take first responder from the field it hosts" {
     g_field_owner = view;
     try std.testing.expect(!accepts_first_responder_imp(view, s));
     try std.testing.expect(accepts_first_responder_imp(other, s)); // another window's canvas
+}
+
+test "only a cmd or ctrl key down counts as a shortcut to forward" {
+    try std.testing.expect(is_shortcut(NS_EVENT_KEY_DOWN, MOD_COMMAND));
+    try std.testing.expect(is_shortcut(NS_EVENT_KEY_DOWN, MOD_CONTROL | MOD_SHIFT));
+    try std.testing.expect(!is_shortcut(NS_EVENT_KEY_DOWN, 0));
+    try std.testing.expect(!is_shortcut(NS_EVENT_KEY_DOWN, MOD_OPTION | MOD_SHIFT));
+    try std.testing.expect(!is_shortcut(NS_EVENT_KEY_DOWN + 1, MOD_COMMAND)); // a key up
 }
 
 test "the field editor is built on TextKit 1" {
