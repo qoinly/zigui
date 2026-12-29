@@ -25,7 +25,8 @@ const is_mac = builtin.os.tag == .macos;
 // Typing arrives from the soft keyboard, raised while focused.
 const touch_input = builtin.abi.isAndroid() or builtin.os.tag == .ios;
 // Only Android reports a release velocity (custom_shell's touch samples); iOS text stops dead.
-const coasts = builtin.abi.isAndroid();
+// A test drives the coast on any host.
+const coasts = builtin.abi.isAndroid() or builtin.is_test;
 pub const Quad = primitives.Quad;
 pub const SizeF = @import("../geometry.zig").SizeF;
 const BoundsF = @import("../geometry.zig").BoundsF;
@@ -2338,6 +2339,7 @@ fn apply_scroll(st: *TextAreaState, opts: TextAreaOptions, g: Geom, caret_moved:
         if (top < st.scroll_y) st.scroll_y = top;
         if (top + g.line_h > st.scroll_y + shown) st.scroll_y = top + g.line_h - shown;
         st.scroll_to_caret = false;
+        st.coast.active = false; // else its next step takes the caret out of view again
     }
     st.scroll_y = std.math.clamp(st.scroll_y, 0, max_scroll);
 }
@@ -3593,6 +3595,107 @@ test "a pick takes the char under the pointer, even on the right half of a one-d
     try std.testing.expectEqual(one + 1, char_under(&st, 1, col * 10 + 12)); // the comma
     // Past the end of a row: its last char, not the next row's first.
     try std.testing.expectEqual(one + 1, char_under(&st, 1, 500));
+}
+
+// 100 rows of 10 points, 10 of them in view, coasting down from the start.
+const CoastCase = struct {
+    bytes: [256]u8 = @splat('\n'),
+    paint: custom_paint.PaintContext = undefined,
+    st: TextAreaState = undefined,
+
+    fn start(self: *CoastCase) void {
+        self.st = .{
+            .buf = .{ .bytes = &self.bytes, .len = 99 },
+            .alloc = std.testing.allocator,
+            .coast = fling.start(0, 3000, 1),
+        };
+        rebuild_line_index(&self.st);
+        rebuild_vis_index(&self.st, 0, true);
+        self.paint.wheel_dy = 0;
+        self.paint.kbd_top_y = 1e9;
+        self.paint.kbd_riders_last = 0;
+        self.paint.mouse_inside = false;
+        self.paint.touch_seq = 1;
+        self.paint.caught = 0;
+        self.paint.now_s = 1;
+    }
+
+    fn caret_shows_after_frame(self: *CoastCase, caret_moved: bool) bool {
+        const st = &self.st;
+        self.paint.now_s += 1.0 / 60.0;
+        const g: Geom = .{
+            .x = 0,
+            .y = 0,
+            .w = 100,
+            .h = 100,
+            .text_x = 0,
+            .text_y = 0,
+            .line_h = 10,
+            .view_h = 100,
+        };
+        const opts: TextAreaOptions = .{
+            .state = st,
+            .paint = &self.paint,
+            .theme = undefined,
+        };
+        if (st.buf.edit_seq != st.index_seq) rebuild_line_index(st);
+        rebuild_vis_index(st, 0, true);
+        apply_scroll(st, opts, g, caret_moved);
+        const top = @as(f32, @floatFromInt(vis_row_of_offset(st, st.caret))) * g.line_h;
+        return top >= st.scroll_y and top + g.line_h <= st.scroll_y + g.view_h;
+    }
+};
+
+test "a key that moves the caret ends the coast, and the caret's row stays in view" {
+    var c: CoastCase = .{};
+    c.start();
+    defer c.st.deinit();
+    for (0..12) |_| _ = c.caret_shows_after_frame(false);
+    try std.testing.expect(c.st.scroll_y > 100);
+    try std.testing.expect(apply_key(&c.st, .{ .code = .char, .ch = 'a' }, false, false, .{}));
+    try std.testing.expect(c.caret_shows_after_frame(true));
+    try std.testing.expect(!c.st.coast.active);
+    const held = c.st.scroll_y;
+    for (0..5) |_| try std.testing.expect(c.caret_shows_after_frame(false));
+    try std.testing.expectEqual(held, c.st.scroll_y);
+}
+
+test "going to an offset ends the coast" {
+    var c: CoastCase = .{};
+    c.start();
+    defer c.st.deinit();
+    for (0..5) |_| _ = c.caret_shows_after_frame(false);
+    c.st.goto(90);
+    for (0..5) |_| try std.testing.expect(c.caret_shows_after_frame(false));
+    try std.testing.expect(!c.st.coast.active);
+}
+
+test "a key in the frame of the release leaves no coast behind" {
+    var c: CoastCase = .{};
+    c.start();
+    defer c.st.deinit();
+    c.st.coast = .{};
+    c.st.scroll_y = 200;
+    c.st.drag_touch = 1;
+    c.paint.touch_owner = @intFromPtr(&c.st);
+    c.paint.release_seq = 1;
+    c.paint.release_v = .{ 0, -3000 };
+    try std.testing.expect(c.caret_shows_after_frame(true));
+    try std.testing.expect(!c.st.coast.active);
+    try std.testing.expectEqual(1, c.st.coast_touch);
+}
+
+test "text that grows under a coast leaves it running" {
+    var c: CoastCase = .{};
+    c.start();
+    defer c.st.deinit();
+    for (0..12) |_| {
+        const before = c.st.scroll_y;
+        _ = c.st.buf.insert_bytes(c.st.buf.len, "\n");
+        _ = c.caret_shows_after_frame(false);
+        try std.testing.expect(c.st.scroll_y > before);
+        try std.testing.expect(c.st.coast.active);
+    }
 }
 
 test "a coast stops for a press after its release, not for the press that set it off" {
