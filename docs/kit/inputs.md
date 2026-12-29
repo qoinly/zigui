@@ -243,6 +243,7 @@ fn view(f: *zigui.Frame, app: *App) *zigui.Node {
 | `bordered` | `bool` | `true` | draw the box border; `false` for a bare embedded pane |
 | `line_numbers` | `bool` | `false` | a logical-line gutter |
 | `code_edits` | `bool` | `false` | bracket match + auto-close/indent + Tab/Shift-Tab indent (see below) |
+| `comments` | `CommentSyntax` | `.{}` | line and block comment markers for the comment toggles (needs `code_edits`) |
 | `folding` | `bool` | `false` | fold chevrons for multi-line `{...}` / `[...]` (needs `line_numbers`) |
 | `match_ranges` | `[]const [2]u32` | `&.{}` | find-highlight bands (byte ranges) |
 | `active_match` | `i32` | `-1` | index into `match_ranges` drawn brighter (the current hit) |
@@ -335,6 +336,20 @@ auto-indent, and Tab / Shift-Tab to indent or dedent. Add `line_numbers` for a
 gutter and `folding` to collapse multi-line `{...}` / `[...]` blocks. Word and
 document caret jumps work regardless (Cmd/Option+arrow on macOS, Ctrl+arrow /
 Ctrl+Home/End elsewhere).
+
+Give `comments` the language's markers to turn on the comment toggles. Cmd+/ (Ctrl+/ on
+Windows and Linux) comments out every non-blank line the selection touches, at the
+shallowest indent among them, and takes the marker back off when all of them already have
+it. Cmd+Option+/ (Ctrl+Alt+/ on Linux, Ctrl+Shift+/ on Windows, where Ctrl+Alt is AltGr)
+wraps the selection in a block comment, unwraps one, or opens an empty block at the caret.
+Each toggle, like Tab over many lines, is one undo step that stores only what each line
+lost and gained (a few bytes a line, so some 450 lines fit; past that the edit stands but,
+as with a very large paste, can't be undone), and a buffer too full for all of it is left
+as it was.
+
+```zig
+.comments = .{ .line = "//", .block_open = "/*", .block_close = "*/" },
+```
 
 With a mouse, a double press selects a word and a triple press the line, and a drag that
 follows grows the selection from it. In a code editor a double press inside a `"..."`

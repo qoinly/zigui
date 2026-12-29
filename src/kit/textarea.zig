@@ -59,6 +59,9 @@ const UndoOp = struct {
     rem_len: u32,
     ins_at: u32,
     ins_len: u32,
+    // > 0: a batch of that many line edits, stored as records in [rem_at, rem_at + rem_len)
+    // (see record_lines), so a toggle over many lines costs a few bytes a line, not the span.
+    lines: u32 = 0,
 };
 
 // One byte range drawn in a colour/weight. Caller passes spans sorted by `start`
@@ -388,6 +391,12 @@ pub const SpanFn = *const fn (
     to: usize,
 ) []const TextSpan;
 
+pub const CommentSyntax = struct {
+    line: []const u8 = "",
+    block_open: []const u8 = "",
+    block_close: []const u8 = "",
+};
+
 pub const TextAreaOptions = struct {
     state: *TextAreaState,
     spans: []const TextSpan = &.{}, // sorted by start, non-overlapping; empty = plain
@@ -416,6 +425,9 @@ pub const TextAreaOptions = struct {
     // quotes, pair backspace, Enter auto-indent, Tab/Shift+Tab indent-dedent. Off =
     // a plain text field (Tab inserts a tab, Enter a bare newline).
     code_edits: bool = false,
+    // The language's comment markers, for the comment toggles (see comment_key and the docs).
+    // Empty = no toggle.
+    comments: CommentSyntax = .{},
     // Code folding: a fold chevron in the gutter for every multi-line {...} / [...] region; a click
     // collapses it to its header line. Requires line_numbers. Off = no fold column, no skipping.
     folding: bool = false,
@@ -1344,6 +1356,100 @@ fn undo_evict_oldest(st: *TextAreaState) void {
     st.undo_arena_len -= freed;
 }
 
+// Room for a new op of `need` bytes: drops the redo tail, then the oldest ops. False (with the
+// history cleared) when it can't fit at all.
+fn undo_reserve(st: *TextAreaState, need: usize) bool {
+    st.undo_total = st.undo_count; // drop redo tail
+    st.undo_arena_len = undo_high_water(st); // reclaim redo bytes
+    if (need > UNDO_ARENA) {
+        undo_clear(st);
+        return false;
+    }
+    while (st.undo_count == UNDO_MAX_OPS or st.undo_arena_len + need > UNDO_ARENA) {
+        if (st.undo_count == 0) {
+            // nothing left to evict; need <= UNDO_ARENA (checked above) so the empty state fits
+            undo_clear(st);
+            break;
+        }
+        undo_evict_oldest(st);
+    }
+    std.debug.assert(st.undo_arena_len + need <= UNDO_ARENA);
+    return true;
+}
+
+// One record per line edit, in order: pos (u32, little-endian), removed len (u8),
+// inserted len (u8), then the removed and the inserted bytes. Read before the edits are applied.
+const LINE_RECORD_HEAD = 6;
+
+fn record_lines(st: *TextAreaState, edits: []const LineEdit) void {
+    std.debug.assert(edits.len > 0);
+    var need: usize = 0;
+    var grows = false;
+    var shrinks = false;
+    for (edits) |e| {
+        need += LINE_RECORD_HEAD + e.removed + e.added.len;
+        grows = grows or e.added.len > e.removed;
+        shrinks = shrinks or e.added.len < e.removed;
+    }
+    // replay_lines never checks an insert: a batch that only grows or only shrinks fits
+    // partway through whenever it fits whole, in both directions.
+    std.debug.assert(!(grows and shrinks));
+    if (!undo_reserve(st, need)) return;
+    const at = st.undo_arena_len;
+    var w = at;
+    for (edits) |e| {
+        std.debug.assert(e.removed <= 255 and e.added.len <= 255);
+        std.mem.writeInt(u32, st.undo_arena[w..][0..4], @intCast(e.at), .little);
+        st.undo_arena[w + 4] = @intCast(e.removed);
+        st.undo_arena[w + 5] = @intCast(e.added.len);
+        w += LINE_RECORD_HEAD;
+        @memcpy(st.undo_arena[w..][0..e.removed], st.buf.slice()[e.at..][0..e.removed]);
+        w += e.removed;
+        @memcpy(st.undo_arena[w..][0..e.added.len], e.added);
+        w += e.added.len;
+    }
+    std.debug.assert(w - at == need);
+    st.undo_arena_len = w;
+    st.undo_ops[st.undo_count] = .{
+        .pos = @intCast(edits[0].at),
+        .rem_at = @intCast(at),
+        .rem_len = @intCast(need),
+        .ins_at = @intCast(w),
+        .ins_len = 0,
+        .lines = @intCast(edits.len),
+    };
+    st.undo_count += 1;
+    st.undo_total = st.undo_count;
+}
+
+// Replays a batch op's records front to back, in ascending order. Going forward, each edit
+// shifts what follows it, so `delta` (what the earlier records grew the text by) moves each
+// position to where it is now. Going back, the records before one are already undone, so its
+// stored position is right as it is. Undo swaps the two halves of every record.
+fn replay_lines(st: *TextAreaState, op: UndoOp, forward: bool) void {
+    std.debug.assert(op.lines > 0);
+    var r: usize = op.rem_at;
+    var delta: isize = 0;
+    var first: usize = 0;
+    for (0..op.lines) |k| {
+        const pos0 = std.mem.readInt(u32, st.undo_arena[r..][0..4], .little);
+        const rl: usize = st.undo_arena[r + 4];
+        const il: usize = st.undo_arena[r + 5];
+        const removed = st.undo_arena[r + LINE_RECORD_HEAD ..][0..rl];
+        const inserted = st.undo_arena[r + LINE_RECORD_HEAD + rl ..][0..il];
+        const pos: usize = @intCast(@as(isize, pos0) + delta);
+        const take = if (forward) rl else il;
+        const put = if (forward) inserted else removed;
+        if (take > 0) st.buf.delete_range(pos, pos + take);
+        if (put.len > 0) _ = st.buf.insert_bytes(pos, put);
+        if (forward) delta += @as(isize, @intCast(put.len)) - @as(isize, @intCast(take));
+        if (k == 0) first = pos;
+        r += LINE_RECORD_HEAD + rl + il;
+    }
+    std.debug.assert(r == op.rem_at + op.rem_len);
+    st.caret = first;
+}
+
 // Record one splice. coalesce lets a single typed char extend the top op so a
 // run of typing is one undo step. A new op discards the redo tail; eviction
 // drops oldest groups when the rings fill; an edit too big to store clears the
@@ -1367,21 +1473,7 @@ fn record_splice(
             return;
         }
     }
-    st.undo_total = st.undo_count; // drop redo tail
-    st.undo_arena_len = undo_high_water(st); // reclaim redo bytes
-    const need = removed.len + inserted.len;
-    if (need > UNDO_ARENA) {
-        undo_clear(st);
-        return;
-    }
-    while (st.undo_count == UNDO_MAX_OPS or st.undo_arena_len + need > UNDO_ARENA) {
-        if (st.undo_count == 0) {
-            // nothing left to evict; need <= UNDO_ARENA (checked above) so the empty state fits
-            undo_clear(st);
-            break;
-        }
-        undo_evict_oldest(st);
-    }
+    if (!undo_reserve(st, removed.len + inserted.len)) return;
     const rem_at: u32 = @intCast(st.undo_arena_len);
     @memcpy(st.undo_arena[st.undo_arena_len..][0..removed.len], removed);
     st.undo_arena_len += removed.len;
@@ -1429,11 +1521,28 @@ fn edit_replace(st: *TextAreaState, a: usize, b: usize, text: []const u8, coales
     return true;
 }
 
+// The tail of an undo (taken = true) or a redo of a batch op.
+fn undo_done(st: *TextAreaState, taken: bool) bool {
+    std.debug.assert(if (taken) st.undo_count > 0 else st.undo_count < st.undo_total);
+    if (taken) st.undo_count -= 1 else st.undo_count += 1;
+    std.debug.assert(st.caret <= st.buf.len);
+    st.sel_anchor = null;
+    st.undo_coalesce = false;
+    rebuild_line_index(st);
+    rebuild_vis_index(st, st.vis_cols, st.folding_on);
+    refresh_goal(st);
+    return true;
+}
+
 // Reverse the top op: delete its inserted run, restore its removed bytes. The op
 // moves to the redo region.
 fn undo(st: *TextAreaState) bool {
     if (st.undo_count == 0) return false;
     const op = st.undo_ops[st.undo_count - 1];
+    if (op.lines > 0) {
+        replay_lines(st, op, false);
+        return undo_done(st, true);
+    }
     if (op.ins_len > 0) st.buf.delete_range(op.pos, op.pos + op.ins_len);
     if (op.rem_len > 0) _ = st.buf.insert_bytes(op.pos, st.undo_arena[op.rem_at..][0..op.rem_len]);
     st.undo_count -= 1;
@@ -1449,6 +1558,10 @@ fn undo(st: *TextAreaState) bool {
 fn redo(st: *TextAreaState) bool {
     if (st.undo_count >= st.undo_total) return false;
     const op = st.undo_ops[st.undo_count];
+    if (op.lines > 0) {
+        replay_lines(st, op, true);
+        return undo_done(st, false);
+    }
     if (op.rem_len > 0) st.buf.delete_range(op.pos, op.pos + op.rem_len);
     if (op.ins_len > 0) _ = st.buf.insert_bytes(op.pos, st.undo_arena[op.ins_at..][0..op.ins_len]);
     st.undo_count += 1;
@@ -1730,62 +1843,258 @@ fn code_tab(st: *TextAreaState, shift: bool) bool {
     return edit_at_selection(st, INDENT, false);
 }
 
-// Indent (or dedent) every line touched by [a,b]. Splices tail-first so the line
-// starts gathered from the pre-edit buffer stay valid. Restores a block selection
-// when the caller had one, so a repeated Tab keeps working.
-fn block_indent(st: *TextAreaState, a: usize, b: usize, dedent: bool, had_sel: bool) bool {
-    const BLOCK_MAX = 1024;
-    var starts: [BLOCK_MAX]u32 = undefined;
-    var n: usize = 0;
-    {
-        const buf = st.buf.slice();
-        const stop = if (b > a) b - 1 else b;
-        var i = line_start_of(buf, a);
-        while (i <= stop and n < BLOCK_MAX) {
-            starts[n] = @intCast(i);
-            n += 1;
-            const nl = std.mem.indexOfScalarPos(u8, buf, i, '\n') orelse break;
-            i = nl + 1;
-        }
+// One change to a run of lines: `removed` bytes at `at` give way to `added`.
+const LineEdit = struct { at: usize, removed: usize, added: []const u8 };
+
+// The line edits, in order, as one change: one undo step that stores only what each line lost
+// and gained, and a buffer too full for all of it is left as it was.
+fn edit_lines(st: *TextAreaState, edits: []const LineEdit) bool {
+    std.debug.assert(edits.len > 0);
+    var removed: usize = 0;
+    var added: usize = 0;
+    var prev_end: usize = 0;
+    for (edits) |e| {
+        std.debug.assert(e.at >= prev_end and e.at + e.removed <= st.buf.len);
+        prev_end = e.at + e.removed;
+        removed += e.removed;
+        added += e.added.len;
     }
-    if (n == 0) return false;
-    var changed = false;
-    var k = n;
-    while (k > 0) {
-        k -= 1;
-        const pos: usize = starts[k];
-        if (dedent) {
-            const cur = st.buf.slice();
-            if (pos >= cur.len) continue;
-            var rm: usize = 0;
-            if (cur[pos] == '\t') rm = 1 else while (rm < INDENT.len and pos + rm < cur.len and cur[pos + rm] == ' ') : (rm += 1) {}
-            if (rm > 0 and edit_replace(st, pos, pos + rm, "", false)) changed = true;
-        } else {
-            if (edit_replace(st, pos, pos, INDENT, false)) changed = true;
-        }
+    if (st.buf.len - removed + added > st.buf.bytes.len) {
+        st.full = true;
+        return false;
     }
-    if (had_sel) {
-        const cur = st.buf.slice();
-        var p: usize = starts[0]; // unmoved: no edit landed before it
-        var left = n;
-        while (left > 1) : (left -= 1) {
-            const nl = std.mem.indexOfScalarPos(u8, cur, p, '\n') orelse break;
-            p = nl + 1;
-        }
-        var e = p;
-        while (e < cur.len and cur[e] != '\n') e += 1;
-        st.sel_anchor = starts[0];
-        st.caret = e;
-        refresh_goal(st);
+    st.full = false;
+    const before = st.buf.len;
+    record_lines(st, edits);
+    var delta: isize = 0;
+    for (edits) |e| {
+        const pos: usize = @intCast(@as(isize, @intCast(e.at)) + delta);
+        if (e.removed > 0) st.buf.delete_range(pos, pos + e.removed);
+        if (e.added.len > 0) _ = st.buf.insert_bytes(pos, e.added);
+        delta += @as(isize, @intCast(e.added.len)) - @as(isize, @intCast(e.removed));
     }
-    return changed;
+    std.debug.assert(@as(isize, @intCast(st.buf.len)) == @as(isize, @intCast(before)) + delta);
+    st.undo_coalesce = false;
+    rebuild_line_index(st);
+    rebuild_vis_index(st, st.vis_cols, st.folding_on);
+    return true;
 }
 
-fn apply_key(st: *TextAreaState, ev: custom_shell.KeyEvent, read_only: bool, code: bool) bool {
+// Where `off` lands once `edits` are applied. An offset inside a removed run snaps to its
+// start; one sitting exactly where text goes in moves past it only when `push` is set, so a
+// lone caret follows its line's text while a selection's edge keeps the new marker inside.
+fn map_offset(off: usize, edits: []const LineEdit, push: bool) usize {
+    var delta: isize = 0;
+    for (edits) |e| {
+        std.debug.assert(e.removed == 0 or e.added.len == 0);
+        if (off < e.at or (off == e.at and !push and e.removed == 0)) break;
+        if (e.removed > 0 and off < e.at + e.removed) {
+            return @intCast(@as(isize, @intCast(e.at)) + delta);
+        }
+        delta += @as(isize, @intCast(e.added.len)) - @as(isize, @intCast(e.removed));
+    }
+    const at: isize = @as(isize, @intCast(off)) + delta;
+    std.debug.assert(at >= 0);
+    return @intCast(at);
+}
+
+// The lines a selection [a, b) touches: from a's line start to the end of b's line, leaving out
+// a line the selection only reaches the start of.
+fn touched_lines(buf: []const u8, a: usize, b: usize) [2]usize {
+    std.debug.assert(a <= b and b <= buf.len);
+    const lo = line_start_of(buf, a);
+    const last = if (b > a and buf[b - 1] == '\n') b - 1 else b;
+    const hi = std.mem.indexOfScalarPos(u8, buf, last, '\n') orelse buf.len;
+    std.debug.assert(lo <= hi);
+    return .{ lo, hi };
+}
+
+// The end of a line's text, before its \n and any \r, so CRLF text reads like LF text.
+fn line_text_end(buf: []const u8, from: usize, hi: usize) usize {
+    std.debug.assert(from <= hi and hi <= buf.len);
+    var end = std.mem.indexOfScalarPos(u8, buf[0..hi], from, '\n') orelse hi;
+    if (end > from and buf[end - 1] == '\r') end -= 1;
+    std.debug.assert(end >= from and end <= hi);
+    return end;
+}
+
+// Indent (or dedent) every line touched by [a,b]. Restores a block selection when the caller
+// had one, so a repeated Tab keeps working.
+fn block_indent(st: *TextAreaState, a: usize, b: usize, dedent: bool, had_sel: bool) bool {
+    const buf = st.buf.slice();
+    const span = touched_lines(buf, a, b);
+    var edits: std.ArrayList(LineEdit) = .empty;
+    defer edits.deinit(st.alloc);
+    var i = span[0];
+    while (i <= span[1]) {
+        std.debug.assert(i <= buf.len);
+        if (dedent) {
+            var rm: usize = 0;
+            if (i < span[1] and buf[i] == '\t') {
+                rm = 1;
+            } else {
+                while (rm < INDENT.len and i + rm < span[1] and buf[i + rm] == ' ') rm += 1;
+            }
+            if (rm > 0) {
+                const e: LineEdit = .{ .at = i, .removed = rm, .added = "" };
+                edits.append(st.alloc, e) catch return false;
+            }
+        } else {
+            edits.append(st.alloc, .{ .at = i, .removed = 0, .added = INDENT }) catch return false;
+        }
+        const nl = std.mem.indexOfScalarPos(u8, buf[0..span[1]], i, '\n') orelse break;
+        i = nl + 1;
+    }
+    if (edits.items.len == 0) return false;
+    std.debug.assert(edits.items.len <= span[1] - span[0] + 1);
+    const hi_after = map_offset(span[1], edits.items, true);
+    const lone_caret = if (had_sel) 0 else map_offset(st.caret, edits.items, true);
+    if (!edit_lines(st, edits.items)) return false;
+    if (had_sel) {
+        st.sel_anchor = span[0];
+        st.caret = hi_after;
+    } else {
+        st.caret = lone_caret;
+        st.sel_anchor = null;
+    }
+    refresh_goal(st);
+    return true;
+}
+
+// Comments out every non-blank line touched by the selection (or the caret's line) at the
+// shallowest indent among them, so the block keeps its shape; when every one already starts
+// with the marker, takes it (and the space after it) back off.
+fn toggle_line_comment(st: *TextAreaState, marker: []const u8) bool {
+    if (marker.len == 0 or marker.len > 16) return false;
+    const buf = st.buf.slice();
+    const sel = sel_range(st);
+    const span = touched_lines(buf, if (sel) |r| r.a else st.caret, if (sel) |r| r.b else st.caret);
+    var firsts: std.ArrayList(usize) = .empty;
+    defer firsts.deinit(st.alloc);
+    var all_marked = true;
+    var depth: usize = std.math.maxInt(usize);
+    var i = span[0];
+    while (i <= span[1]) {
+        const end = line_text_end(buf, i, span[1]);
+        var t = i;
+        while (t < end and (buf[t] == ' ' or buf[t] == '\t')) t += 1;
+        if (t < end) {
+            firsts.append(st.alloc, t) catch return false;
+            depth = @min(depth, t - i);
+            if (!std.mem.startsWith(u8, buf[t..end], marker)) all_marked = false;
+        }
+        const nl = std.mem.indexOfScalarPos(u8, buf[0..span[1]], i, '\n') orelse break;
+        i = nl + 1;
+    }
+    if (firsts.items.len == 0) return false;
+    std.debug.assert(depth <= span[1] - span[0]);
+    var insert_buf: [17]u8 = undefined;
+    @memcpy(insert_buf[0..marker.len], marker);
+    insert_buf[marker.len] = ' ';
+    const insert = insert_buf[0 .. marker.len + 1];
+    var edits: std.ArrayList(LineEdit) = .empty;
+    defer edits.deinit(st.alloc);
+    for (firsts.items) |t| {
+        const e: LineEdit = if (all_marked) blk: {
+            var len = marker.len;
+            if (t + len < span[1] and buf[t + len] == ' ') len += 1;
+            break :blk .{ .at = t, .removed = len, .added = "" };
+        } else .{ .at = line_start_of(buf, t) + depth, .removed = 0, .added = insert };
+        edits.append(st.alloc, e) catch return false;
+    }
+    std.debug.assert(edits.items.len == firsts.items.len);
+    const lone = sel == null;
+    const caret = map_offset(st.caret, edits.items, lone);
+    const anchor: ?usize = if (st.sel_anchor) |an| map_offset(an, edits.items, lone) else null;
+    if (!edit_lines(st, edits.items)) return false;
+    st.caret = caret;
+    st.sel_anchor = anchor;
+    refresh_goal(st);
+    return true;
+}
+
+// Wraps the selection in the block markers, or unwraps it when it is one block from end to end;
+// with no selection, opens an empty block with the caret inside.
+fn toggle_block_comment(st: *TextAreaState, c: CommentSyntax) bool {
+    const open = c.block_open;
+    const close = c.block_close;
+    if (open.len == 0 or close.len == 0 or open.len > 16 or close.len > 16) return false;
+    const sel = sel_range(st);
+    const a = if (sel) |r| r.a else st.caret;
+    const b = if (sel) |r| r.b else st.caret;
+    std.debug.assert(a <= b and b <= st.buf.len);
+    const text = st.buf.slice()[a..b];
+    const one_block = text.len >= open.len + close.len and std.mem.startsWith(u8, text, open) and
+        std.mem.indexOfPos(u8, text, open.len, close) == text.len - close.len;
+    const backwards = if (st.sel_anchor) |an| an > st.caret else false;
+    var new_end: usize = 0;
+    if (one_block) {
+        var lo = open.len;
+        var hi = text.len - close.len;
+        if (lo < hi and text[lo] == ' ') lo += 1;
+        if (hi > lo and text[hi - 1] == ' ') hi -= 1;
+        const inner = text[lo..hi];
+        const edits = [_]LineEdit{
+            .{ .at = a, .removed = lo, .added = "" },
+            .{ .at = a + hi, .removed = text.len - hi, .added = "" },
+        };
+        if (!edit_lines(st, &edits)) return false;
+        new_end = a + inner.len;
+    } else {
+        var open_sp: [17]u8 = undefined;
+        var sp_close: [17]u8 = undefined;
+        @memcpy(open_sp[0..open.len], open);
+        open_sp[open.len] = ' ';
+        sp_close[0] = ' ';
+        @memcpy(sp_close[1..][0..close.len], close);
+        const edits = [_]LineEdit{
+            .{ .at = a, .removed = 0, .added = open_sp[0 .. open.len + 1] },
+            .{ .at = b, .removed = 0, .added = sp_close[0 .. close.len + 1] },
+        };
+        if (!edit_lines(st, &edits)) return false;
+        new_end = b + open.len + close.len + 2;
+        if (sel == null) {
+            st.sel_anchor = null;
+            st.caret = a + open.len + 1;
+            refresh_goal(st);
+            return true;
+        }
+    }
+    std.debug.assert(new_end <= st.buf.len);
+    st.sel_anchor = if (backwards) new_end else a;
+    st.caret = if (backwards) a else new_end;
+    if (st.sel_anchor.? == st.caret) st.sel_anchor = null;
+    refresh_goal(st);
+    return true;
+}
+
+// Windows reports AltGr as Ctrl+Alt: a layout that types / with AltGr must not toggle, so
+// there Alt never does and Shift picks the block toggle instead.
+fn comment_key(ev: custom_shell.KeyEvent) ?enum { line, block } {
+    std.debug.assert(ev.code == .char);
+    if (ev.ch != '/' or !ev.mods.cmd or ev.mods.ctrl) return null;
+    if (builtin.os.tag == .windows) {
+        if (ev.mods.alt) return null;
+        return if (ev.mods.shift) .block else .line;
+    }
+    return if (ev.mods.alt) .block else .line;
+}
+
+fn apply_key(
+    st: *TextAreaState,
+    ev: custom_shell.KeyEvent,
+    read_only: bool,
+    code: bool,
+    comments: CommentSyntax,
+) bool {
     const bytes = st.buf.slice();
     if (ev.code != .char) st.undo_coalesce = false; // any non-typing key ends the typing run
     switch (ev.code) {
         .char => {
+            if (code and !read_only) if (comment_key(ev)) |k| return switch (k) {
+                .line => toggle_line_comment(st, comments.line),
+                .block => toggle_block_comment(st, comments),
+            };
             if (ev.mods.cmd and !ev.mods.ctrl and !ev.mods.alt) {
                 return apply_cmd_char(st, ev.ch, ev.mods, read_only);
             }
@@ -1932,7 +2241,7 @@ fn drain_keys(st: *TextAreaState, opts: TextAreaOptions) bool {
     for (p.keys()) |ev| {
         if (opts.completion) |c| if (c.open and completion_key(c, ev)) continue; // popup ate the nav key
         if (opts.snippet) |s| if (s.active and snippet_key(s, ev)) continue; // Tab/Esc drive the tabstops
-        if (apply_key(st, ev, opts.read_only, opts.code_edits)) changed = true;
+        if (apply_key(st, ev, opts.read_only, opts.code_edits, opts.comments)) changed = true;
         if (st.buf.edit_seq != st.index_seq) rebuild_line_index(st);
     }
     if (p.keys().len > 0) st.blink_phase_t0 = st.now_cached; // any key -> solid caret
@@ -3293,4 +3602,200 @@ test "a coast stops for a press after its release, not for the press that set it
     try std.testing.expect(coast_caught(self, 8, self, 7)); // a new press on it
     try std.testing.expect(!coast_caught(0x2000, 8, self, 7)); // a press on something else
     try std.testing.expect(!coast_caught(0, 8, self, 7));
+}
+
+const CMD_SLASH: custom_shell.KeyEvent = .{ .code = .char, .ch = '/', .mods = .{ .cmd = true } };
+const BLOCK_SLASH: custom_shell.KeyEvent = .{
+    .code = .char,
+    .ch = '/',
+    .mods = if (builtin.os.tag == .windows)
+        .{ .cmd = true, .shift = true }
+    else
+        .{ .cmd = true, .alt = true },
+};
+const C_STYLE: CommentSyntax = .{ .line = "//", .block_open = "/*", .block_close = "*/" };
+
+// `sel` is {anchor, caret}; equal ends mean a lone caret.
+fn comment_case(
+    text: []const u8,
+    sel: [2]usize,
+    ev: custom_shell.KeyEvent,
+    want: []const u8,
+    want_sel: [2]usize,
+) !void {
+    var bytes: [256]u8 = undefined;
+    var st: TextAreaState = .{
+        .buf = .{ .bytes = &bytes, .len = 0 },
+        .alloc = std.testing.allocator,
+    };
+    defer st.deinit();
+    _ = st.buf.insert_bytes(0, text);
+    st.sel_anchor = if (sel[0] == sel[1]) null else sel[0];
+    st.caret = sel[1];
+    _ = apply_key(&st, ev, false, true, C_STYLE);
+    try std.testing.expectEqualStrings(want, st.buf.slice());
+    try std.testing.expectEqual(want_sel[1], st.caret);
+    const anchor: ?usize = if (want_sel[0] == want_sel[1]) null else want_sel[0];
+    try std.testing.expectEqual(anchor, st.sel_anchor);
+}
+
+test "cmd+/ comments the touched lines at their shallowest indent, and takes it back off" {
+    try comment_case("{\n  \"a\": 1\n}", .{ 6, 6 }, CMD_SLASH, "{\n  // \"a\": 1\n}", .{ 9, 9 });
+    try comment_case("{\n  // \"a\": 1\n}", .{ 9, 9 }, CMD_SLASH, "{\n  \"a\": 1\n}", .{ 6, 6 });
+    // A blank line in the block is left alone, and the block keeps its shape.
+    try comment_case("  a\n\n    b\n", .{ 0, 10 }, CMD_SLASH, "  // a\n\n  //   b\n", .{ 0, 16 });
+    try comment_case("  // a\n\n  //   b\n", .{ 0, 16 }, CMD_SLASH, "  a\n\n    b\n", .{ 0, 10 });
+    // Mixed: one line not commented yet, so all of them get it.
+    try comment_case("// a\nb", .{ 0, 6 }, CMD_SLASH, "// // a\n// b", .{ 0, 12 });
+    // A selection ending at the start of a line leaves that line alone.
+    try comment_case("a\nb\n", .{ 0, 2 }, CMD_SLASH, "// a\nb\n", .{ 0, 5 });
+    // A lone caret where the marker goes stays with its text.
+    try comment_case("  abc", .{ 2, 2 }, CMD_SLASH, "  // abc", .{ 5, 5 });
+    // CRLF: a blank line is blank, so it neither gets a marker nor blocks the way back.
+    try comment_case("  a\r\n\r\n  b", .{ 0, 10 }, CMD_SLASH, "  // a\r\n\r\n  // b", .{ 0, 16 });
+    try comment_case("  // a\r\n\r\n  // b", .{ 0, 16 }, CMD_SLASH, "  a\r\n\r\n  b", .{ 0, 10 });
+}
+
+test "cmd+/ without markers, or into a full buffer, changes nothing" {
+    var bytes: [12]u8 = undefined;
+    var st: TextAreaState = .{
+        .buf = .{ .bytes = &bytes, .len = 0 },
+        .alloc = std.testing.allocator,
+    };
+    defer st.deinit();
+    _ = st.buf.insert_bytes(0, "aa\nbb\ncc");
+    try std.testing.expect(!apply_key(&st, CMD_SLASH, false, true, .{}));
+    st.sel_anchor = 0;
+    st.caret = st.buf.len;
+    try std.testing.expect(!apply_key(&st, CMD_SLASH, false, true, C_STYLE));
+    try std.testing.expectEqualStrings("aa\nbb\ncc", st.buf.slice());
+    st.sel_anchor = 3;
+    st.caret = 5;
+    try std.testing.expect(!apply_key(&st, BLOCK_SLASH, false, true, C_STYLE));
+    try std.testing.expectEqualStrings("aa\nbb\ncc", st.buf.slice());
+}
+
+test "the block toggle wraps and unwraps a selection, keeping its direction" {
+    try comment_case("x \"a\": 1 y", .{ 2, 8 }, BLOCK_SLASH, "x /* \"a\": 1 */ y", .{ 2, 14 });
+    try comment_case("x /* \"a\": 1 */ y", .{ 2, 14 }, BLOCK_SLASH, "x \"a\": 1 y", .{ 2, 8 });
+    try comment_case("x abc y", .{ 5, 2 }, BLOCK_SLASH, "x /* abc */ y", .{ 11, 2 });
+    try comment_case("ab", .{ 1, 1 }, BLOCK_SLASH, "a/*  */b", .{ 4, 4 });
+    // Two blocks are not one: wrapping them is the safe reading.
+    const two = "/* a */ b /* c */";
+    try comment_case(two, .{ 0, 17 }, BLOCK_SLASH, "/* " ++ two ++ " */", .{ 0, 23 });
+}
+
+test "a comment or indent over many lines is one undo step, and one redo" {
+    const undo_key: custom_shell.KeyEvent = .{ .code = .char, .ch = 'z', .mods = .{ .cmd = true } };
+    const redo_key: custom_shell.KeyEvent = .{
+        .code = .char,
+        .ch = 'z',
+        .mods = .{ .cmd = true, .shift = true },
+    };
+    var bytes: [256]u8 = undefined;
+    var st: TextAreaState = .{
+        .buf = .{ .bytes = &bytes, .len = 0 },
+        .alloc = std.testing.allocator,
+    };
+    defer st.deinit();
+    _ = st.buf.insert_bytes(0, "a\nb\nc");
+    _ = edit_replace(&st, 5, 5, "d", true); // typed before: its own step, which the undo keeps
+    st.sel_anchor = 0;
+    st.caret = 6;
+    _ = apply_key(&st, CMD_SLASH, false, true, C_STYLE);
+    try std.testing.expectEqualStrings("// a\n// b\n// cd", st.buf.slice());
+    _ = apply_key(&st, undo_key, false, true, C_STYLE);
+    try std.testing.expectEqualStrings("a\nb\ncd", st.buf.slice());
+    _ = apply_key(&st, redo_key, false, true, C_STYLE);
+    try std.testing.expectEqualStrings("// a\n// b\n// cd", st.buf.slice());
+    _ = apply_key(&st, undo_key, false, true, C_STYLE);
+    _ = apply_key(&st, undo_key, false, true, C_STYLE);
+    try std.testing.expectEqualStrings("a\nb\nc", st.buf.slice());
+    st.sel_anchor = 0;
+    st.caret = 5;
+    try std.testing.expect(code_tab(&st, false));
+    const indented = INDENT ++ "a\n" ++ INDENT ++ "b\n" ++ INDENT ++ "c";
+    try std.testing.expectEqualStrings(indented, st.buf.slice());
+    _ = apply_key(&st, undo_key, false, true, C_STYLE);
+    try std.testing.expectEqualStrings("a\nb\nc", st.buf.slice());
+}
+
+test "shift+tab takes a tab, or spaces, never both" {
+    var bytes: [64]u8 = undefined;
+    var st: TextAreaState = .{
+        .buf = .{ .bytes = &bytes, .len = 0 },
+        .alloc = std.testing.allocator,
+    };
+    defer st.deinit();
+    _ = st.buf.insert_bytes(0, "\t  x\n\ty");
+    st.sel_anchor = 0;
+    st.caret = st.buf.len;
+    try std.testing.expect(code_tab(&st, true));
+    try std.testing.expectEqualStrings("  x\ny", st.buf.slice());
+}
+
+test "map_offset over removals, inserts and both" {
+    const edits = [_]LineEdit{
+        .{ .at = 2, .removed = 3, .added = "" },
+        .{ .at = 8, .removed = 0, .added = "// " },
+    };
+    try std.testing.expectEqual(@as(usize, 1), map_offset(1, &edits, true));
+    try std.testing.expectEqual(@as(usize, 2), map_offset(3, &edits, true)); // inside the removal
+    try std.testing.expectEqual(@as(usize, 3), map_offset(6, &edits, true));
+    try std.testing.expectEqual(@as(usize, 5), map_offset(8, &edits, false)); // a selection edge
+    try std.testing.expectEqual(@as(usize, 8), map_offset(8, &edits, true)); // a lone caret
+    try std.testing.expectEqual(@as(usize, 9), map_offset(9, &edits, true));
+}
+
+test "a toggle over hundreds of lines is still one undo step" {
+    const line = "    \"key_name\": \"some value here\",\n";
+    const n = 300;
+    var bytes: [line.len * n + 3 * n + 64]u8 = undefined;
+    var st: TextAreaState = .{
+        .buf = .{ .bytes = &bytes, .len = 0 },
+        .alloc = std.testing.allocator,
+    };
+    defer st.deinit();
+    for (0..n) |_| _ = st.buf.insert_bytes(st.buf.len, line);
+    const before = try std.testing.allocator.dupe(u8, st.buf.slice());
+    defer std.testing.allocator.free(before);
+    _ = edit_replace(&st, st.buf.len, st.buf.len, "x", true); // earlier history, kept
+    st.sel_anchor = 0;
+    st.caret = st.buf.len - 1;
+    try std.testing.expect(apply_key(&st, CMD_SLASH, false, true, C_STYLE));
+    try std.testing.expect(std.mem.startsWith(u8, st.buf.slice(), "    // \"key_name\""));
+    try std.testing.expect(undo(&st));
+    try std.testing.expectEqualStrings(before, st.buf.slice()[0 .. st.buf.len - 1]);
+    try std.testing.expect(redo(&st));
+    try std.testing.expect(undo(&st));
+    try std.testing.expect(undo(&st)); // and the typed x before it
+    try std.testing.expectEqualStrings(before, st.buf.slice());
+}
+
+test "the comment toggles on an empty buffer and at its end" {
+    try comment_case("", .{ 0, 0 }, CMD_SLASH, "", .{ 0, 0 });
+    try comment_case("ab", .{ 2, 2 }, CMD_SLASH, "// ab", .{ 5, 5 });
+    try comment_case("ab\n", .{ 3, 3 }, CMD_SLASH, "ab\n", .{ 3, 3 });
+    try comment_case("", .{ 0, 0 }, BLOCK_SLASH, "/*  */", .{ 3, 3 });
+}
+
+test "shift+tab on a lone caret keeps it on its text" {
+    var bytes: [64]u8 = undefined;
+    var st: TextAreaState = .{
+        .buf = .{ .bytes = &bytes, .len = 0 },
+        .alloc = std.testing.allocator,
+    };
+    defer st.deinit();
+    _ = st.buf.insert_bytes(0, "a\n    xy");
+    st.caret = 8;
+    try std.testing.expect(code_tab(&st, true));
+    try std.testing.expectEqualStrings("a\n  xy", st.buf.slice());
+    try std.testing.expectEqual(@as(usize, 6), st.caret);
+    try std.testing.expect(st.sel_anchor == null);
+    st.reset(.{ .bytes = &bytes, .len = 0 });
+    _ = st.buf.insert_bytes(0, "\t  x");
+    st.caret = 1;
+    try std.testing.expect(code_tab(&st, true));
+    try std.testing.expectEqualStrings("  x", st.buf.slice());
+    try std.testing.expectEqual(@as(usize, 0), st.caret);
 }
