@@ -386,6 +386,11 @@ pub fn edge_stretch() bool {
     return if (builtin.abi.isAndroid()) impl.edge_stretch() else false;
 }
 
+// Whether this is a browser on an iPhone or iPad, where a finger's scrolls feel like the system's.
+pub fn scrolls_as_ios() bool {
+    return if (comptime is_web) impl.scrolls_as_ios() else false;
+}
+
 // Asks for 120 Hz while a touch scroll moves, and withdraws it after
 // (Android 11 and later; elsewhere a no-op).
 pub fn vote_frame_rate(high: bool) void {

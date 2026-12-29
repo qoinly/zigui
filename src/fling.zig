@@ -2,7 +2,8 @@
 // moments of the drag (VelocityTracker's default strategy for touch, a quadratic least squares
 // fit), and the coast after it along OverScroller's spline, which decelerates the way every
 // Android list does. Pure: times are seconds, distances points (Android's dp), and the caller
-// owns the clock, so the numbers are tested against Android's off a device.
+// owns the clock, so the numbers are tested against Android's off a device. Further down is the
+// same for a finger on an iPhone, as UIScrollView has it.
 const std = @import("std");
 
 // VelocityTracker: how much of the drag counts, and when a still finger has stopped.
@@ -182,9 +183,11 @@ test "a drag told of late is spread over frames, and all of it arrives" {
 // One coast: where it set off, how far and how long it runs, and when it began.
 pub const Fling = struct {
     active: bool = false,
+    law: enum { spline, decay, spring } = .spline,
     from: f32 = 0,
     distance: f32 = 0, // signed, in the direction of the velocity
     duration_s: f32 = 0,
+    velocity: f32 = 0, // the spring's, as it set off
     t0: f64 = 0,
 };
 
@@ -216,9 +219,17 @@ pub const Step = struct {
     done: bool,
 };
 
-// Where the coast is at time `now`, along OverScroller's spline.
 pub fn at(f: Fling, now: f64) Step {
     std.debug.assert(f.active);
+    return switch (f.law) {
+        .spline => spline_at(f, now),
+        .decay => decay_at(f, now),
+        .spring => spring_at(f, now),
+    };
+}
+
+// Where the coast is at time `now`, along OverScroller's spline.
+fn spline_at(f: Fling, now: f64) Step {
     std.debug.assert(f.duration_s > 0);
     const t: f32 = @floatCast(@max(0, now - f.t0) / f.duration_s);
     const index: usize = @intFromFloat(@min(@as(f32, SAMPLES), @floor(t * SAMPLES)));
@@ -234,6 +245,167 @@ pub fn at(f: Fling, now: f64) Step {
         .velocity = velocity_coef * f.distance / f.duration_s,
         .done = false,
     };
+}
+
+// UIScrollView: the speed drops to 0.998 of itself each millisecond (DecelerationRate.normal),
+// what is pulled past an end follows the finger ever less, and a spring that does not swing takes
+// it back. Rates are per second.
+const DECAY: f64 = -1000 * @log(0.998);
+const SPRING: f64 = 10.95; // read off Safari's own list on an iPhone
+const RUBBER: f32 = 0.55;
+const REST_PT: f32 = 0.25; // less than a pixel left to go
+const SPRING_MAX_S: f64 = 3;
+// Safari's list came into its end at 11100: Android's maximum is not an iPhone's.
+const MAX_DECAY_VELOCITY: f32 = 12000;
+
+// The coast of a release at `velocity` on an iPhone, as `start` is Android's.
+pub fn start_decay(from: f32, velocity: f32, now: f64) Fling {
+    const v = std.math.clamp(velocity, -MAX_DECAY_VELOCITY, MAX_DECAY_VELOCITY);
+    if (@abs(v) < MIN_VELOCITY) return .{};
+    const distance: f32 = @floatCast(v / DECAY);
+    std.debug.assert(@abs(distance) > REST_PT);
+    return .{
+        .active = true,
+        .law = .decay,
+        .from = from,
+        .distance = distance,
+        .duration_s = @floatCast(@log(@abs(distance) / REST_PT) / DECAY),
+        .t0 = now,
+    };
+}
+
+fn decay_at(f: Fling, now: f64) Step {
+    const t = @max(0, now - f.t0);
+    if (t >= f.duration_s) return .{ .pos = f.from + f.distance, .velocity = 0, .done = true };
+    const left: f32 = @floatCast(@exp(-DECAY * t));
+    return .{
+        .pos = f.from + f.distance * (1 - left),
+        .velocity = f.distance * @as(f32, @floatCast(DECAY)) * left,
+        .done = false,
+    };
+}
+
+// When a coast that `start_decay` set off runs into `end`, and no sooner than it set off.
+pub fn end_time(f: Fling, end: f32) f64 {
+    std.debug.assert(f.law == .decay);
+    std.debug.assert(f.distance != 0);
+    const left = (f.from + f.distance - end) / f.distance;
+    if (left <= 0 or left >= 1) return f.t0;
+    return f.t0 - @log(@as(f64, left)) / DECAY;
+}
+
+// From `from`, moving at `velocity`, back to `end`.
+pub fn start_spring(from: f32, end: f32, velocity: f32, now: f64) Fling {
+    std.debug.assert(!std.math.isNan(from));
+    std.debug.assert(!std.math.isNan(velocity));
+    return .{
+        .active = true,
+        .law = .spring,
+        .from = from,
+        .distance = end - from,
+        .velocity = velocity,
+        .t0 = now,
+    };
+}
+
+fn spring_at(f: Fling, now: f64) Step {
+    const t = @max(0, now - f.t0);
+    const end = f.from + f.distance;
+    const off: f64 = -f.distance;
+    const push = f.velocity + SPRING * off;
+    const decay = @exp(-SPRING * t);
+    const pos: f32 = @floatCast((off + push * t) * decay);
+    const velocity: f32 = @floatCast((push - SPRING * (off + push * t)) * decay);
+    const rest: f32 = @floatCast(REST_PT * SPRING);
+    if ((@abs(pos) < REST_PT and @abs(velocity) < rest) or t > SPRING_MAX_S) {
+        return .{ .pos = end, .velocity = 0, .done = true };
+    }
+    return .{ .pos = end + pos, .velocity = velocity, .done = false };
+}
+
+fn past(pos: f32, max: f32) f32 {
+    std.debug.assert(max >= 0);
+    return pos - std.math.clamp(pos, 0, max);
+}
+
+// Where a scroll `len` points long goes from `pos` as the finger moves it by `delta`: past either
+// end of 0 to `max` it lags behind the finger, and it never leaves by its whole length.
+pub fn pull_rubber(pos: f32, delta: f32, max: f32, len: f32) f32 {
+    std.debug.assert(len > 0);
+    const over = std.math.clamp(past(pos, max), -len * 0.99, len * 0.99);
+    // Back to where the finger is, on from there, and what shows of that.
+    const finger = pos - past(pos, max) + over * len / (RUBBER * (len - @abs(over)));
+    const want = finger + delta;
+    const beyond = past(want, max);
+    return want - beyond + beyond * len * RUBBER / (len + @abs(beyond) * RUBBER);
+}
+
+// What is left of the finger's speed there.
+pub fn rubber_velocity(pos: f32, velocity: f32, max: f32, len: f32) f32 {
+    std.debug.assert(len > 0);
+    const over = past(pos, max);
+    if (over == 0) return velocity;
+    const share = 1 - @min(@abs(over) / len, 1);
+    return velocity * RUBBER * share * share;
+}
+
+test "an iPhone's coast loses its speed as UIScrollView's does" {
+    const f = start_decay(100, 1000, 5);
+    try std.testing.expectApproxEqAbs(499.5, f.distance, 0.1);
+    const second = at(f, 6);
+    const share = std.math.pow(f32, 0.998, 1000);
+    try std.testing.expectApproxEqRel(1000 * share, second.velocity, 0.001);
+    try std.testing.expect(!second.done);
+    const last = at(f, 5 + f.duration_s - 0.001);
+    const end = at(f, 5 + f.duration_s);
+    try std.testing.expect(end.done);
+    try std.testing.expectApproxEqAbs(last.pos, end.pos, REST_PT * 1.01);
+    try std.testing.expect(!start_decay(0, MIN_VELOCITY - 1, 0).active);
+}
+
+test "past an end the content lags behind the finger, and back it meets it again" {
+    const out = pull_rubber(-0.0, -100, 1000, 700);
+    try std.testing.expectApproxEqAbs(-100.0 * 700 * 0.55 / (700 + 55.0), out, 0.01);
+    // In steps or at once, the same place.
+    var steps: f32 = 0;
+    for (0..10) |_| steps = pull_rubber(steps, -10, 1000, 700);
+    try std.testing.expectApproxEqAbs(out, steps, 0.05);
+    try std.testing.expectApproxEqAbs(5, pull_rubber(out, 105, 1000, 700), 0.05);
+    try std.testing.expect(pull_rubber(1000, 1e6, 1000, 700) < 1700);
+    try std.testing.expect(rubber_velocity(out, -500, 1000, 700) > -500 * RUBBER);
+    try std.testing.expectEqual(-500, rubber_velocity(10, -500, 1000, 700));
+}
+
+test "the spring takes an end back without swinging past it" {
+    const still = start_spring(-80, 0, 0, 1);
+    try std.testing.expectEqual(-80, at(still, 1).pos);
+    var before: f32 = -80;
+    for (1..200) |i| {
+        const step = at(still, 1 + @as(f64, @floatFromInt(i)) / 60);
+        try std.testing.expect(step.pos >= before and step.pos <= 0);
+        before = step.pos;
+        if (step.done) break;
+    } else return error.NeverRests;
+    try std.testing.expectEqual(0, before);
+    // Run into the end at speed, it goes on past it first.
+    const hit = start_spring(1000, 1000, 3000, 0);
+    try std.testing.expectApproxEqAbs(1100.79, at(hit, 1.0 / 10.95).pos, 0.05);
+    try std.testing.expectApproxEqAbs(1048.55, at(hit, 0.25).pos, 0.05);
+}
+
+test "a coast meets the end at its own moment, between two frames" {
+    const f = start_decay(100, -4000, 2);
+    const t = end_time(f, 0);
+    try std.testing.expectApproxEqAbs(0, at(f, t).pos, 0.01);
+    try std.testing.expect(t > 2 and t < 2.1);
+    // Already past the end as it sets off, or going away from it.
+    try std.testing.expectEqual(2, end_time(f, 150));
+    try std.testing.expectEqual(2, end_time(start_decay(100, 4000, 2), 50));
+    // Stops short of it.
+    try std.testing.expectEqual(2, end_time(start_decay(100, 1000, 2), 5000));
+    const fastest = start_decay(0, 12000, 0).distance;
+    try std.testing.expect(start_decay(0, 11900, 0).distance < fastest);
+    try std.testing.expectEqual(fastest, start_decay(0, 12100, 0).distance);
 }
 
 // Reference values from OverScroller's own formulas run in Java's arithmetic (double for the

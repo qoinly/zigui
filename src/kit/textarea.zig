@@ -2452,7 +2452,10 @@ fn apply_scroll(st: *TextAreaState, opts: TextAreaOptions, g: Geom, caret_moved:
     }
     const max_scroll = @max(0, content_h - shown);
     // pointer_over, as a scroll node: a finger drag suppresses hover but still scrolls the text.
-    if (max_scroll > 0 and p.wheel_dy != 0 and p.pointer_over(g.x, g.y, g.w, g.h)) {
+    const is_over = max_scroll > 0 and p.pointer_over(g.x, g.y, g.w, g.h);
+    // A finger at rest may be about to move this one, so the scrolls around it do not give.
+    if (is_over and p.wheel_dy == 0) p.over.inner[1] = @intFromPtr(st);
+    if (is_over and p.wheel_dy != 0 and !p.last_over.is_past) {
         const before = st.scroll_y;
         st.scroll_y = std.math.clamp(st.scroll_y - p.wheel_dy, 0, max_scroll);
         p.wheel_dy = 0;
@@ -2462,7 +2465,10 @@ fn apply_scroll(st: *TextAreaState, opts: TextAreaOptions, g: Geom, caret_moved:
             const is_finger = custom_shell.touching();
             st.drag_touch = if (is_finger) p.touch_seq else null;
             // The innermost scroll the drag moved takes the release's velocity.
-            if (is_finger and st.scroll_y != before) p.touch_owner = @intFromPtr(st);
+            if (is_finger and st.scroll_y != before) {
+                p.touch_owner = @intFromPtr(st);
+                p.over.inner[1] = @intFromPtr(st);
+            }
         }
     }
     if (coasts) coast_step(st, p, max_scroll);
@@ -2488,7 +2494,7 @@ fn coast_step(st: *TextAreaState, p: *custom_paint.PaintContext, max_scroll: f32
         st.drag_touch = null;
         if (p.touch_owner == @intFromPtr(st)) {
             p.touch_owner = 0;
-            st.coast = fling.start(st.scroll_y, -p.release_v[1], p.coast_start());
+            st.coast = p.coast(st.scroll_y, -p.release_v[1]);
             st.coast_touch = seq;
         }
     };

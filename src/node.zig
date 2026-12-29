@@ -568,6 +568,7 @@ pub const ScrollState = struct {
     edge: fling_mod.Edge = .{}, // the stretch at either end (Android 12 and later)
     drag_seq: u32 = 0,
     dragged: bool = false,
+    past_end: bool = false, // an iPhone's browser: pulled or coasted beyond an end
 };
 
 // hidden: wheel-scrollable but no thumb drawn. auto: thumb shows while overflowing.
@@ -1349,6 +1350,9 @@ fn scroll_step_fling(
         return;
     }
     const len = view[2 + @as(usize, axis)];
+    if (is_web and p.scrolls_as_ios) {
+        return scroll_step_bounce(p, st, pos, delta, axis, max, len, is_over);
+    }
     const stretchy = !is_web and len > 0 and p.stretch_ends;
     // A press on something drawn over a coasting scroll (a tab bar) is not on the scroll: the
     // coast runs on under it. Only a press its own content caught stops it.
@@ -1378,7 +1382,7 @@ fn scroll_step_fling(
         // One velocity per touch: the scroll it belongs to takes it, the ones around it stay.
         if (p.touch_owner == @intFromPtr(st)) {
             p.touch_owner = 0;
-            st.fling = fling_mod.start(pos.*, -p.release_v[axis], p.coast_start());
+            st.fling = p.coast(pos.*, -p.release_v[axis]);
         }
     }
     // A press on this scroll since its coast set off caught it, even a tap too quick to be
@@ -1427,6 +1431,148 @@ test "a list's coast covers the frame of the release" {
     scroll_step_fling(&p, &st, &pos, 0, 1, 5000, .{ 0, 0, 100, 100 });
     try std.testing.expect(st.fling.active);
     try std.testing.expect(pos > 110);
+}
+
+// A finger's scroll in an iPhone's browser, as UIScrollView has it (fling.zig): past an end the
+// content follows the finger ever less, and a spring takes it back when the finger lifts or a
+// coast runs into the end.
+fn scroll_step_bounce(
+    p: *paint.PaintContext,
+    st: *ScrollState,
+    pos: *f32,
+    delta: f32,
+    axis: u1,
+    max: f32,
+    len: f32,
+    is_over: bool,
+) void {
+    std.debug.assert(max >= 0);
+    std.debug.assert(!std.math.isNan(pos.*));
+    // What fits does not give, and content that got shorter is not pulled.
+    if (max == 0 or len <= 0) st.past_end = false;
+    if (!st.past_end) pos.* = std.math.clamp(pos.*, 0, max);
+    if (max == 0 or len <= 0) {
+        st.fling.active = false;
+        st.dragged = false;
+        return;
+    }
+    const self = @intFromPtr(st);
+    const over_other = st.fling.active and p.caught != self;
+    // One pulled past its end keeps the finger, wherever that goes.
+    const is_held = st.past_end and st.dragged and st.drag_seq == p.touch_seq;
+    if (custom_shell.touching() and (is_held or (is_over and !over_other))) {
+        st.fling.active = false; // the finger caught it
+        st.drag_seq = p.touch_seq;
+        // Of those one inside the other only the innermost gives, the last to come here in a
+        // frame, once none around it moves. The others wait until it is back.
+        const is_inner = p.last_over.inner[axis] == self and !p.over.has_moved;
+        const gives = st.past_end or is_inner;
+        p.over.inner[axis] = self;
+        p.over.is_past |= st.past_end;
+        if (delta == 0 or (p.last_over.is_past and !st.past_end)) return;
+        const before = pos.*;
+        pos.* = fling_mod.pull_rubber(before, delta, max, len);
+        if (!gives) pos.* = std.math.clamp(pos.*, 0, max);
+        st.past_end = pos.* < 0 or pos.* > max;
+        st.dragged = true;
+        if (pos.* != before) {
+            p.touch_owner = self;
+            p.over.has_moved = true;
+        }
+        p.over.is_past |= st.past_end;
+        return;
+    }
+    if (st.dragged and p.release_seq == st.drag_seq) {
+        st.dragged = false;
+        if (p.touch_owner == self) {
+            p.touch_owner = 0;
+            const v = -p.release_v[axis];
+            if (st.past_end) {
+                const end = std.math.clamp(pos.*, 0, max);
+                const left = fling_mod.rubber_velocity(pos.*, v, max, len);
+                st.fling = fling_mod.start_spring(pos.*, end, left, p.now_s);
+            } else st.fling = p.coast(pos.*, v);
+        }
+    }
+    if (st.fling.active and p.touch_seq != st.drag_seq and p.caught == self) {
+        st.fling.active = false;
+        st.drag_seq = p.touch_seq; // caught once: `caught` stays until the next press
+    }
+    // Let go of without a release of its own: another finger's, or one the browser took away.
+    if (st.past_end and !st.fling.active) {
+        st.fling = fling_mod.start_spring(pos.*, std.math.clamp(pos.*, 0, max), 0, p.now_s);
+    }
+    if (st.fling.active) coast_bounce(p, st, pos, max);
+}
+
+fn coast_bounce(p: *paint.PaintContext, st: *ScrollState, pos: *f32, max: f32) void {
+    std.debug.assert(st.fling.active);
+    std.debug.assert(max >= 0);
+    var step = fling_mod.at(st.fling, p.now_s);
+    const end = std.math.clamp(step.pos, 0, max);
+    const target = st.fling.from + st.fling.distance;
+    if (st.fling.law == .decay and step.pos != end) {
+        // Content that got shorter can leave a coast outside on its way back in, and then it
+        // meets the end only later than this frame.
+        const meets = fling_mod.end_time(st.fling, end);
+        const met = @min(p.now_s, @max(meets, p.coast_start()));
+        const velocity = fling_mod.at(st.fling, met).velocity;
+        st.fling = fling_mod.start_spring(end, end, velocity, met);
+        step = fling_mod.at(st.fling, p.now_s);
+    } else if (st.fling.law == .spring and @abs(target - end) > 0.5) {
+        // Thrown back within the ends, or the content got longer or shorter meanwhile.
+        if (step.pos == end) {
+            st.fling = fling_mod.start_decay(end, step.velocity, p.now_s);
+            step.done = !st.fling.active;
+        } else {
+            st.fling = fling_mod.start_spring(step.pos, end, step.velocity, p.now_s);
+        }
+    }
+    pos.* = if (step.done) end else step.pos;
+    st.fling.active = !step.done;
+    st.past_end = pos.* < 0 or pos.* > max;
+    if (st.fling.active) p.move();
+}
+
+test "a coast goes on past the end in the frame that it meets it" {
+    var p: paint.PaintContext = undefined;
+    var st: ScrollState = .{ .fling = fling_mod.start_decay(960, 6000, 1) };
+    const met = fling_mod.end_time(st.fling, 1000);
+    p.last_drawn_s = 1;
+    p.now_s = 1.016;
+    try std.testing.expect(met > p.last_drawn_s and met < p.now_s);
+    const speed = fling_mod.at(st.fling, met).velocity;
+    const spring = fling_mod.start_spring(1000, 1000, speed, met);
+    var pos: f32 = 960;
+    coast_bounce(&p, &st, &pos, 1000);
+    try std.testing.expectApproxEqAbs(fling_mod.at(spring, p.now_s).pos, pos, 0.01);
+    try std.testing.expect(pos > 1040);
+}
+
+test "a coast back in moves at once when its content got shorter" {
+    var p: paint.PaintContext = undefined;
+    var st: ScrollState = .{ .fling = fling_mod.start_decay(1000, -600, 1) };
+    p.last_drawn_s = 1;
+    p.now_s = 1.016;
+    var pos: f32 = 1000;
+    coast_bounce(&p, &st, &pos, 900);
+    for (0..3) |_| {
+        const before = pos;
+        p.last_drawn_s = p.now_s;
+        p.now_s += 0.016;
+        coast_bounce(&p, &st, &pos, 900);
+        try std.testing.expect(pos < before);
+    }
+}
+
+test "a coast after a long frame gives the spring no more than its reach" {
+    var p: paint.PaintContext = undefined;
+    var st: ScrollState = .{ .fling = fling_mod.start_decay(960, 6000, 1) };
+    p.last_drawn_s = 1;
+    p.now_s = 1.5;
+    var pos: f32 = 960;
+    coast_bounce(&p, &st, &pos, 1000);
+    try std.testing.expectApproxEqAbs(p.coast_start(), st.fling.t0, 1e-9);
 }
 
 // A scroll's content pulled past its end stretches away from that end: the start's stretch
@@ -1931,7 +2077,10 @@ fn draw_scroll(
     for (b.color_sprites.items[cspr0..]) |*s| s.clip_bounds = clip_isect(s.clip_bounds, view);
 
     const bar = n.ext().scroll_bar;
-    if (max_y > 0 and bar == .auto) try draw_scrollbar(b, theme, view, content_h, st.y);
+    if (max_y > 0 and bar == .auto) {
+        const shown = if (is_web) std.math.clamp(st.y, 0, max_y) else st.y;
+        try draw_scrollbar(b, theme, view, content_h, shown);
+    }
 }
 
 const SCROLLBAR_W: f32 = 6;
@@ -2006,7 +2155,8 @@ fn draw_hscroll(
         const track = @max(0, vw - SCROLLBAR_INSET * 2);
         const thumb_min = @min(track, SCROLLBAR_THUMB_MIN);
         const thumb = @max(thumb_min, track * vw / content_w);
-        const thumb_x = view[0] + SCROLLBAR_INSET + (st.x / max_x) * (track - thumb);
+        const shown = if (is_web) std.math.clamp(st.x, 0, max_x) else st.x;
+        const thumb_x = view[0] + SCROLLBAR_INSET + (shown / max_x) * (track - thumb);
         const thumb_y = view[1] + view[3] - SCROLLBAR_W - SCROLLBAR_INSET;
         var q = Quad.init(thumb_x, thumb_y, thumb, SCROLLBAR_W);
         var bar = theme.muted_foreground;

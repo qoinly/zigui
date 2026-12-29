@@ -26,13 +26,14 @@ const INPUT_MODES = ["none", "text", "url", "decimal"];
 const BROWSER_CHORDS = "vrl+-=0";
 const BROWSER_SHIFT_CHORDS = "ijcu";
 const IS_APPLE = /Mac|iP/.test(navigator.platform);
+const IS_IOS = CSS.supports("-webkit-touch-callout", "none");
 // WebKit on a phone or tablet delays the frame that a touch meets, and shows two pictures drawn
 // for one refresh of the screen in the wrong order: https://webkit.org/b/273336. Less than one
 // refresh at 120 Hz.
-const DRAW_GAP_MS = CSS.supports("-webkit-touch-callout", "none") ? 7 : 0;
+const DRAW_GAP_MS = IS_IOS ? 7 : 0;
 // There a touch is followed by a few frames in a row, and one drawn before the first move, this
 // long after the touch at most, would keep that move from being drawn with the next.
-const TOUCH_START_MS = DRAW_GAP_MS > 0 ? 30 : 0;
+const TOUCH_START_MS = IS_IOS ? 30 : 0;
 // What an editor does with a chord; the text element behind the app would do it to itself.
 const EDITOR_CHORDS = "acxyz";
 // Some soft keyboards tell of no deletion while there is nothing to delete.
@@ -470,6 +471,7 @@ async function start(canvas, gpu, module, release, { lost, autofocus }) {
       if (app.zigui_read_out) reader = addReader(canvas, app, editor, bytes, input.signal);
     },
     stop_input: () => input?.abort(),
+    scrolls_as_ios: () => IS_IOS,
     place_editor: (...place) => editor.place(...place),
     offer_focus: () => autofocus && editor.offerFocus(),
     show_element: (at) => reader.show_element(at),

@@ -132,6 +132,9 @@ landed on, such as a slider. Where nothing in the app moves that way, it scrolls
 the app's touch is cancelled. Drags to the side are always the app's, and two fingers zoom the
 page. A carousel keeps every drag that starts on it, so leave the page some room beside one.
 
+On an iPhone or iPad a scroll coasts and gives at its ends as the system's own scrolls do;
+elsewhere it coasts as on Android and stops at the end.
+
 At the top of a page, pulling down can reload it. An app that fills the window turns that off
 in the page's style:
 

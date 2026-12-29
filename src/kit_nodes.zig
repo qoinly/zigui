@@ -1895,8 +1895,12 @@ const SidebarSpec = struct {
         // Measuring the items is only worth it for a wheel, or for the page that asks first.
         if (!is_over and !is_web) return;
         const max = sidebar_kit.max_scroll(self.opts(), view[3]);
-        const step = if (is_over) pc.wheel_dy else 0;
-        self.o.scroll.* = std.math.clamp(self.o.scroll.* - step, 0, max);
+        const step = if (is_over and !pc.last_over.is_past) pc.wheel_dy else 0;
+        const before = self.o.scroll.*;
+        self.o.scroll.* = std.math.clamp(before - step, 0, max);
+        // The scrolls around it do not give while this one moves, or may be about to.
+        const is_inner = is_over and max > 0 and (step == 0 or self.o.scroll.* != before);
+        if (is_inner) pc.over.inner[1] = @intFromPtr(self.o.scroll);
         pc.note_wheel(view, 1, self.o.scroll.*, max);
     }
     fn measure(b: *RenderBuilder, ctx: *anyopaque) SizeF {
@@ -2885,6 +2889,8 @@ test "a sidebar and a tab bar scroll under a finger, and not under a dialog" {
     pc.wheel_by_finger = true;
     pc.hscroll_n = 0;
     pc.hit_clip = null;
+    pc.last_over = .{};
+    pc.over = .{};
     const items: [40]types.SidebarEntry = @splat(.{ .kind = .item, .id = "a", .label = "A" });
     var side_y: f32 = 0;
     var tab_x: f32 = 0;

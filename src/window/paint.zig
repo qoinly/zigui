@@ -406,6 +406,12 @@ fn looks_absolute(p: []const u8) bool {
 const MULTI_PRESS_S: f64 = 0.5; // a press this soon after the last, close by, counts on
 const MULTI_PRESS_PT: f32 = 4;
 
+const ScrollsOver = struct {
+    inner: [2]usize = .{ 0, 0 }, // the innermost ScrollState's address, for each axis
+    has_moved: bool = false, // the finger moved one
+    is_past: bool = false, // one is beyond its end
+};
+
 pub const PaintContext = struct {
     handle: CustomShellHandle,
     allocator: std.mem.Allocator,
@@ -538,12 +544,16 @@ pub const PaintContext = struct {
     drawn_s: f64 = 0, // now_s of the last frame that was drawn
     last_drawn_s: f64 = 0, // and of the one before it
     touch_owner: usize = 0, // the dragged ScrollState's address; 0 once claimed
+    // The scrolls under the finger in this frame and the one before it, in an iPhone's browser.
+    over: ScrollsOver = .{},
+    last_over: ScrollsOver = .{},
     coasts: [COAST_MAX]Coast = undefined,
     coast_n: u8 = 0,
     caught: usize = 0, // the coasting ScrollState this touch landed on, or 0
     scroll_settling: bool = false, // a scroll's end springs back on this frame
     touch_stops_fling: bool = false,
     stretch_ends: bool = false, // Android 12's stretch at a scroll's end
+    scrolls_as_ios: bool = false, // an iPhone's coast and give at a scroll's end, in its browser
     // A touch that turned into a scroll (or a long-press that took over) hides the press
     // highlight; the pointer itself stays inside so the scroll region keeps tracking it.
     hover_suppressed: bool = false,
@@ -706,11 +716,14 @@ pub const PaintContext = struct {
         self.release_seq = 0;
         self.release_v = .{ 0, 0 };
         self.touch_owner = 0;
+        self.over = .{};
+        self.last_over = .{};
         self.coast_n = 0;
         self.caught = 0;
         self.scroll_settling = false;
         self.touch_stops_fling = false;
         self.stretch_ends = custom_shell.edge_stretch();
+        self.scrolls_as_ios = custom_shell.scrolls_as_ios();
         self.press_x = -1e6;
         self.press_y = -1e6;
         self.press_run = 0;
@@ -1564,6 +1577,13 @@ pub const PaintContext = struct {
         return false;
     }
 
+    // The coast that the release's `velocity` sets off from `from`.
+    pub fn coast(self: *const PaintContext, from: f32, velocity: f32) fling.Fling {
+        const now = self.coast_start();
+        if (self.scrolls_as_ios) return fling.start_decay(from, velocity, now);
+        return fling.start(from, velocity, now);
+    }
+
     // When a coast set off: with the frame which last showed the drag. A coast that began with the
     // one after it would stand still for that frame.
     pub fn coast_start(self: *const PaintContext) f64 {
@@ -1749,6 +1769,8 @@ pub const PaintContext = struct {
         if (self.catch_up_at) |at| if (self.now_s >= at) self.renderer.request_redraw();
         note_poll(self.animating, self.redraw_at, self.now_s);
         if (!self.renderer.dirty) return null;
+        self.last_over = self.over;
+        self.over = .{};
         self.last_drawn_s = self.drawn_s;
         self.drawn_s = self.now_s;
         if (comptime web.is_web) self.catch_up();

@@ -9,6 +9,7 @@ pub extern "zigui" fn schedule_frame(delay_ms: u32) void;
 // Pointer and wheel events come only between these two, and stopping resets the cursor.
 pub extern "zigui" fn start_input() void;
 pub extern "zigui" fn stop_input() void;
+pub extern "zigui" fn scrolls_as_ios() bool;
 // `kind` is a CursorKind.
 pub extern "zigui" fn set_cursor(kind: u32) void;
 

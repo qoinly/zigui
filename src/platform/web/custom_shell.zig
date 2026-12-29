@@ -140,6 +140,10 @@ pub fn register_touch_held(cb: AskFn, ctx: *anyopaque) void {
     g_touch_held = .{ .cb = cb, .ctx = ctx };
 }
 
+pub fn scrolls_as_ios() bool {
+    return host.scrolls_as_ios();
+}
+
 pub fn touching() bool {
     return g_touching;
 }
