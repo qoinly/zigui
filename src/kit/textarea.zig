@@ -2408,6 +2408,7 @@ fn draw_row_glyphs(
 ) RenderError!void {
     const spans = opts.spans;
     const t0 = b.sprites.items.len;
+    const color0 = b.color_sprites.items.len;
     if (spans.len == 0) {
         if (le > ls) _ = try label.render(b, row_x, yy, st.buf.bytes[ls..le], base_style);
     } else {
@@ -2435,7 +2436,9 @@ fn draw_row_glyphs(
             cursor = seg_end;
         }
     }
-    for (b.sprites.items[t0..]) |*sp| sp.clip_bounds = tr.clip_intersect(sp.clip_bounds, band);
+    inline for (.{ b.sprites.items[t0..], b.color_sprites.items[color0..] }) |run| {
+        for (run) |*sp| sp.clip_bounds = tr.clip_intersect(sp.clip_bounds, band);
+    }
 }
 
 // The options with `spans` filled from span_fn for the rows about to be drawn, when it is set.

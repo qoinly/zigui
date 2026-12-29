@@ -291,6 +291,7 @@ pub fn render(
     const scroll = std.math.clamp(opts.scroll_x, 0, max_scroll);
 
     const spr0 = b.sprites.items.len;
+    const color0 = b.color_sprites.items.len;
     const prim0 = b.prims.items.len;
     for (opts.tabs, 0..) |tab, i| {
         const tx = x + @as(f32, @floatFromInt(i)) * tab_w - scroll;
@@ -311,7 +312,9 @@ pub fn render(
     // past the strip edges. Intersect so a per-tab title clip survives.
     // Track/base quads and the + button sit before prim0/spr0 so they stay crisp.
     const area: [4]f32 = .{ x, y, band, h };
-    for (b.sprites.items[spr0..]) |*sp| sp.clip_bounds = tr.clip_intersect(sp.clip_bounds, area);
+    inline for (.{ b.sprites.items[spr0..], b.color_sprites.items[color0..] }) |run| {
+        for (run) |*sp| sp.clip_bounds = tr.clip_intersect(sp.clip_bounds, area);
+    }
     for (b.prims.items[prim0..]) |*p| switch (p.*) {
         .quad => |*q| q.clip_bounds = tr.clip_intersect(q.clip_bounds, area),
         else => {},
@@ -391,6 +394,7 @@ fn render_tab(
     const text_x0 = content_x;
     const text_right = close_x - GAP;
     const t0 = b.sprites.items.len;
+    const color0 = b.color_sprites.items.len;
 
     if (tab.prefix.len > 0) {
         const psty = label.Style{
@@ -416,7 +420,9 @@ fn render_tab(
     _ = try label.render(b, content_x, label.centered_top(y, h, m), shown, sty);
     // Clip prefix + title to the whole text column as a backstop against rounding.
     const tclip: [4]f32 = .{ text_x0, y, @max(0, text_right - text_x0), h };
-    for (b.sprites.items[t0..]) |*sp| sp.clip_bounds = tclip;
+    inline for (.{ b.sprites.items[t0..], b.color_sprites.items[color0..] }) |run| {
+        for (run) |*sp| sp.clip_bounds = tclip;
+    }
 
     // Tab-body hitbox first so the close hitbox added below wins in its
     // sub-rect (hit-test walks newest-first). Both share one slab slot,

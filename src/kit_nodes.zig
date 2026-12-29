@@ -1437,16 +1437,17 @@ const SELECT_SEARCH_ID: u32 = 7000;
 
 // A panel quad can't mask text (the renderer flushes glyphs over every quad), so
 // zero the clip on body glyphs sitting behind the panel rect r.
-fn mask_behind(range: []primitives.MonochromeSprite, r: [4]f32) void {
+fn mask_behind(b: *RenderBuilder, body_end: [2]usize, r: [4]f32) void {
     std.debug.assert(r[2] >= 0);
     std.debug.assert(r[3] >= 0);
-    for (range) |*s| {
+    const runs = .{ b.sprites.items[0..body_end[0]], b.color_sprites.items[0..body_end[1]] };
+    inline for (runs) |run| for (run) |*s| {
         const sx = s.position[0];
         const sy = s.position[1];
         const hit = sx + s.size[0] > r[0] and sx < r[0] + r[2] and
             sy + s.size[1] > r[1] and sy < r[1] + r[3];
         if (hit) s.clip_bounds = .{ 0, 0, 0, 0 };
-    }
+    };
 }
 
 // Dismiss hitboxes AROUND the panel rect r, not over it, so clicks inside (rows,
@@ -1505,7 +1506,7 @@ const SelectOverlaySpec = struct {
 
         const tg = o.trigger.*;
         const query = if (o.search_field) |fld| fld.slice() else "";
-        const body_end = b.sprites.items.len;
+        const body_end = .{ b.sprites.items.len, b.color_sprites.items.len };
         const panel = try select_kit.content(b, o.state, .{
             .groups = o.groups,
             .selected_id = o.selected_id,
@@ -1563,7 +1564,7 @@ const SelectOverlaySpec = struct {
         };
         if (o.on_dismiss) |cb|
             try dismiss_around(pc, r.size.width, r.size.height, panel, cb, o.ctx);
-        mask_behind(b.sprites.items[0..body_end], panel);
+        mask_behind(b, body_end, panel);
     }
 };
 
@@ -2159,6 +2160,7 @@ fn draw_field_overlay(
     }
 
     const t0 = b.sprites.items.len;
+    const color0 = b.color_sprites.items.len;
     // Colored token runs (never on a secure field: its plaintext must not leak, and
     // the mask offsets would not line up with the value's spans).
     if (spans.len > 0 and !secure) {
@@ -2166,9 +2168,9 @@ fn draw_field_overlay(
     } else {
         _ = try label_render.render(b, x - shift, top, shown_value, sty);
     }
-    for (b.sprites.items[t0..]) |*sp| {
+    inline for (.{ b.sprites.items[t0..], b.color_sprites.items[color0..] }) |run| for (run) |*sp| {
         sp.clip_bounds = theme_resolve.clip_intersect(sp.clip_bounds, clip);
-    }
+    };
 
     if (@mod(pc.now_s, 1.0) < 0.5) {
         var caret_q = primitives.Quad.init(x - shift + caret_x, top, 1.5, line_h);
@@ -2913,7 +2915,7 @@ const MenuOverlaySpec = struct {
             .on_click = cb,
             .ctx = o.ctx,
         });
-        const body_end = b.sprites.items.len;
+        const body_end = .{ b.sprites.items.len, b.color_sprites.items.len };
         const mr = try menu_kit.render(b, tg[0], tg[1] + tg[3] + MENU_GAP, o.state, .{
             .items = o.items,
             .theme = self.theme,
@@ -2928,7 +2930,7 @@ const MenuOverlaySpec = struct {
             .view_h = o.view_h,
         });
         self.panel = mr;
-        mask_behind(b.sprites.items[0..body_end], mr);
+        mask_behind(b, body_end, mr);
     }
 };
 
@@ -3158,7 +3160,7 @@ const ToastsSpec = struct {
         // Glyphs flush over every quad, so body text behind a toast bleeds through
         // its panel. Snapshot the body sprite count, then mask those glyphs per
         // toast rect (as select and tooltip do); toast glyphs land after body_end.
-        const body_end = b.sprites.items.len;
+        const body_end = .{ b.sprites.items.len, b.color_sprites.items.len };
         var stack: f32 = 0;
         var any = false;
         self.shown_len = 0;
@@ -3213,7 +3215,7 @@ const ToastsSpec = struct {
             }
             self.shown[self.shown_len] = .{ .t = t, .rect = .{ tx, ty, sz.width, sz.height }, .action = action };
             self.shown_len += 1;
-            mask_behind(b.sprites.items[0..body_end], .{ tx, ty, sz.width, sz.height });
+            mask_behind(b, body_end, .{ tx, ty, sz.width, sz.height });
             stack += sz.height + TOAST_GAP;
         }
         if (any) pc.animating = true;
@@ -3518,9 +3520,9 @@ const TooltipOverlaySpec = struct {
         const tw = m.width + TOOLTIP_PAD_X;
         const tx = tg[0] + (tg[2] - tw) / 2;
         const ty = tg[1] - TOOLTIP_DY;
-        const body_end = b.sprites.items.len;
+        const body_end = .{ b.sprites.items.len, b.color_sprites.items.len };
         const tip = try tooltip_kit.render(b, tx, ty, self.o.text, .{ .theme = self.theme });
-        mask_behind(b.sprites.items[0..body_end], tip);
+        mask_behind(b, body_end, tip);
     }
 };
 
@@ -3579,7 +3581,7 @@ const PopoverOverlaySpec = struct {
         if (o.view_h > 0 and py + POPOVER_H > (o.view_y + o.view_h) - margin) {
             py = @max(o.view_y, tg[1] - POPOVER_H - POPOVER_GAP);
         }
-        const body_end = b.sprites.items.len;
+        const body_end = .{ b.sprites.items.len, b.color_sprites.items.len };
         const pr = try popover_kit.render(b, px, py, .{
             .theme = self.theme,
             .width = POPOVER_W,
@@ -3600,7 +3602,7 @@ const PopoverOverlaySpec = struct {
             };
             _ = try label_render.render(b, tx, pr[1] + POPOVER_PAD + 22, o.description, desc_sty);
         }
-        mask_behind(b.sprites.items[0..body_end], pr);
+        mask_behind(b, body_end, pr);
     }
 };
 

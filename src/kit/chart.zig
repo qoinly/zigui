@@ -649,13 +649,13 @@ fn draw_tip(
     const tx = spot[0];
     const ty = spot[1];
 
-    for (b.sprites.items) |*s| {
+    inline for (.{ b.sprites.items, b.color_sprites.items }) |run| for (run) |*s| {
         const sx = s.position[0];
         const sy = s.position[1];
         if (sx + s.size[0] > tx and sx < tx + tw and sy + s.size[1] > ty and sy < ty + th) {
             s.clip_bounds = .{ 0, 0, 0, 0 };
         }
-    }
+    };
 
     var bg = Quad.init(tx, ty, tw, th);
     _ = bg.set_background(theme.popover)

@@ -894,7 +894,7 @@ fn draw_tree(
     };
     // For a backdrop-masking box: everything in the sprite buffer now is "behind"
     // (the body); after this node's subtree draws, hide those sprites under its rect.
-    const mask_from: usize = if (e.backdrop_mask) b.sprites.items.len else 0;
+    const mask_from: [2]usize = .{ b.sprites.items.len, b.color_sprites.items.len };
     if (e.layer) if (pc) |p| p.mark_layer(b);
     // Register the click target before recursing so a clickable child (added
     // later) wins over a clickable parent in the newest-first hit walk.
@@ -1087,12 +1087,13 @@ fn draw_shadow(b: *RenderBuilder, n: *const Node, sh: Shadow, rect: [4]f32) Rend
     try b.append_quad(q);
 }
 
-// Hide (clip to nothing) the text-sprites in b.sprites[0..count] that fall under
+// Hide (clip to nothing) the text-sprites before `end` (plain, color) that fall under
 // `rect` (the body sprites drawn before a backdrop_mask box), so the box's fill
 // renders crisp over them without the full-window frost a modal backdrop adds. The
 // same mask the menu/select overlays apply to their own panels.
-fn mask_backdrop(b: *RenderBuilder, count: usize, rect: [4]f32) void {
-    for (b.sprites.items[0..count]) |*s| {
+fn mask_backdrop(b: *RenderBuilder, end: [2]usize, rect: [4]f32) void {
+    const runs = .{ b.sprites.items[0..end[0]], b.color_sprites.items[0..end[1]] };
+    inline for (runs) |run| for (run) |*s| {
         const sx0 = s.position[0];
         const sy0 = s.position[1];
         const sx1 = sx0 + s.size[0];
@@ -1114,7 +1115,24 @@ fn mask_backdrop(b: *RenderBuilder, count: usize, rect: [4]f32) void {
             if (st[2] * st[3] > best[2] * best[3]) best = st;
         }
         s.clip_bounds = clip_isect(s.clip_bounds, best);
-    }
+    };
+}
+
+test "a box that masks what is behind it hides color glyphs as well" {
+    const gpa = std.testing.allocator;
+    var plain: std.ArrayListUnmanaged(primitives.MonochromeSprite) = .empty;
+    defer plain.deinit(gpa);
+    var emoji: std.ArrayListUnmanaged(primitives.PolychromeSprite) = .empty;
+    defer emoji.deinit(gpa);
+    try plain.append(gpa, .init(10, 10, 8, 8, 0, 0, 0, 0, Rgba.from_hex(0)));
+    try emoji.appendNTimes(gpa, .init(10, 10, 8, 8, 0, 0, 0, 0), 2);
+    var b: RenderBuilder = undefined;
+    b.sprites = &plain;
+    b.color_sprites = &emoji;
+    mask_backdrop(&b, .{ 1, 1 }, .{ 0, 0, 50, 50 });
+    try std.testing.expectEqual(@as(f32, 0), plain.items[0].clip_bounds[2]);
+    try std.testing.expectEqual(@as(f32, 0), emoji.items[0].clip_bounds[2]);
+    try std.testing.expect(emoji.items[1].clip_bounds[2] > 0); // drawn after the box
 }
 
 // The slide-viewport draw: render the page children translated by dx and clip the

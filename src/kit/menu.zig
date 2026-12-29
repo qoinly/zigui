@@ -546,19 +546,23 @@ fn draw_flyout(
     clip: [4]f32,
     x: f32,
     w: f32,
-    spr0: usize,
+    from: [2]usize,
 ) RenderError!void {
     const child_spr0 = b.sprites.items.len;
+    const child_color0 = b.color_sprites.items.len;
     try render_panel(b, opts, state, bounds, f.cx, f.cy, f.cw, f.items, depth + 1, 0, clip);
     const cr_w = @max(f.cw, x + w - f.cx);
     const cr: [4]f32 = .{ f.cx, f.cy, cr_w, panel_height(f.items) };
-    for (b.sprites.items[spr0..child_spr0]) |*s| {
+    inline for (.{
+        b.sprites.items[from[0]..child_spr0],
+        b.color_sprites.items[from[1]..child_color0],
+    }) |run| for (run) |*s| {
         const sx = s.position[0];
         const sy = s.position[1];
         const overlap_x = sx + s.size[0] > cr[0] and sx < cr[0] + cr[2];
         const overlap_y = sy + s.size[1] > cr[1] and sy < cr[1] + cr[3];
         if (overlap_x and overlap_y) s.clip_bounds = .{ 0, 0, 0, 0 };
-    }
+    };
 }
 
 fn render_panel(
@@ -584,6 +588,7 @@ fn render_panel(
 
     const prim0 = b.prims.items.len;
     const spr0 = b.sprites.items.len;
+    const color0 = b.color_sprites.items.len;
     try draw_panel_chrome(b, opts, bounds, x, y, w, h, vis_top, vis_bot);
 
     const pv = PanelView{
@@ -610,10 +615,11 @@ fn render_panel(
             .quad => |*q| q.clip_bounds = tr.clip_intersect(q.clip_bounds, clip),
             else => {},
         };
-        for (b.sprites.items[spr0..]) |*sp| {
+        const runs = .{ b.sprites.items[spr0..], b.color_sprites.items[color0..] };
+        inline for (runs) |run| for (run) |*sp| {
             sp.clip_bounds = tr.clip_intersect(sp.clip_bounds, clip);
-        }
+        };
     }
 
-    if (pend) |f| try draw_flyout(b, opts, state, bounds, f, depth, clip, x, w, spr0);
+    if (pend) |f| try draw_flyout(b, opts, state, bounds, f, depth, clip, x, w, .{ spr0, color0 });
 }

@@ -352,6 +352,7 @@ pub fn render(
     const scroll = std.math.clamp(opts.scroll_y, 0, @max(0, measure(&opts) - view_h));
 
     const spr0 = b.sprites.items.len;
+    const color0 = b.color_sprites.items.len;
     var walk = Walk{
         .b = b,
         .state = state,
@@ -396,7 +397,9 @@ pub fn render(
     // Clip content glyphs to the scroll band; overflowing backplate/guide quads
     // are covered by the opaque sticky header/footer drawn on top.
     const area: [4]f32 = .{ x, content_top, w, view_h };
-    for (b.sprites.items[spr0..]) |*sp| sp.clip_bounds = area;
+    inline for (.{ b.sprites.items[spr0..], b.color_sprites.items[color0..] }) |run| {
+        for (run) |*sp| sp.clip_bounds = area;
+    }
 
     if (opts.header) |hd| try render_header(b, &opts, x, y, w, hd);
     if (opts.footer) |ft| try render_footer(b, &opts, x, y + h - foot_h, w, ft);

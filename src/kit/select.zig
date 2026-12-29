@@ -304,6 +304,7 @@ fn draw_rows(
     const area_bot = lay.y + lay.h - (if (has_bot) CHEVRON_H else PAD_V);
     const area: [4]f32 = .{ x, area_top, w, area_bot - area_top };
     const spr0 = b.sprites.items.len;
+    const color0 = b.color_sprites.items.len;
 
     state.shim_len = 0;
     var ry = rows_y + PAD_V - lay.scroll;
@@ -327,7 +328,9 @@ fn draw_rows(
     }
     // Clip row glyphs to the scrollable area: hides what scrolled past or
     // behind the chevron bands.
-    for (b.sprites.items[spr0..]) |*s| s.clip_bounds = area;
+    inline for (.{ b.sprites.items[spr0..], b.color_sprites.items[color0..] }) |run| {
+        for (run) |*s| s.clip_bounds = area;
+    }
 
     if (has_top) try scroll_band(b, x, rows_y, w, true, state, opts);
     if (has_bot) try scroll_band(b, x, lay.y + lay.h - CHEVRON_H, w, false, state, opts);
