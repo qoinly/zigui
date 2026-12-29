@@ -10,6 +10,9 @@ pub extern "zigui" fn schedule_frame(delay_ms: u32) void;
 pub extern "zigui" fn start_input() void;
 pub extern "zigui" fn stop_input() void;
 pub extern "zigui" fn scrolls_as_ios() bool;
+// Whether the app may ask for a height. `set_height` calls `zigui_resize` with what it was given.
+pub extern "zigui" fn fits_content() bool;
+pub extern "zigui" fn set_height(points: f32) void;
 // `kind` is a CursorKind.
 pub extern "zigui" fn set_cursor(kind: u32) void;
 

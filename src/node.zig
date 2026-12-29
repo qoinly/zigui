@@ -2213,6 +2213,20 @@ pub fn render_at(
     body: BoundsF,
     pc: ?*paint.PaintContext,
 ) RenderError!void {
+    try render_fitted(eng, b, theme, root, body, pc, false);
+}
+
+// With `is_fitted` the window is made as high as the tree wants to be, as far as it can.
+pub fn render_fitted(
+    eng: *LayoutEngine,
+    b: *RenderBuilder,
+    theme: *const Theme,
+    root: *Node,
+    bounds: BoundsF,
+    pc: ?*paint.PaintContext,
+    is_fitted: bool,
+) RenderError!void {
+    var body = bounds;
     const prev_measure_b = measure_b;
     measure_b = b;
     defer measure_b = prev_measure_b;
@@ -2225,6 +2239,11 @@ pub fn render_at(
     defer g_cull = prev_cull;
     try register_tree(eng, b, root, 0);
     eng.set_root(root.id);
+    if (is_fitted) {
+        const top = body.origin.y;
+        const height = custom_shell.fit_height(top + eng.natural_height(body.size.width));
+        body.size.height = @max(height - top, 0);
+    }
     eng.compute(body.size);
     try draw_tree(b, eng, theme, root, 0, body.origin.x, body.origin.y, pc);
     if (comptime semantics.enabled) if (pc) |p| if (p.semantics.collecting) {

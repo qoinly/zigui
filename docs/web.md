@@ -64,6 +64,7 @@ oldest ones once there are more than it allows, 16 in Chrome.
 |---|---|---|
 | `lost` | none | called with a reason when the GPU goes away; the page can then load again |
 | `autofocus` | `true` | an app that shows a focused field takes the keyboard, if nothing else on the page has it. `false` waits for a press |
+| `height` | none | `"content"` makes the element as high as what the app shows |
 
 The element is empty until the app has loaded, which a phone's connection makes a wait to
 notice. Build with `-Doptimize=small`, serve the files compressed, and have the page's head ask
@@ -90,6 +91,19 @@ The page sets the size of the element, and the app follows it. The element needs
 
 `height: 100%` works when every element around it has a height too. A `min-height` alone does
 not: the canvas inside then has no height, nothing is drawn, and the console says so.
+
+With `height: "content"` it is the other way around: the element takes the page's width and
+becomes as high as what `body` returns needs, frame by frame. To limit it, make the element a
+column, without which the app overflows a `max-height`. Past the maximum, a scroll in the app
+scrolls:
+
+```css
+#app { display: flex; flex-direction: column; min-height: 200px; max-height: 80vh; }
+```
+
+The minimum also keeps room for the app while it loads. The height must not follow
+`frame.size.height`, which it sets. An overlay gets no more height than the body has. A very high
+app costs memory: for a long list, a fixed height and a scroll are better.
 
 ## Keyboard
 

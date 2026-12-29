@@ -16,6 +16,7 @@ const dev_scroll = @import("dev_scroll.zig");
 const background = @import("background.zig");
 const custom_shell = @import("custom_shell.zig");
 const fold_mod = @import("fold.zig");
+const is_web = @import("web.zig").is_web;
 
 // Material-style window width buckets (in logical points), for responsive layout: a phone
 // (or a folded/narrow window) is compact; an unfolded foldable / small tablet is medium; a
@@ -323,7 +324,13 @@ pub fn WindowRunner(comptime State: type, comptime views: Views(State)) type {
                 geometry.BoundsF{ .origin = raw.body.origin, .size = .{ .width = raw.body.size.width, .height = f.size.height - raw.body.origin.y } }
             else
                 raw.body;
-            try node.render_at(&w.eng, &builder, &w.theme, body_root, body_bounds, pc);
+            if (is_web and custom_shell.fits_content()) {
+                const theme = &w.theme;
+                try node.render_fitted(&w.eng, &builder, theme, body_root, body_bounds, pc, true);
+                f.size.height = @floatCast(w.handle.sync_drawable_size().height);
+            } else {
+                try node.render_at(&w.eng, &builder, &w.theme, body_root, body_bounds, pc);
+            }
             if (ov_root) |root| {
                 pc.block_hover = false; // the modal layer itself is live
                 pc.block_keys = false; // a text field inside the modal still types

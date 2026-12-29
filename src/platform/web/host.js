@@ -404,12 +404,13 @@ const elementsInUse = new WeakSet();
 // height. Resolves to the app's exports and `unload`, which gives back the element and the GPU:
 // stop the app first, and call nothing of it after. `lost` is called when the GPU goes away by
 // itself; the page can then load again. Without `autofocus` an app that shows a field waits for a
-// press before it takes the keyboard.
-export async function load(element, url, { lost, autofocus = true } = {}) {
+// press before it takes the keyboard. With the `height` "content" the element is as high as what
+// the app shows; the page limits that by making the element a column.
+export async function load(element, url, { lost, autofocus = true, height } = {}) {
   if (element.localName === "canvas") throw new Error("give the app an element, not a canvas");
   if (elementsInUse.has(element)) throw new Error("this element already has an app");
   elementsInUse.add(element);
-  const canvas = addCanvas(element);
+  const canvas = addCanvas(element, height === "content");
   function release() {
     canvas.parentElement.remove();
     elementsInUse.delete(element);
@@ -418,7 +419,7 @@ export async function load(element, url, { lost, autofocus = true } = {}) {
   try {
     const compiling = WebAssembly.compileStreaming(fetch(url));
     const [gpu, module] = await Promise.all([opening, compiling]);
-    return await start(canvas, gpu, module, release, { lost, autofocus });
+    return await start(canvas, gpu, module, release, { lost, autofocus, height });
   } catch (error) {
     opening.then((gpu) => gpu.close(), () => {});
     release();
@@ -428,7 +429,7 @@ export async function load(element, url, { lost, autofocus = true } = {}) {
 
 // In a box of its own, for what lies over the canvas to be placed by. The box is not positioned,
 // or it would cover a header of the page that stays in sight, and is no div, as pages style those.
-function addCanvas(element) {
+function addCanvas(element, fitsContent) {
   const box = element.ownerDocument.createElement("zigui-app");
   const canvas = element.ownerDocument.createElement("canvas");
   // Each frame sets the pixels from the size in the page, so that size must not come from them.
@@ -438,12 +439,18 @@ function addCanvas(element) {
     contain: size !important; writing-mode: horizontal-tb !important`;
   box.style = `${style}; display: grid !important; grid-template: 100% / 100% !important`;
   canvas.style = `${style}; display: block !important; grid-area: 1 / 1 !important`;
+  // The app draws nothing without a height, and sets its own with its first frame.
+  if (fitsContent) {
+    setStyle(box, "height", "1px");
+    // For the page to limit it by, in a column.
+    setStyle(box, "flex", "1 1 auto");
+  }
   box.append(canvas);
   element.append(box);
   return canvas;
 }
 
-async function start(canvas, gpu, module, release, { lost, autofocus }) {
+async function start(canvas, gpu, module, release, { lost, autofocus, height }) {
   let app;
   let loop;
   let memory;
@@ -472,6 +479,8 @@ async function start(canvas, gpu, module, release, { lost, autofocus }) {
     },
     stop_input: () => input?.abort(),
     scrolls_as_ios: () => IS_IOS,
+    fits_content: () => height === "content",
+    set_height: (points) => loop.setHeight(points),
     place_editor: (...place) => editor.place(...place),
     offer_focus: () => autofocus && editor.offerFocus(),
     show_element: (at) => reader.show_element(at),
@@ -1418,6 +1427,9 @@ function frameLoop(sideMax, canvas, app) {
   let ratioQuery;
   let next;
   let timer;
+  let isMeasuring = false;
+  let asks = [];
+  let flips = 0;
   let drawnAt = -Infinity;
   let touchedAt = -Infinity;
 
@@ -1436,7 +1448,9 @@ function frameLoop(sideMax, canvas, app) {
   const observer = new ResizeObserver(([entry]) => {
     ratio = devicePixelRatio;
     resize(...pointsOf(canvas, entry));
+    isMeasuring = true;
     app.zigui_frame();
+    isMeasuring = false;
   });
 
   // Zoom changes the ratio but not the box in device pixels, and a canvas already observed is
@@ -1484,6 +1498,30 @@ function frameLoop(sideMax, canvas, app) {
     clearTimeout(timer);
   }
 
+  // The page may give less or more, so what it gave is read back for the frame being drawn.
+  function setHeight(points) {
+    const zoom = canvas.currentCSSZoom ?? 1;
+    const asked = { points, across: canvas.clientWidth, at: performance.now() };
+    const [last, before] = asks;
+    // A scrollbar of the page that comes and goes with the height would do so for good.
+    const isBack = before?.points === points && before.across === asked.across
+      && last.across !== asked.across && asked.at - before.at < 500;
+    flips = isBack ? flips + 1 : 0;
+    if (flips > 3 && points < last.points) return;
+    asks = [asked, last];
+    // A box that changes while it is measured is reported to the page as an error.
+    if (isMeasuring) {
+      observer.unobserve(canvas);
+      requestAnimationFrame(() => hasEnded || observe());
+    }
+    const side = Math.max(Math.ceil(points * ratio), 1) / ratio;
+    setStyle(canvas.parentElement, "height", `${side / zoom}px`);
+    // Not in sight: measured once it is.
+    if (canvas.clientWidth === 0) return;
+    const { width, height } = getComputedStyle(canvas);
+    resize(parseFloat(width) * zoom, parseFloat(height) * zoom);
+  }
+
   function drawn() {
     drawnAt = performance.now();
   }
@@ -1496,7 +1534,7 @@ function frameLoop(sideMax, canvas, app) {
 
   observe();
   resize(canvas.clientWidth, canvas.clientHeight);
-  return { schedule, drawn, touched, end, ended: () => hasEnded };
+  return { schedule, setHeight, drawn, touched, end, ended: () => hasEnded };
 }
 
 // How large a point of the app is on the screen, in CSS pixels, where a transform scales it.

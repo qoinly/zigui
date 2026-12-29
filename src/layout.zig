@@ -431,6 +431,16 @@ pub const LayoutEngine = struct {
         self.run_compute(r, viewport);
     }
 
+    // How high the root is at this width when nothing limits it: a share of the height it would be
+    // given is none, and what grows is as high as what it holds.
+    pub fn natural_height(self: *LayoutEngine, width: f32) f32 {
+        std.debug.assert(!self.root.is_nil());
+        std.debug.assert(width >= 0);
+        self.begin_memo();
+        const height = self.measure_intrinsic_size(self.root, width, 0, 0).height;
+        return if (std.math.isFinite(height)) @max(height, 0) else 0;
+    }
+
     fn run_compute(self: *LayoutEngine, r: Region, viewport: Size(f32)) void {
         std.debug.assert(r.node_end <= self.live);
         // A node the root does not reach keeps no rect from an older frame.
@@ -3131,4 +3141,18 @@ test "a percent min_width does not grow an auto parent's intrinsic width" {
     eng.compute(.{ .width = 300, .height = 100 });
     try std.testing.expectEqual(@as(f32, 20), eng.get_bounds(tab).size.width);
     try std.testing.expectEqual(@as(f32, 20), eng.get_bounds(next).origin.x);
+}
+
+test "natural_height: what the root holds at a width, whatever its height would be" {
+    var eng = LayoutEngine.init(std.testing.allocator);
+    defer eng.deinit();
+    const tall = try eng.add_node(.{ .height = .{ .px = 300 } });
+    const grown = try eng.add_node(.{ .flex_direction = .column, .flex_grow = 1 });
+    try eng.add_child(grown, tall);
+    const root = try eng.add_node(.{ .flex_direction = .column, .flex_grow = 1 });
+    try eng.add_child(root, grown);
+    eng.set_root(root);
+    try std.testing.expectEqual(@as(f32, 300), eng.natural_height(200));
+    eng.compute(.{ .width = 200, .height = 100 });
+    try std.testing.expectEqual(@as(f32, 300), eng.natural_height(200));
 }

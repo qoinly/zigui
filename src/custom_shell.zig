@@ -386,6 +386,16 @@ pub fn edge_stretch() bool {
     return if (builtin.abi.isAndroid()) impl.edge_stretch() else false;
 }
 
+// Whether the app is as high as its content, on a page that asked for it.
+pub fn fits_content() bool {
+    return if (comptime is_web) impl.fits_content() else false;
+}
+
+// Makes the window high enough for a body of this height, and returns the height it has.
+pub fn fit_height(natural: f32) f32 {
+    return if (comptime is_web) impl.fit_height(natural) else natural;
+}
+
 // Whether this is a browser on an iPhone or iPad, where a finger's scrolls feel like the system's.
 pub fn scrolls_as_ios() bool {
     return if (comptime is_web) impl.scrolls_as_ios() else false;

@@ -33,6 +33,9 @@ pub const Surface = struct {
 // The page's one canvas; the host sizes it before the app opens its window.
 var g_canvas: Surface = .{};
 var g_canvas_in_use = false;
+var g_fits_content = false;
+// The height last asked of the page, which may have given another.
+var g_fit_height: f32 = -1;
 var g_mouse: ?MouseDispatch = null;
 var g_left_down = false;
 var g_shift_down = false;
@@ -140,6 +143,21 @@ pub fn register_touch_held(cb: AskFn, ctx: *anyopaque) void {
     g_touch_held = .{ .cb = cb, .ctx = ctx };
 }
 
+pub fn fits_content() bool {
+    return g_fits_content;
+}
+
+pub fn fit_height(natural: f32) f32 {
+    std.debug.assert(g_fits_content);
+    std.debug.assert(natural >= 0);
+    // Asked again only for another height: the page rounds, and may have a limit of its own.
+    if (natural != g_fit_height) {
+        g_fit_height = natural;
+        host.set_height(natural);
+    }
+    return g_canvas.height;
+}
+
 pub fn scrolls_as_ios() bool {
     return host.scrolls_as_ios();
 }
@@ -243,6 +261,8 @@ pub fn open(opts: types.NativeShellOptions) Error!CustomShellHandle {
     std.debug.assert(g_canvas.scale > 0);
     std.debug.assert(opts.titlebar.height >= 0);
     g_canvas_in_use = true;
+    g_fits_content = host.fits_content();
+    g_fit_height = -1;
     return .{
         .window = &g_canvas,
         .metal_layer = &g_canvas,
