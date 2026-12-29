@@ -237,61 +237,98 @@ function textImports(bytes) {
   };
 }
 
-// Resolves to the app's exports; `lost` is called when the GPU goes away, after which nothing
-// more is drawn until the page loads again.
-export async function load(canvas, url, lost) {
-  const device = await openDevice();
+const elementsInUse = new WeakSet();
+
+// Draws in a canvas of its own that fills `element`, an empty block of the page. The page sets its
+// size: a minimum height, its own or that of the column it grows in, leaves the canvas without a
+// height. Resolves to the app's exports and `unload`, which gives back the element and the GPU:
+// stop the app first, and call nothing of it after. `lost` is called when the GPU goes away by
+// itself; the page can then load again.
+export async function load(element, url, lost) {
+  if (element.localName === "canvas") throw new Error("give the app an element, not a canvas");
+  if (elementsInUse.has(element)) throw new Error("this element already has an app");
+  elementsInUse.add(element);
+  const canvas = addCanvas(element);
+  function release() {
+    canvas.remove();
+    elementsInUse.delete(element);
+  }
+  const opening = openDevice();
+  try {
+    const compiling = WebAssembly.compileStreaming(fetch(url));
+    const [device, module] = await Promise.all([opening, compiling]);
+    return await start(canvas, device, module, release, lost);
+  } catch (error) {
+    opening.then((device) => device.destroy(), () => {});
+    release();
+    throw error;
+  }
+}
+
+function addCanvas(element) {
+  const canvas = element.ownerDocument.createElement("canvas");
+  // Each frame sets the pixels from the size in the page, so that size must not come from them.
+  // The page's rules for a canvas stay out, but what it says of the element still holds, such as
+  // that it is hidden.
+  canvas.style = `all: unset !important; display: block !important; width: 100% !important;
+    height: 100% !important; contain: size !important; writing-mode: horizontal-tb !important`;
+  element.append(canvas);
+  return canvas;
+}
+
+async function start(canvas, device, module, release, lost) {
   let app;
+  let loop;
   let memory;
   let input;
-  let gone = false;
-  const stopInput = () => input?.abort();
   const bytes = (at, length) => new Uint8Array(memory.buffer, at, length);
   const zigui = {
     now_ms: () => performance.now(),
+    schedule_frame: (delay) => loop.schedule(delay),
     set_cursor(kind) {
-      canvas.style.cursor = CURSORS[kind];
+      canvas.style.setProperty("cursor", CURSORS[kind], "important");
     },
     start_input() {
-      if (gone) return;
+      if (loop.ended()) return;
       input = new AbortController();
       listen(canvas, app, input.signal);
     },
-    stop_input: stopInput,
+    stop_input: () => input?.abort(),
     ...gpuImports(device, canvas, bytes),
     ...textImports(bytes),
   };
-  const { instance } = await WebAssembly.instantiateStreaming(fetch(url), { zigui });
-  app = instance.exports;
+  app = (await WebAssembly.instantiate(module, { zigui })).exports;
   memory = app.memory;
-  device.lost.then(() => {
-    gone = true;
-    stopInput();
-  });
-  run(device, canvas, app, lost);
-  return app;
-}
+  loop = frameLoop(device, canvas, app);
 
-// Without a CSS size a canvas is laid out by its pixels, so each frame would grow it.
-function keepLayoutSize(canvas) {
-  const { width, height, style } = canvas;
-  // Loaded before, with the size it had then.
-  if (style.contain) return;
-  style.contain = "size";
-  style.containIntrinsicSize = `${width}px ${height}px`;
-  const own = getComputedStyle(canvas).aspectRatio;
-  if (own.startsWith("auto")) style.aspectRatio = `${width} / ${height}`;
+  function end() {
+    loop.end();
+    input?.abort();
+    // Otherwise Firefox may give the page no more frames.
+    canvas.getContext("webgpu").unconfigure();
+    release();
+  }
+  device.lost.then(({ message }) => {
+    if (loop.ended()) return;
+    end();
+    lost?.(message);
+  });
+  function unload() {
+    if (loop.ended()) return;
+    end();
+    device.destroy();
+  }
+  return { app, unload };
 }
 
 function listen(canvas, app, signal) {
   const on = (type, handler) => canvas.addEventListener(type, handler, { signal, passive: false });
-  // The app has one pointer: while one holds a button, the others are left out.
-  let holder;
+  // The app has one pointer: while one is captured, the others are left out.
+  let captured = -1;
+  const isCaptured = () => canvas.hasPointerCapture(captured);
   const onPointer = (type, handler) => on(type, (event) => {
-    const { isPrimary, pointerId, buttons } = event;
-    if (!isPrimary || (holder ?? pointerId) !== pointerId) return;
-    holder = buttons !== 0 && type !== "pointerleave" ? pointerId : undefined;
-    handler(event);
+    const isOther = event.pointerId !== captured && isCaptured();
+    if (event.isPrimary && !isOther) handler(event);
   });
   const move = ({ offsetX, offsetY }, leftHeld) => {
     app.zigui_pointer_move(offsetX, offsetY, leftHeld);
@@ -299,15 +336,19 @@ function listen(canvas, app, signal) {
   const press = ({ pointerId, button, offsetX, offsetY }) => {
     // So that a drag goes on outside the canvas.
     canvas.setPointerCapture(pointerId);
+    captured = pointerId;
     app.zigui_pointer_down(button, offsetX, offsetY);
   };
 
+  const setStyle = (name, value) => canvas.style.setProperty(name, value, "important");
+  // The app only tells of a change from its first cursor.
+  setStyle("cursor", CURSORS[0]);
   // Otherwise the browser takes a finger's drag for a scroll of the page.
-  if (getComputedStyle(canvas).touchAction === "auto") {
-    canvas.style.touchAction = "pinch-zoom";
-    signal.addEventListener("abort", () => { canvas.style.touchAction = ""; });
-  }
-  signal.addEventListener("abort", () => { canvas.style.cursor = ""; });
+  setStyle("touch-action", "pinch-zoom");
+  signal.addEventListener("abort", () => {
+    setStyle("cursor", "unset");
+    setStyle("touch-action", "unset");
+  });
 
   onPointer("pointerdown", (event) => {
     move(event, false);
@@ -331,7 +372,7 @@ function listen(canvas, app, signal) {
     // The browser's own zoom, and a pinch on a touchpad.
     if (event.ctrlKey) return;
     event.preventDefault();
-    if (holder === undefined) move(event, false);
+    if (!isCaptured()) move(event, false);
     const unit = [1, LINE_POINTS, canvas.clientHeight][event.deltaMode];
     let dx = event.deltaX * unit;
     let dy = event.deltaY * unit;
@@ -341,22 +382,25 @@ function listen(canvas, app, signal) {
   });
 }
 
-function run(device, canvas, app, lost) {
+function frameLoop(device, canvas, app) {
   const max = device.limits.maxTextureDimension2D;
+  let hasEnded = false;
+  let isShown = false;
   let ratio;
+  let ratioQuery;
   let next;
+  let timer;
 
   function resize(width, height) {
-    ratio = devicePixelRatio;
+    isShown = width >= 1 && height >= 1;
     app.zigui_resize(width, height, Math.min(ratio, max / width, max / height));
   }
 
   // Drawn here as well: this runs after the frame callback, so the browser would otherwise
   // show the last frame stretched to the new size.
-  const observer = new ResizeObserver(([{ contentRect, devicePixelContentBoxSize: box }]) => {
-    const width = box ? box[0].inlineSize / devicePixelRatio : contentRect.width;
-    const height = box ? box[0].blockSize / devicePixelRatio : contentRect.height;
-    resize(width, height);
+  const observer = new ResizeObserver(([entry]) => {
+    ratio = devicePixelRatio;
+    resize(...pointsOf(canvas, entry));
     app.zigui_frame();
   });
 
@@ -370,21 +414,45 @@ function run(device, canvas, app, lost) {
     } catch {
       observer.observe(canvas);
     }
+    ratioQuery?.removeEventListener("change", observe);
+    ratioQuery = matchMedia(`(resolution: ${ratio}dppx)`);
+    ratioQuery.addEventListener("change", observe);
   }
 
   function frame() {
-    next = requestAnimationFrame(frame);
+    next = undefined;
+    // The query does not report a screen that the developer tools emulate.
     if (ratio !== devicePixelRatio) observe();
     app.zigui_frame();
   }
 
-  device.lost.then(({ message }) => {
+  function schedule(delay) {
+    // The app draws nothing without a size, and the observer calls it once there is one.
+    if (!isShown || hasEnded || next !== undefined) return;
+    clearTimeout(timer);
+    if (delay > 0) timer = setTimeout(schedule, delay, 0);
+    else next = requestAnimationFrame(frame);
+  }
+
+  function end() {
+    hasEnded = true;
+    ratioQuery.removeEventListener("change", observe);
     observer.disconnect();
     cancelAnimationFrame(next);
-    lost?.(message);
-  });
-  keepLayoutSize(canvas);
-  resize(canvas.clientWidth, canvas.clientHeight);
+    clearTimeout(timer);
+  }
+
   observe();
-  frame();
+  resize(canvas.clientWidth, canvas.clientHeight);
+  return { schedule, end, ended: () => hasEnded };
+}
+
+// The box in device pixels is exact, but on an emulated screen it is not in that screen's pixels.
+function pointsOf(canvas, { contentRect, devicePixelContentBoxSize: box }) {
+  const zoom = canvas.currentCSSZoom ?? 1;
+  const points = [contentRect.width * zoom, contentRect.height * zoom];
+  if (!box) return points;
+  const sides = [box[0].inlineSize, box[0].blockSize];
+  const isExact = sides.every((side, i) => Math.abs(side - points[i] * devicePixelRatio) <= 1);
+  return isExact ? sides.map((side) => side / devicePixelRatio) : points;
 }

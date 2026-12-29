@@ -1,6 +1,7 @@
 const std = @import("std");
 const primitives = @import("../../primitives.zig");
 const layers = @import("../../render/layers.zig");
+const display_link = @import("display_link.zig");
 const host = @import("host.zig");
 const Surface = @import("custom_shell.zig").Surface;
 
@@ -59,6 +60,7 @@ pub const Renderer = struct {
 
     pub fn request_redraw(self: *Renderer) void {
         self.dirty = true;
+        display_link.wake_any();
     }
 
     pub const Nv12Textures = struct {

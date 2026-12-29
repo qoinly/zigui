@@ -1,5 +1,9 @@
 pub extern "zigui" fn now_ms() f64;
 
+// Calls zigui_frame once, with the screen's next frame after `delay_ms`. A later call
+// replaces a delay still running, but not a frame already asked for.
+pub extern "zigui" fn schedule_frame(delay_ms: u32) void;
+
 // Pointer and wheel events come only between these two, and stopping resets the cursor.
 pub extern "zigui" fn start_input() void;
 pub extern "zigui" fn stop_input() void;
