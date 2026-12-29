@@ -19,8 +19,10 @@
 const std = @import("std");
 const fling_mod = @import("fling.zig");
 // The pointer shapes a box can ask for while the pointer is over it.
-pub const Cursor = @import("custom_shell.zig").CursorKind;
+pub const Cursor = custom_shell.CursorKind;
 const builtin = @import("builtin");
+const is_web = @import("web.zig").is_web;
+const custom_shell = @import("custom_shell.zig");
 const layout = @import("layout.zig");
 const tokens = @import("theme.zig");
 const styles = @import("style.zig");
@@ -560,8 +562,8 @@ pub const ScrollState = struct {
     jumped: bool = false, // by a jump to a row, until the next draw: new rows don't pull it down
     // While at the end, stay there as the content or the viewport changes size.
     follow_end: bool = false,
-    // Android: the coast a release left (fling.zig), and the touch that last dragged this
-    // scroll, which claims that touch's release velocity once.
+    // Android and the web: the coast a release left (fling.zig), and the touch that last dragged
+    // this scroll, which claims that touch's release velocity once.
     fling: fling_mod.Fling = .{},
     edge: fling_mod.Edge = .{}, // the stretch at either end (Android 12 and later)
     drag_seq: u32 = 0,
@@ -1302,6 +1304,9 @@ fn draw_parallax(
 
 const clip_isect = builder.clip_intersect;
 
+// Where a finger's release sets a scroll coasting as Android's do (fling.zig).
+const flings = is_web or builtin.abi.isAndroid();
+
 // iOS scroll feel tuning (points, seconds), named like the SCROLLBAR_* chrome
 // constants below since they are tuned together.
 const SCROLL_DT_MAX: f32 = 0.1; // a stalled frame falls back to one 60Hz step
@@ -1319,11 +1324,12 @@ fn scroll_overscroll(y: f32, max_y: f32) f32 {
     return 0;
 }
 
-// Android scroll feel, as its own lists have it: the finger drags the content, and on release
-// it coasts on the drag's velocity along OverScroller's spline (fling.zig), stopping at the
-// content's end. A press on the scroll stops its coast. `axis` is 0 for x, 1 for y; `delta` is
-// this frame's drag along it. The coast keeps the frame loop awake until it ends.
-fn scroll_step_android(
+// Android scroll feel, as its own lists have it, and a finger's in a browser: the finger drags
+// the content, and on release it coasts on the drag's velocity along OverScroller's spline
+// (fling.zig), stopping at the content's end. A press on the scroll stops its coast. `axis` is 0
+// for x, 1 for y; `delta` is this frame's drag along it. The coast keeps the frame loop awake
+// until it ends.
+fn scroll_step_fling(
     p: *paint.PaintContext,
     st: *ScrollState,
     pos: *f32,
@@ -1334,12 +1340,20 @@ fn scroll_step_android(
 ) void {
     std.debug.assert(max >= 0);
     std.debug.assert(!std.math.isNan(pos.*));
+    const is_over = p.pointer_over(view[0], view[1], view[2], view[3]);
+    if (is_web and !custom_shell.touching() and is_over and delta != 0) {
+        // The wheel of a mouse: it stops a coast, and has no release to set one off.
+        st.fling.active = false;
+        st.dragged = false;
+        pos.* = std.math.clamp(pos.* + delta, 0, max);
+        return;
+    }
     const len = view[2 + @as(usize, axis)];
-    const stretchy = len > 0 and p.stretch_ends;
+    const stretchy = !is_web and len > 0 and p.stretch_ends;
     // A press on something drawn over a coasting scroll (a tab bar) is not on the scroll: the
     // coast runs on under it. Only a press its own content caught stops it.
     const over_other = st.fling.active and p.caught != @intFromPtr(st);
-    if (p.pointer_over(view[0], view[1], view[2], view[3]) and !over_other) {
+    if (custom_shell.touching() and is_over and !over_other) {
         st.fling.active = false; // the finger caught it
         const before = pos.*;
         var d = delta;
@@ -1410,7 +1424,7 @@ test "a list's coast covers the frame of the release" {
     var st: ScrollState = .{ .dragged = true, .drag_seq = 1 };
     p.touch_owner = @intFromPtr(&st);
     var pos: f32 = 100;
-    scroll_step_android(&p, &st, &pos, 0, 1, 5000, .{ 0, 0, 100, 100 });
+    scroll_step_fling(&p, &st, &pos, 0, 1, 5000, .{ 0, 0, 100, 100 });
     try std.testing.expect(st.fling.active);
     try std.testing.expect(pos > 110);
 }
@@ -1424,7 +1438,7 @@ fn draw_stretch(
     view: [4]f32,
     from: [3]usize,
 ) void {
-    if (st.edge.distance == 0) return;
+    if (is_web or st.edge.distance == 0) return;
     const i: usize = axis;
     const anchor = if (st.edge.distance < 0) view[i] else view[i] + view[i + 2];
     stretch_since(b, axis, anchor, 1 + st.edge.stretch(), from);
@@ -1851,8 +1865,8 @@ fn draw_scroll(
     scroll_follow_end(st, eff_max_y);
     if (builtin.os.tag == .ios) {
         if (pc) |p| scroll_step_ios(p, st, eff_max_y, vh, view);
-    } else if (comptime builtin.abi.isAndroid()) {
-        if (pc) |p| scroll_step_android(p, st, &st.y, -p.wheel_dy, 1, eff_max_y, view);
+    } else if (comptime flings) {
+        if (pc) |p| scroll_step_fling(p, st, &st.y, -p.wheel_dy, 1, eff_max_y, view);
     } else {
         if (pc) |p| if (p.pointer_over(view[0], view[1], vw, vh)) {
             st.y -= p.wheel_dy;
@@ -1903,7 +1917,7 @@ fn draw_scroll(
     for (n.children) |child| try draw_tree(b, eng, theme, child, depth + 1, ox, oy - st.y, pc);
     g_cull = prev_cull;
     if (pc) |p| p.pop_hit_clip(prev_clip);
-    if (comptime builtin.abi.isAndroid()) {
+    if (comptime flings) {
         draw_stretch(b, st, 1, view, .{ prim0, spr0, cspr0 });
         if (pc) |p| if (st.fling.active) p.note_coast(view, @intFromPtr(st), hit0);
     }
@@ -1953,8 +1967,8 @@ fn draw_hscroll(
             const hover = p.pointer_over(view[0], view[1], vw, view[3]);
             if (coast_step(st, &st.x, now, hover, -p.wheel_dx, max_x, vw)) p.move();
         }
-    } else if (comptime builtin.abi.isAndroid()) {
-        if (pc) |p| scroll_step_android(p, st, &st.x, -p.wheel_dx, 0, max_x, view);
+    } else if (comptime flings) {
+        if (pc) |p| scroll_step_fling(p, st, &st.x, -p.wheel_dx, 0, max_x, view);
     } else {
         if (pc) |p| if (p.pointer_over(view[0], view[1], vw, view[3])) {
             st.x -= p.wheel_dx;
@@ -1974,7 +1988,7 @@ fn draw_hscroll(
     for (n.children) |child| try draw_tree(b, eng, theme, child, depth + 1, ox - st.x, oy, pc);
     g_cull = prev_cull;
     if (pc) |p| p.pop_hit_clip(prev_clip);
-    if (comptime builtin.abi.isAndroid()) {
+    if (comptime flings) {
         draw_stretch(b, st, 0, view, .{ prim0, spr0, cspr0 });
         if (pc) |p| if (st.fling.active) p.note_coast(view, @intFromPtr(st), hit0);
     }

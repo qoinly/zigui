@@ -1,5 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
+const is_web = @import("../web.zig").is_web;
 const types = @import("../window/types.zig");
 const color = @import("../color.zig");
 const text_system = @import("../text_system.zig");
@@ -25,9 +26,11 @@ pub const Rgba = color.Rgba;
 const is_mac = builtin.os.tag == .macos;
 // Typing arrives from the soft keyboard, raised while focused.
 const touch_input = builtin.abi.isAndroid() or builtin.os.tag == .ios;
-// Only Android reports a release velocity (custom_shell's touch samples); iOS text stops dead.
+// A finger scrolls the text and a held one selects; a browser has a mouse as well.
+const has_touch = touch_input or is_web;
+// iOS reports no release velocity (custom_shell's touch samples), so its text stops dead.
 // A test drives the coast on any host.
-const coasts = builtin.abi.isAndroid() or builtin.is_test;
+const coasts = is_web or builtin.abi.isAndroid() or builtin.is_test;
 pub const Quad = primitives.Quad;
 pub const SizeF = @import("../geometry.zig").SizeF;
 const BoundsF = @import("../geometry.zig").BoundsF;
@@ -1101,7 +1104,7 @@ fn toggle_fold(st: *TextAreaState, line: usize) void {
 fn click_thunk(ctx: ?*anyopaque, px: f32, py: f32) void {
     const st: *TextAreaState = @ptrCast(@alignCast(ctx orelse return));
     // Read first: a held press on a fold chevron returns early and must not leave it set.
-    const held = touch_input and st.touch_hold;
+    const held = has_touch and st.touch_hold;
     st.touch_hold = false;
     // A click in the fold-chevron column toggles that row's region instead of moving the caret.
     if (st.folding_on and st.last_fold_w > 0 and px >= st.last_fold_x and px < st.last_fold_x + st.last_fold_w) {
@@ -1132,7 +1135,7 @@ fn click_thunk(ctx: ?*anyopaque, px: f32, py: f32) void {
             if (st.on_focus) |cb| cb(st.focus_ctx);
         }
         const mouse_run: u8 = if (st.paint) |p| p.press_run else 1;
-        const run: u8 = if (held) 2 else if (touch_input) 1 else mouse_run;
+        const run: u8 = if (held) 2 else if (custom_shell.touching()) 1 else mouse_run;
         if (run >= 2 and st.focused) {
             // The char under the pointer, not the nearest caret gap, decides what a
             // double press takes: the right half of a closing quote is still the string.
@@ -2455,9 +2458,11 @@ fn apply_scroll(st: *TextAreaState, opts: TextAreaOptions, g: Geom, caret_moved:
         p.wheel_dy = 0;
         if (coasts) {
             st.coast.active = false; // the finger caught it
-            st.drag_touch = p.touch_seq;
+            // A wheel has no release to set a coast off.
+            const is_finger = custom_shell.touching();
+            st.drag_touch = if (is_finger) p.touch_seq else null;
             // The innermost scroll the drag moved takes the release's velocity.
-            if (st.scroll_y != before) p.touch_owner = @intFromPtr(st);
+            if (is_finger and st.scroll_y != before) p.touch_owner = @intFromPtr(st);
         }
     }
     if (coasts) coast_step(st, p, max_scroll);
@@ -2472,8 +2477,9 @@ fn apply_scroll(st: *TextAreaState, opts: TextAreaOptions, g: Geom, caret_moved:
     st.scroll_y = std.math.clamp(st.scroll_y, 0, max_scroll);
 }
 
-// Android: on the release of a drag that moved the text, it coasts on the finger's velocity as
-// a scroll node does (fling.zig), and stops at either end or on a later press that caught it.
+// Android and the web: on the release of a drag that moved the text, it coasts on the finger's
+// velocity as a scroll node does (fling.zig), and stops at either end or on a later press that
+// caught it.
 fn coast_step(st: *TextAreaState, p: *custom_paint.PaintContext, max_scroll: f32) void {
     std.debug.assert(coasts);
     std.debug.assert(max_scroll >= 0);
@@ -3228,8 +3234,8 @@ fn add_body_hitbox(st: *TextAreaState, opts: TextAreaOptions, g: Geom) RenderErr
         .on_drag_end = drag_end_thunk,
         // A finger drag scrolls the text; a tap places the caret (or picks) on its release, and
         // a held press takes a word and drags the selection from it.
-        .hold_to_drag = touch_input,
-        .on_long_press = if (touch_input) hold_thunk else null,
+        .hold_to_drag = has_touch,
+        .on_long_press = if (has_touch) hold_thunk else null,
         .ctx = st,
     });
 }

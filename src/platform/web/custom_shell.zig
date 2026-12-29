@@ -5,6 +5,7 @@ const geometry = @import("../../geometry.zig");
 const host = @import("host.zig");
 const keyboard = @import("keyboard.zig");
 const field = @import("../linux/field.zig");
+const shell = @import("../../custom_shell.zig");
 
 pub const KeyMods = shell_types.KeyMods;
 pub const KeyCode = shell_types.KeyCode;
@@ -34,6 +35,9 @@ var g_canvas_in_use = false;
 var g_mouse: ?MouseDispatch = null;
 var g_left_down = false;
 var g_shift_down = false;
+var g_touching = false;
+var g_touch_move: ?struct { cb: shell.TouchMoveFn, ctx: *anyopaque } = null;
+var g_touch_sample: ?struct { cb: shell.TouchSampleFn, ctx: *anyopaque } = null;
 var g_cursor: CursorKind = .default;
 
 export fn zigui_resize(width: f32, height: f32, scale: f32) void {
@@ -65,6 +69,61 @@ export fn zigui_pointer_down(button: Button, x: f32, y: f32, shift: bool) void {
         .right => mouse.on_right_down(mouse.ctx, x, y),
         _ => {},
     }
+}
+
+// In the order of TOUCH_PHASES in host.js.
+const Phase = enum(u32) { down, move, up, cancel, _ };
+
+// One finger, with the event's time in seconds. Every touch that starts ends in an up or a cancel.
+export fn zigui_touch(phase: Phase, t: f64, x: f32, y: f32) void {
+    const mouse = g_mouse orelse return;
+    const move = g_touch_move orelse return;
+    if (phase != .down and !g_touching) return;
+    switch (phase) {
+        .down => {
+            if (g_touching) end_touch(mouse, .cancel, t, x, y);
+            release_left(mouse);
+            g_touching = true;
+            g_shift_down = false;
+            mouse.on_down(mouse.ctx, x, y);
+            sample(.down, t, x, y);
+        },
+        .move => {
+            sample(.move, t, x, y);
+            move.cb(move.ctx, x, y);
+        },
+        .up => end_touch(mouse, .up, t, x, y),
+        .cancel => end_touch(mouse, .cancel, t, x, y),
+        _ => {},
+    }
+}
+
+// The order tells the window a release from a touch the browser took away.
+fn end_touch(mouse: MouseDispatch, phase: shell.TouchPhase, t: f64, x: f32, y: f32) void {
+    std.debug.assert(g_touching);
+    std.debug.assert(phase == .up or phase == .cancel);
+    sample(phase, t, x, y);
+    if (phase == .up) mouse.on_up(mouse.ctx);
+    mouse.on_exit(mouse.ctx);
+    if (phase == .cancel) mouse.on_up(mouse.ctx);
+    g_touching = false;
+}
+
+fn sample(phase: shell.TouchPhase, t: f64, x: f32, y: f32) void {
+    const s = g_touch_sample orelse return;
+    s.cb(s.ctx, phase, t, x, y);
+}
+
+pub fn touching() bool {
+    return g_touching;
+}
+
+pub fn register_touch_move(cb: shell.TouchMoveFn, ctx: *anyopaque) void {
+    g_touch_move = .{ .cb = cb, .ctx = ctx };
+}
+
+pub fn register_touch_sample(cb: shell.TouchSampleFn, ctx: *anyopaque) void {
+    g_touch_sample = .{ .cb = cb, .ctx = ctx };
 }
 
 export fn zigui_pointer_leave() void {
@@ -132,6 +191,9 @@ pub const CustomShellHandle = struct {
         g_mouse = null;
         g_left_down = false;
         g_shift_down = false;
+        g_touching = false;
+        g_touch_move = null;
+        g_touch_sample = null;
         g_cursor = .default;
     }
 };

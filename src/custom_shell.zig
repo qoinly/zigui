@@ -341,6 +341,13 @@ pub fn register_paint_now(cb: RedrawFn) void {
     impl.register_paint_now(cb);
 }
 
+// Whether the press being handled is a finger's. A phone has no other pointer; in a browser each
+// press says what made it.
+pub inline fn touching() bool {
+    if (comptime is_web) return impl.touching();
+    return comptime (builtin.abi.isAndroid() or builtin.os.tag == .ios);
+}
+
 // Whether a focused editor draws its caret and selection. A page has a caret of its own while the
 // keyboard is elsewhere on it.
 pub fn shows_caret(handle: CustomShellHandle) bool {
@@ -348,16 +355,17 @@ pub fn shows_caret(handle: CustomShellHandle) bool {
 }
 
 // Touch routes a finger drag through a single handler that scrolls the region
-// under it (or drags a captured control). Only the touch backends (Android, iOS)
+// under it (or drags a captured control). Only Android, iOS and the browser
 // have a touch source; the desktop backends use the wheel + drag separately and
 // ignore this.
 pub const TouchMoveFn = *const fn (ctx: *anyopaque, x: f32, y: f32) void;
 pub fn register_touch_move(cb: TouchMoveFn, ctx: *anyopaque) void {
-    if (builtin.abi.isAndroid() or builtin.os.tag == .ios) impl.register_touch_move(cb, ctx);
+    const has = is_web or builtin.abi.isAndroid() or builtin.os.tag == .ios;
+    if (has) impl.register_touch_move(cb, ctx);
 }
 
-// Each finger sample with its event time (seconds), for a release's fling velocity: Android
-// only, whose scrolls fling the way its own widgets do (fling.zig).
+// Each finger sample with its event time (seconds), for a release's fling velocity: Android and
+// the browser, whose scrolls fling the way Android's own widgets do (fling.zig).
 pub const TouchPhase = if (builtin.abi.isAndroid())
     impl.TouchPhase
 else
@@ -370,7 +378,7 @@ pub const TouchSampleFn = *const fn (
     y: f32,
 ) void;
 pub fn register_touch_sample(cb: TouchSampleFn, ctx: *anyopaque) void {
-    if (builtin.abi.isAndroid()) impl.register_touch_sample(cb, ctx);
+    if (is_web or builtin.abi.isAndroid()) impl.register_touch_sample(cb, ctx);
 }
 
 // Whether a scroll's end stretches as Android 12's (API 31) do; false elsewhere and before it.

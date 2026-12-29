@@ -2240,7 +2240,7 @@ fn field_point(ctx: ?*anyopaque, x: f32, y: f32) void {
     } else {
         // The window counts presses that follow one another, so the press that focused this
         // field (it fell on the idle box, before this hitbox was there) is the first.
-        fp.clicks = @max(pc.press_run, 1);
+        fp.clicks = if (custom_shell.touching()) 1 else @max(pc.press_run, 1);
         fp.held = true;
         fp.drag_x = null;
         fp.window = @intFromPtr(pc);
@@ -2401,6 +2401,8 @@ fn field_pointer_place(
         .h = h,
         .on_point = field_point,
         .on_drag_end = field_point_end,
+        // A finger that starts on the field may be scrolling what it is in; a held one selects.
+        .hold_to_drag = is_web,
         .cursor = .text,
         .ctx = pc,
     });

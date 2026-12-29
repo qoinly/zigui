@@ -27,8 +27,12 @@ const IS_APPLE = /Mac|iP/.test(navigator.platform);
 const FILLER = " ";
 // The app holds 32 keys between frames, and other keys are lost.
 const KEYS_PER_FRAME = 16;
+// In the order of the app's Phase.
+const TOUCH_PHASES = ["pointerdown", "pointermove", "pointerup", "pointercancel"];
 // A finger that moved further than this, in CSS pixels, was dragging.
 const TAP_SLOP = 10;
+// A finger that stayed this long before it moved is selecting, not scrolling.
+const HOLD_MS = 450;
 // What a browser scrolls for a wheel that counts in lines.
 const LINE_POINTS = 16;
 
@@ -477,6 +481,10 @@ function addEditor(canvas, app, clipboard, signal) {
 
   return {
     place,
+    // What is being composed goes to its field, before a press leaves that.
+    endComposition() {
+      if (composition.isOn()) refocus();
+    },
     press() {
       forgetEscape();
       if (composition.isOn()) refocus();
@@ -616,14 +624,31 @@ function listen(canvas, app, editor, signal) {
   // The app has one pointer: while one is captured, the others are left out.
   let captured = -1;
   const isCaptured = () => canvas.hasPointerCapture(captured);
+  let isTouching = false;
+  // Its release never comes here once the page took the finger or the canvas left the page.
+  const endLostTouch = ({ timeStamp }) => {
+    if (!isTouching || isCaptured()) return;
+    isTouching = false;
+    app.zigui_touch(TOUCH_PHASES.indexOf("pointercancel"), timeStamp / 1000, 0, 0);
+  };
   const onPointer = (type, handler) => on(type, (event) => {
+    endLostTouch(event);
     const isOther = event.pointerId !== captured && isCaptured();
     if (event.isPrimary && !isOther) handler(event);
   });
   const move = ({ offsetX, offsetY }, leftHeld) => {
     app.zigui_pointer_move(offsetX, offsetY, leftHeld);
   };
-  let pressedAt = [0, 0];
+  const touch = ({ type, timeStamp, offsetX, offsetY }) => {
+    app.zigui_touch(TOUCH_PHASES.indexOf(type), timeStamp / 1000, offsetX, offsetY);
+  };
+  let start;
+  // A tap or a hold; a finger that drags at once only scrolls.
+  let isPress = false;
+  const follow = ({ clientX, clientY, timeStamp }) => {
+    const moved = Math.hypot(clientX - start.clientX, clientY - start.clientY);
+    if (moved >= TAP_SLOP && timeStamp - start.timeStamp < HOLD_MS) isPress = false;
+  };
   const press = ({ pointerId, button, offsetX, offsetY, shiftKey }) => {
     // So that a drag goes on outside the canvas.
     canvas.setPointerCapture(pointerId);
@@ -641,21 +666,48 @@ function listen(canvas, app, editor, signal) {
   });
 
   onPointer("pointerdown", (event) => {
+    // A pen touches with its tip and hovers as a mouse does.
+    if (event.pointerType !== "mouse" && event.button === 0) {
+      canvas.setPointerCapture(event.pointerId);
+      captured = event.pointerId;
+      isTouching = true;
+      isPress = true;
+      start = event;
+      editor.endComposition();
+      touch(event);
+      return;
+    }
     editor.press();
-    pressedAt = [event.clientX, event.clientY];
     move(event, false);
     press(event);
   });
   onPointer("pointermove", (event) => {
+    if (isTouching) {
+      follow(event);
+      touch(event);
+      return;
+    }
     const { button, buttons } = event;
     move(event, (buttons & 1) !== 0);
     // A button pressed while another is held comes as a move.
     if (button >= 0 && (buttons & [1, 4, 2][button]) !== 0) press(event);
   });
   onPointer("pointerup", (event) => {
-    move(event, false);
-    const moved = Math.hypot(event.clientX - pressedAt[0], event.clientY - pressedAt[1]);
-    if (event.pointerType !== "mouse" && moved < TAP_SLOP) editor.raiseKeyboard();
+    if (!isTouching) {
+      move(event, false);
+      return;
+    }
+    isTouching = false;
+    follow(event);
+    if (isPress) editor.press();
+    // What the finger last moved is scrolled while it is down, or the release would drop it.
+    app.zigui_frame();
+    touch(event);
+    if (isPress) editor.raiseKeyboard();
+  });
+  onPointer("pointercancel", (event) => {
+    if (isTouching) touch(event);
+    isTouching = false;
   });
   onPointer("pointerleave", () => app.zigui_pointer_leave());
   on("contextmenu", (event) => event.preventDefault());
@@ -669,6 +721,7 @@ function listen(canvas, app, editor, signal) {
     // The browser's own zoom, and a pinch on a touchpad.
     if (event.ctrlKey) return;
     event.preventDefault();
+    endLostTouch(event);
     if (!isCaptured()) move(event, false);
     const unit = [1, LINE_POINTS, canvas.clientHeight][event.deltaMode];
     let dx = event.deltaX * unit;

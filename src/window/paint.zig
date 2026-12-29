@@ -34,6 +34,8 @@ pub const HitBox = types.HitBox;
 // long-press semantics (PaintContext.touch_down), so a drag that starts on a row scrolls
 // instead of opening it. Desktop pointers keep press-to-click.
 const touch_input = builtin.abi.isAndroid() or builtin.os.tag == .ios;
+// A browser has both kinds of pointer, and custom_shell.touching() tells them apart.
+const has_touch = touch_input or web.is_web;
 // How far apart an animation steps while its window is hidden (animate_tick).
 const HIDDEN_ANIMATION_S: f64 = 0.25;
 const TOUCH_SLOP: f32 = 8; // points a press may wander and still be a tap (Android touch slop)
@@ -921,6 +923,8 @@ pub const PaintContext = struct {
     }
 
     pub fn on_mouse_moved(self: *PaintContext, x: f32, y: f32) void {
+        // A finger that scrolled may have left it set, and only the next touch clears it.
+        if (web.is_web) self.hover_suppressed = false;
         self.mouse_x = x;
         self.mouse_y = y;
         self.mouse_inside = true;
@@ -928,12 +932,12 @@ pub const PaintContext = struct {
     }
 
     pub fn on_mouse_exited(self: *PaintContext) void {
-        std.debug.assert(!self.touch_cancelled or touch_input);
+        std.debug.assert(!self.touch_cancelled or has_touch);
         std.debug.assert(self.drag_cancel_cb == null or self.drag_cb != null);
         self.mouse_inside = false;
         // A touch cancelled by the system (an alert, a system gesture) exits before its
         // up, so the pending tap drops instead of firing on a row the finger never left.
-        if (touch_input) {
+        if (custom_shell.touching()) {
             self.touch_pending = false;
             if (self.drag_cb != null) self.touch_cancelled = true;
         }
@@ -1206,7 +1210,7 @@ pub const PaintContext = struct {
     }
 
     pub fn on_mouse_down(self: *PaintContext, x: f32, y: f32) void {
-        if (touch_input) return self.touch_down(x, y);
+        if (custom_shell.touching()) return self.touch_down(x, y);
         // A press soon after the last and close by counts on from it, wherever it lands: the
         // press that focuses a field is the first of a double press on it. The clock is read
         // here, since now_s is the last frame's and an idle window draws none.
@@ -1291,7 +1295,7 @@ pub const PaintContext = struct {
         debug.note_input();
         // A capture still held at a new press lost its release (the system kept it): end that
         // drag first, so the press is a press to whatever it lands on, not a move of the old.
-        if (!touch_input and self.drag_cb != null) self.end_capture();
+        if (!custom_shell.touching() and self.drag_cb != null) self.end_capture();
         self.mouse_x = x;
         self.mouse_y = y;
         self.mouse_inside = true;
@@ -1309,7 +1313,7 @@ pub const PaintContext = struct {
                     self.drag_ctx = hb.ctx;
                     self.drag_end_cb = hb.on_drag_end;
                     self.drag_cancel_cb = hb.on_drag_cancel; // null: a cancel finishes it
-                    self.drag_yields = touch_input and hb.yield_vertical;
+                    self.drag_yields = custom_shell.touching() and hb.yield_vertical;
                 } else if (hb.on_click) |cb| {
                     cb(hb.ctx);
                 }
@@ -1385,10 +1389,10 @@ pub const PaintContext = struct {
     }
 
     pub fn on_mouse_up(self: *PaintContext) void {
-        std.debug.assert(!self.touch_cancelled or touch_input);
+        std.debug.assert(!self.touch_cancelled or has_touch);
         std.debug.assert(self.drag_cancel_cb == null or self.drag_cb != null);
-        if (touch_input) self.touch_up();
-        const cancel = if (touch_input and self.touch_cancelled) self.drag_cancel_cb else null;
+        if (custom_shell.touching()) self.touch_up();
+        const cancel = if (self.touch_cancelled) self.drag_cancel_cb else null;
         if (cancel) |cb| cb(self.drag_ctx) else if (self.drag_end_cb) |cb| cb(self.drag_ctx);
         self.touch_cancelled = false;
         self.clear_capture();
@@ -1433,8 +1437,8 @@ pub const PaintContext = struct {
         return coast_caught(self.coasts[0..self.coast_n], top, x, y);
     }
 
-    // A finger sample with its event time (Android). A press starts a new touch, and one that
-    // lands on a coasting scroll stops it and clicks nothing; the release leaves the
+    // A finger sample with its event time (Android, the web). A press starts a new touch, and one
+    // that lands on a coasting scroll stops it and clicks nothing; the release leaves the
     // velocity, along the axis the drag kept, for the scroll the touch dragged to fling with.
     pub fn on_touch_sample(
         self: *PaintContext,
@@ -1541,7 +1545,7 @@ pub const PaintContext = struct {
     // after all: the control undoes and lets go.
     fn yield_drag(self: *PaintContext, x: f32, y: f32) void {
         std.debug.assert(self.drag_yields);
-        std.debug.assert(touch_input);
+        std.debug.assert(has_touch);
         const dx = @abs(x - self.touch_x0);
         const dy = @abs(y - self.touch_y0);
         const late = monotonic_seconds() - self.base_s - self.touch_t0 > YIELD_S;
@@ -1639,7 +1643,7 @@ pub const PaintContext = struct {
         // Filled again by this frame's coasting scrolls: until the next frame, the last one's.
         self.coast_n = 0;
         self.scroll_settling = false;
-        if (touch_input) self.check_long_press();
+        if (has_touch) self.check_long_press();
         self.redraw_scheduled_only = false;
         if (self.redraw_at) |deadline| {
             if (self.now_s >= deadline) {
