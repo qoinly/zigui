@@ -791,7 +791,10 @@ function readKey(event) {
   const named = Math.max(KEYS.indexOf(key), 0);
   const isChar = named === 0;
   const isText = isChar && (!(isPrimary || isControl) || [...key].length !== 1);
-  const letter = key > "~" && /^Key[A-Z]$/.test(code) ? code[3].toLowerCase() : key;
+  // Option makes a division sign of the slash, but only on a layout that has the slash there.
+  const isSlash = IS_APPLE && altKey && code === "Slash" && key === "\u00f7";
+  const plain = isSlash ? "/" : /^Key[A-Z]$/.test(code) ? code[3].toLowerCase() : key;
+  const letter = key > "~" ? plain : key;
   const mods = isPrimary | (shiftKey << 1) | (isAlt << 2) | (isControl << 3);
 
   const isSideways = /^Arrow(Left|Right)$/.test(key);

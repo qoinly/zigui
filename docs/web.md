@@ -114,7 +114,8 @@ or else from the page's title.
 
 The browser keeps its own shortcuts, except the ones an editor uses and the ones the app asks
 for with [`zigui.shortcut`](input.md#keyboard-shortcuts). On Windows and Linux, Alt with a
-character and Alt+Left/Right are always the browser's.
+character and Alt+Left/Right are always the browser's. A code editor's block comment is Ctrl+Alt+/
+on Windows too, unless the layout types a character with it.
 
 Text comes through the browser, so input methods and soft keyboards work. While a phone's
 keyboard covers the app, `zigui.keyboard_inset()` tells how much of it, and a scroll keeps the

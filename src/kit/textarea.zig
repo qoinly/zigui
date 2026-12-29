@@ -1,6 +1,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
-const is_web = @import("../web.zig").is_web;
+const web = @import("../web.zig");
+const is_web = web.is_web;
 const types = @import("../window/types.zig");
 const color = @import("../color.zig");
 const text_system = @import("../text_system.zig");
@@ -2080,6 +2081,24 @@ fn comment_key(ev: custom_shell.KeyEvent) ?enum { line, block } {
     return if (ev.mods.alt) .block else .line;
 }
 
+// The browser has its own use for some of them: Safari's cmd+/ shows its status bar.
+fn keep_comment_chords(opts: TextAreaOptions) void {
+    if (!opts.code_edits or opts.read_only) return;
+    // Some layouts have the slash on Shift.
+    for ([_]bool{ false, true }) |shift| {
+        const line: custom_shell.KeyEvent = .{
+            .ch = '/',
+            .mods = .{ .cmd = true, .shift = shift },
+        };
+        var block = line;
+        block.mods.alt = true;
+        std.debug.assert(comment_key(line) == .line);
+        std.debug.assert(comment_key(block) == .block);
+        if (opts.comments.line.len > 0) web.keyboard.keep_chord(line);
+        if (opts.comments.block_open.len > 0) web.keyboard.keep_chord(block);
+    }
+}
+
 fn apply_key(
     st: *TextAreaState,
     ev: custom_shell.KeyEvent,
@@ -3285,6 +3304,7 @@ pub fn render(
         p.text_focus_ctx = st;
         p.text_focus_blur = blur_thunk;
         if (opts.code_edits) p.code_focus = true;
+        if (comptime is_web) keep_comment_chords(opts);
     }
 
     const caret_before = st.caret;
