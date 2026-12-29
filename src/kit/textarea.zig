@@ -101,7 +101,7 @@ pub const TextBuffer = struct {
         if (self.edit_seq - seq > EDIT_RING) return null;
         var lo: usize = std.math.maxInt(usize);
         var s = seq + 1;
-        while (s <= self.edit_seq) : (s += 1) lo = @min(lo, self.low[s % EDIT_RING]);
+        while (s <= self.edit_seq) : (s += 1) lo = @min(lo, self.low[@intCast(s % EDIT_RING)]);
         std.debug.assert(lo != std.math.maxInt(usize)); // at least one edit was read
         std.debug.assert(self.edit_seq - seq <= EDIT_RING);
         return lo;
@@ -110,7 +110,7 @@ pub const TextBuffer = struct {
     fn note_edit(self: *TextBuffer, at: usize) void {
         std.debug.assert(at <= self.bytes.len);
         self.edit_seq += 1;
-        self.low[self.edit_seq % EDIT_RING] = @intCast(at);
+        self.low[@intCast(self.edit_seq % EDIT_RING)] = @intCast(at);
         std.debug.assert(self.edit_seq > self.base_seq);
     }
 
@@ -584,18 +584,18 @@ fn update_line_index(st: *TextAreaState, pos: usize, rem_len: usize, ins: []cons
         return;
     }
 
-    const delta: isize = @as(isize, @intCast(ins.len)) - @as(isize, @intCast(rem_len));
+    const delta: i64 = @as(i64, @intCast(ins.len)) - @as(i64, @intCast(rem_len));
     const dst0 = r0 + 1 + mid; // where the shifted tail lands, just past the new middle entries
     if (dst0 >= tail_start) { // tail moves right (or stays): copy high-to-low so it can't clobber
         var i = tail_len;
         while (i > 0) {
             i -= 1;
-            st.line_starts[dst0 + i] = @intCast(@as(isize, st.line_starts[tail_start + i]) + delta);
+            st.line_starts[dst0 + i] = @intCast(@as(i64, st.line_starts[tail_start + i]) + delta);
         }
     } else { // tail moves left: copy low-to-high
         var i: usize = 0;
         while (i < tail_len) : (i += 1) {
-            st.line_starts[dst0 + i] = @intCast(@as(isize, st.line_starts[tail_start + i]) + delta);
+            st.line_starts[dst0 + i] = @intCast(@as(i64, st.line_starts[tail_start + i]) + delta);
         }
     }
 
@@ -1438,7 +1438,7 @@ fn replay_lines(st: *TextAreaState, op: UndoOp, forward: bool) void {
         const il: usize = st.undo_arena[r + 5];
         const removed = st.undo_arena[r + LINE_RECORD_HEAD ..][0..rl];
         const inserted = st.undo_arena[r + LINE_RECORD_HEAD + rl ..][0..il];
-        const pos: usize = @intCast(@as(isize, pos0) + delta);
+        const pos: usize = @intCast(@as(isize, @intCast(pos0)) + delta);
         const take = if (forward) rl else il;
         const put = if (forward) inserted else removed;
         if (take > 0) st.buf.delete_range(pos, pos + take);
