@@ -3,6 +3,8 @@ const shell_types = @import("../linux/shell_types.zig");
 const types = @import("../../window/types.zig");
 const geometry = @import("../../geometry.zig");
 const host = @import("host.zig");
+const keyboard = @import("keyboard.zig");
+const field = @import("../linux/field.zig");
 
 pub const KeyMods = shell_types.KeyMods;
 pub const KeyCode = shell_types.KeyCode;
@@ -31,6 +33,7 @@ var g_canvas: Surface = .{};
 var g_canvas_in_use = false;
 var g_mouse: ?MouseDispatch = null;
 var g_left_down = false;
+var g_shift_down = false;
 var g_cursor: CursorKind = .default;
 
 export fn zigui_resize(width: f32, height: f32, scale: f32) void {
@@ -50,8 +53,9 @@ export fn zigui_pointer_move(x: f32, y: f32, left_held: bool) void {
 // The numbers are the browser's own.
 const Button = enum(u32) { left = 0, middle = 1, right = 2, _ };
 
-export fn zigui_pointer_down(button: Button, x: f32, y: f32) void {
+export fn zigui_pointer_down(button: Button, x: f32, y: f32, shift: bool) void {
     const mouse = g_mouse orelse return;
+    g_shift_down = shift;
     switch (button) {
         .left => {
             g_left_down = true;
@@ -113,7 +117,7 @@ pub const CustomShellHandle = struct {
     pub fn hide(_: CustomShellHandle) void {}
 
     pub fn is_key(_: CustomShellHandle) bool {
-        return true;
+        return keyboard.focused();
     }
 
     pub fn sync_drawable_size(_: CustomShellHandle) ContentSize {
@@ -124,8 +128,10 @@ pub const CustomShellHandle = struct {
         std.debug.assert(g_canvas_in_use);
         g_canvas_in_use = false;
         if (g_mouse != null) host.stop_input();
+        keyboard.disconnect();
         g_mouse = null;
         g_left_down = false;
+        g_shift_down = false;
         g_cursor = .default;
     }
 };
@@ -148,25 +154,43 @@ pub fn register_mouse_dispatch(mouse: MouseDispatch) void {
     std.debug.assert(g_canvas_in_use);
     std.debug.assert(!g_left_down);
     g_mouse = mouse;
+    keyboard.connect(mouse);
     host.start_input();
 }
 
 pub fn register_raw_dispatch(_: RawDispatch) void {}
 pub fn bind_surface_ctx(_: CustomShellHandle, _: *anyopaque) void {}
 pub fn register_window_close(_: WindowCloseFn, _: *anyopaque) void {}
-pub fn register_hit_test(_: HitTestFn, _: RedrawFn, _: *anyopaque) void {}
+pub fn register_hit_test(_: HitTestFn, redraw: RedrawFn, ctx: *anyopaque) void {
+    keyboard.set_redraw(redraw, ctx);
+}
 pub fn register_paint_now(_: RedrawFn) void {}
 pub fn set_grab(_: bool) void {}
 pub fn release_grab_if_blurred() void {}
 pub fn apply_cursor(kind: CursorKind) void {
+    // The one call that comes with every frame the app builds, once its fields are placed.
+    keyboard.sync_editor();
     if (kind == g_cursor) return;
     g_cursor = kind;
     host.set_cursor(@backingInt(kind));
 }
 
-pub fn dev_inject_key(_: KeyEvent) void {}
-pub fn hide_text_field(_: CustomShellHandle) void {}
-pub fn pasteboard_write_string(_: []const u8) void {}
+pub const dev_inject_key = keyboard.send;
+pub const place_text_caret = keyboard.place_caret;
+pub const pasteboard_write_string = keyboard.write_clipboard;
+pub const pasteboard_read_into = keyboard.read_clipboard;
+pub const text_field_value = field.value;
+pub const text_field_caret = field.caret;
+pub const text_field_selection = field.selection;
+pub const text_field_set_selection = field.set_selection;
+pub const text_field_secure = field.secure;
+pub const text_field_special = field.take_special;
+pub const text_field_replace = field.replace_range;
+pub const set_field_intercept = field.set_intercept;
+
+pub fn hide_text_field(_: CustomShellHandle) void {
+    keyboard.hide_field();
+}
 
 pub fn is_grabbed() bool {
     return false;
@@ -177,7 +201,7 @@ pub fn hovered_caption_button() CaptionButton {
 }
 
 pub fn current_shift_down() bool {
-    return false;
+    return g_shift_down;
 }
 
 pub fn show_text_field(
@@ -186,23 +210,16 @@ pub fn show_text_field(
     _: f32,
     _: f32,
     _: f32,
-    _: []const u8,
+    initial: []const u8,
     _: f32,
     _: types.Rgba,
-    _: bool,
-    _: bool,
-    _: bool,
-    _: u32,
+    password: bool,
+    secure: bool,
+    numeric: bool,
+    id: u32,
 ) bool {
-    return false;
-}
-
-pub fn text_field_value(buf: []u8) []const u8 {
-    return buf[0..0];
-}
-
-pub fn pasteboard_read_into(buf: []u8) []const u8 {
-    return buf[0..0];
+    keyboard.show_field(initial, password, secure, numeric, id);
+    return true;
 }
 
 pub fn clipboard_changed_external() bool {

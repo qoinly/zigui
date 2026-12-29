@@ -225,7 +225,7 @@ pub fn render(b: *RenderBuilder, x: f32, y: f32, w: f32, o: CodeInputOptions) Re
             const ch = st.buf[i .. i + 1];
             const tm = label.measure(b, ch, sty);
             _ = try label.render(b, cx + (m.w - tm.width) / 2, label.centered_top(y, m.h, tm), ch, sty);
-        } else if (lit) {
+        } else if (lit and custom_shell.shows_caret(p.handle)) {
             var bar = Quad.init(cx + m.w / 2 - 1, y + (m.h - m.font) / 2, 2, m.font);
             _ = bar.set_background(theme.ring).set_corner_radius(1);
             try b.append_quad(bar);
@@ -233,6 +233,9 @@ pub fn render(b: *RenderBuilder, x: f32, y: f32, w: f32, o: CodeInputOptions) Re
         cx += m.w;
     }
 
+    if (st.focused) {
+        custom_shell.place_text_caret(.{ x0, y + (m.h - m.font) / 2, 2, m.font });
+    }
     if (touch_input and st.focused) {
         p.show_text_delta(x0, y, total, m.h + o.reveal_below);
     }

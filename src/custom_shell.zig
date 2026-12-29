@@ -158,6 +158,7 @@ pub fn color_text_field(
 pub const text_field_native_paint = builtin.os.tag == .macos or builtin.os.tag == .ios;
 
 pub fn text_field_caret() usize {
+    if (comptime is_web) return impl.text_field_caret();
     return switch (builtin.os.tag) {
         .linux, .macos, .windows => impl.text_field_caret(),
         else => 0,
@@ -175,6 +176,12 @@ pub fn text_field_caret_rect() ?[4]f32 {
     };
 }
 
+// Where a focused editor draws its caret (window-abs [x,y,w,h]), told each frame: a browser shows
+// the text an input method is still composing there.
+pub fn place_text_caret(rect: [4]f32) void {
+    if (comptime is_web) impl.place_text_caret(rect);
+}
+
 // A special key the focused native field saw but leaves for app-level UI (find bar Enter /
 // Shift+Enter / Escape; Tab / Shift+Tab, which a one-line field has no use for and a form
 // moves on with; Up/Down while a completion popup intercepts). Wired on Linux,
@@ -184,7 +191,7 @@ pub fn text_field_caret_rect() ?[4]f32 {
 // caret behind.
 pub const FieldKey = enum { enter, shift_enter, escape, up, down, tab, shift_tab, dismiss };
 pub fn text_field_special() ?FieldKey {
-    const has = switch (builtin.os.tag) {
+    const has = is_web or switch (builtin.os.tag) {
         .linux, .macos, .ios, .windows => true,
         else => false,
     };
@@ -202,6 +209,7 @@ pub fn text_field_special() ?FieldKey {
 // Forward Up/Down from a focused single-line field as specials while a completion
 // popup is open (so it can drive its selection). Tab is always forwarded. No-op on the phones.
 pub fn set_field_intercept(on: bool) void {
+    if (comptime is_web) return impl.set_field_intercept(on);
     switch (builtin.os.tag) {
         .linux, .macos, .windows => impl.set_field_intercept(on),
         else => {},
@@ -263,6 +271,7 @@ pub fn dev_rotate(landscape: bool) bool {
 
 // Replace bytes [a, b) of the focused field with `text` (accept a completion). No-op elsewhere.
 pub fn text_field_replace(a: usize, b: usize, text: []const u8) void {
+    if (comptime is_web) return impl.text_field_replace(a, b, text);
     switch (builtin.os.tag) {
         .linux, .macos, .windows => impl.text_field_replace(a, b, text),
         else => {},
@@ -270,6 +279,7 @@ pub fn text_field_replace(a: usize, b: usize, text: []const u8) void {
 }
 
 pub fn text_field_selection() [2]usize {
+    if (comptime is_web) return impl.text_field_selection();
     return switch (builtin.os.tag) {
         .linux, .windows => impl.text_field_selection(),
         else => .{ 0, 0 },
@@ -286,7 +296,7 @@ pub fn text_field_set_selection(anchor: usize, caret: usize) void {
 // Whether the kit places a focused one-line field's caret and selection from the pointer
 // itself: the desktop backends whose hidden editor is never under the pointer. Android's
 // field takes its taps its own way.
-pub const text_field_pointer = builtin.os.tag == .windows or
+pub const text_field_pointer = is_web or builtin.os.tag == .windows or
     (builtin.os.tag == .linux and !builtin.abi.isAndroid());
 
 // The face a focused kit-drawn field is drawn in (null: the UI face), for a backend whose
@@ -296,6 +306,7 @@ pub fn text_field_face(family: ?[]const u8) void {
 }
 
 pub fn text_field_secure() bool {
+    if (comptime is_web) return impl.text_field_secure();
     return switch (builtin.os.tag) {
         .linux, .windows => impl.text_field_secure(),
         else => false,
@@ -328,6 +339,12 @@ pub fn register_hit_test(hit_test_cb: HitTestFn, redraw_cb: RedrawFn, ctx: *anyo
 
 pub fn register_paint_now(cb: RedrawFn) void {
     impl.register_paint_now(cb);
+}
+
+// Whether a focused editor draws its caret and selection. A page has a caret of its own while the
+// keyboard is elsewhere on it.
+pub fn shows_caret(handle: CustomShellHandle) bool {
+    return !is_web or handle.is_key();
 }
 
 // Touch routes a finger drag through a single handler that scrolls the region

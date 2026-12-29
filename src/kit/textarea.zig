@@ -2859,6 +2859,7 @@ fn draw_caret(
     composed_w: f32,
 ) RenderError!void {
     if (!(st.focused and caret_visible(st, st.now_cached))) return;
+    if (!custom_shell.shows_caret(opts.paint.handle)) return;
     const cx, const cy = caret_point(st, g);
     if (cy + g.line_h > g.text_y and cy < g.text_y + g.view_h) {
         var caret = Quad.init(cx + composed_w, cy, CARET_W, g.line_h);
@@ -3322,7 +3323,7 @@ pub fn render(
     // animating every frame (so a focused-but-idle editor renders ~2 times/s, not 125).
     if (st.dragging) {
         p.animating = true;
-    } else if (st.focused and !p.occluded()) {
+    } else if (st.focused and !p.occluded() and custom_shell.shows_caret(p.handle)) {
         p.request_redraw_after(next_blink_edge_s(st, p.now_s));
     }
 
@@ -3338,6 +3339,7 @@ pub fn render(
         const id = @intFromPtr(st);
         custom_shell.set_ime_spot(.{ .id = id, .rect = caret_rect, .insert = insert_thunk });
     }
+    if (st.focused and !opts.read_only) custom_shell.place_text_caret(caret_rect);
     if (touch_input and st.focused and !opts.read_only) {
         p.show_text_delta(caret_rect[0], caret_rect[1], caret_rect[2], caret_rect[3]);
     }

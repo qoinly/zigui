@@ -7,6 +7,7 @@
 const std = @import("std");
 const field_hint = @import("field_hint.zig");
 const builtin = @import("builtin");
+const is_web = @import("web.zig").is_web;
 const node = @import("node.zig");
 const semantics = @import("semantics.zig");
 const kit = @import("kit/root.zig");
@@ -1976,7 +1977,7 @@ const PUSHED_POLL_S: f64 = if (builtin.os.tag == .macos) 1 else 0.5;
 
 fn field_frames(pc: *custom_paint.PaintContext) void {
     std.debug.assert(pc.now_s >= 0);
-    if (pc.occluded()) return;
+    if (pc.occluded() or !custom_shell.shows_caret(pc.handle)) return;
     if (comptime builtin.os.tag == .ios or builtin.os.tag == .macos) {
         std.debug.assert(PUSHED_POLL_S > 0);
         pc.request_redraw_after(PUSHED_POLL_S);
@@ -2156,8 +2157,10 @@ fn draw_field_overlay(
     const caret_rect: [4]f32 = .{ x - shift + caret_x, top, 1.5, line_h };
     if (caret_out) |co| co.* = caret_rect;
     if (!secure) custom_shell.set_ime_spot(.{ .id = @intFromPtr(value.ptr), .rect = caret_rect });
+    custom_shell.place_text_caret(caret_rect);
 
-    if (sel[0] != sel[1] and sel[1] <= shown_value.len) {
+    const has_caret = custom_shell.shows_caret(pc.handle);
+    if (has_caret and sel[0] != sel[1] and sel[1] <= shown_value.len) {
         // The textarea's selection recipe, so the two editors read as one family.
         var band_color = theme_resolve.mix(theme.background, theme.ring, 0.5);
         band_color.a = 0.30;
@@ -2183,7 +2186,7 @@ fn draw_field_overlay(
         try draw_field_text(b, x - shift, top, shown_value, sty, runs, clip);
     }
 
-    if (@mod(pc.now_s, 1.0) < 0.5) {
+    if (has_caret and @mod(pc.now_s, 1.0) < 0.5) {
         var caret_q = primitives.Quad.init(caret_end, top, 1.5, line_h);
         _ = caret_q.set_background(theme.foreground).set_clip_bounds(clip);
         try b.append_quad(caret_q);

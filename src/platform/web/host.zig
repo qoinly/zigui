@@ -10,6 +10,25 @@ pub extern "zigui" fn stop_input() void;
 // `kind` is a CursorKind.
 pub extern "zigui" fn set_cursor(kind: u32) void;
 
+// In the order of the browser's keyboards in host.js; `none` puts a soft keyboard away.
+pub const EditorMode = enum(u32) { none, text, url, decimal };
+
+// The text the user composes is shown in a line of `height` points at this place.
+pub extern "zigui" fn place_editor(
+    x: f32,
+    y: f32,
+    height: f32,
+    mode: EditorMode,
+    secure: bool,
+) void;
+// Takes the keyboard unless something else on the page has it.
+pub extern "zigui" fn offer_focus() void;
+
+// The clipboard as the app last wrote it or the user last pasted it: a page may not read it at
+// other times. Reads whole characters only and returns their length in bytes.
+pub extern "zigui" fn read_clipboard(out: [*]u8, len_max: usize) usize;
+pub extern "zigui" fn write_clipboard(text: [*]const u8, text_len: usize) void;
+
 pub const Batch = enum(u32) { quads, sprites };
 
 pub extern "zigui" fn create_pipeline(batch: Batch, wgsl: [*]const u8, wgsl_len: usize) void;
