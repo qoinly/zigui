@@ -1884,6 +1884,13 @@ const SidebarSpec = struct {
             .scroll_y = self.o.scroll.*,
         };
     }
+    fn take_scroll(self: *const SidebarSpec, r: BoundsF) void {
+        const pc = self.o.paint orelse return;
+        std.debug.assert(!std.math.isNan(self.o.scroll.*));
+        if (!pc.pointer_over(r.origin.x, r.origin.y, r.size.width, r.size.height)) return;
+        const max = sidebar_kit.max_scroll(self.opts(), r.size.height);
+        self.o.scroll.* = std.math.clamp(self.o.scroll.* - pc.wheel_dy, 0, max);
+    }
     fn measure(b: *RenderBuilder, ctx: *anyopaque) SizeF {
         _ = b;
         const self: *SidebarSpec = @ptrCast(@alignCast(ctx));
@@ -1894,10 +1901,7 @@ const SidebarSpec = struct {
         const self: *SidebarSpec = @ptrCast(@alignCast(ctx));
         const w = r.size.width;
         const h = r.size.height;
-        if (self.o.paint) |pc| if (pc.is_hovered(r.origin.x, r.origin.y, w, h)) {
-            const max = sidebar_kit.max_scroll(self.opts(), h);
-            self.o.scroll.* = std.math.clamp(self.o.scroll.* - pc.wheel_dy, 0, max);
-        };
+        self.take_scroll(r);
         _ = try sidebar_kit.render(b, r.origin.x, r.origin.y, w, h, self.o.state, self.opts());
     }
 };
@@ -2799,6 +2803,18 @@ const TabbarSpec = struct {
         const self: *TabbarSpec = @ptrCast(@alignCast(ctx));
         return SizeF.init(0, self.o.height); // width fills; height pins
     }
+    fn take_scroll(self: *const TabbarSpec, r: BoundsF, max: f32) void {
+        std.debug.assert(max >= 0);
+        if (self.o.paint) |pc| {
+            const view: [4]f32 = .{ r.origin.x, r.origin.y, r.size.width, self.o.height };
+            if (pc.pointer_over(view[0], view[1], view[2], view[3])) {
+                self.o.scroll_x.* -= pc.wheel_across();
+            }
+            if (max > 0) pc.note_hscroll(view);
+        }
+        // Clamp unconditionally so a null-paint caller's stale offset can't stick.
+        self.o.scroll_x.* = std.math.clamp(self.o.scroll_x.*, 0, max);
+    }
     fn draw(b: *RenderBuilder, ctx: *anyopaque, r: BoundsF) RenderError!void {
         const self: *TabbarSpec = @ptrCast(@alignCast(ctx));
         std.debug.assert(self.o.height > 0);
@@ -2806,18 +2822,51 @@ const TabbarSpec = struct {
         if (r.size.width <= 0) return;
         var o = self.opts();
         const max = tabbar_kit.max_scroll_x(o, r.size.width);
-        if (self.o.paint) |pc| {
-            if (pc.is_hovered(r.origin.x, r.origin.y, r.size.width, self.o.height)) {
-                const pan = if (pc.wheel_dx != 0) pc.wheel_dx else pc.wheel_dy;
-                self.o.scroll_x.* -= pan;
-            }
-        }
-        // Clamp unconditionally so a null-paint caller's stale offset can't stick.
-        self.o.scroll_x.* = std.math.clamp(self.o.scroll_x.*, 0, max);
+        self.take_scroll(r, max);
         o.scroll_x = self.o.scroll_x.*;
         _ = try tabbar_kit.render(b, r.origin.x, r.origin.y, r.size.width, self.o.state, o);
     }
 };
+
+test "a sidebar and a tab bar scroll under a finger, and not under a dialog" {
+    var pc: custom_paint.PaintContext = undefined;
+    pc.mouse_inside = true;
+    pc.mouse_x = 50;
+    pc.mouse_y = 20;
+    pc.hover_suppressed = true; // as a finger's drag leaves it
+    pc.wheel_by_finger = true;
+    pc.hscroll_n = 0;
+    pc.hit_clip = null;
+    const items: [40]types.SidebarEntry = @splat(.{ .kind = .item, .id = "a", .label = "A" });
+    var side_y: f32 = 0;
+    var tab_x: f32 = 0;
+    const side: SidebarSpec = .{ .theme = undefined, .o = .{
+        .items = &items,
+        .state = undefined,
+        .scroll = &side_y,
+        .paint = &pc,
+    } };
+    const bar: TabbarSpec = .{ .theme = undefined, .a = undefined, .o = .{
+        .tabs = &.{},
+        .state = undefined,
+        .scroll_x = &tab_x,
+        .paint = &pc,
+    } };
+    const box = BoundsF.init(0, 0, 100, 100);
+    for ([_]bool{ true, false }, [_]f32{ 0, 30 }) |under_dialog, moved| {
+        pc.block_hover = under_dialog;
+        pc.wheel_dx = 0;
+        pc.wheel_dy = -30;
+        side.take_scroll(box);
+        bar.take_scroll(box, 200);
+        try std.testing.expectEqual(moved, side_y);
+        try std.testing.expectEqual(0, tab_x); // the finger goes down
+        pc.wheel_dx = -30;
+        bar.take_scroll(box, 200);
+        try std.testing.expectEqual(moved, tab_x);
+        try std.testing.expectEqual(under_dialog, pc.hscroll_n == 0);
+    }
+}
 
 pub fn tabbar(a: A, theme: *const Theme, o: Tabbar) *Node {
     // Dupe the item list: a `&.{...}` / app-scratch slice may not outlive draw.

@@ -453,6 +453,7 @@ pub const PaintContext = struct {
     // Consumer drains it each frame. dx drives horizontal surfaces, dy vertical.
     wheel_dy: f32 = 0,
     wheel_dx: f32 = 0,
+    wheel_by_finger: bool = false, // the last scroll was a finger's, not a wheel's or a trackpad's
     // A queue (not one-shot) because an editor can see several keys per frame
     // and key-repeat fires fast. Drained by the paint callback, cleared after.
     key_events: [MAX_KEY_EVENTS]custom_shell.KeyEvent = undefined,
@@ -658,6 +659,7 @@ pub const PaintContext = struct {
         self.max_scroll_y = 0;
         self.wheel_dy = 0;
         self.wheel_dx = 0;
+        self.wheel_by_finger = false;
         self.key_len = 0;
         self.later_len = 0;
         self.code_focus = false;
@@ -882,6 +884,15 @@ pub const PaintContext = struct {
             self.mouse_y >= y and self.mouse_y < y + h;
     }
 
+    // How far a scroll moves what goes only across: a wheel that turns down does too, but not a
+    // finger that goes down, as that is for the scroll around it.
+    pub fn wheel_across(self: *const PaintContext) f32 {
+        std.debug.assert(!std.math.isNan(self.wheel_dx));
+        std.debug.assert(!std.math.isNan(self.wheel_dy));
+        if (self.wheel_dx != 0) return self.wheel_dx;
+        return if (self.wheel_by_finger) 0 else self.wheel_dy;
+    }
+
     // Whether a point (in points) hits an interactive titlebar component
     // CONTAINED within the band. The Windows custom shell uses this so a click on
     // a titlebar component reaches it (HTCLIENT) while empty band area drags the
@@ -924,6 +935,7 @@ pub const PaintContext = struct {
     // content revealed, so the offset decreases toward 0.
     pub fn on_scroll(self: *PaintContext, dx: f32, dy: f32) void {
         self.scroll_y = std.math.clamp(self.scroll_y - dy, 0, self.max_scroll_y);
+        self.wheel_by_finger = false;
         self.wheel_dy += dy;
         self.wheel_dx += dx;
         self.renderer.request_redraw();
@@ -1484,6 +1496,7 @@ pub const PaintContext = struct {
                 .across => self.on_scroll(dx, 0),
                 .down, .free => self.on_scroll(0, dy),
             }
+            self.wheel_by_finger = true;
         }
         self.renderer.request_redraw();
     }
@@ -1496,9 +1509,11 @@ pub const PaintContext = struct {
     }
 
     // A horizontal scroll's viewport, for axis_for: only the part the clip it sits in shows (a
-    // strip half scrolled under a list's edge counts only where it can be seen).
+    // strip half scrolled under a list's edge counts only where it can be seen), and none of it
+    // under a dialog.
     pub fn note_hscroll(self: *PaintContext, view: [4]f32) void {
         std.debug.assert(self.hscroll_n <= HSCROLL_MAX);
+        if (self.block_hover) return;
         if (self.hscroll_n == HSCROLL_MAX) return;
         const r = if (self.hit_clip) |c| (seen_part(view, c) orelse return) else view;
         self.hscrolls[self.hscroll_n] = r;
@@ -2410,6 +2425,32 @@ test "a drag locks across over a horizontal scroll, elsewhere only when clearly 
     try std.testing.expectEqual(.down, lock_axis(8, 12, .{ 50, 120 }, &strip));
 }
 
+test "a wheel that turns down moves a bar across, a finger that goes down does not" {
+    var pc: PaintContext = undefined;
+    pc.scroll_y = 0;
+    pc.max_scroll_y = 0;
+    pc.wheel_dx = 0;
+    pc.wheel_dy = 0;
+    pc.mouse_x = 50;
+    pc.mouse_y = 50;
+    pc.touch_x0 = 50;
+    pc.touch_y0 = 50;
+    pc.touch_pending = false;
+    pc.touch_axis = .down;
+    pc.drag_yields = false;
+    pc.drag_cb = null;
+    pc.on_touch_move(52, 80);
+    try std.testing.expectEqual(30, pc.wheel_dy);
+    try std.testing.expectEqual(0, pc.wheel_across());
+    pc.wheel_dy = 0;
+    pc.touch_axis = .across;
+    pc.on_touch_move(92, 81);
+    try std.testing.expectEqual(40, pc.wheel_across());
+    pc.wheel_dx = 0;
+    pc.on_scroll(0, -40);
+    try std.testing.expectEqual(-40, pc.wheel_across());
+}
+
 // The part of box `r` inside clip `c`, or null when none of it is.
 fn seen_part(r: [4]f32, c: [4]f32) ?[4]f32 {
     const x0 = @max(r[0], c[0]);
@@ -2427,6 +2468,18 @@ test "a strip half under its list's edge counts for the touch lock only where it
     try std.testing.expectEqual(.down, lock_axis(12, 8, .{ 50, 80 }, &.{strip}));
     try std.testing.expectEqual(.across, lock_axis(12, 8, .{ 50, 110 }, &.{strip}));
     try std.testing.expectEqual(@as(?[4]f32, null), seen_part(.{ 0, 0, 300, 60 }, list));
+}
+
+test "a strip under a dialog does not count for the touch lock" {
+    var pc: PaintContext = undefined;
+    pc.hscroll_n = 0;
+    pc.hit_clip = null;
+    pc.block_hover = true;
+    pc.note_hscroll(.{ 0, 0, 300, 60 });
+    try std.testing.expectEqual(0, pc.hscroll_n);
+    pc.block_hover = false;
+    pc.note_hscroll(.{ 0, 0, 300, 60 });
+    try std.testing.expectEqual(1, pc.hscroll_n);
 }
 
 test "a back gesture runs, eases back after a cancel and hands its pose to the pop once" {
