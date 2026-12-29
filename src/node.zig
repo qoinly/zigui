@@ -1092,47 +1092,7 @@ fn draw_shadow(b: *RenderBuilder, n: *const Node, sh: Shadow, rect: [4]f32) Rend
 // renders crisp over them without the full-window frost a modal backdrop adds. The
 // same mask the menu/select overlays apply to their own panels.
 fn mask_backdrop(b: *RenderBuilder, end: [2]usize, rect: [4]f32) void {
-    const runs = .{ b.sprites.items[0..end[0]], b.color_sprites.items[0..end[1]] };
-    inline for (runs) |run| for (run) |*s| {
-        const sx0 = s.position[0];
-        const sy0 = s.position[1];
-        const sx1 = sx0 + s.size[0];
-        const sy1 = sy0 + s.size[1];
-        const rx1 = rect[0] + rect[2];
-        const ry1 = rect[1] + rect[3];
-        if (sx1 <= rect[0] or sx0 >= rx1 or sy1 <= rect[1] or sy0 >= ry1) continue;
-        // A glyph only partly under the box keeps the part outside it, else a letter
-        // whose top touches a panel's edge vanishes whole. Keep the largest strip that
-        // lies outside the box; a glyph covered on every side is hidden.
-        const strips = [4][4]f32{
-            .{ sx0, sy0, s.size[0], @max(0, rect[1] - sy0) }, // above the box
-            .{ sx0, ry1, s.size[0], @max(0, sy1 - ry1) }, // below it
-            .{ sx0, sy0, @max(0, rect[0] - sx0), s.size[1] }, // left of it
-            .{ rx1, sy0, @max(0, sx1 - rx1), s.size[1] }, // right of it
-        };
-        var best: [4]f32 = .{ 0, 0, 0, 0 };
-        for (strips) |st| {
-            if (st[2] * st[3] > best[2] * best[3]) best = st;
-        }
-        s.clip_bounds = clip_isect(s.clip_bounds, best);
-    };
-}
-
-test "a box that masks what is behind it hides color glyphs as well" {
-    const gpa = std.testing.allocator;
-    var plain: std.ArrayListUnmanaged(primitives.MonochromeSprite) = .empty;
-    defer plain.deinit(gpa);
-    var emoji: std.ArrayListUnmanaged(primitives.PolychromeSprite) = .empty;
-    defer emoji.deinit(gpa);
-    try plain.append(gpa, .init(10, 10, 8, 8, 0, 0, 0, 0, Rgba.from_hex(0)));
-    try emoji.appendNTimes(gpa, .init(10, 10, 8, 8, 0, 0, 0, 0), 2);
-    var b: RenderBuilder = undefined;
-    b.sprites = &plain;
-    b.color_sprites = &emoji;
-    mask_backdrop(&b, .{ 1, 1 }, .{ 0, 0, 50, 50 });
-    try std.testing.expectEqual(@as(f32, 0), plain.items[0].clip_bounds[2]);
-    try std.testing.expectEqual(@as(f32, 0), emoji.items[0].clip_bounds[2]);
-    try std.testing.expect(emoji.items[1].clip_bounds[2] > 0); // drawn after the box
+    b.mask_under(.{ 0, 0 }, end, rect);
 }
 
 // The slide-viewport draw: render the page children translated by dx and clip the
@@ -1330,13 +1290,7 @@ fn draw_parallax(
     clip_since(b, view, p1, s1, c1);
 }
 
-fn clip_isect(a: [4]f32, c: [4]f32) [4]f32 {
-    const x0 = @max(a[0], c[0]);
-    const y0 = @max(a[1], c[1]);
-    const x1 = @min(a[0] + a[2], c[0] + c[2]);
-    const y1 = @min(a[1] + a[3], c[1] + c[3]);
-    return .{ x0, y0, @max(0, x1 - x0), @max(0, y1 - y0) };
-}
+const clip_isect = builder.clip_intersect;
 
 // iOS scroll feel tuning (points, seconds), named like the SCROLLBAR_* chrome
 // constants below since they are tuned together.

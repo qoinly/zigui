@@ -55,9 +55,71 @@ pub const RenderBuilder = struct {
         try self.prims.append(self.allocator, .{ .frame = f });
     }
 
+    // Hide the text-sprites in [from, end) (plain, color) that fall under `rect`, so a
+    // box drawn over them reads as on top: quads all paint before any text.
+    pub fn mask_under(self: *RenderBuilder, from: [2]usize, end: [2]usize, rect: [4]f32) void {
+        std.debug.assert(from[0] <= end[0]);
+        std.debug.assert(from[1] <= end[1]);
+        std.debug.assert(end[0] <= self.sprites.items.len);
+        std.debug.assert(end[1] <= self.color_sprites.items.len);
+        const plain = self.sprites.items[from[0]..end[0]];
+        const color = self.color_sprites.items[from[1]..end[1]];
+        const runs = .{ plain, color };
+        inline for (runs) |run| for (run) |*s| {
+            const sx0 = s.position[0];
+            const sy0 = s.position[1];
+            const sx1 = sx0 + s.size[0];
+            const sy1 = sy0 + s.size[1];
+            const rx1 = rect[0] + rect[2];
+            const ry1 = rect[1] + rect[3];
+            if (sx1 <= rect[0] or sx0 >= rx1 or sy1 <= rect[1] or sy0 >= ry1) continue;
+            // A glyph only partly under the box keeps the part outside it, else a letter
+            // whose top touches a panel's edge vanishes whole. Keep the largest strip that
+            // lies outside the box; a glyph covered on every side is hidden.
+            const strips = [4][4]f32{
+                .{ sx0, sy0, s.size[0], @max(0, rect[1] - sy0) }, // above the box
+                .{ sx0, ry1, s.size[0], @max(0, sy1 - ry1) }, // below it
+                .{ sx0, sy0, @max(0, rect[0] - sx0), s.size[1] }, // left of it
+                .{ rx1, sy0, @max(0, sx1 - rx1), s.size[1] }, // right of it
+            };
+            var best: [4]f32 = .{ 0, 0, 0, 0 };
+            for (strips) |st| {
+                if (st[2] * st[3] > best[2] * best[3]) best = st;
+            }
+            s.clip_bounds = clip_intersect(s.clip_bounds, best);
+        };
+    }
+
     pub fn clear_frame(self: *RenderBuilder) void {
         self.prims.clearRetainingCapacity();
         self.sprites.clearRetainingCapacity();
         self.color_sprites.clearRetainingCapacity();
     }
 };
+
+// Empty result (w/h <= 0) means nothing shows.
+pub fn clip_intersect(a: [4]f32, c: [4]f32) [4]f32 {
+    const x0 = @max(a[0], c[0]);
+    const y0 = @max(a[1], c[1]);
+    const x1 = @min(a[0] + a[2], c[0] + c[2]);
+    const y1 = @min(a[1] + a[3], c[1] + c[3]);
+    return .{ x0, y0, @max(0, x1 - x0), @max(0, y1 - y0) };
+}
+
+test "a box that masks what is behind it hides color glyphs as well" {
+    const gpa = std.testing.allocator;
+    var plain: std.ArrayListUnmanaged(primitives.MonochromeSprite) = .empty;
+    defer plain.deinit(gpa);
+    var emoji: std.ArrayListUnmanaged(primitives.PolychromeSprite) = .empty;
+    defer emoji.deinit(gpa);
+    const black = @import("../color.zig").Rgba.from_hex(0);
+    try plain.append(gpa, .init(10, 10, 8, 8, 0, 0, 0, 0, black));
+    try emoji.appendNTimes(gpa, .init(10, 10, 8, 8, 0, 0, 0, 0), 2);
+    var b: RenderBuilder = undefined;
+    b.sprites = &plain;
+    b.color_sprites = &emoji;
+    b.mask_under(.{ 0, 0 }, .{ 1, 1 }, .{ 0, 0, 50, 50 });
+    try std.testing.expectEqual(@as(f32, 0), plain.items[0].clip_bounds[2]);
+    try std.testing.expectEqual(@as(f32, 0), emoji.items[0].clip_bounds[2]);
+    try std.testing.expect(emoji.items[1].clip_bounds[2] > 0); // drawn after the box
+}
