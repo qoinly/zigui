@@ -136,6 +136,32 @@ in the page's style:
 body { overscroll-behavior: none; }
 ```
 
+## Screen readers
+
+A page is not told whether a screen reader runs, so the first thing in the app's element is a
+button that only a screen reader and the Tab key find: "Turn on screen reader support".
+Pressing it puts an invisible element over the canvas for everything the [semantics
+tree](semantics.md) holds, with the ARIA role, name and state that belong to it. Until then the
+tree is not built.
+
+Tab goes through these elements and on to the rest of the page, and from a field too, so an
+editor gets no Tab while the tree is on. Enter, Space, Escape and a slider's arrow keys work on
+them, and zigui draws a ring around the one that has the keyboard. Moving onto one that is out
+of view scrolls the app. Shortcuts set with `zigui.shortcut` keep working. Opening a dialog
+moves the reader into it, and closing it moves the reader back.
+
+When a control goes away and another takes its id, the new one has the keyboard. Give the rows
+of a list a [key](semantics.md#identity), and each keeps its own.
+
+On a phone the elements take the finger instead of the canvas, so with the tree on, a drag
+moves no slider. A screen reader's own gestures do.
+
+A field is edited in the one hidden element that takes the keyboard. It has the field's name,
+and its value when it gets the keyboard, but moving the caret in it is not read out. Of an
+editor of many lines only the name is read.
+
+`-Dsemantics=false` leaves all of it out of the app, and the button with it.
+
 ## Clipboard
 
 Ctrl+C, Ctrl+X and Ctrl+V work as on the desktop. A pasted text is cut at 4096 bytes. A
@@ -147,5 +173,4 @@ browser lets a page read the clipboard only with a paste.
 - Icons from the `.native` source, which draw nothing; the `.bundled` ones do.
 - Video frames, file dialogs, file drops, further windows and the `napi` surface.
 - Kerning, ligatures and joined scripts such as Arabic: the browser gives no glyph positions.
-- The interface to a screen reader: it hears the name of the app and the text being typed.
 - Images wider or higher than 8192 pixels.

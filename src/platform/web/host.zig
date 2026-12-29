@@ -1,3 +1,5 @@
+const semantics = @import("../../semantics.zig");
+
 pub extern "zigui" fn now_ms() f64;
 
 // Calls zigui_frame once, with the screen's next frame after `delay_ms`. A later call
@@ -23,6 +25,49 @@ pub extern "zigui" fn place_editor(
 ) void;
 // Takes the keyboard unless something else on the page has it.
 pub extern "zigui" fn offer_focus() void;
+
+pub const Item = extern struct {
+    id: u32,
+    // The element that holds it, or 0.
+    container: u32,
+    identity: u32,
+    // Differs when what is read of the element does.
+    hash: u32,
+    // A semantics.Role.
+    role: u32,
+    state: ItemState,
+    label: [*]const u8,
+    label_len: usize,
+    value: [*]const u8,
+    value_len: usize,
+    hint: [*]const u8,
+    hint_len: usize,
+    rect: [4]f32,
+    // The least, the most and the present value.
+    range: [3]f32,
+    scroll: f32,
+    scroll_max: f32,
+};
+pub const ItemState = packed struct(u32) {
+    selected: bool,
+    disabled: bool,
+    busy: bool,
+    focused: bool,
+    has_range: bool,
+    scrolls: bool,
+    across: bool,
+    acts: bool,
+    checked: semantics.Tristate,
+    expanded: semantics.Tristate,
+    _pad: u20 = 0,
+};
+pub const Screen = enum(u32) { same, changed };
+
+// Everything a screen reader can reach, each after what holds it, and then the end. `focus` is
+// where a changed screen is read from, or 0.
+pub extern "zigui" fn show_element(item: *const Item) void;
+pub extern "zigui" fn end_elements(screen: Screen, focus: u32) void;
+pub extern "zigui" fn say(text: [*]const u8, text_len: usize, is_urgent: bool) void;
 
 // The clipboard as the app last wrote it or the user last pasted it: a page may not read it at
 // other times. Reads whole characters only and returns their length in bytes.

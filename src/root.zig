@@ -1774,6 +1774,7 @@ test {
     _ = @import("platform/linux/field.zig");
     _ = @import("platform/linux/text_input.zig"); // pure helper, host-testable
     _ = @import("platform/web/rooms.zig");
+    _ = @import("platform/web/semantics_bridge.zig");
     _ = @import("platform/web/text_system.zig");
     _ = @import("frame_stats.zig");
     _ = @import("atlas_pack.zig");

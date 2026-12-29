@@ -57,6 +57,39 @@ const LINE_POINTS = 16;
 const WHEEL_PAUSE_MS = 200;
 const WHEEL_FORGET_MS = 1000;
 
+const START_READER = "Turn on screen reader support";
+// Long enough for a screen reader to find it.
+const SPOKEN_MS = 5000;
+// The size of the app's Item, and in the order of its fields and of the app's Role and Action.
+const ITEM_WORDS = 21;
+const ITEM_STATES = [
+  "selected", "disabled", "busy", "focused", "ranged", "scrolling", "across", "active",
+];
+const TRISTATES = [undefined, "false", "true", "mixed"];
+const ROLES = [
+  "group", "", "heading", "button", "link", "img", "textbox", "searchbox", "checkbox", "switch",
+  "radio", "tab", "slider", "progressbar", "group", "button", "group", "dialog", "tablist", "group",
+];
+const ACTIONS = ["activate", "increment", "decrement", "dismiss", "long_press"];
+const HOLDERS = ["group", "dialog", "tablist"];
+const CONTROLS = [
+  "button", "link", "textbox", "searchbox", "checkbox", "switch", "radio", "tab", "slider",
+];
+// A mouse goes through to the canvas. On a phone the screen reader asks the page what is under the
+// finger, and WebKit leaves out what lets a press through.
+const READER_STYLE = `
+  .app { position: absolute; inset: 0; overflow: clip; direction: ltr; outline: none }
+  .app > div { opacity: 0 }
+  .app div { position: absolute; font: 13px system-ui; white-space: pre-wrap }
+  .app .scroll { overflow: auto; scrollbar-width: none }
+  .leaf { overflow: clip }
+  .speaker { width: 1px; height: 1px; overflow: clip }
+  button { position: absolute; left: 8px; top: 8px; padding: 8px 12px; font: 14px system-ui }
+  button:not(:focus-visible) { clip-path: inset(50%) }
+  button:focus-visible { pointer-events: auto }
+  @media (pointer: coarse) { .leaf { pointer-events: auto } }
+`;
+
 async function openDevice() {
   const adapter = await navigator.gpu?.requestAdapter();
   if (!adapter) throw new Error("this browser has no WebGPU");
@@ -353,7 +386,7 @@ export async function load(element, url, { lost, autofocus = true } = {}) {
   elementsInUse.add(element);
   const canvas = addCanvas(element);
   function release() {
-    canvas.remove();
+    canvas.parentElement.remove();
     elementsInUse.delete(element);
   }
   const opening = openDevice();
@@ -368,14 +401,20 @@ export async function load(element, url, { lost, autofocus = true } = {}) {
   }
 }
 
+// In a box of its own, for what lies over the canvas to be placed by. The box is not positioned,
+// or it would cover a header of the page that stays in sight, and is no div, as pages style those.
 function addCanvas(element) {
+  const box = element.ownerDocument.createElement("zigui-app");
   const canvas = element.ownerDocument.createElement("canvas");
   // Each frame sets the pixels from the size in the page, so that size must not come from them.
   // The page's rules for a canvas stay out, but what it says of the element still holds, such as
   // that it is hidden.
-  canvas.style = `all: unset !important; display: block !important; width: 100% !important;
-    height: 100% !important; contain: size !important; writing-mode: horizontal-tb !important`;
-  element.append(canvas);
+  const style = `all: unset !important; width: 100% !important; height: 100% !important;
+    contain: size !important; writing-mode: horizontal-tb !important`;
+  box.style = `${style}; display: grid !important; grid-template: 100% / 100% !important`;
+  canvas.style = `${style}; display: block !important; grid-area: 1 / 1 !important`;
+  box.append(canvas);
+  element.append(box);
   return canvas;
 }
 
@@ -386,6 +425,7 @@ async function start(canvas, device, module, release, { lost, autofocus }) {
   const clipboard = { text: "" };
   let editor;
   let input;
+  let reader;
   const bytes = (at, length) => new Uint8Array(memory.buffer, at, length);
   const zigui = {
     now_ms: () => performance.now(),
@@ -398,10 +438,15 @@ async function start(canvas, device, module, release, { lost, autofocus }) {
       input = new AbortController();
       editor = addEditor(canvas, app, clipboard, input.signal);
       listen(canvas, app, editor, input.signal);
+      // An app may be built without it.
+      if (app.zigui_read_out) reader = addReader(canvas, app, editor, bytes, input.signal);
     },
     stop_input: () => input?.abort(),
     place_editor: (...place) => editor.place(...place),
     offer_focus: () => autofocus && editor.offerFocus(),
+    show_element: (at) => reader.show_element(at),
+    end_elements: (...end) => reader.end_elements(...end),
+    say: (...line) => reader.say(...line),
     ...clipboardImports(bytes, clipboard),
     ...gpuImports(device, canvas, bytes, () => loop.ended() || app.zigui_redraw()),
     ...textImports(bytes),
@@ -455,10 +500,7 @@ function createEditor(canvas) {
   Object.assign(text, { value: FILLER, inputMode: "none", autocomplete: "off", spellcheck: false });
   text.setAttribute("autocapitalize", "off");
   text.setAttribute("autocorrect", "off");
-  const { ariaLabel } = canvas.parentElement;
-  const labels = canvas.parentElement.getAttribute("aria-labelledby");
-  if (labels) text.setAttribute("aria-labelledby", labels);
-  text.ariaLabel = ariaLabel || page.title || "Application";
+  text.ariaLabel = nameOf(canvas);
   text.setAttribute("aria-description", WAY_OUT);
   // Fixed, so that it takes no room in the page. Under 16px a phone zooms in on it.
   text.style = `all: unset !important; position: fixed !important; left: 0 !important;
@@ -468,6 +510,14 @@ function createEditor(canvas) {
     text-decoration: underline !important`;
   canvas.after(text);
   return text;
+}
+
+function nameOf(canvas) {
+  const page = canvas.ownerDocument;
+  const element = canvas.parentElement.parentElement;
+  const ids = element.getAttribute("aria-labelledby")?.split(/\s+/) ?? [];
+  const labels = ids.map((id) => page.getElementById(id)?.textContent.trim()).filter(Boolean);
+  return labels.join(" ") || element.ariaLabel || page.title || "Application";
 }
 
 function followCaret(canvas, text, onMode) {
@@ -611,7 +661,16 @@ function addEditor(canvas, app, clipboard, signal) {
   });
 
   return {
+    element: text,
     place,
+    hasFocus: () => text.getRootNode().activeElement === text,
+    // The field that the text element stands for, if any.
+    describe({ label, value, hint } = {}) {
+      text.ariaLabel = label || nameOf(canvas);
+      const wayOut = text.tabIndex < 0 ? "" : WAY_OUT;
+      const description = [value, hint, wayOut].filter(Boolean).join(". ");
+      text.setAttribute("aria-description", description);
+    },
     // What is being composed goes to its field, before a press leaves that.
     endComposition() {
       if (composition.isOn()) refocus();
@@ -699,7 +758,9 @@ function listenKeys(text, app, { sendKey, typeText }, on) {
       return;
     }
     // Tab is the app's, so Escape before it is the way out for who has no mouse.
-    const isLeaving = key === "Tab" && event.timeStamp - escapedAt < ESCAPE_MS;
+    const isReaderOn = text.tabIndex < 0;
+    const isSoon = event.timeStamp - escapedAt < ESCAPE_MS;
+    const isLeaving = key === "Tab" && (isReaderOn || isSoon);
     if (key !== "Shift") escapedAt = key === "Escape" ? event.timeStamp : -Infinity;
     if (isLeaving) return;
 
@@ -962,6 +1023,361 @@ function listenWheel(canvas, app, on, beforeWheel) {
   });
 }
 
+// What a screen reader reads the app from. It lies over the canvas and shows nothing, and is empty
+// but for a button until the user asks for the rest: a page is not told whether anything reads it,
+// and keeping the elements up to date takes time.
+function addReader(canvas, app, editor, bytes, signal) {
+  const page = canvas.ownerDocument;
+  const host = page.createElement("zigui-reader");
+  host.style = `all: unset !important; display: block !important; grid-area: 1 / 1 !important;
+    position: relative !important; pointer-events: none !important`;
+  const shadow = host.attachShadow({ mode: "open" });
+  // A page may forbid an element with styles, but not this.
+  const sheet = new page.defaultView.CSSStyleSheet();
+  sheet.replaceSync(READER_STYLE);
+  shadow.adoptedStyleSheets = [sheet];
+  const root = page.createElement("div");
+  root.className = "app";
+  shadow.append(root);
+  canvas.after(host);
+  signal.addEventListener("abort", () => host.remove());
+
+  const speak = addSpeaker(root);
+  const update = readerTree(canvas, root, app, editor, speak, signal);
+  const button = page.createElement("button");
+  Object.assign(button, { textContent: START_READER, lang: "en" });
+  button.addEventListener("click", () => {
+    root.setAttribute("role", "group");
+    root.ariaLabel = nameOf(canvas);
+    root.tabIndex = -1;
+    root.focus({ preventScroll: true });
+    button.remove();
+    // The elements are what Tab goes through from here on.
+    editor.element.tabIndex = -1;
+    app.zigui_read_out();
+  });
+  root.append(button);
+
+  let items = [];
+  const textAt = (at, length) => new TextDecoder().decode(bytes(at, length));
+  // Elements change once the app has drawn its frame, as that may call the app.
+  const afterFrame = (act) => queueMicrotask(() => signal.aborted || act());
+  return {
+    show_element(at) {
+      const { buffer, byteOffset } = bytes(at, ITEM_WORDS * 4);
+      items.push(readItem(buffer, byteOffset, textAt));
+    },
+    end_elements(isNewScreen, focus) {
+      const shown = items;
+      items = [];
+      afterFrame(() => update(shown, isNewScreen, focus));
+    },
+    say(at, length, isUrgent) {
+      const text = textAt(at, length);
+      afterFrame(() => speak(text, isUrgent));
+    },
+  };
+}
+
+// The app's Item.
+function readItem(buffer, at, textAt) {
+  const words = new Uint32Array(buffer, at, ITEM_WORDS);
+  const numbers = new Float32Array(buffer, at, ITEM_WORDS);
+  const [id, container, identity, hash, role, state] = words;
+  return {
+    id,
+    container,
+    identity,
+    hash,
+    role: ROLES[role],
+    is: Object.fromEntries(ITEM_STATES.map((name, bit) => [name, (state >> bit & 1) !== 0])),
+    checked: TRISTATES[state >> 8 & 3],
+    expanded: TRISTATES[state >> 10 & 3],
+    state,
+    label: textAt(words[6], words[7]),
+    value: textAt(words[8], words[9]),
+    hint: textAt(words[10], words[11]),
+    rect: numbers.slice(12, 16),
+    range: numbers.slice(16, 19),
+    scroll: numbers[19],
+    scrollMax: numbers[20],
+  };
+}
+
+function addSpeaker(root) {
+  const page = root.ownerDocument;
+  const [polite, urgent] = ["polite", "assertive"].map((live) => {
+    const region = page.createElement("div");
+    region.className = "speaker";
+    region.ariaLive = live;
+    root.append(region);
+    return region;
+  });
+  return (text, isUrgent) => {
+    const line = page.createElement("p");
+    line.textContent = text;
+    (isUrgent ? urgent : polite).append(line);
+    setTimeout(() => line.remove(), SPOKEN_MS);
+  };
+}
+
+function readerTree(canvas, root, app, editor, speak, signal) {
+  const shadow = root.getRootNode();
+  const nodes = new Map();
+  // The field being edited, what was last pressed or gone to, and that from before a dialog.
+  let field;
+  let place;
+  let before;
+  let isMoving = false;
+
+  function edit(node) {
+    const { item } = node;
+    if (item.is.disabled || (field === item.id && editor.hasFocus())) return;
+    field = item.id;
+    editor.describe(item);
+    editor.press();
+    perform(app, nodes, node, "activate");
+    editor.raiseKeyboard();
+  }
+
+  function act(node, action) {
+    if (action === "activate") place = node.item.id;
+    if (action !== "activate" || !isField(node.item)) return perform(app, nodes, node, action);
+    edit(node);
+    return true;
+  }
+
+  listenReader(root, app, { nodes, act, isMoving: () => isMoving }, signal);
+  root.addEventListener("focusin", ({ target }) => {
+    const id = Number(target.dataset.id);
+    place = nodes.has(id) ? id : undefined;
+  }, { signal });
+  editor.element.addEventListener("focus", () => {
+    place = field;
+  }, { signal });
+  // The browser goes on from the field's own element, and not from the one that takes its keys.
+  editor.element.addEventListener("keydown", (event) => {
+    if (event.key !== "Tab" || event.isComposing || event.ctrlKey || !nodes.has(field)) return;
+    moveTo(nodes.get(field));
+  }, { signal });
+
+  function moveTo(node) {
+    const element = node?.element ?? root;
+    if (!element.hasAttribute("tabindex")) element.tabIndex = -1;
+    // Moving onto a field is not yet editing it.
+    isMoving = true;
+    element.focus({ preventScroll: true });
+    isMoving = false;
+  }
+
+  // What has the identity, or else took the id.
+  function nodeFor({ id, identity }) {
+    const isSame = ({ item }) => item.identity === identity;
+    const node = nodes.get(id);
+    return node && isSame(node) ? node : [...nodes.values()].find(isSame) ?? node;
+  }
+
+  function followField(items) {
+    const item = items.find((it) => it.is.focused && isField(it));
+    const isNew = item && item.id !== field;
+    field = item?.id;
+    editor.describe(item);
+    if (isNew && editor.hasFocus()) place = field;
+    // The same element of the page has the keyboard for every field, so nothing else tells.
+    if (isNew && editor.hasFocus()) speak(item.label, false);
+  }
+
+  return (items, isNewScreen, focus) => {
+    const active = shadow.activeElement;
+    const last = Number(active?.dataset.id);
+    const heard = nodes.get(last)?.item.identity;
+    const from = { id: place, identity: nodes.get(place)?.item.identity };
+    const isShifted = items.length !== nodes.size;
+    // Within, a pixel is a point of the app.
+    root.style.zoom = 1 / (canvas.currentCSSZoom ?? 1);
+    putItems(root, nodes, items);
+    const wasEditing = editor.hasFocus() && field !== undefined;
+    followField(items);
+    const back = before;
+    const isMoved = isNewScreen && (active || wasEditing);
+    if (isMoved) before = focus === 0 ? undefined : before ?? from;
+    if (field !== undefined && editor.hasFocus()) return;
+    if (isMoved) {
+      moveTo(nodes.get(focus) ?? (back && nodeFor(back)));
+    } else if (isShifted && heard !== undefined && nodes.get(last)?.item.identity !== heard) {
+      // An element came or went, so the id is another's, and a key press is for the one read out.
+      moveTo(nodeFor({ id: last, identity: heard }));
+    } else if (active && shadow.activeElement !== active) {
+      moveTo(nodes.get(last));
+    }
+  };
+}
+
+function putItems(root, nodes, items) {
+  const shown = new Set(items.map(({ id }) => id));
+  for (const [id, { element }] of nodes) {
+    if (shown.has(id)) continue;
+    element.remove();
+    nodes.delete(id);
+  }
+  const ends = new Map();
+  for (const item of items) putItem(root, nodes, ends, item);
+}
+
+function perform(app, nodes, node, action) {
+  // The browser tells of a scroll only with its next frame, and the action is about what shows.
+  for (let up = node; up; up = nodes.get(up.item.container)) tellScroll(app, up);
+  const { id, identity } = node.item;
+  const run = () => app.zigui_perform(id, ACTIONS.indexOf(action), identity);
+  if (run()) return true;
+  // What has scrolled takes no action until it is drawn.
+  app.zigui_frame();
+  return run();
+}
+
+function tellScroll(app, { element, item }) {
+  if (!item.is.scrolling) return;
+  const offset = item.is.across ? element.scrollLeft : element.scrollTop;
+  if (Math.abs(offset - item.scroll) < 1) return;
+  item.scroll = offset;
+  app.zigui_scroll_to(item.id, offset);
+}
+
+function listenReader(root, app, { nodes, act, isMoving }, signal) {
+  const nodeOf = ({ target }) => nodes.get(Number(target.dataset.id));
+  const on = (type, handler, capture = false) => root.addEventListener(type, (event) => {
+    const node = nodeOf(event);
+    if (node) handler(node, event);
+  }, { signal, capture });
+
+  on("click", (node) => act(node, "activate"));
+  on("focusin", (node) => {
+    if (isField(node.item) && !isMoving()) act(node, "activate");
+    else app.zigui_ring(node.item.id);
+  });
+  on("focusout", () => app.zigui_ring(0));
+  // A scroll does not bubble.
+  on("scroll", (node) => tellScroll(app, node), true);
+  root.addEventListener("keydown", (event) => {
+    const { char, mods, isBrowsers } = readKey(event);
+    if (char && !isBrowsers && app.zigui_keeps_chord(char, mods)) {
+      event.preventDefault();
+      app.zigui_key(0, char, mods);
+      return;
+    }
+    const node = nodeOf(event);
+    if (!node) {
+      if (event.key === "Escape") app.zigui_perform(0, ACTIONS.indexOf("dismiss"), 0);
+      return;
+    }
+    const action = actionOf(event, node.item);
+    const isDone = action && (event.repeat && action === "activate" || act(node, action));
+    // Space would scroll the page.
+    if (isDone || (action && event.key === " ")) event.preventDefault();
+  }, { signal });
+}
+
+function actionOf({ key, altKey, ctrlKey, metaKey, shiftKey }, { role }) {
+  if (altKey || ctrlKey || metaKey) return undefined;
+  if (key === "Enter" || key === " ") return "activate";
+  if (key === "Escape") return "dismiss";
+  if (key === "ContextMenu" || (key === "F10" && shiftKey)) return "long_press";
+  if (role !== "slider") return undefined;
+  if (key === "ArrowUp" || key === "ArrowRight") return "increment";
+  return key === "ArrowDown" || key === "ArrowLeft" ? "decrement" : undefined;
+}
+
+// `ends` has the last child so far of each element that got one.
+function putItem(root, nodes, ends, item) {
+  let node = nodes.get(item.id);
+  if (node?.item.role !== item.role) {
+    node?.element.remove();
+    node = { element: root.ownerDocument.createElement("div") };
+    node.element.dataset.id = item.id;
+    nodes.set(item.id, node);
+  }
+  const { element, item: last } = node;
+  node.item = item;
+  if (last?.hash !== item.hash || last.state !== item.state) describeItem(element, item);
+  const holder = nodes.get(item.container);
+  placeItem(node, holder?.item);
+
+  const parent = holder?.element ?? root;
+  const end = ends.get(parent) ?? holder?.filler;
+  const next = end ? end.nextSibling : parent.firstChild;
+  if (next !== element) parent.insertBefore(element, next);
+  ends.set(parent, element);
+  if (item.is.scrolling) fitScroll(node, last);
+}
+
+function placeItem(node, holder) {
+  const [x, y, width, height] = node.item.rect;
+  let left = x - (holder?.rect[0] ?? 0);
+  let top = y - (holder?.rect[1] ?? 0);
+  if (holder?.is.across) left += holder.scroll;
+  else top += holder?.scroll ?? 0;
+  const place = [left, top, width, height].map((length) => `${length.toFixed(1)}px`);
+  if (node.place === place.join()) return;
+  node.place = place.join();
+  const { style } = node.element;
+  [style.left, style.top, style.width, style.height] = place;
+}
+
+// Moving onto an element out of view scrolls what holds it, as anywhere in a page.
+function fitScroll(node, last) {
+  const { element, item } = node;
+  if (!node.filler) {
+    node.filler = element.ownerDocument.createElement("div");
+    element.prepend(node.filler);
+  }
+  const { across } = item.is;
+  const length = `${Math.ceil(item.rect[across ? 2 : 3] + item.scrollMax)}px`;
+  node.filler.style.width = across ? length : "1px";
+  node.filler.style.height = across ? "1px" : length;
+  if (last?.scroll === item.scroll) return;
+  if (across) element.scrollLeft = item.scroll;
+  else element.scrollTop = item.scroll;
+}
+
+const isField = ({ role }) => role === "textbox" || role === "searchbox";
+
+function describeItem(element, item) {
+  const { role, is, label, value, hint, range } = item;
+  const isHolder = HOLDERS.includes(role);
+  const isRanged = role === "slider" || role === "progressbar";
+  const isChecked = ["checkbox", "switch", "radio"].includes(role);
+  const said = isRanged || isField(item) ? label : [label, value].filter(Boolean).join(", ");
+  const isControl = isRanged ? role === "slider" : CONTROLS.includes(role) || is.active;
+  const isReachable = isControl && !isHolder && !is.disabled;
+  const [min, max, now] = is.ranged ? [...range].map((number) => `${+number.toPrecision(6)}`) : [];
+  const percent = max > min ? `${Math.round((now - min) / (max - min) * 100)}%` : "";
+  const attributes = {
+    role: role === "group" && !label ? "" : role,
+    "aria-label": role && said,
+    "aria-description": hint,
+    "aria-level": role === "heading" && 2,
+    "aria-selected": role === "tab" && String(is.selected),
+    "aria-current": is.selected && role !== "tab" && !isChecked && "true",
+    "aria-checked": isChecked && (item.checked ?? String(is.selected)),
+    "aria-expanded": item.expanded,
+    "aria-disabled": is.disabled && "true",
+    "aria-busy": is.busy && "true",
+    "aria-valuemin": isRanged && min,
+    "aria-valuemax": isRanged && max,
+    "aria-valuenow": isRanged && now,
+    "aria-valuetext": isRanged && (value || percent),
+    // Taken away, an element that has the keyboard would lose it.
+    tabindex: isReachable ? "0" : element.hasAttribute("tabindex") && "-1",
+  };
+  for (const [name, text] of Object.entries(attributes)) {
+    if (text) element.setAttribute(name, text);
+    else element.removeAttribute(name);
+  }
+  element.className = is.scrolling ? "scroll" : isHolder ? "" : "leaf";
+  if (!role) element.textContent = said;
+  if (isField(item)) element.textContent = value;
+}
+
 function frameLoop(device, canvas, app) {
   const max = device.limits.maxTextureDimension2D;
   let hasEnded = false;
@@ -974,7 +1390,9 @@ function frameLoop(device, canvas, app) {
 
   function resize(width, height) {
     isShown = width >= 1 && height >= 1;
-    if (width >= 1 && height < 1 && !hasTold) console.warn(NO_HEIGHT, canvas.parentElement);
+    if (width >= 1 && height < 1 && !hasTold) {
+      console.warn(NO_HEIGHT, canvas.parentElement.parentElement);
+    }
     // One that was shown once may be closed on purpose.
     hasTold ||= width >= 1;
     app.zigui_resize(width, height, Math.min(ratio, max / width, max / height));

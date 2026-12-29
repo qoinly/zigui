@@ -400,6 +400,10 @@ const bridge = if (!enabled) no_bridge else switch (builtin.os.tag) {
         @import("platform/android/semantics_bridge.zig")
     else
         no_bridge,
+    .freestanding => if (builtin.cpu.arch.isWasm())
+        @import("platform/web/semantics_bridge.zig")
+    else
+        no_bridge,
     else => no_bridge,
 };
 

@@ -255,6 +255,8 @@ the system's accessibility API. A platform without a bridge yet builds the tree 
   Switch Control, or any query.
 - Android: an AccessibilityNodeProvider on `ZiguiA11y`, a View that fills the window and draws
   nothing. On for TalkBack (touch exploration), Switch Access, or any query.
+- Web: invisible elements with ARIA roles over the canvas. On once the user presses the button
+  that a screen reader finds before the app ([web.md](web.md#screen-readers)).
 - macOS, Linux, Windows: planned.
 
 Any query includes Voice Control, the Accessibility Inspector and `idb`. On iOS the elements are
