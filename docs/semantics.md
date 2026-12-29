@@ -331,6 +331,9 @@ A bridge lives in `src/platform/<os>/semantics_bridge.zig` and is picked in `sem
   Structure and screen changes are held while a navigation transition is mid-way.
 - `detach(st: *State)`: the window is closing.
 
+A bridge that has to push positions, as no one asks it for them, can also export
+`drawn(st: *State)`: called at the end of every collecting frame, also when nothing changed.
+
 To answer the system's queries:
 
 - `note_query(st)` on every read: it keeps collection on for 30 s, so a client the platform

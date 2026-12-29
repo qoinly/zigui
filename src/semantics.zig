@@ -272,6 +272,23 @@ pub const Snapshot = struct {
     pub fn exposed(s: *const Snapshot) []const Element {
         return s.elements[s.exposed_start()..s.count];
     }
+
+    pub const Offset = struct { at: f32, max: f32, across: bool };
+
+    // Null for an element that does not scroll what it holds.
+    pub fn scroll_of(s: *const Snapshot, e: *const Element) ?Offset {
+        if (e.action == none) return null;
+        std.debug.assert(e.action < s.action_count);
+        const a = &s.actions[e.action];
+        const at = a.scroll_y orelse return null;
+        return .{ .at = at.*, .max = a.scroll_max, .across = a.scroll_across };
+    }
+
+    pub fn has_action(s: *const Snapshot, e: *const Element, comptime field: ActionField) bool {
+        if (e.action == none) return false;
+        std.debug.assert(e.action < s.action_count);
+        return @field(s.actions[e.action], @tagName(field)) != null;
+    }
 };
 
 const Tables = struct {
@@ -583,6 +600,25 @@ fn show(s: *const Snapshot, index: u16) bool {
     return true;
 }
 
+// Scrolls an element to an offset that the platform's own scrolling came to. Nothing acts on the
+// table until the next frame, as after a scroll that `perform` runs.
+pub fn scroll_to(st: *State, id: u32, offset: f32) void {
+    if (comptime !enabled) return;
+    std.debug.assert(std.math.isFinite(offset));
+    if (!st.fresh()) return;
+    const s = &st.tables.?.snapshot;
+    const e = st.find(id) orelse return;
+    if (e.inert or e.action == none) return;
+    const a = &s.actions[e.action];
+    const y = a.scroll_y orelse return;
+    const target = std.math.clamp(offset, 0, a.scroll_max);
+    if (target == y.*) return;
+    y.* = target;
+    if (a.scroll_vel) |vel| vel.* = 0;
+    s.frame_seq = 0;
+    if (st.paint) |p| p.request_redraw();
+}
+
 // The topmost exposed element under a point (window points), for touch exploration.
 pub fn hit_test(st: *const State, x: f32, y: f32) ?u32 {
     std.debug.assert(!std.math.isNan(x));
@@ -813,6 +849,7 @@ pub fn end_frame(st: *State) void {
     merge_pending(st, &change);
     if (comptime debug.tools) if (debug.semantics_dump_due()) dump(st);
     flush(st);
+    if (comptime @hasDecl(bridge, "drawn")) bridge.drawn(st);
     remember(t);
     if (comptime debug.tools) press_step(st);
 }
@@ -2173,6 +2210,30 @@ test "a row that clips its content is exposed out of view, what it cuts off is n
     try std.testing.expect(act(&t.semantics_state, id_of(s, "in 35").?, .show));
     // Row 35 ends at 720, and its text a little before.
     try std.testing.expect(st.y > 510 and st.y <= 520);
+}
+
+test "a scroll goes to an offset the platform came to, within its ends and once a frame" {
+    if (comptime !enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 300, 200);
+    defer t.deinit();
+    t.begin(null);
+    var st: node.ScrollState = .{ .y = 100, .vel = 30 };
+    const tall = zigui.col(.{ .height = 1000 }, &.{zigui.text("a", .{})});
+    try t.layout(zigui.scroll(&st, .{ .height = 200, .width = 300 }, tall));
+    _ = try t.collect_semantics();
+    const state = &t.semantics_state;
+    const s = state.snapshot().?;
+    const at = s.scroll_of(&s.elements[0]).?;
+    try std.testing.expectEqual(Snapshot.Offset{ .at = 100, .max = 800, .across = false }, at);
+    try std.testing.expect(s.scroll_of(&s.elements[1]) == null);
+    scroll_to(state, s.elements[1].id, 50); // a text scrolls nothing
+    try std.testing.expectEqual(@as(f32, 100), st.y);
+    scroll_to(state, s.elements[0].id, 5000);
+    try std.testing.expectEqual(@as(f32, 800), st.y);
+    try std.testing.expectEqual(@as(f32, 0), st.vel);
+    // The table describes the old offset until the next frame.
+    scroll_to(state, s.elements[0].id, 0);
+    try std.testing.expectEqual(@as(f32, 800), st.y);
 }
 
 test "a horizontal scroll pages across and shows a column left out of view" {
