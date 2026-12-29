@@ -1,9 +1,13 @@
-const QUAD_BYTES = 128;
-
 const BLEND = {
   color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" },
   alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" },
 };
+
+// Chromium measures larger text only to 1/64 of its size.
+const INK_SIZE = 256;
+// No emoji is made of this color alone, as some are of white.
+const INK_COLOR = "#f0f";
+const INKS_MAX = 1024;
 
 async function openDevice() {
   const adapter = await navigator.gpu?.requestAdapter();
@@ -11,10 +15,7 @@ async function openDevice() {
   return adapter.requestDevice();
 }
 
-// Resolves to the app's exports; `lost` is called when the GPU goes away, after which nothing
-// more is drawn until the page loads again.
-export async function load(canvas, url, lost) {
-  const device = await openDevice();
+function gpuImports(device, canvas, bytes) {
   const format = navigator.gpu.getPreferredCanvasFormat();
   const context = canvas.getContext("webgpu");
   context.configure({ device, format, alphaMode: "opaque" });
@@ -23,29 +24,35 @@ export async function load(canvas, url, lost) {
     size: 16,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   });
-  let memory;
-  let pipeline;
-  let quads;
-  let quadsBound;
-  let quadsUsed = 0;
+  const sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
+  const quads = { stride: 128, floor: 1024, used: 0 };
+  const sprites = { stride: 64, floor: 4096, used: 0 };
+  const batches = [quads, sprites];
+  let atlas;
   let encoder;
   let pass;
 
-  function fitQuads(count) {
-    const size = Math.max(count, 1024) * QUAD_BYTES;
-    if (quads && quads.size >= size) return;
-    quads?.destroy();
-    quads = device.createBuffer({
+  function fitBatch(batch, count) {
+    batch.used = 0;
+    const size = Math.max(count, batch.floor) * batch.stride;
+    if (batch.buffer && batch.buffer.size >= size) return;
+    batch.buffer?.destroy();
+    batch.buffer = device.createBuffer({
       size: 2 ** Math.ceil(Math.log2(size)),
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
-    quadsBound = device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: viewport } },
-        { binding: 1, resource: { buffer: quads } },
-      ],
+    batch.group = undefined;
+  }
+
+  function groupOf(batch) {
+    if (batch.group) return batch.group;
+    const resources = [{ buffer: viewport }, { buffer: batch.buffer }];
+    if (batch === sprites) resources.push(atlas.createView(), sampler);
+    batch.group = device.createBindGroup({
+      layout: batch.pipeline.getBindGroupLayout(0),
+      entries: resources.map((resource, binding) => ({ binding, resource })),
     });
+    return batch.group;
   }
 
   // Setting a canvas size clears it, so it waits for the frame that fills it again.
@@ -57,25 +64,22 @@ export async function load(canvas, url, lost) {
     device.queue.writeBuffer(viewport, 0, points);
   }
 
-  const zigui = {
-    now_ms: () => performance.now(),
-
-    create_quad_pipeline(wgsl, length) {
-      const code = new TextDecoder().decode(new Uint8Array(memory.buffer, wgsl, length));
+  return {
+    create_pipeline(index, wgsl, length) {
+      const code = new TextDecoder().decode(bytes(wgsl, length));
       const module = device.createShaderModule({ code });
-      pipeline = device.createRenderPipeline({
+      batches[index].pipeline = device.createRenderPipeline({
         layout: "auto",
         vertex: { module },
         fragment: { module, targets: [{ format, blend: BLEND }] },
       });
-      quads?.destroy();
-      quads = undefined;
+      batches[index].group = undefined;
     },
 
-    begin_frame(r, g, b, width, height, scale, quadsMax) {
+    begin_frame(r, g, b, width, height, scale, quadsMax, spritesMax) {
       fitCanvas(width, height, scale);
-      fitQuads(quadsMax);
-      quadsUsed = 0;
+      fitBatch(quads, quadsMax);
+      fitBatch(sprites, spritesMax);
       encoder = device.createCommandEncoder();
       pass = encoder.beginRenderPass({
         colorAttachments: [{
@@ -87,21 +91,158 @@ export async function load(canvas, url, lost) {
       });
     },
 
-    draw_quads(from, count) {
-      const at = quadsUsed * QUAD_BYTES;
-      device.queue.writeBuffer(quads, at, memory.buffer, from, count * QUAD_BYTES);
-      pass.setPipeline(pipeline);
-      pass.setBindGroup(0, quadsBound);
-      pass.draw(6, count, 0, quadsUsed);
-      quadsUsed += count;
+    draw(index, from, count) {
+      const batch = batches[index];
+      const at = batch.used * batch.stride;
+      device.queue.writeBuffer(batch.buffer, at, bytes(from, count * batch.stride));
+      pass.setPipeline(batch.pipeline);
+      pass.setBindGroup(0, groupOf(batch));
+      pass.draw(6, count, 0, batch.used);
+      batch.used += count;
     },
 
     end_frame() {
       pass.end();
       device.queue.submit([encoder.finish()]);
     },
+
+    create_atlas(size) {
+      atlas?.destroy();
+      atlas = device.createTexture({
+        size: [size, size],
+        format: "r8unorm",
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+      });
+      sprites.group = undefined;
+    },
+
+    write_atlas(x, y, width, height, pixels) {
+      const to = { texture: atlas, origin: [x, y] };
+      const layout = { bytesPerRow: width };
+      device.queue.writeTexture(to, bytes(pixels, width * height), layout, [width, height]);
+    },
+  };
+}
+
+function textImports(bytes) {
+  const context = new OffscreenCanvas(64, 64).getContext("2d", { willReadFrequently: true });
+  const fonts = [];
+  let glyph;
+
+  function setFont(font, size) {
+    const { family, weight } = fonts[font];
+    context.font = `${weight} ${size}px ${family}`;
+    // Otherwise advances are rounded to whole pixels at some sizes.
+    context.textRendering = "geometricPrecision";
+    // A canvas takes the page's direction, and right to left would draw left of the pen.
+    context.direction = "ltr";
+  }
+
+  // Bounds come back in whole pixels, too coarse to center text by at its own size.
+  function inkOf(font, text) {
+    const { inks } = fonts[font];
+    let ink = inks.get(text);
+    if (ink) return ink;
+    setFont(font, INK_SIZE);
+    const box = context.measureText(text);
+    ink = {
+      ascent: box.actualBoundingBoxAscent / INK_SIZE,
+      descent: box.actualBoundingBoxDescent / INK_SIZE,
+      lineAscent: box.fontBoundingBoxAscent / INK_SIZE,
+      lineDescent: box.fontBoundingBoxDescent / INK_SIZE,
+    };
+    if (inks.size === INKS_MAX) inks.clear();
+    inks.set(text, ink);
+    return ink;
+  }
+
+  const write = (Type, at, values) => {
+    const { buffer, byteOffset } = bytes(at, values.length * 4);
+    new Type(buffer, byteOffset, values.length).set(values);
   };
 
+  // Ink is INK_COLOR unless the font has colors of its own. Not compared exactly: some browsers
+  // add noise to the pixels a page reads, and faint pixels are rounded.
+  function isColored(rgba) {
+    for (let i = 0; i < rgba.length; i += 4) {
+      const off = Math.max(255 - rgba[i], rgba[i + 1], 255 - rgba[i + 2]);
+      if (rgba[i + 3] > 127 && off > 31) return true;
+    }
+    return false;
+  }
+
+  function alphaOf(rgba) {
+    const alpha = new Uint8Array(rgba.length / 4);
+    for (let i = 0; i < alpha.length; i += 1) alpha[i] = rgba[i * 4 + 3];
+    return alpha;
+  }
+
+  return {
+    add_font(at, length, weight) {
+      const name = new TextDecoder().decode(bytes(at, length));
+      const generic = /mono/i.test(name) ? "ui-monospace, monospace" : "system-ui, sans-serif";
+      fonts.push({ family: `${JSON.stringify(name)}, ${generic}`, weight, inks: new Map() });
+    },
+
+    font_metrics(font, size, out) {
+      const cap = inkOf(font, "H");
+      const x = inkOf(font, "x");
+      const ems = [cap.lineAscent, cap.lineDescent, cap.ascent, x.ascent];
+      write(Float32Array, out, ems.map((em) => em * size));
+    },
+
+    measure_glyph(font, size, codePoint, out) {
+      const text = String.fromCodePoint(codePoint);
+      setFont(font, size);
+      const { width } = context.measureText(text);
+      const ink = inkOf(font, text);
+      write(Float32Array, out, [width, ink.ascent * size, ink.descent * size]);
+    },
+
+    raster_glyph(font, size, codePoint, sideMax, out) {
+      const text = String.fromCodePoint(codePoint);
+      setFont(font, size);
+      const ink = context.measureText(text);
+      const left = Math.floor(-ink.actualBoundingBoxLeft) - 1;
+      const top = Math.floor(-ink.actualBoundingBoxAscent) - 1;
+      const width = Math.ceil(ink.actualBoundingBoxRight) + 1 - left;
+      const height = Math.ceil(ink.actualBoundingBoxDescent) + 1 - top;
+      if (ink.actualBoundingBoxRight <= -ink.actualBoundingBoxLeft) {
+        return write(Int32Array, out, [0, 0, 0, 0, 0]);
+      }
+      if (width > sideMax || height > sideMax) {
+        return write(Int32Array, out, [left, top, width, height, 0]);
+      }
+      const { canvas } = context;
+      if (canvas.width < width) canvas.width = width;
+      if (canvas.height < height) canvas.height = height;
+      setFont(font, size);
+      context.fillStyle = INK_COLOR;
+      context.clearRect(0, 0, width, height);
+      context.fillText(text, -left, -top);
+      const rgba = context.getImageData(0, 0, width, height).data;
+      const colored = isColored(rgba);
+      glyph = colored ? rgba : alphaOf(rgba);
+      write(Int32Array, out, [left, top, width, height, colored]);
+    },
+
+    read_glyph(to) {
+      bytes(to, glyph.length).set(glyph);
+    },
+  };
+}
+
+// Resolves to the app's exports; `lost` is called when the GPU goes away, after which nothing
+// more is drawn until the page loads again.
+export async function load(canvas, url, lost) {
+  const device = await openDevice();
+  let memory;
+  const bytes = (at, length) => new Uint8Array(memory.buffer, at, length);
+  const zigui = {
+    now_ms: () => performance.now(),
+    ...gpuImports(device, canvas, bytes),
+    ...textImports(bytes),
+  };
   const { instance } = await WebAssembly.instantiateStreaming(fetch(url), { zigui });
   const app = instance.exports;
   memory = app.memory;

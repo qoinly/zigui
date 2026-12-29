@@ -2,26 +2,33 @@ const std = @import("std");
 const ts = @import("../../text_system.zig");
 const geometry = @import("../../geometry.zig");
 const atlas_pack = @import("../../atlas_pack.zig");
+const host = @import("host.zig");
 
 pub const MonoAtlas = Atlas(1);
 pub const ColorAtlas = Atlas(4);
+
+const INITIAL_SIZE: u32 = 1024;
+pub const TILE_SIDE_MAX: u32 = INITIAL_SIZE - 1;
 
 fn Atlas(comptime bytes_per_pixel: u32) type {
     comptime std.debug.assert(bytes_per_pixel == 1 or bytes_per_pixel == 4);
     return struct {
         allocator: std.mem.Allocator,
         pack: atlas_pack.Pack,
+        created: bool = false,
 
         const Self = @This();
         const limits: atlas_pack.Limits = .{
-            .initial = 1024,
+            .initial = INITIAL_SIZE,
             .max = if (bytes_per_pixel == 1) 4096 else 2048,
         };
 
         pub fn init(allocator: std.mem.Allocator, _: *anyopaque) Self {
+            const pack = atlas_pack.Pack.init(limits, bytes_per_pixel == 4);
+            std.debug.assert(pack.tile_max == TILE_SIDE_MAX);
             return .{
                 .allocator = allocator,
-                .pack = atlas_pack.Pack.init(limits, bytes_per_pixel == 4),
+                .pack = pack,
             };
         }
 
@@ -34,7 +41,9 @@ fn Atlas(comptime bytes_per_pixel: u32) type {
         }
 
         pub fn boundary(self: *Self) bool {
-            return self.pack.boundary() != .none;
+            if (self.pack.boundary() == .none) return false;
+            self.created = false;
+            return true;
         }
 
         pub fn generation(self: *const Self) u32 {
@@ -81,7 +90,23 @@ fn Atlas(comptime bytes_per_pixel: u32) type {
             ) orelse return null;
             std.debug.assert(tile.bounds.origin.x + pixels.width <= self.pack.size);
             std.debug.assert(tile.bounds.origin.y + pixels.height <= self.pack.size);
+            // Color glyphs are not drawn yet, so their pixels are not kept.
+            if (bytes_per_pixel == 1) self.write(tile.bounds, pixels);
             return tile;
+        }
+
+        fn write(self: *Self, at: geometry.Bounds(u32), pixels: ts.GlyphBitmap) void {
+            std.debug.assert(at.size.width == pixels.width);
+            std.debug.assert(at.size.height == pixels.height);
+            if (!self.created) host.create_atlas(self.pack.size);
+            self.created = true;
+            host.write_atlas(
+                at.origin.x,
+                at.origin.y,
+                pixels.width,
+                pixels.height,
+                pixels.data.ptr,
+            );
         }
 
         pub fn get_texture(_: *Self) ?*anyopaque {

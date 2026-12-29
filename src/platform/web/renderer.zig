@@ -11,10 +11,16 @@ const Quad = primitives.Quad;
 
 const QUAD_CEIL: usize = 1 << 18; // 32 MiB of quads
 const QUAD_CHUNK: usize = 128;
+const SPRITE_CEIL: usize = 1 << 20; // 64 MiB of glyphs
 const QUAD_WGSL = @embedFile("shaders/quad.wgsl");
+const SPRITE_WGSL = @embedFile("shaders/sprite.wgsl");
+
+const SceneIndex = [3]usize;
+const Budget = struct { quads: usize, sprites: usize };
 
 comptime {
     std.debug.assert(@sizeOf(Quad) == 128);
+    std.debug.assert(@sizeOf(MonochromeSprite) == 64);
 }
 
 // Prims are a tagged union, so quads are packed here before the host copies them out.
@@ -40,7 +46,8 @@ pub const Renderer = struct {
     pub const Error = error{};
 
     pub fn init(surface: *anyopaque) Error!Renderer {
-        host.create_quad_pipeline(QUAD_WGSL.ptr, QUAD_WGSL.len);
+        host.create_pipeline(.quads, QUAD_WGSL.ptr, QUAD_WGSL.len);
+        host.create_pipeline(.sprites, SPRITE_WGSL.ptr, SPRITE_WGSL.len);
         return .{ .surface = surface };
     }
 
@@ -90,15 +97,28 @@ pub const Renderer = struct {
         self: *Renderer,
         clear: ClearColor,
         prims: []const Primitive,
-        _: []const MonochromeSprite,
+        sprites: []const MonochromeSprite,
         _: ?*anyopaque,
-        _: []const PolychromeSprite,
+        color_sprites: []const PolychromeSprite,
         _: ?*anyopaque,
+    ) void {
+        self.draw_split(clear, prims, sprites, color_sprites.len, .{ 0, 0, 0 });
+    }
+
+    // What comes after `split` is drawn over everything before it, glyphs included.
+    fn draw_split(
+        self: *Renderer,
+        clear: ClearColor,
+        prims: []const Primitive,
+        sprites: []const MonochromeSprite,
+        color_sprites_len: usize,
+        split: SceneIndex,
     ) void {
         if (!self.dirty) return;
         std.debug.assert(self.layer_marks.len <= layers.MAX);
         const surface: *const Surface = @ptrCast(@alignCast(self.surface));
         const quads = @min(count_quads(prims), QUAD_CEIL);
+        const glyphs = @min(sprites.len, SPRITE_CEIL);
         const rgba = clear.rgba;
         host.begin_frame(
             rgba[0],
@@ -108,10 +128,32 @@ pub const Renderer = struct {
             surface.height,
             surface.scale,
             @intCast(quads),
+            @intCast(glyphs),
         );
-        draw_quads(prims, quads);
+        var budget: Budget = .{ .quads = quads, .sprites = glyphs };
+        const end: SceneIndex = .{ prims.len, sprites.len, color_sprites_len };
+        self.draw_range(prims, sprites, .{ 0, 0, 0 }, split, &budget);
+        self.draw_range(prims, sprites, split, end, &budget);
         host.end_frame();
         self.dirty = false;
+    }
+
+    fn draw_range(
+        self: *Renderer,
+        prims: []const Primitive,
+        sprites: []const MonochromeSprite,
+        lo: SceneIndex,
+        hi: SceneIndex,
+        budget: *Budget,
+    ) void {
+        std.debug.assert(hi[0] <= prims.len);
+        std.debug.assert(hi[1] <= sprites.len);
+        var cuts: [layers.MAX + 1]layers.Range = undefined;
+        const count = layers.split(self.layer_marks, lo, hi, &cuts);
+        for (cuts[0..count]) |cut| {
+            draw_quads(prims[cut.lo[0]..cut.hi[0]], budget);
+            draw_sprites(sprites[cut.lo[1]..cut.hi[1]], budget);
+        }
     }
 
     fn count_quads(prims: []const Primitive) usize {
@@ -121,22 +163,27 @@ pub const Renderer = struct {
         return count;
     }
 
-    fn draw_quads(prims: []const Primitive, quads_max: usize) void {
-        std.debug.assert(quads_max <= prims.len);
-        var drawn: usize = 0;
+    fn draw_quads(prims: []const Primitive, budget: *Budget) void {
         var held: usize = 0;
         for (prims) |prim| {
             if (prim != .quad) continue;
-            if (drawn + held == quads_max) break;
+            if (budget.quads == 0) break;
+            budget.quads -= 1;
             g_quad_chunk[held] = prim.quad;
             held += 1;
             if (held < QUAD_CHUNK) continue;
-            host.draw_quads(@ptrCast(&g_quad_chunk), QUAD_CHUNK);
-            drawn += held;
+            host.draw(.quads, @ptrCast(&g_quad_chunk), QUAD_CHUNK);
             held = 0;
         }
-        if (held > 0) host.draw_quads(@ptrCast(&g_quad_chunk), @intCast(held));
-        std.debug.assert(drawn + held == quads_max);
+        std.debug.assert(held < QUAD_CHUNK);
+        if (held > 0) host.draw(.quads, @ptrCast(&g_quad_chunk), @intCast(held));
+    }
+
+    fn draw_sprites(sprites: []const MonochromeSprite, budget: *Budget) void {
+        const count = @min(sprites.len, budget.sprites);
+        if (count == 0) return;
+        budget.sprites -= count;
+        host.draw(.sprites, @ptrCast(sprites.ptr), @intCast(count));
     }
 
     pub fn draw_frame_modal(
@@ -144,9 +191,9 @@ pub const Renderer = struct {
         clear: ClearColor,
         prims: []const Primitive,
         sprites: []const MonochromeSprite,
-        mono_atlas: ?*anyopaque,
+        _: ?*anyopaque,
         color_sprites: []const PolychromeSprite,
-        color_atlas: ?*anyopaque,
+        _: ?*anyopaque,
         split_prims: usize,
         split_sprites: usize,
         split_color: usize,
@@ -155,7 +202,8 @@ pub const Renderer = struct {
         std.debug.assert(split_prims <= prims.len);
         std.debug.assert(split_sprites <= sprites.len);
         std.debug.assert(split_color <= color_sprites.len);
-        self.draw_frame(clear, prims, sprites, mono_atlas, color_sprites, color_atlas);
+        const split: SceneIndex = .{ split_prims, split_sprites, split_color };
+        self.draw_split(clear, prims, sprites, color_sprites.len, split);
     }
 
     pub fn draw_frame_frost(
@@ -163,9 +211,9 @@ pub const Renderer = struct {
         clear: ClearColor,
         prims: []const Primitive,
         sprites: []const MonochromeSprite,
-        mono_atlas: ?*anyopaque,
+        _: ?*anyopaque,
         color_sprites: []const PolychromeSprite,
-        color_atlas: ?*anyopaque,
+        _: ?*anyopaque,
         split_prims: usize,
         split_sprites: usize,
         split_color: usize,
@@ -175,6 +223,7 @@ pub const Renderer = struct {
         std.debug.assert(split_prims <= prims.len);
         std.debug.assert(split_sprites <= sprites.len);
         std.debug.assert(split_color <= color_sprites.len);
-        self.draw_frame(clear, prims, sprites, mono_atlas, color_sprites, color_atlas);
+        const split: SceneIndex = .{ split_prims, split_sprites, split_color };
+        self.draw_split(clear, prims, sprites, color_sprites.len, split);
     }
 };
