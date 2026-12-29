@@ -41,6 +41,8 @@ const LONG_PRESS_S: f64 = 0.45;
 // How long a yielding control's touch may still go to the scroll under it: UIKit's scroll
 // views hold a touch back about this long, then the control keeps it to the lift.
 const YIELD_S: f64 = 0.15;
+// A finger that rests before it lifts draws nothing, and that time is not the coast's.
+const COAST_LEAD_S: f64 = 0.02;
 const Quad = primitives.Quad;
 
 // Adaptive-poll signals for the desktop poll loop (platform/linux/app.zig reads
@@ -522,6 +524,8 @@ pub const PaintContext = struct {
     touch_seq: u32 = 0,
     release_seq: u32 = 0,
     release_v: [2]f32 = .{ 0, 0 },
+    drawn_s: f64 = 0, // now_s of the last frame that was drawn
+    last_drawn_s: f64 = 0, // and of the one before it
     touch_owner: usize = 0, // the dragged ScrollState's address; 0 once claimed
     coasts: [COAST_MAX]Coast = undefined,
     coast_n: u8 = 0,
@@ -679,6 +683,8 @@ pub const PaintContext = struct {
         std.debug.assert(self.now_s >= 0);
         self.press_t = -10; // no press yet: nothing a first click could count on from
         self.touch_tracker = .{};
+        self.drawn_s = 0;
+        self.last_drawn_s = 0;
         self.back_gesture = .{};
         self.touch_seq = 0;
         self.release_seq = 0;
@@ -1467,6 +1473,13 @@ pub const PaintContext = struct {
         }
     }
 
+    // When a coast set off: with the frame which last showed the drag. A coast that began with the
+    // one after it would stand still for that frame.
+    pub fn coast_start(self: *const PaintContext) f64 {
+        std.debug.assert(self.last_drawn_s <= self.now_s);
+        return @max(self.last_drawn_s, self.now_s - COAST_LEAD_S);
+    }
+
     // Touch has no separate wheel: a finger drag scrolls the region under it,
     // UNLESS the press captured a draggable control (a slider rail), which then
     // drags instead. The mouse backends keep wheel and drag as distinct inputs and
@@ -1634,6 +1647,8 @@ pub const PaintContext = struct {
         }
         note_poll(self.animating, self.redraw_at, self.now_s);
         if (!self.renderer.dirty) return null;
+        self.last_drawn_s = self.drawn_s;
+        self.drawn_s = self.now_s;
         self.text_system.next_frame(); // lines shaped from here on are this frame's
 
         self.prims.clearRetainingCapacity();
@@ -2423,6 +2438,17 @@ test "a drag locks across over a horizontal scroll, elsewhere only when clearly 
     // Clearly sideways is across anywhere; more down than across is down even over the strip.
     try std.testing.expectEqual(.across, lock_axis(20, 8, .{ 50, 300 }, &strip));
     try std.testing.expectEqual(.down, lock_axis(8, 12, .{ 50, 120 }, &strip));
+}
+
+test "a coast sets off with the last frame of the drag, but not from before a rest" {
+    var pc: PaintContext = undefined;
+    // How long ago the last frame was drawn, and how far back the coast reaches.
+    const cases = [_][2]f64{ .{ 0.016, 0.016 }, .{ 0.008, 0.008 }, .{ 0.5, COAST_LEAD_S } };
+    for (cases) |case| {
+        pc.now_s = 10;
+        pc.last_drawn_s = 10 - case[0];
+        try std.testing.expectApproxEqAbs(10 - case[1], pc.coast_start(), 1e-9);
+    }
 }
 
 test "a wheel that turns down moves a bar across, a finger that goes down does not" {

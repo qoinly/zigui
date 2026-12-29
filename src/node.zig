@@ -1400,7 +1400,7 @@ fn scroll_step_android(
         // One velocity per touch: the scroll it belongs to takes it, the ones around it stay.
         if (p.touch_owner == @intFromPtr(st)) {
             p.touch_owner = 0;
-            st.fling = fling_mod.start(pos.*, -p.release_v[axis], p.now_s);
+            st.fling = fling_mod.start(pos.*, -p.release_v[axis], p.coast_start());
         }
     }
     // A press on this scroll since its coast set off caught it, even a tap too quick to be
@@ -1431,6 +1431,24 @@ fn scroll_step_android(
     pos.* = std.math.clamp(pos.*, 0, max);
     std.debug.assert(pos.* >= 0);
     std.debug.assert(pos.* <= max);
+}
+
+test "a list's coast covers the frame of the release" {
+    var p: paint.PaintContext = undefined;
+    p.stretch_ends = false;
+    p.mouse_inside = false;
+    p.caught = 0;
+    p.touch_seq = 1;
+    p.release_seq = 1;
+    p.release_v = .{ 0, -3000 };
+    p.last_drawn_s = 1;
+    p.now_s = 1.016;
+    var st: ScrollState = .{ .dragged = true, .drag_seq = 1 };
+    p.touch_owner = @intFromPtr(&st);
+    var pos: f32 = 100;
+    scroll_step_android(&p, &st, &pos, 0, 1, 5000, .{ 0, 0, 100, 100 });
+    try std.testing.expect(st.fling.active);
+    try std.testing.expect(pos > 110);
 }
 
 // A scroll's content pulled past its end stretches away from that end: the start's stretch

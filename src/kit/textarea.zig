@@ -2353,7 +2353,7 @@ fn coast_step(st: *TextAreaState, p: *custom_paint.PaintContext, max_scroll: f32
         st.drag_touch = null;
         if (p.touch_owner == @intFromPtr(st)) {
             p.touch_owner = 0;
-            st.coast = fling.start(st.scroll_y, -p.release_v[1], p.now_s);
+            st.coast = fling.start(st.scroll_y, -p.release_v[1], p.coast_start());
             st.coast_touch = seq;
         }
     };
@@ -3682,10 +3682,12 @@ test "a key in the frame of the release leaves no coast behind" {
     c.st.drag_touch = 1;
     c.paint.touch_owner = @intFromPtr(&c.st);
     c.paint.release_seq = 1;
+    c.paint.last_drawn_s = 1;
     c.paint.release_v = .{ 0, -3000 };
     try std.testing.expect(c.caret_shows_after_frame(true));
     try std.testing.expect(!c.st.coast.active);
     try std.testing.expectEqual(1, c.st.coast_touch);
+    try std.testing.expectEqual(1, c.st.coast.t0); // from the last frame of the drag
 }
 
 test "text that grows under a coast leaves it running" {
