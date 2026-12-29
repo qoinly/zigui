@@ -113,8 +113,9 @@ What works:
   breakpoints key off the container width, not the viewport.
 - Dark and light themes from a token set. Call sites pull colours and spacing
   from the theme instead of hardcoding values.
-- Native text editing. `input` and `textarea` get soft-wrap, caret follow,
-  undo/redo, and focus routing to a native editor.
+- Text editing. `input` edits through the platform's text field (zigui's own on
+  Linux). `textarea` is zigui's own editor with soft-wrap, syntax spans, caret
+  follow and undo/redo.
 - Wheel scrolling, auto-hide scrollbars, and per-region scroll state.
 - Four render regions (body, titlebar, modal overlay, non-modal hud) with
   depth-ordered hit-testing and drag capture.
@@ -125,8 +126,8 @@ What works:
 - External frames: draw a decoded video / remote screen as a node (NV12,
   YUV to RGB on the GPU; zero-copy import on macOS, Windows, and Linux).
 - Input capture: grab the mouse and keyboard for raw relative motion + scancodes.
-- System integration: clipboard read/write + change-notify, native fullscreen, and
-  display enumeration.
+- System integration: text clipboard (read, write, change notify), native
+  fullscreen, displays, keep awake, open and save file dialogs, and file drop.
 - SF Symbols on macOS, with a bundled Lucide fallback. Over 100 icon names
   resolve on either path.
 - Android: the same kit renders through Vulkan with touch input and a soft
@@ -145,7 +146,8 @@ What works:
 
 ## Limitations
 
-- On Windows, native file dialogs and the detached-panel helpers aren't there yet.
+- Detached panels (`open_panel`) are macOS only. Linux file dialogs need `zenity`.
+- Desktop has no system notifications, and the clipboard holds text only.
 - On Linux, fractional display scaling falls back to the nearest integer factor.
 - On Android and iOS there is one fullscreen surface: no extra windows, no custom
   chrome, and `app.run` hands the loop to the framework (it never returns), so the
@@ -156,14 +158,21 @@ What works:
 - Screen readers work on iOS (VoiceOver) and Android (TalkBack) through the
   semantics tree ([docs/semantics.md](docs/semantics.md)). macOS, Windows and Linux
   screen readers see nothing yet.
-- Text is BMP only. No IME composition (so no CJK input), no emoji or colour
-  glyphs, no bidi/RTL.
+- Text support differs by platform. `input` takes IME (CJK) input on macOS, iOS,
+  Windows and Android, not on Linux. `textarea` has no IME composition anywhere,
+  and on macOS it takes only BMP characters. Colour emoji draw on macOS, iOS,
+  Linux and Android, not on Windows. Emoji sequences (ZWJ, skin tones, flags)
+  combine only on macOS, iOS and Linux. Linux has no dead keys and draws CJK only
+  if the main font covers it. No bidi/RTL.
+- Images decode from 8-bit non-interlaced PNG and baseline JPEG only.
+  Progressive JPEG, 16-bit or interlaced PNG, WebP and GIF are not supported.
 - No absolute positioning, `inset`, `overflow` clipping in layout or `margin` (use
   padding, a gap or a `layers` box). Percent padding/gap, baseline align and
-  `wrap_reverse` are declared but silently no-op.
-- A few things are capped: geometry batches, layout depth (64), and flex
-  children per line (128). Go over and release builds drop the excess without
-  warning.
+  `wrap_reverse` are declared but silently no-op, and `row_reverse`/`col_reverse`
+  are ignored when the row wraps.
+- A few things are capped: layout depth (64), children per flex container or
+  wrap line (128), and per-frame geometry, which grows to a fixed ceiling. Past a
+  cap, debug builds assert and release builds drop the excess without warning.
 
 ## Acknowledgments
 
