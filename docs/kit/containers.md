@@ -217,7 +217,7 @@ zigui.tabbar(.{
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `id` | `[]const u8` | required | stable id |
+| `id` | `[]const u8` | required | stable and unique per tab; a drag follows it |
 | `title` | `[]const u8` | required | tab label (ellipsizes when tight) |
 | `icon` | `?Icon` | `null` | leading glyph |
 | `prefix` | `[]const u8` | `""` | always-shown tag, e.g. `"GET"` |

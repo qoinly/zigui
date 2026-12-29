@@ -102,10 +102,22 @@ fn on_close(app: *App, i: usize) void {
     if (tt.recs_len > 0 and tt.active >= tt.recs_len) tt.active = tt.recs_len - 1;
 }
 
+// An id buffer no open tab points into: the tab bar follows tabs by id, so a reused buffer
+// would give two open tabs the same one.
+fn free_id_buf(tt: *App.Tabbar) ?usize {
+    for (&tt.new_bufs, 0..) |*buf, slot| {
+        const taken = for (tt.recs[0..tt.recs_len]) |rec| {
+            if (rec.id.ptr == buf) break true;
+        } else false;
+        if (!taken) return slot;
+    }
+    return null;
+}
+
 fn on_new(app: *App) void {
     const tt = &app.tabbar;
     if (tt.recs_len >= tb.MAX_TABS) return;
-    const slot = tt.new_n % tt.new_bufs.len;
+    const slot = free_id_buf(tt) orelse return;
     const id = std.fmt.bufPrint(&tt.new_bufs[slot], "new{d}", .{tt.new_n}) catch "new";
     tt.new_n += 1;
     tt.recs[tt.recs_len] = .{ .id = id, .title = "Untitled", .dirty = true };

@@ -2819,8 +2819,12 @@ const TabbarSpec = struct {
         const self: *TabbarSpec = @ptrCast(@alignCast(ctx));
         std.debug.assert(self.o.height > 0);
         std.debug.assert(self.o.tabs.len <= tabbar_kit.MAX_TABS);
-        if (r.size.width <= 0) return;
         var o = self.opts();
+        // Still rendered with no width, so the strip drops last frame's tabs and any drag.
+        if (r.size.width <= 0) {
+            _ = try tabbar_kit.render(b, r.origin.x, r.origin.y, 0, self.o.state, o);
+            return;
+        }
         const max = tabbar_kit.max_scroll_x(o, r.size.width);
         self.take_scroll(r, max);
         o.scroll_x = self.o.scroll_x.*;
