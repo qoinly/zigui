@@ -196,7 +196,7 @@ pub const TextAreaState = struct {
     // Where the tables below come from: the allocator the runtime gives every window, unless
     // the caller sets its own. If it fails, a table keeps what it had and the index covers the
     // text up to there (the rest is not shown), as a fixed cap would.
-    alloc: std.mem.Allocator = std.heap.smp_allocator,
+    alloc: std.mem.Allocator = @import("../heap.zig").gpa,
 
     // edit_seq-gated line index: rebuilt only when the buffer changed, so
     // scroll/blink/hover frames do zero scan work. `line_starts` is the table (its length is

@@ -161,8 +161,8 @@ pub var applied_theme: ?types.Theme = null;
 // The allocator of every window's layout engine, frame arena and text system. The page
 // allocator gives each small block (a node's children list, a shaped line) a page of its own and
 // an mmap call: 136 MB of children lists and 26 MB of shaped lines at 3,000 table rows, where the
-// data is a tenth of that. Pure Zig and thread-safe, so the same on every OS, Windows included.
-pub const gpa = std.heap.smp_allocator;
+// data is a tenth of that. Pure Zig and thread-safe, so the same on every native OS.
+pub const gpa = @import("heap.zig").gpa;
 
 // The ratio to shrink the frame arena by this frame: the engine's trim, or one kept from a
 // frame that could not apply it because a ctx pointer was held across frames then.
