@@ -9,6 +9,11 @@ const INK_SIZE = 256;
 const INK_COLOR = "#f0f";
 const INKS_MAX = 1024;
 
+// In the order of the app's CursorKind.
+const CURSORS = ["default", "col-resize", "row-resize", "text"];
+// What a browser scrolls for a wheel that counts in lines.
+const LINE_POINTS = 16;
+
 async function openDevice() {
   const adapter = await navigator.gpu?.requestAdapter();
   if (!adapter) throw new Error("this browser has no WebGPU");
@@ -236,16 +241,33 @@ function textImports(bytes) {
 // more is drawn until the page loads again.
 export async function load(canvas, url, lost) {
   const device = await openDevice();
+  let app;
   let memory;
+  let input;
+  let gone = false;
+  const stopInput = () => input?.abort();
   const bytes = (at, length) => new Uint8Array(memory.buffer, at, length);
   const zigui = {
     now_ms: () => performance.now(),
+    set_cursor(kind) {
+      canvas.style.cursor = CURSORS[kind];
+    },
+    start_input() {
+      if (gone) return;
+      input = new AbortController();
+      listen(canvas, app, input.signal);
+    },
+    stop_input: stopInput,
     ...gpuImports(device, canvas, bytes),
     ...textImports(bytes),
   };
   const { instance } = await WebAssembly.instantiateStreaming(fetch(url), { zigui });
-  const app = instance.exports;
+  app = instance.exports;
   memory = app.memory;
+  device.lost.then(() => {
+    gone = true;
+    stopInput();
+  });
   run(device, canvas, app, lost);
   return app;
 }
@@ -259,6 +281,64 @@ function keepLayoutSize(canvas) {
   style.containIntrinsicSize = `${width}px ${height}px`;
   const own = getComputedStyle(canvas).aspectRatio;
   if (own.startsWith("auto")) style.aspectRatio = `${width} / ${height}`;
+}
+
+function listen(canvas, app, signal) {
+  const on = (type, handler) => canvas.addEventListener(type, handler, { signal, passive: false });
+  // The app has one pointer: while one holds a button, the others are left out.
+  let holder;
+  const onPointer = (type, handler) => on(type, (event) => {
+    const { isPrimary, pointerId, buttons } = event;
+    if (!isPrimary || (holder ?? pointerId) !== pointerId) return;
+    holder = buttons !== 0 && type !== "pointerleave" ? pointerId : undefined;
+    handler(event);
+  });
+  const move = ({ offsetX, offsetY }, leftHeld) => {
+    app.zigui_pointer_move(offsetX, offsetY, leftHeld);
+  };
+  const press = ({ pointerId, button, offsetX, offsetY }) => {
+    // So that a drag goes on outside the canvas.
+    canvas.setPointerCapture(pointerId);
+    app.zigui_pointer_down(button, offsetX, offsetY);
+  };
+
+  // Otherwise the browser takes a finger's drag for a scroll of the page.
+  if (getComputedStyle(canvas).touchAction === "auto") {
+    canvas.style.touchAction = "pinch-zoom";
+    signal.addEventListener("abort", () => { canvas.style.touchAction = ""; });
+  }
+  signal.addEventListener("abort", () => { canvas.style.cursor = ""; });
+
+  onPointer("pointerdown", (event) => {
+    move(event, false);
+    press(event);
+  });
+  onPointer("pointermove", (event) => {
+    const { button, buttons } = event;
+    move(event, (buttons & 1) !== 0);
+    // A button pressed while another is held comes as a move.
+    if (button >= 0 && (buttons & [1, 4, 2][button]) !== 0) press(event);
+  });
+  onPointer("pointerup", (event) => move(event, false));
+  onPointer("pointerleave", () => app.zigui_pointer_leave());
+  on("contextmenu", (event) => event.preventDefault());
+  // A drag would otherwise carry off text that is selected on the page.
+  on("dragstart", (event) => event.preventDefault());
+  // The middle button would otherwise start to scroll the page.
+  on("mousedown", (event) => event.button === 1 && event.preventDefault());
+
+  on("wheel", (event) => {
+    // The browser's own zoom, and a pinch on a touchpad.
+    if (event.ctrlKey) return;
+    event.preventDefault();
+    if (holder === undefined) move(event, false);
+    const unit = [1, LINE_POINTS, canvas.clientHeight][event.deltaMode];
+    let dx = event.deltaX * unit;
+    let dy = event.deltaY * unit;
+    // Not every browser turns a wheel sideways for Shift itself.
+    if (event.shiftKey && dx === 0) [dx, dy] = [dy, 0];
+    app.zigui_wheel(-dx, -dy);
+  });
 }
 
 function run(device, canvas, app, lost) {

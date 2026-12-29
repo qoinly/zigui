@@ -1,5 +1,11 @@
 pub extern "zigui" fn now_ms() f64;
 
+// Pointer and wheel events come only between these two, and stopping resets the cursor.
+pub extern "zigui" fn start_input() void;
+pub extern "zigui" fn stop_input() void;
+// `kind` is a CursorKind.
+pub extern "zigui" fn set_cursor(kind: u32) void;
+
 pub const Batch = enum(u32) { quads, sprites };
 
 pub extern "zigui" fn create_pipeline(batch: Batch, wgsl: [*]const u8, wgsl_len: usize) void;

@@ -18,6 +18,7 @@ const white = zigui.Rgba.from_hex(0xFFFFFF);
 
 const State = struct {
     clicks: u32 = 0,
+    list: zigui.ScrollState = .{},
 };
 
 var state: State = .{};
@@ -28,22 +29,36 @@ export fn start() bool {
     return true;
 }
 
-fn body(_: *zigui.Frame, _: *State) *zigui.Node {
+fn body(f: *zigui.Frame, s: *State) *zigui.Node {
     return zigui.col(.{ .pad = .lg, .gap = .xl }, &.{
         zigui.text("Hello, zigui.", .{ .size = 28 }),
-        zigui.button("Click me", .{ .on_click = zigui.on(State, on_click) }),
-        zigui.row(.{ .gap = .xl }, &.{
+        zigui.row(.{ .gap = .lg, .cross = .center }, &.{
+            zigui.button("Click me", .{ .on_click = zigui.on(State, on_click) }),
+            label(f, "Clicked {d} times", s.clicks),
+        }),
+        zigui.row(.{ .gap = .xl, .shrink = 0 }, &.{
             box(.{ .bg = blue }),
             box(.{ .bg = blue, .radius = 24 }),
             box(.{ .bg = blue, .radii = .{ 60, 0, 0, 60 } }),
             box(.{ .bg = white, .radius = 24, .border = ink, .border_width = 4 }),
         }),
-        zigui.row(.{ .gap = .xl }, &.{
+        zigui.row(.{ .gap = .xl, .shrink = 0 }, &.{
             box(.{ .radius = 24, .border = blue, .border_width = 2, .border_dash = .{ 8, 6 } }),
             box(.{ .bg = white, .radius = 24, .shadow = .{ .color = ink, .blur = 16, .y = 8 } }),
             box(.{ .bg = glass, .radius = 60 }),
         }),
+        zigui.scroll(&s.list, .{ .grow = 1 }, list(f)),
     });
+}
+
+fn list(f: *zigui.Frame) *zigui.Node {
+    var rows: [100]*zigui.Node = undefined;
+    for (&rows, 1..) |*row, n| row.* = label(f, "Row {d}", n);
+    return zigui.col(.{ .gap = .md }, &rows);
+}
+
+fn label(f: *zigui.Frame, comptime words: []const u8, n: usize) *zigui.Node {
+    return zigui.text(std.fmt.allocPrint(f.arena, words, .{n}) catch words, .{});
 }
 
 fn box(look: zigui.Config) *zigui.Node {

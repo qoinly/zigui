@@ -2,6 +2,7 @@ const std = @import("std");
 const shell_types = @import("../linux/shell_types.zig");
 const types = @import("../../window/types.zig");
 const geometry = @import("../../geometry.zig");
+const host = @import("host.zig");
 
 pub const KeyMods = shell_types.KeyMods;
 pub const KeyCode = shell_types.KeyCode;
@@ -28,12 +29,55 @@ pub const Surface = struct {
 // The page's one canvas; the host sizes it before the app opens its window.
 var g_canvas: Surface = .{};
 var g_canvas_in_use = false;
+var g_mouse: ?MouseDispatch = null;
+var g_left_down = false;
+var g_cursor: CursorKind = .default;
 
 export fn zigui_resize(width: f32, height: f32, scale: f32) void {
     if (!std.math.isFinite(width) or width < 0) return;
     if (!std.math.isFinite(height) or height < 0) return;
     if (!std.math.isFinite(scale) or scale <= 0) return;
     g_canvas = .{ .width = width, .height = height, .scale = scale };
+}
+
+// `left_held` ends a press too: a page does not always hear of the release.
+export fn zigui_pointer_move(x: f32, y: f32, left_held: bool) void {
+    const mouse = g_mouse orelse return;
+    if (!left_held) release_left(mouse);
+    if (g_left_down) mouse.on_drag(mouse.ctx, x, y) else mouse.on_move(mouse.ctx, x, y);
+}
+
+// The numbers are the browser's own.
+const Button = enum(u32) { left = 0, middle = 1, right = 2, _ };
+
+export fn zigui_pointer_down(button: Button, x: f32, y: f32) void {
+    const mouse = g_mouse orelse return;
+    switch (button) {
+        .left => {
+            g_left_down = true;
+            mouse.on_down(mouse.ctx, x, y);
+        },
+        .middle => mouse.on_middle_down(mouse.ctx, x, y),
+        .right => mouse.on_right_down(mouse.ctx, x, y),
+        _ => {},
+    }
+}
+
+export fn zigui_pointer_leave() void {
+    const mouse = g_mouse orelse return;
+    release_left(mouse);
+    mouse.on_exit(mouse.ctx);
+}
+
+export fn zigui_wheel(dx: f32, dy: f32) void {
+    const mouse = g_mouse orelse return;
+    mouse.on_scroll(mouse.ctx, dx, dy);
+}
+
+fn release_left(mouse: MouseDispatch) void {
+    if (!g_left_down) return;
+    g_left_down = false;
+    mouse.on_up(mouse.ctx);
 }
 
 pub const CustomShellHandle = struct {
@@ -79,6 +123,10 @@ pub const CustomShellHandle = struct {
     pub fn deinit(_: CustomShellHandle) void {
         std.debug.assert(g_canvas_in_use);
         g_canvas_in_use = false;
+        if (g_mouse != null) host.stop_input();
+        g_mouse = null;
+        g_left_down = false;
+        g_cursor = .default;
     }
 };
 
@@ -96,7 +144,13 @@ pub fn open(opts: types.NativeShellOptions) Error!CustomShellHandle {
     };
 }
 
-pub fn register_mouse_dispatch(_: MouseDispatch) void {}
+pub fn register_mouse_dispatch(mouse: MouseDispatch) void {
+    std.debug.assert(g_canvas_in_use);
+    std.debug.assert(!g_left_down);
+    g_mouse = mouse;
+    host.start_input();
+}
+
 pub fn register_raw_dispatch(_: RawDispatch) void {}
 pub fn bind_surface_ctx(_: CustomShellHandle, _: *anyopaque) void {}
 pub fn register_window_close(_: WindowCloseFn, _: *anyopaque) void {}
@@ -104,7 +158,12 @@ pub fn register_hit_test(_: HitTestFn, _: RedrawFn, _: *anyopaque) void {}
 pub fn register_paint_now(_: RedrawFn) void {}
 pub fn set_grab(_: bool) void {}
 pub fn release_grab_if_blurred() void {}
-pub fn apply_cursor(_: CursorKind) void {}
+pub fn apply_cursor(kind: CursorKind) void {
+    if (kind == g_cursor) return;
+    g_cursor = kind;
+    host.set_cursor(@backingInt(kind));
+}
+
 pub fn dev_inject_key(_: KeyEvent) void {}
 pub fn hide_text_field(_: CustomShellHandle) void {}
 pub fn pasteboard_write_string(_: []const u8) void {}
