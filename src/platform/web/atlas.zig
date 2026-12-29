@@ -18,6 +18,8 @@ fn Atlas(comptime bytes_per_pixel: u32) type {
         created: bool = false,
 
         const Self = @This();
+        const texture: host.Texture = if (bytes_per_pixel == 1) .glyphs else .color_glyphs;
+        const format: host.Format = if (bytes_per_pixel == 1) .r8 else .rgba8;
         const limits: atlas_pack.Limits = .{
             .initial = INITIAL_SIZE,
             .max = if (bytes_per_pixel == 1) 4096 else 2048,
@@ -90,17 +92,18 @@ fn Atlas(comptime bytes_per_pixel: u32) type {
             ) orelse return null;
             std.debug.assert(tile.bounds.origin.x + pixels.width <= self.pack.size);
             std.debug.assert(tile.bounds.origin.y + pixels.height <= self.pack.size);
-            // Color glyphs are not drawn yet, so their pixels are not kept.
-            if (bytes_per_pixel == 1) self.write(tile.bounds, pixels);
+            self.write(tile.bounds, pixels);
             return tile;
         }
 
         fn write(self: *Self, at: geometry.Bounds(u32), pixels: ts.GlyphBitmap) void {
             std.debug.assert(at.size.width == pixels.width);
             std.debug.assert(at.size.height == pixels.height);
-            if (!self.created) host.create_atlas(self.pack.size);
+            const size = self.pack.size;
+            if (!self.created) host.create_texture(texture, format, size, size);
             self.created = true;
-            host.write_atlas(
+            host.write_texture(
+                texture,
                 at.origin.x,
                 at.origin.y,
                 pixels.width,

@@ -29,34 +29,60 @@ pub extern "zigui" fn offer_focus() void;
 pub extern "zigui" fn read_clipboard(out: [*]u8, len_max: usize) usize;
 pub extern "zigui" fn write_clipboard(text: [*]const u8, text_len: usize) void;
 
-pub const Batch = enum(u32) { quads, sprites };
+// Kinds of instances, each drawn with a pipeline and a buffer of its own.
+pub const Batch = enum(u32) {
+    quads,
+    sprites,
+    color_sprites,
+    lines,
+    areas,
+    rings,
+    images,
+    glasses,
+    blurs_across,
+    blurs_down,
+};
+pub const BATCHES = @typeInfo(Batch).@"enum".field_names.len;
 
-pub extern "zigui" fn create_pipeline(batch: Batch, wgsl: [*]const u8, wgsl_len: usize) void;
+// An image is any number from `first_image` on.
+pub const Texture = enum(u32) { screen, glyphs, color_glyphs, sharp, half_blurred, blurred, _ };
+pub const first_image = @typeInfo(Texture).@"enum".field_names.len;
+pub const no_texture: Texture = .screen;
+pub const Format = enum(u32) { r8, rgba8, bgra8, target };
 
-// draw is only for between begin_frame and end_frame, and draws at most the counts given to
-// begin_frame. Sizes are in points.
-pub extern "zigui" fn begin_frame(
-    red: f32,
-    green: f32,
-    blue: f32,
-    width: f32,
-    height: f32,
-    scale: f32,
-    quads_max: u32,
-    sprites_max: u32,
+// `textured` batches read a texture, which each draw names.
+pub extern "zigui" fn create_pipeline(
+    batch: Batch,
+    wgsl: [*]const u8,
+    wgsl_len: usize,
+    stride: u32,
+    textured: bool,
 ) void;
-pub extern "zigui" fn draw(batch: Batch, instances: [*]const u8, count: u32) void;
-pub extern "zigui" fn end_frame() void;
 
-// The new atlas is empty; the one before it is gone.
-pub extern "zigui" fn create_atlas(size: u32) void;
-pub extern "zigui" fn write_atlas(
+// Starts empty, in place of the texture that had the id before.
+pub extern "zigui" fn create_texture(id: Texture, format: Format, width: u32, height: u32) void;
+pub extern "zigui" fn write_texture(
+    id: Texture,
     x: u32,
     y: u32,
     width: u32,
     height: u32,
     pixels: [*]const u8,
 ) void;
+pub extern "zigui" fn destroy_texture(id: Texture) void;
+
+// A frame draws at most `counts` instances of each batch, in passes one after the other. The size
+// is in device pixels, and positions are in points.
+pub extern "zigui" fn begin_frame(
+    width: u32,
+    height: u32,
+    scale: f32,
+    counts: *const [BATCHES]u32,
+) void;
+pub extern "zigui" fn begin_pass(target: Texture, red: f32, green: f32, blue: f32) void;
+pub extern "zigui" fn draw(batch: Batch, instances: [*]const u8, count: u32, texture: Texture) void;
+pub extern "zigui" fn end_pass() void;
+pub extern "zigui" fn end_frame() void;
 
 pub const Metrics = extern struct { ascent: f32, descent: f32, cap_height: f32, x_height: f32 };
 pub const Extent = extern struct { advance: f32, ink_ascent: f32, ink_descent: f32 };
@@ -65,12 +91,15 @@ pub const Raster = extern struct { left: i32, top: i32, width: u32, height: u32,
 // Fonts count up from 0 in the order they are added.
 pub extern "zigui" fn add_font(family: [*]const u8, family_len: usize, weight: u32) void;
 pub extern "zigui" fn font_metrics(font: u32, size: f32, out: *Metrics) void;
-pub extern "zigui" fn measure_glyph(font: u32, size: f32, code_point: u32, out: *Extent) void;
+// A glyph is a code point, or a number past them all for characters that are drawn as one. Returns
+// 0 when no more such numbers are left.
+pub extern "zigui" fn join_glyph(text: [*]const u8, text_len: usize) u32;
+pub extern "zigui" fn measure_glyph(font: u32, size: f32, glyph: u32, out: *Extent) void;
 // A glyph with a side over `side_max` is measured but not drawn.
 pub extern "zigui" fn raster_glyph(
     font: u32,
     size: f32,
-    code_point: u32,
+    glyph: u32,
     side_max: u32,
     out: *Raster,
 ) void;

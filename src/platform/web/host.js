@@ -8,6 +8,9 @@ const INK_SIZE = 256;
 // No emoji is made of this color alone, as some are of white.
 const INK_COLOR = "#f0f";
 const INKS_MAX = 1024;
+// Glyphs from here on are several characters, below it one code point.
+const JOINED_FIRST = 0x110000;
+const JOINED_MAX = 4096;
 
 // In the order of the app's CursorKind.
 const CURSORS = ["default", "col-resize", "row-resize", "text"];
@@ -33,6 +36,12 @@ const TOUCH_PHASES = ["pointerdown", "pointermove", "pointerup", "pointercancel"
 const TAP_SLOP = 10;
 // A finger that stayed this long before it moved is selecting, not scrolling.
 const HOLD_MS = 450;
+// The smallest instance buffer, in bytes.
+const BUFFER_FLOOR = 2 ** 16;
+// The app's Format for a texture that is drawn to.
+const TARGET_FORMAT = 3;
+const NO_HEIGHT = "zigui: this element has no height, so its app is not drawn. "
+  + "Give it a height; a min-height alone does not do.";
 // What a browser scrolls for a wheel that counts in lines.
 const LINE_POINTS = 16;
 
@@ -42,27 +51,36 @@ async function openDevice() {
   return adapter.requestDevice();
 }
 
-function gpuImports(device, canvas, bytes) {
-  const format = navigator.gpu.getPreferredCanvasFormat();
+function gpuImports(device, canvas, bytes, redraw) {
+  const screen = navigator.gpu.getPreferredCanvasFormat();
   const context = canvas.getContext("webgpu");
-  context.configure({ device, format, alphaMode: "opaque" });
+  context.configure({ device, format: screen, alphaMode: "opaque" });
+  // In the order of the app's Format.
+  const formats = ["r8unorm", "rgba8unorm", "bgra8unorm", screen];
 
+  const { VERTEX, FRAGMENT } = GPUShaderStage;
+  const entries = [
+    { visibility: VERTEX, buffer: {} },
+    { visibility: VERTEX | FRAGMENT, buffer: { type: "read-only-storage" } },
+    { visibility: FRAGMENT, texture: {} },
+    { visibility: FRAGMENT, sampler: {} },
+  ].map((entry, binding) => ({ ...entry, binding }));
+  const plain = device.createBindGroupLayout({ entries: entries.slice(0, 2) });
+  const textured = device.createBindGroupLayout({ entries });
   const viewport = device.createBuffer({
     size: 16,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   });
   const sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
-  const quads = { stride: 128, floor: 1024, used: 0 };
-  const sprites = { stride: 64, floor: 4096, used: 0 };
-  const batches = [quads, sprites];
-  let atlas;
+  const batches = [];
+  const textures = new Map();
   let encoder;
   let pass;
 
   function fitBatch(batch, count) {
     batch.used = 0;
-    const size = Math.max(count, batch.floor) * batch.stride;
-    if (batch.buffer && batch.buffer.size >= size) return;
+    const size = Math.max(count * batch.stride, BUFFER_FLOOR);
+    if (batch.buffer?.size >= size) return;
     batch.buffer?.destroy();
     batch.buffer = device.createBuffer({
       size: 2 ** Math.ceil(Math.log2(size)),
@@ -71,46 +89,94 @@ function gpuImports(device, canvas, bytes) {
     batch.group = undefined;
   }
 
-  function groupOf(batch) {
-    if (batch.group) return batch.group;
-    const resources = [{ buffer: viewport }, { buffer: batch.buffer }];
-    if (batch === sprites) resources.push(atlas.createView(), sampler);
-    batch.group = device.createBindGroup({
-      layout: batch.pipeline.getBindGroupLayout(0),
+  function groupOf(batch, texture) {
+    const { layout, buffer } = batch;
+    // Nearly every texture is drawn by one batch alone, so each keeps one group.
+    const holder = texture ?? batch;
+    if (holder.group && holder.buffer === buffer) return holder.group;
+    const resources = [{ buffer: viewport }, { buffer }];
+    if (texture) resources.push(texture.view, sampler);
+    holder.buffer = buffer;
+    holder.group = device.createBindGroup({
+      layout,
       entries: resources.map((resource, binding) => ({ binding, resource })),
     });
-    return batch.group;
+    return holder.group;
   }
 
   // Setting a canvas size clears it, so it waits for the frame that fills it again.
   function fitCanvas(width, height, scale) {
-    const pixels = (points) => Math.max(Math.round(points * scale), 1);
-    if (canvas.width !== pixels(width)) canvas.width = pixels(width);
-    if (canvas.height !== pixels(height)) canvas.height = pixels(height);
-    const points = new Float32Array([canvas.width / scale, canvas.height / scale]);
-    device.queue.writeBuffer(viewport, 0, points);
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+    device.queue.writeBuffer(viewport, 0, new Float32Array([width / scale, height / scale]));
+  }
+
+  function destroyTexture(id) {
+    textures.get(id)?.texture.destroy();
+    textures.delete(id);
+  }
+
+  // The GPU tells only later that it had no room. What was drawn with the texture till then is
+  // lost, and the rest is drawn without it.
+  function dropIfRefused(id, texture) {
+    device.popErrorScope().then((error) => {
+      if (!error || textures.get(id)?.texture !== texture) return;
+      console.warn(`zigui: no room on the GPU for ${texture.width}x${texture.height} pixels`);
+      destroyTexture(id);
+      redraw();
+    }, () => {});
   }
 
   return {
-    create_pipeline(index, wgsl, length) {
+    create_pipeline(index, wgsl, length, stride, isTextured) {
       const code = new TextDecoder().decode(bytes(wgsl, length));
       const module = device.createShaderModule({ code });
-      batches[index].pipeline = device.createRenderPipeline({
-        layout: "auto",
+      const layout = isTextured ? textured : plain;
+      const pipeline = device.createRenderPipeline({
+        layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
         vertex: { module },
-        fragment: { module, targets: [{ format, blend: BLEND }] },
+        fragment: { module, targets: [{ format: screen, blend: BLEND }] },
       });
-      batches[index].group = undefined;
+      batches[index]?.buffer?.destroy();
+      batches[index] = { layout, pipeline, stride, used: 0 };
     },
 
-    begin_frame(r, g, b, width, height, scale, quadsMax, spritesMax) {
+    create_texture(id, format, width, height) {
+      destroyTexture(id);
+      const { TEXTURE_BINDING, COPY_DST, RENDER_ATTACHMENT } = GPUTextureUsage;
+      device.pushErrorScope("out-of-memory");
+      const texture = device.createTexture({
+        size: [width, height],
+        format: formats[format],
+        usage: TEXTURE_BINDING | (format === TARGET_FORMAT ? RENDER_ATTACHMENT : COPY_DST),
+      });
+      textures.set(id, { texture, view: texture.createView() });
+      dropIfRefused(id, texture);
+    },
+
+    write_texture(id, x, y, width, height, pixels) {
+      const texture = textures.get(id)?.texture;
+      if (!texture) return;
+      const bytesPerRow = width * (texture.format === "r8unorm" ? 1 : 4);
+      const from = bytes(pixels, bytesPerRow * height);
+      const to = { texture, origin: [x, y] };
+      device.queue.writeTexture(to, from, { bytesPerRow }, [width, height]);
+    },
+
+    destroy_texture: destroyTexture,
+
+    begin_frame(width, height, scale, counts) {
       fitCanvas(width, height, scale);
-      fitBatch(quads, quadsMax);
-      fitBatch(sprites, spritesMax);
+      const { buffer, byteOffset } = bytes(counts, batches.length * 4);
+      const instances = new Uint32Array(buffer, byteOffset, batches.length);
+      batches.forEach((batch, index) => fitBatch(batch, instances[index]));
       encoder = device.createCommandEncoder();
+    },
+
+    begin_pass(target, r, g, b) {
       pass = encoder.beginRenderPass({
         colorAttachments: [{
-          view: context.getCurrentTexture().createView(),
+          view: textures.get(target)?.view ?? context.getCurrentTexture().createView(),
           clearValue: { r, g, b, a: 1 },
           loadOp: "clear",
           storeOp: "store",
@@ -118,35 +184,23 @@ function gpuImports(device, canvas, bytes) {
       });
     },
 
-    draw(index, from, count) {
+    draw(index, from, count, id) {
       const batch = batches[index];
+      if (batch.layout === textured && !textures.has(id)) return;
       const at = batch.used * batch.stride;
       device.queue.writeBuffer(batch.buffer, at, bytes(from, count * batch.stride));
       pass.setPipeline(batch.pipeline);
-      pass.setBindGroup(0, groupOf(batch));
+      pass.setBindGroup(0, groupOf(batch, textures.get(id)));
       pass.draw(6, count, 0, batch.used);
       batch.used += count;
     },
 
-    end_frame() {
+    end_pass() {
       pass.end();
+    },
+
+    end_frame() {
       device.queue.submit([encoder.finish()]);
-    },
-
-    create_atlas(size) {
-      atlas?.destroy();
-      atlas = device.createTexture({
-        size: [size, size],
-        format: "r8unorm",
-        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
-      });
-      sprites.group = undefined;
-    },
-
-    write_atlas(x, y, width, height, pixels) {
-      const to = { texture: atlas, origin: [x, y] };
-      const layout = { bytesPerRow: width };
-      device.queue.writeTexture(to, bytes(pixels, width * height), layout, [width, height]);
     },
   };
 }
@@ -154,7 +208,11 @@ function gpuImports(device, canvas, bytes) {
 function textImports(bytes) {
   const context = new OffscreenCanvas(64, 64).getContext("2d", { willReadFrequently: true });
   const fonts = [];
+  const joined = [];
+  const joinedIds = new Map();
   let glyph;
+
+  const textOf = (id) => joined[id - JOINED_FIRST] ?? String.fromCodePoint(id);
 
   function setFont(font, size) {
     const { family, weight } = fonts[font];
@@ -218,16 +276,26 @@ function textImports(bytes) {
       write(Float32Array, out, ems.map((em) => em * size));
     },
 
-    measure_glyph(font, size, codePoint, out) {
-      const text = String.fromCodePoint(codePoint);
+    join_glyph(at, length) {
+      const text = new TextDecoder().decode(bytes(at, length));
+      if (!joinedIds.has(text) && joined.length < JOINED_MAX) {
+        joinedIds.set(text, JOINED_FIRST + joined.length);
+        joined.push(text);
+        if (joined.length === JOINED_MAX) console.warn("zigui: new emoji come apart from here on");
+      }
+      return joinedIds.get(text) ?? 0;
+    },
+
+    measure_glyph(font, size, glyphId, out) {
+      const text = textOf(glyphId);
       setFont(font, size);
       const { width } = context.measureText(text);
       const ink = inkOf(font, text);
       write(Float32Array, out, [width, ink.ascent * size, ink.descent * size]);
     },
 
-    raster_glyph(font, size, codePoint, sideMax, out) {
-      const text = String.fromCodePoint(codePoint);
+    raster_glyph(font, size, glyphId, sideMax, out) {
+      const text = textOf(glyphId);
       setFont(font, size);
       const ink = context.measureText(text);
       const left = Math.floor(-ink.actualBoundingBoxLeft) - 1;
@@ -322,7 +390,7 @@ async function start(canvas, device, module, release, lost) {
     place_editor: (...place) => editor.place(...place),
     offer_focus: () => editor.offerFocus(),
     ...clipboardImports(bytes, clipboard),
-    ...gpuImports(device, canvas, bytes),
+    ...gpuImports(device, canvas, bytes, () => loop.ended() || app.zigui_redraw()),
     ...textImports(bytes),
   };
   app = (await WebAssembly.instantiate(module, { zigui })).exports;
@@ -736,6 +804,7 @@ function frameLoop(device, canvas, app) {
   const max = device.limits.maxTextureDimension2D;
   let hasEnded = false;
   let isShown = false;
+  let hasTold = false;
   let ratio;
   let ratioQuery;
   let next;
@@ -743,6 +812,9 @@ function frameLoop(device, canvas, app) {
 
   function resize(width, height) {
     isShown = width >= 1 && height >= 1;
+    if (width >= 1 && height < 1 && !hasTold) console.warn(NO_HEIGHT, canvas.parentElement);
+    // One that was shown once may be closed on purpose.
+    hasTold ||= width >= 1;
     app.zigui_resize(width, height, Math.min(ratio, max / width, max / height));
   }
 

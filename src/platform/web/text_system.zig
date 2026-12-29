@@ -7,6 +7,9 @@ const atlas = @import("atlas.zig");
 const GLYPHS_MAX: usize = 4096;
 const FONTS_MAX: usize = 64;
 
+const JOINER = 0x200d;
+const JOINED_BYTES_MAX: usize = 64;
+
 const Char = struct { code_point: u21, len: usize };
 
 fn decode_char(bytes: []const u8) Char {
@@ -19,13 +22,54 @@ fn decode_char(bytes: []const u8) Char {
     return .{ .code_point = code_point, .len = len };
 }
 
+// The bytes of the character at the start and of those drawn with it: marks, an emoji's color and
+// its joined parts, and the second letter of a flag. The rest draw as if they stood alone.
+fn joined_len(bytes: []const u8) usize {
+    const first = decode_char(bytes);
+    var at = first.len;
+    if (is_flag_letter(first.code_point) and at < bytes.len) {
+        const second = decode_char(bytes[at..]);
+        return if (is_flag_letter(second.code_point)) at + second.len else at;
+    }
+    var is_joining = false;
+    while (at < bytes.len) {
+        const next = decode_char(bytes[at..]);
+        if (!is_joining and !is_joined(next.code_point)) break;
+        if (at + next.len > JOINED_BYTES_MAX) break;
+        is_joining = next.code_point == JOINER;
+        at += next.len;
+    }
+    std.debug.assert(at >= first.len);
+    std.debug.assert(at <= bytes.len);
+    return at;
+}
+
+fn is_flag_letter(code_point: u21) bool {
+    return code_point >= 0x1f1e6 and code_point <= 0x1f1ff;
+}
+
+fn is_joined(code_point: u21) bool {
+    return switch (code_point) {
+        JOINER,
+        0x0300...0x036f, // accents
+        0x1160...0x11ff,
+        0xd7b0...0xd7fb, // the vowel and the end of a Korean syllable
+        0x20d0...0x20ff, // the box around a key's digit
+        0xfe00...0xfe0f, // whether to draw in color
+        0x1f3fb...0x1f3ff, // skin
+        0xe0020...0xe007f, // the region of a flag
+        => true,
+        else => false,
+    };
+}
+
 // The host keeps every font it is given, so the list outlives an app that is started again.
 var g_fonts: [FONTS_MAX]u64 = undefined;
 var g_fonts_len: usize = 0;
 var g_fonts_full_logged = false;
 
-// A glyph's id is its code point: the browser gives no glyph ids, and draws each on its own,
-// so there is no kerning, no ligature and no joined script.
+// A glyph's id is its code point or the host's number for joined ones: the browser gives no glyph
+// ids, and draws each on its own, so there is no kerning, no ligature and no joined script.
 pub const WebTextSystem = struct {
     allocator: std.mem.Allocator,
     glyphs: std.ArrayListUnmanaged(ts.ShapedGlyph) = .empty,
@@ -107,18 +151,23 @@ pub const WebTextSystem = struct {
         var ink_descent: f32 = 0;
         var at: usize = 0;
         while (at < text.len and self.glyphs.items.len < GLYPHS_MAX) {
-            const char = decode_char(text[at..]);
+            const rest = text[at..];
+            var len = joined_len(rest);
+            const char = decode_char(rest);
+            const joined = if (len > char.len) host.join_glyph(rest.ptr, len) else 0;
+            const glyph = if (joined != 0) joined else char.code_point;
+            if (joined == 0) len = char.len;
             self.glyphs.append(self.allocator, .{
-                .id = char.code_point,
+                .id = glyph,
                 .position = .{ .x = width, .y = 0 },
                 .index = at,
             }) catch break;
             var extent: host.Extent = undefined;
-            host.measure_glyph(id, font_size, char.code_point, &extent);
+            host.measure_glyph(id, font_size, glyph, &extent);
             width += extent.advance;
             ink_ascent = @max(ink_ascent, extent.ink_ascent);
             ink_descent = @max(ink_descent, extent.ink_descent);
-            at += char.len;
+            at += len;
         }
         std.debug.assert(at <= text.len);
         std.debug.assert(self.glyphs.items.len <= at);
@@ -179,4 +228,24 @@ test "text cut inside a character still decodes, one character for each byte lef
         try std.testing.expectEqual(case.text.len, at);
         try std.testing.expectEqual(case.chars, chars);
     }
+}
+
+test "characters that are drawn as one are one glyph" {
+    const cases = [_]struct { text: []const u8, first: usize }{
+        .{ .text = "ab", .first = 1 },
+        .{ .text = "e\u{301}a", .first = 3 },
+        .{ .text = "\u{2764}\u{fe0f}a", .first = 6 },
+        .{ .text = "\u{1f44d}\u{1f3fd}\u{1f44d}", .first = 8 },
+        .{ .text = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}x", .first = 18 },
+        .{ .text = "\u{1f1ee}\u{1f1e9}\u{1f1ee}\u{1f1e9}", .first = 8 },
+        .{ .text = "\u{1f1ee}a", .first = 4 },
+        .{ .text = "\u{1f468}\u{200d}", .first = 7 },
+        .{ .text = "\u{301}", .first = 2 },
+        .{ .text = "\u{1112}\u{1161}\u{11ab}\u{1100}", .first = 9 },
+    };
+    for (cases) |case| try std.testing.expectEqual(case.first, joined_len(case.text));
+    var long: [101]u8 = undefined;
+    long[0] = 'e';
+    for (long[1..], 0..) |*byte, index| byte.* = "\u{301}"[index % 2];
+    try std.testing.expectEqual(JOINED_BYTES_MAX - 1, joined_len(&long));
 }

@@ -3,6 +3,7 @@
 // one, an accented letter or a joined emoji, is one step, and no place is inside it.
 const std = @import("std");
 const builtin = @import("builtin");
+const is_web = @import("../web.zig").is_web;
 const char_at = @import("../utf8_char.zig").at;
 
 pub const TAB: usize = 4; // columns between tab stops
@@ -12,7 +13,7 @@ pub const Place = struct { at: usize = 0, col: usize = 0 };
 // Whether the text system draws several characters as one emoji; where it does not, each takes its
 // own two columns. Linux joins flags and skin tones, but a family only when the text font lacks
 // the joiner. Windows and Android draw every character by itself.
-const joins_family = builtin.os.tag.isDarwin();
+const joins_family = is_web or builtin.os.tag.isDarwin();
 const joins_pair = joins_family or (builtin.os.tag == .linux and !builtin.abi.isAndroid());
 
 const JOINER = 0x200D;

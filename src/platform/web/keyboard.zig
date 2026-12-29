@@ -47,6 +47,10 @@ pub fn set_redraw(redraw: RedrawFn, ctx: *anyopaque) void {
     g_redraw_ctx = ctx;
 }
 
+export fn zigui_redraw() void {
+    request_redraw();
+}
+
 fn request_redraw() void {
     const redraw = g_redraw orelse return;
     redraw(g_redraw_ctx.?);
