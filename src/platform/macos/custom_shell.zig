@@ -1251,7 +1251,10 @@ fn ensure_field_editor() ?Id {
         g_field_editor_class = c;
         break :blk c;
     };
-    const editor = objc.msg_send(Id, objc.alloc(cls), "init", .{});
+    // A plain init gives TextKit 2 (macOS 13+), whose -layout can throw drawing a stale
+    // selection (NSTextParagraph locationForCharacterIndex) and abort the app.
+    const editor = objc.msg_send(Id, objc.alloc(cls), "initUsingTextLayoutManager:", .{objc.NO});
+    std.debug.assert(objc.msg_send(?Id, editor, "textLayoutManager", .{}) == null);
     objc.msg_send(void, editor, "setFieldEditor:", .{objc.YES});
     // A hand-made text view keeps no undo, unlike the editor a window makes for itself.
     objc.msg_send(void, editor, "setAllowsUndo:", .{objc.YES});
@@ -2305,6 +2308,12 @@ test "a live resize AppKit never ends is ended by the paint tick, for that view 
     // With the mode off the tick does nothing.
     end_missed_live_resize(body);
     try std.testing.expect(g_live_resize_view == null);
+}
+
+test "the field editor is built on TextKit 1" {
+    const editor = ensure_field_editor() orelse return error.SkipZigTest;
+    try std.testing.expect(objc.msg_send(?Id, editor, "textLayoutManager", .{}) == null);
+    try std.testing.expect(objc.msg_send(?Id, editor, "layoutManager", .{}) != null);
 }
 
 test "copy and cut out of a shown secret go to the clipboard marked concealed" {
