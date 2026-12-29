@@ -39,7 +39,10 @@ var g_shift_down = false;
 var g_touching = false;
 var g_touch_move: ?struct { cb: shell.TouchMoveFn, ctx: *anyopaque } = null;
 var g_touch_sample: ?struct { cb: shell.TouchSampleFn, ctx: *anyopaque } = null;
-var g_touch_held: ?struct { cb: *const fn (ctx: *anyopaque) bool, ctx: *anyopaque } = null;
+const AskFn = *const fn (ctx: *anyopaque) bool;
+var g_touch_held: ?struct { cb: AskFn, ctx: *anyopaque } = null;
+const LiftFn = *const fn (ctx: *anyopaque, t: f64) bool;
+var g_touch_lift: ?struct { cb: LiftFn, ctx: *anyopaque } = null;
 var g_cursor: CursorKind = .default;
 
 export fn zigui_resize(width: f32, height: f32, scale: f32) void {
@@ -122,7 +125,18 @@ export fn zigui_holds_touch() bool {
     return g_touching and held.cb(held.ctx);
 }
 
-pub fn register_touch_held(cb: *const fn (ctx: *anyopaque) bool, ctx: *anyopaque) void {
+// Right before a release at time `t`: returns whether a scroll coasts from it. If not, a frame has
+// to come first, so that the finger's last move is scrolled while it is down.
+export fn zigui_lift(t: f64) bool {
+    const lift = g_touch_lift orelse return false;
+    return g_touching and lift.cb(lift.ctx, t);
+}
+
+pub fn register_touch_lift(cb: LiftFn, ctx: *anyopaque) void {
+    g_touch_lift = .{ .cb = cb, .ctx = ctx };
+}
+
+pub fn register_touch_held(cb: AskFn, ctx: *anyopaque) void {
     g_touch_held = .{ .cb = cb, .ctx = ctx };
 }
 
@@ -215,6 +229,7 @@ pub const CustomShellHandle = struct {
         g_touch_move = null;
         g_touch_sample = null;
         g_touch_held = null;
+        g_touch_lift = null;
         g_cursor = .default;
     }
 };

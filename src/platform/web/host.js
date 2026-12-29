@@ -26,6 +26,13 @@ const INPUT_MODES = ["none", "text", "url", "decimal"];
 const BROWSER_CHORDS = "vrl+-=0";
 const BROWSER_SHIFT_CHORDS = "ijcu";
 const IS_APPLE = /Mac|iP/.test(navigator.platform);
+// WebKit on a phone or tablet delays the frame that a touch meets, and shows two pictures drawn
+// for one refresh of the screen in the wrong order: https://webkit.org/b/273336. Less than one
+// refresh at 120 Hz.
+const DRAW_GAP_MS = CSS.supports("-webkit-touch-callout", "none") ? 7 : 0;
+// There a touch is followed by a few frames in a row, and one drawn before the first move, this
+// long after the touch at most, would keep that move from being drawn with the next.
+const TOUCH_START_MS = DRAW_GAP_MS > 0 ? 30 : 0;
 // What an editor does with a chord; the text element behind the app would do it to itself.
 const EDITOR_CHORDS = "acxyz";
 // Some soft keyboards tell of no deletion while there is nothing to delete.
@@ -427,6 +434,7 @@ async function start(canvas, device, module, release, { lost, autofocus }) {
   let input;
   let reader;
   const bytes = (at, length) => new Uint8Array(memory.buffer, at, length);
+  const gpu = gpuImports(device, canvas, bytes, () => loop.ended() || app.zigui_redraw());
   const zigui = {
     now_ms: () => performance.now(),
     schedule_frame: (delay) => loop.schedule(delay),
@@ -438,6 +446,9 @@ async function start(canvas, device, module, release, { lost, autofocus }) {
       input = new AbortController();
       editor = addEditor(canvas, app, clipboard, input.signal);
       listen(canvas, app, editor, input.signal);
+      for (const type of ["pointerdown", "pointermove"]) {
+        canvas.addEventListener(type, loop.touched, { signal: input.signal });
+      }
       // An app may be built without it.
       if (app.zigui_read_out) reader = addReader(canvas, app, editor, bytes, input.signal);
     },
@@ -448,7 +459,11 @@ async function start(canvas, device, module, release, { lost, autofocus }) {
     end_elements: (...end) => reader.end_elements(...end),
     say: (...line) => reader.say(...line),
     ...clipboardImports(bytes, clipboard),
-    ...gpuImports(device, canvas, bytes, () => loop.ended() || app.zigui_redraw()),
+    ...gpu,
+    end_frame() {
+      gpu.end_frame();
+      loop.drawn();
+    },
     ...textImports(bytes),
   };
   app = (await WebAssembly.instantiate(module, { zigui })).exports;
@@ -926,8 +941,9 @@ function listen(canvas, app, editor, signal) {
     isTouching = false;
     follow(event);
     if (isPress) editor.press();
-    // What the finger last moved is scrolled while it is down, or the release would drop it.
-    app.zigui_frame();
+    // The release drops what the finger last moved. A coast covers that time, and otherwise it is
+    // scrolled first.
+    if (!app.zigui_lift(event.timeStamp / 1000)) app.zigui_frame();
     touch(event);
     if (isPress) editor.raiseKeyboard();
   });
@@ -1387,6 +1403,8 @@ function frameLoop(device, canvas, app) {
   let ratioQuery;
   let next;
   let timer;
+  let drawnAt = -Infinity;
+  let touchedAt = -Infinity;
 
   function resize(width, height) {
     isShown = width >= 1 && height >= 1;
@@ -1422,10 +1440,17 @@ function frameLoop(device, canvas, app) {
   }
 
   function frame() {
+    const startedAt = performance.now();
+    if (startedAt - drawnAt < DRAW_GAP_MS || startedAt - touchedAt < TOUCH_START_MS) {
+      next = requestAnimationFrame(frame);
+      return;
+    }
     next = undefined;
     // The query does not report a screen that the developer tools emulate.
     if (ratio !== devicePixelRatio) observe();
     app.zigui_frame();
+    // A frame that took long to draw is not close to the next one.
+    drawnAt = Math.min(drawnAt, startedAt);
   }
 
   function schedule(delay) {
@@ -1444,9 +1469,19 @@ function frameLoop(device, canvas, app) {
     clearTimeout(timer);
   }
 
+  function drawn() {
+    drawnAt = performance.now();
+  }
+
+  function touched({ type, pointerType, isPrimary }) {
+    if (!isPrimary) return;
+    const isLanding = type === "pointerdown" && pointerType !== "mouse";
+    touchedAt = isLanding ? performance.now() : -Infinity;
+  }
+
   observe();
   resize(canvas.clientWidth, canvas.clientHeight);
-  return { schedule, end, ended: () => hasEnded };
+  return { schedule, drawn, touched, end, ended: () => hasEnded };
 }
 
 // How large a point of the app is on the screen, in CSS pixels, where a transform scales it.

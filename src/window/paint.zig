@@ -46,6 +46,9 @@ const LONG_PRESS_S: f64 = 0.45;
 const YIELD_S: f64 = 0.15;
 // A finger that rests before it lifts draws nothing, and that time is not the coast's.
 const COAST_LEAD_S: f64 = 0.02;
+// In the browser: how long a touch is new, and how long its next move is waited for.
+const CATCH_UP_S: f64 = 0.12;
+const CATCH_UP_WAIT_S = 0.025;
 const Quad = primitives.Quad;
 
 // Adaptive-poll signals for the desktop poll loop (platform/linux/app.zig reads
@@ -497,6 +500,10 @@ pub const PaintContext = struct {
     // Monotonic seconds since init, for frame-rate-independent time-based
     // animation (e.g. a caret blink).
     now_s: f64 = 0,
+    held_back: [2]f32 = .{ 0, 0 }, // what catch_up still owes the scroll, across and down
+    wheel_moved: bool = false, // the finger did, for the frame being drawn
+    catch_up_at: ?f64 = null, // when a frame gives back more, if the finger makes none come
+    is_lifting: bool = false,
     // The last mouse press, and how many came one soon after another at one place (1 to 3):
     // what makes a press a double or a triple one for the control it lands on.
     press_t: f64 = -10,
@@ -690,6 +697,10 @@ pub const PaintContext = struct {
         self.touch_tracker = .{};
         self.drawn_s = 0;
         self.last_drawn_s = 0;
+        self.held_back = .{ 0, 0 };
+        self.wheel_moved = false;
+        self.catch_up_at = null;
+        self.is_lifting = false;
         self.back_gesture = .{};
         self.touch_seq = 0;
         self.release_seq = 0;
@@ -776,7 +787,9 @@ pub const PaintContext = struct {
         // A hidden animation's next step is HIDDEN_ANIMATION_S out, whatever else is scheduled.
         const step_ms: i32 = @intFromFloat(HIDDEN_ANIMATION_S * 1000);
         if (self.animating and !self.occluded()) return 0;
-        const at = self.redraw_at orelse return if (self.animating) step_ms else -1;
+        const own = self.redraw_at orelse self.catch_up_at;
+        var at = own orelse return if (self.animating) step_ms else -1;
+        if (self.catch_up_at) |c| at = @min(at, c);
         const ms = @max(0.0, (at - (monotonic_seconds() - self.base_s)) * 1000.0);
         const out: i32 = @intFromFloat(@min(ms, 3_600_000.0));
         std.debug.assert(out >= 0);
@@ -1239,6 +1252,8 @@ pub const PaintContext = struct {
         self.hover_suppressed = false;
         self.touch_cancelled = false;
         self.touch_axis = .free;
+        self.held_back = .{ 0, 0 };
+        self.is_lifting = false;
         if (self.top_hitbox(x, y)) |hb| if (hb.on_point != null and !hb.hold_to_drag) {
             self.touch_pending = false;
             self.touch_x0 = x; // a yielding control measures its slop from here
@@ -1467,13 +1482,13 @@ pub const PaintContext = struct {
             .pointer => self.touch_tracker.reset(),
             .move => self.touch_tracker.add(t, x, y),
             .up => {
-                const v = self.touch_tracker.velocity(t);
-                self.release_v = switch (self.touch_axis) {
-                    .across => .{ v[0], 0 },
-                    .down => .{ 0, v[1] },
-                    .free => v,
-                };
+                self.release_v = self.velocity_at(t);
                 self.release_seq = self.touch_seq;
+                if (comptime web.is_web) {
+                    // A coast begins at the last frame drawn, so it covers this move too.
+                    self.wheel_dx = 0;
+                    self.wheel_dy = 0;
+                }
                 self.renderer.request_redraw();
             },
             .cancel => {
@@ -1481,6 +1496,72 @@ pub const PaintContext = struct {
                 self.release_seq = self.touch_seq;
             },
         }
+    }
+
+    // A browser holds back the first moves of a touch and then tells of them at once. The scroll
+    // sets off at the finger's speed and makes up for them over the next frames, not in one jump.
+    fn catch_up(self: *PaintContext) void {
+        self.wheel_moved = self.wheel_dx != 0 or self.wheel_dy != 0;
+        self.catch_up_at = null;
+        if (self.is_lifting) {
+            self.wheel_dx += self.held_back[0];
+            self.wheel_dy += self.held_back[1];
+        }
+        const is_drag = custom_shell.touching() and self.drag_cb == null and !self.is_lifting;
+        if (!is_drag or self.touch_tracker.len == 0) {
+            self.held_back = .{ 0, 0 };
+            return;
+        }
+        const tracker = &self.touch_tracker;
+        const last = tracker.len - 1;
+        const speed = tracker.velocity(tracker.t[last]);
+        const way: [2]f32 = .{ tracker.x[last] - self.touch_x0, tracker.y[last] - self.touch_y0 };
+        const age: f32 = @floatCast(@max(self.now_s - self.touch_t0, 1.0 / 120.0));
+        const is_new = self.now_s - self.touch_t0 < CATCH_UP_S;
+        // A frame of a new touch counts as one of 60 a second, however long it was held up.
+        const longest: f64 = if (is_new) 1.0 / 60.0 else 0.25;
+        const dt = std.math.clamp(self.now_s - self.last_drawn_s, 1.0 / 120.0, longest);
+        const deltas: [2]*f32 = .{ &self.wheel_dx, &self.wheel_dy };
+        for (deltas, &self.held_back, speed, way) |delta, *held, v, far| {
+            if (!is_new and held.* == 0) continue;
+            // Moves told of at once may carry one time, and so no speed.
+            const pace = @max(@abs(v), @abs(far) / age);
+            const step = fling.catch_up(delta.*, held.*, pace * @as(f32, @floatCast(dt)));
+            delta.* = step.delta;
+            held.* = step.held;
+        }
+    }
+
+    // A frame before the finger's next move would show only a part of its step, so that one is
+    // waited for while the finger moves.
+    fn ask_catch_up(self: *PaintContext) void {
+        if (self.held_back[0] == 0 and self.held_back[1] == 0) return;
+        if (!self.wheel_moved) return self.move();
+        self.catch_up_at = self.now_s + CATCH_UP_WAIT_S;
+    }
+
+    // The velocity of a release at time `t`, along the axis the drag kept.
+    fn velocity_at(self: *const PaintContext, t: f64) [2]f32 {
+        const v = self.touch_tracker.velocity(t);
+        return switch (self.touch_axis) {
+            .across => .{ v[0], 0 },
+            .down => .{ 0, v[1] },
+            .free => v,
+        };
+    }
+
+    // The finger lifts at time `t`, and its release comes next. True when the scroll it moved
+    // coasts from there and the coast covers its last move: it reaches back COAST_LEAD_S at most.
+    // If not, the frame that the host draws first scrolls all that is left.
+    fn lift(self: *PaintContext, t: f64) bool {
+        const since_drawn = monotonic_seconds() - self.base_s - self.drawn_s;
+        if (self.touch_owner != 0 and since_drawn <= COAST_LEAD_S) {
+            const v = self.velocity_at(t);
+            if (@max(@abs(v[0]), @abs(v[1])) >= fling.MIN_VELOCITY) return true;
+        }
+        self.is_lifting = true;
+        if (self.held_back[0] != 0 or self.held_back[1] != 0) self.renderer.request_redraw();
+        return false;
     }
 
     // When a coast set off: with the frame which last showed the drag. A coast that began with the
@@ -1665,10 +1746,12 @@ pub const PaintContext = struct {
                 self.renderer.request_redraw();
             }
         }
+        if (self.catch_up_at) |at| if (self.now_s >= at) self.renderer.request_redraw();
         note_poll(self.animating, self.redraw_at, self.now_s);
         if (!self.renderer.dirty) return null;
         self.last_drawn_s = self.drawn_s;
         self.drawn_s = self.now_s;
+        if (comptime web.is_web) self.catch_up();
         self.text_system.next_frame(); // lines shaped from here on are this frame's
 
         self.prims.clearRetainingCapacity();
@@ -2256,6 +2339,7 @@ fn paint_tick_thunk(p: ?*anyopaque) callconv(.c) void {
     s.paint_ctx.later_len = 0;
     s.paint_ctx.raw_len = 0;
     s.paint_ctx.has_drop = false; // one-shot: the drop was drained in the callback above
+    if (comptime web.is_web) s.paint_ctx.ask_catch_up();
     s.paint_ctx.wheel_dy = 0; // per-frame delta; consumer reads it in the callback above
     s.paint_ctx.wheel_dx = 0;
     s.paint_ctx.resolve_cursor(); // every hitbox is registered: the topmost one decides
@@ -2296,6 +2380,11 @@ fn mouse_down_thunk(ctx: *anyopaque, x: f32, y: f32) void {
 fn mouse_drag_thunk(ctx: *anyopaque, x: f32, y: f32) void {
     const paint: *PaintContext = @ptrCast(@alignCast(ctx));
     paint.on_mouse_dragged(x, y);
+}
+
+fn touch_lift_thunk(ctx: *anyopaque, t: f64) bool {
+    const paint: *PaintContext = @ptrCast(@alignCast(ctx));
+    return paint.lift(t);
 }
 
 fn touch_held_thunk(ctx: *anyopaque) bool {
@@ -2431,7 +2520,10 @@ pub fn start_paint_loop(
     custom_shell.register_raw_dispatch(.{ .on_event = raw_event_thunk, .ctx = @ptrCast(paint) });
     custom_shell.register_touch_move(touch_move_thunk, @ptrCast(paint));
     custom_shell.register_touch_sample(touch_sample_thunk, @ptrCast(paint));
-    if (comptime web.is_web) web.shell.register_touch_held(touch_held_thunk, @ptrCast(paint));
+    if (comptime web.is_web) {
+        web.shell.register_touch_held(touch_held_thunk, @ptrCast(paint));
+        web.shell.register_touch_lift(touch_lift_thunk, @ptrCast(paint));
+    }
     custom_shell.register_back(back_thunk, @ptrCast(paint));
     custom_shell.register_back_gesture(back_gesture_thunk, @ptrCast(paint));
     custom_shell.bind_surface_ctx(paint.handle, @ptrCast(paint));

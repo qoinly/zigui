@@ -144,6 +144,41 @@ fn lsq2_slope(ts: []const f64, ps: []const f32) f32 {
     return @floatCast((s[0] * sp[1] - s[1] * sp[0]) / den);
 }
 
+// What of a drag a frame scrolls: no more than a finger at its pace moves in that frame, `usual`
+// points, and a share of what earlier frames held back.
+const CATCH_UP_SLACK: f32 = 1.25;
+const CATCH_UP_SHARE: f32 = 0.3;
+const CATCH_UP_REST: f32 = 4; // points, given back at once
+
+pub fn catch_up(wanted: f32, held: f32, usual: f32) struct { delta: f32, held: f32 } {
+    std.debug.assert(!std.math.isNan(wanted));
+    std.debug.assert(usual >= 0);
+    const share = if (@abs(held) < CATCH_UP_REST) held else held * CATCH_UP_SHARE;
+    const most = usual * CATCH_UP_SLACK + 1;
+    const now = std.math.clamp(wanted, -most, most);
+    return .{ .delta = now + share, .held = (held - share) + (wanted - now) };
+}
+
+test "a drag told of late is spread over frames, and all of it arrives" {
+    const first = catch_up(100, 0, 30);
+    try std.testing.expectEqual(38.5, first.delta);
+    var moved = first.delta;
+    var held = first.held;
+    var before = first.delta;
+    for (0..20) |i| {
+        const step = catch_up(if (i < 5) 30 else 0, held, 30);
+        try std.testing.expect(step.delta <= 30 + 100 * CATCH_UP_SHARE);
+        if (i >= 5) try std.testing.expect(step.delta <= @max(before, CATCH_UP_REST));
+        before = step.delta;
+        moved += step.delta;
+        held = step.held;
+    }
+    try std.testing.expectEqual(0, held);
+    try std.testing.expectApproxEqAbs(250, moved, 0.01);
+    // A finger at its own pace is not held back.
+    try std.testing.expectEqual(0, catch_up(-30, 0, 30).held);
+}
+
 // One coast: where it set off, how far and how long it runs, and when it began.
 pub const Fling = struct {
     active: bool = false,
