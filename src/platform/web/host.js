@@ -97,10 +97,27 @@ const READER_STYLE = `
   @media (pointer: coarse) { .leaf { pointer-events: auto } }
 `;
 
-async function openDevice() {
+async function openGpu(canvas) {
+  const gpu = await openWebgpu(canvas).catch(() => {});
+  if (gpu) return gpu;
+  const { openWebgl } = await import("./webgl.js");
+  return openWebgl(canvas);
+}
+
+// `lost` resolves to the reason when the GPU goes away.
+async function openWebgpu(canvas) {
   const adapter = await navigator.gpu?.requestAdapter();
-  if (!adapter) throw new Error("this browser has no WebGPU");
-  return adapter.requestDevice();
+  const device = await adapter?.requestDevice();
+  return device && {
+    sideMax: device.limits.maxTextureDimension2D,
+    lost: device.lost.then(({ message }) => message),
+    imports: (bytes, redraw) => gpuImports(device, canvas, bytes, redraw),
+    close() {
+      // Otherwise Firefox may give the page no more frames.
+      canvas.getContext("webgpu").unconfigure();
+      device.destroy();
+    },
+  };
 }
 
 function gpuImports(device, canvas, bytes, redraw) {
@@ -396,13 +413,13 @@ export async function load(element, url, { lost, autofocus = true } = {}) {
     canvas.parentElement.remove();
     elementsInUse.delete(element);
   }
-  const opening = openDevice();
+  const opening = openGpu(canvas);
   try {
     const compiling = WebAssembly.compileStreaming(fetch(url));
-    const [device, module] = await Promise.all([opening, compiling]);
-    return await start(canvas, device, module, release, { lost, autofocus });
+    const [gpu, module] = await Promise.all([opening, compiling]);
+    return await start(canvas, gpu, module, release, { lost, autofocus });
   } catch (error) {
-    opening.then((device) => device.destroy(), () => {});
+    opening.then((gpu) => gpu.close(), () => {});
     release();
     throw error;
   }
@@ -425,7 +442,7 @@ function addCanvas(element) {
   return canvas;
 }
 
-async function start(canvas, device, module, release, { lost, autofocus }) {
+async function start(canvas, gpu, module, release, { lost, autofocus }) {
   let app;
   let loop;
   let memory;
@@ -434,7 +451,7 @@ async function start(canvas, device, module, release, { lost, autofocus }) {
   let input;
   let reader;
   const bytes = (at, length) => new Uint8Array(memory.buffer, at, length);
-  const gpu = gpuImports(device, canvas, bytes, () => loop.ended() || app.zigui_redraw());
+  const drawing = gpu.imports(bytes, () => loop.ended() || app.zigui_redraw());
   const zigui = {
     now_ms: () => performance.now(),
     schedule_frame: (delay) => loop.schedule(delay),
@@ -459,33 +476,30 @@ async function start(canvas, device, module, release, { lost, autofocus }) {
     end_elements: (...end) => reader.end_elements(...end),
     say: (...line) => reader.say(...line),
     ...clipboardImports(bytes, clipboard),
-    ...gpu,
+    ...drawing,
     end_frame() {
-      gpu.end_frame();
+      drawing.end_frame();
       loop.drawn();
     },
     ...textImports(bytes),
   };
   app = (await WebAssembly.instantiate(module, { zigui })).exports;
   memory = app.memory;
-  loop = frameLoop(device, canvas, app);
+  loop = frameLoop(gpu.sideMax, canvas, app);
 
   function end() {
     loop.end();
     input?.abort();
-    // Otherwise Firefox may give the page no more frames.
-    canvas.getContext("webgpu").unconfigure();
+    gpu.close();
     release();
   }
-  device.lost.then(({ message }) => {
+  gpu.lost.then((reason) => {
     if (loop.ended()) return;
     end();
-    lost?.(message);
+    lost?.(reason);
   });
   function unload() {
-    if (loop.ended()) return;
-    end();
-    device.destroy();
+    if (!loop.ended()) end();
   }
   return { app, unload };
 }
@@ -1394,8 +1408,7 @@ function describeItem(element, item) {
   if (isField(item)) element.textContent = value;
 }
 
-function frameLoop(device, canvas, app) {
-  const max = device.limits.maxTextureDimension2D;
+function frameLoop(sideMax, canvas, app) {
   let hasEnded = false;
   let isShown = false;
   let hasTold = false;
@@ -1413,7 +1426,7 @@ function frameLoop(device, canvas, app) {
     }
     // One that was shown once may be closed on purpose.
     hasTold ||= width >= 1;
-    app.zigui_resize(width, height, Math.min(ratio, max / width, max / height));
+    app.zigui_resize(width, height, Math.min(ratio, sideMax / width, sideMax / height));
   }
 
   // Drawn here as well: this runs after the frame callback, so the browser would otherwise

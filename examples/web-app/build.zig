@@ -25,8 +25,11 @@ pub fn build(b: *std.Build) void {
         .dest_dir = .{ .override = .{ .custom = "web" } },
     });
     b.getInstallStep().dependOn(&install.step);
-    const host = b.addInstallFile(zigui.path("src/platform/web/host.js"), "web/zigui.js");
+    const scripts = zigui.path("src/platform/web");
+    const host = b.addInstallFile(scripts.path(b, "host.js"), "web/zigui.js");
     b.getInstallStep().dependOn(&host.step);
+    const webgl = b.addInstallFile(scripts.path(b, "webgl.js"), "web/webgl.js");
+    b.getInstallStep().dependOn(&webgl.step);
     b.installDirectory(.{
         .source_dir = b.path("web"),
         .install_dir = .{ .custom = "web" },

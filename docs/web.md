@@ -1,21 +1,23 @@
 # Web
 
 A zigui app runs in a browser through the same node-tree API as on the desktop. It is
-compiled to WebAssembly and draws with WebGPU into a canvas inside an element of your page.
-This is meant for a gallery, a demo or a playground next to other content; for a product, the
-native backends do more.
+compiled to WebAssembly and draws with WebGPU, or else WebGL 2, into a canvas inside an
+element of your page. This is meant for a gallery, a demo or a playground next to other
+content; for a product, the native backends do more.
 
-It needs a browser with WebGPU, and a page served over HTTPS or from `localhost`: browsers
-offer WebGPU nowhere else. There is no fallback yet.
+Where the browser has no WebGPU, the same `app.wasm` is drawn with WebGL 2. Only the edges of
+slanted lines look a little different. Browsers offer WebGPU to pages served over HTTPS or from
+`localhost`, and nowhere else.
 
 ## Building
 
-`examples/web-app` is a complete app. `zig build` there writes four files to `zig-out/web`:
+`examples/web-app` is a complete app. `zig build` there writes five files to `zig-out/web`:
 
 | File | What it is |
 |---|---|
 | `app.wasm` | the app |
 | `zigui.js` | the glue between the app and the browser (`src/platform/web/host.js`) |
+| `webgl.js` | loaded by `zigui.js`, from the same folder, only where there is no WebGPU |
 | `app.js` | your script, which loads the app |
 | `index.html` | your page |
 
@@ -54,8 +56,9 @@ app.start();
 
 `load(element, url, options)` resolves to the app's exports and to `unload`, which gives back
 the element and the GPU. Stop the app first (export a function that calls `app.deinit()`) and
-call nothing of it afterwards. It rejects when the browser has no WebGPU. An element holds one
-app; a page can hold several.
+call nothing of it afterwards. It rejects when the browser has neither WebGPU nor WebGL 2. An
+element holds one app; a page can hold several, though with WebGL 2 a browser takes back the
+oldest ones once there are more than it allows, 16 in Chrome.
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -173,4 +176,4 @@ browser lets a page read the clipboard only with a paste.
 - Icons from the `.native` source, which draw nothing; the `.bundled` ones do.
 - Video frames, file dialogs, file drops, further windows and the `napi` surface.
 - Kerning, ligatures and joined scripts such as Arabic: the browser gives no glyph positions.
-- Images wider or higher than 8192 pixels.
+- Images wider or higher than 8192 pixels, or than the GPU allows with WebGL 2.

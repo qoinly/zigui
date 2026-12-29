@@ -103,7 +103,7 @@ const BLUR_SIGMA_PT: f32 = 6;
 const BLUR_SHRINK: u32 = 4;
 // Frosted glass blurs harder than what is behind a dialog: its taps are further apart.
 const FROST_SPREAD: f32 = 2;
-// Every device has textures of this size.
+// Every device has textures of this size with WebGPU.
 const IMAGE_SIDE_MAX: u32 = 8192;
 
 // Prims are a tagged union, so their payloads are packed here before the host copies them out.
