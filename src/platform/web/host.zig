@@ -13,6 +13,9 @@ pub extern "zigui" fn scrolls_as_ios() bool;
 // Whether the app may ask for a height. `set_height` calls `zigui_resize` with what it was given.
 pub extern "zigui" fn fits_content() bool;
 pub extern "zigui" fn set_height(points: f32) void;
+// Has a worker call `zigui_run_job` on this stack. The page calls `zigui_end_job` once the worker
+// is gone, unless this returned false: a page may not share its memory, or not have the worker.
+pub extern "zigui" fn start_job(index: u32, stack_top: [*]u8) bool;
 // `kind` is a CursorKind.
 pub extern "zigui" fn set_cursor(kind: u32) void;
 

@@ -188,6 +188,41 @@ Ctrl+C, Ctrl+X and Ctrl+V work as on the desktop. A pasted text is cut at 4096 b
 button that pastes can only see what was last copied or pasted inside the app, because a
 browser lets a page read the clipboard only with a paste.
 
+## Background jobs
+
+A [`zigui.background`](android.md#background-work) job runs at once, in the frame that submits
+it, unless the app is built for threads:
+
+```zig
+const wasm = std.Target.wasm;
+const target = b.resolveTargetQuery(.{
+    .cpu_arch = .wasm32,
+    .os_tag = .freestanding,
+    .cpu_features_add = wasm.featureSet(&.{ .atomics, .bulk_memory }),
+});
+// ...
+exe.root_module.single_threaded = false;
+exe.import_memory = true;
+exe.shared_memory = true;
+exe.initial_memory = 256 * std.wasm.page_size;
+exe.max_memory = 16384 * std.wasm.page_size;
+```
+
+The two sizes are the ones that `zigui.js` gives; an app that needs more than the first at its
+start changes both there. A job then runs in a worker of its own, which ends with it; past
+eight, and from within a job, it runs at once. It has 1 MB of stack. `deinit` waits for the
+jobs that still run, and `unload` leaves them running, so cancel a long one first. Put
+`src/platform/web/worker.js` next to `zigui.js`, and serve both the page and that file with
+these headers, as browsers ask of pages that share memory:
+
+```
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Embedder-Policy: require-corp
+```
+
+Without them the same build works, with its jobs run at once. In an app built for threads,
+allocate with `zigui.gpa`: the allocator that Zig has for WebAssembly is for one thread.
+
 ## What is missing
 
 - Icons from the `.native` source, which draw nothing; the `.bundled` ones do.

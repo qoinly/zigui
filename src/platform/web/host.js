@@ -199,7 +199,7 @@ function gpuImports(device, canvas, bytes, redraw) {
 
   return {
     create_pipeline(index, wgsl, length, stride, isTextured) {
-      const code = new TextDecoder().decode(bytes(wgsl, length));
+      const code = decode(bytes(wgsl, length));
       const module = device.createShaderModule({ code });
       const layout = isTextured ? textured : plain;
       const pipeline = device.createRenderPipeline({
@@ -334,7 +334,7 @@ function textImports(bytes) {
 
   return {
     add_font(at, length, weight) {
-      const name = new TextDecoder().decode(bytes(at, length));
+      const name = decode(bytes(at, length));
       const generic = /mono/i.test(name) ? "ui-monospace, monospace" : "system-ui, sans-serif";
       fonts.push({ family: `${JSON.stringify(name)}, ${generic}`, weight, inks: new Map() });
     },
@@ -347,7 +347,7 @@ function textImports(bytes) {
     },
 
     join_glyph(at, length) {
-      const text = new TextDecoder().decode(bytes(at, length));
+      const text = decode(bytes(at, length));
       if (!joinedIds.has(text) && joined.length < JOINED_MAX) {
         joinedIds.set(text, JOINED_FIRST + joined.length);
         joined.push(text);
@@ -396,6 +396,9 @@ function textImports(bytes) {
     },
   };
 }
+
+// In pages of 64 KB. An app that is built to share it has to name the same sizes.
+const SHARED_MEMORY = { initial: 256, maximum: 16384, shared: true };
 
 const elementsInUse = new WeakSet();
 
@@ -494,8 +497,15 @@ async function start(canvas, gpu, module, release, { lost, autofocus, height }) 
     },
     ...textImports(bytes),
   };
-  app = (await WebAssembly.instantiate(module, { zigui })).exports;
-  memory = app.memory;
+  // An app whose threads share memory asks the page for it.
+  const isShared = WebAssembly.Module.imports(module).some(({ kind }) => kind === "memory");
+  if (isShared) memory = new WebAssembly.Memory(SHARED_MEMORY);
+  zigui.start_job = jobStarter(module, memory, (index) => {
+    app.zigui_end_job(index);
+    loop.schedule(0);
+  });
+  app = (await WebAssembly.instantiate(module, { zigui, env: { memory } })).exports;
+  memory ??= app.memory;
   loop = frameLoop(gpu.sideMax, canvas, app);
 
   function end() {
@@ -515,14 +525,46 @@ async function start(canvas, gpu, module, release, { lost, autofocus, height }) 
   return { app, unload };
 }
 
+// A worker for each job, as one that waits for the next would cost memory. It is not ended before
+// its job, which may be in the middle of a change to the app's memory. `ended` is called when a
+// worker is done, or could not be started.
+function jobStarter(module, memory, ended) {
+  return (index, stackTop) => {
+    if (!globalThis.crossOriginIsolated) return false;
+    let worker;
+    try {
+      worker = new Worker(new URL("./worker.js", import.meta.url));
+    } catch {
+      return false;
+    }
+    let hasEnded = false;
+    worker.onmessage = worker.onerror = () => {
+      worker.terminate();
+      if (!hasEnded) ended(index);
+      hasEnded = true;
+    };
+    worker.postMessage({ module, memory, index, stackTop, origin: performance.timeOrigin });
+    return true;
+  };
+}
+
+// The decoder takes no memory that is shared.
+function decode(view) {
+  return new TextDecoder().decode(view.buffer instanceof ArrayBuffer ? view : view.slice());
+}
+
 // `clipboard.text` is what the user last pasted in the app or the app last copied.
 function clipboardImports(bytes, clipboard) {
   return {
     read_clipboard(at, max) {
-      return new TextEncoder().encodeInto(clipboard.text, bytes(at, max)).written;
+      // The encoder writes to no memory that is shared.
+      const text = new Uint8Array(max);
+      const { written } = new TextEncoder().encodeInto(clipboard.text, text);
+      bytes(at, written).set(text.subarray(0, written));
+      return written;
     },
     write_clipboard(at, length) {
-      clipboard.text = new TextDecoder().decode(bytes(at, length));
+      clipboard.text = decode(bytes(at, length));
       // Refused in a frame the page does not let write; the app can still paste its own text.
       navigator.clipboard?.writeText(clipboard.text).catch(() => {});
     },
@@ -1100,7 +1142,7 @@ function addReader(canvas, app, editor, bytes, signal) {
   root.append(button);
 
   let items = [];
-  const textAt = (at, length) => new TextDecoder().decode(bytes(at, length));
+  const textAt = (at, length) => decode(bytes(at, length));
   // Elements change once the app has drawn its frame, as that may call the app.
   const afterFrame = (act) => queueMicrotask(() => signal.aborted || act());
   return {

@@ -170,6 +170,9 @@ pub const Semantics = semantics.Semantics;
 pub const background = @import("background.zig");
 pub const Task = background.Task;
 
+// The allocator zigui uses itself. It serves background jobs too, on every platform.
+pub const gpa = @import("heap.zig").gpa;
+
 // Headless background events. An app defines `pub fn on_background_event(ev:
 // zigui.BackgroundEvent) void` in its root to handle a notification / broadcast with
 // no foreground (Android delivers these even when the app is not running). The domain

@@ -17,6 +17,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const display_link = @import("display_link.zig");
+const web = @import("web.zig");
 
 const MAX_INFLIGHT = 8; // bounded concurrency; past this a submit runs inline
 
@@ -127,6 +128,10 @@ pub fn submit(
     };
     task.status.store(@backingInt(Status.queued), .release);
     if (comptime builtin.single_threaded) return Thunk.run(@ptrCast(task));
+    if (comptime web.is_web) {
+        if (!web.jobs.start(Thunk.run, @ptrCast(task))) Thunk.run(@ptrCast(task));
+        return;
+    }
 
     // Claim an in-flight slot; over the cap or on a spawn failure, run inline so the
     // job is never dropped (it just costs the calling thread this once).
@@ -162,6 +167,7 @@ pub fn nudge() void {
 // down state a detached job might still write; Android leaves it to process teardown.
 pub fn drain() void {
     if (comptime builtin.single_threaded) return;
+    if (comptime web.is_web) return web.jobs.drain();
     var spins: usize = 0;
     while (g_inflight.load(.acquire) > 0) : (spins += 1) {
         std.debug.assert(spins < 1 << 40); // a job that never returns is a caller bug
