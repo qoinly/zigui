@@ -702,6 +702,16 @@ pub const PaintContext = struct {
         self.block_hover = false;
         self.block_keys = false;
         self.text_field_active = false;
+        // Input may come before the first frame, and that frame reads the rest.
+        self.text_focus_ctx = null;
+        self.text_focus_blur = null;
+        self.focused_field_rect = null;
+        self.focused_field_id = 0;
+        self.focused_field_t = -1;
+        self.hovered_id = "";
+        self.has_drop = false;
+        self.drop_count = 0;
+        self.nav_depth = 1;
         // Rasterize glyphs at the real device scale: a 1x surface fed 2x
         // rasters is a permanent linear downsample (soft text). macOS pins the
         // 2x default - its shell exposes no scale query on the handle and
