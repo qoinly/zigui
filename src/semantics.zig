@@ -1054,7 +1054,8 @@ const Scope = struct {
 };
 
 const ClipKind = enum { scroll, scroll_across, hard };
-const Clip = struct { rect: [4]f32, kind: ClipKind };
+// `rect` is what shows of the clipping box, `box` all of it.
+const Clip = struct { rect: [4]f32, box: [4]f32, kind: ClipKind };
 
 // Debug only: the (scope, key) pairs seen this frame, to find a key used twice in one scope.
 var w_keys: [max_elements]u64 = undefined;
@@ -1092,7 +1093,7 @@ const Walk = struct {
     fn push_clip(w: *Walk, rect: [4]f32, kind: ClipKind) void {
         std.debug.assert(w.clip_len < w.clips.len);
         const r = if (w.clip()) |c| isect(c.rect, rect) else rect;
-        w.clips[w.clip_len] = .{ .rect = r, .kind = kind };
+        w.clips[w.clip_len] = .{ .rect = r, .box = rect, .kind = kind };
         w.clip_len += 1;
     }
 
@@ -1234,16 +1235,26 @@ fn merges(sem: ?*const Semantics, actionable: bool) bool {
 fn near_scroll(w: *const Walk, rect: [4]f32) bool {
     std.debug.assert(rect[2] > 0);
     std.debug.assert(rect[3] > 0);
-    const c = w.clip() orelse return true;
-    if (c.kind == .hard) return false;
+    if (w.clip_len == 0) return true;
+    // A box that clips its own content (a row of a virtual_list) may itself be scrolled out:
+    // what shows in the box counts as the box does.
+    var n = w.clip_len;
+    var shown = rect;
+    while (w.clips[n - 1].kind == .hard) {
+        shown = isect(w.clips[n - 1].box, shown);
+        n -= 1;
+        if (n == 0 or shown[2] <= 0 or shown[3] <= 0) return false;
+    }
+    const c = w.clips[n - 1];
     // Along the scroll's axis a viewport's worth either side is kept; across it, only what
     // overlaps.
     const k: usize = if (c.kind == .scroll_across) 0 else 1;
     const o = 1 - k;
     const reach = c.rect[k + 2] * offscreen_viewports;
-    const along = rect[k] + rect[k + 2] >= c.rect[k] - reach and
-        rect[k] <= c.rect[k] + c.rect[k + 2] + reach;
-    const overlaps = rect[o] + rect[o + 2] > c.rect[o] and rect[o] < c.rect[o] + c.rect[o + 2];
+    const along = shown[k] + shown[k + 2] >= c.rect[k] - reach and
+        shown[k] <= c.rect[k] + c.rect[k + 2] + reach;
+    const overlaps = shown[o] + shown[o + 2] > c.rect[o] and
+        shown[o] < c.rect[o] + c.rect[o + 2];
     return along and overlaps;
 }
 
@@ -2131,6 +2142,37 @@ test "a scroll exposes what is in view and a viewport beyond, and scrolls by pag
     try std.testing.expectEqual(row_id, id_of(t.semantics_state.snapshot().?, "row 25").?);
     try std.testing.expect(act(&t.semantics_state, row_id, .show));
     try std.testing.expectEqual(@as(f32, 500), st.y);
+}
+
+test "a row that clips its content is exposed out of view, what it cuts off is not" {
+    if (comptime !enabled) return error.SkipZigTest;
+    var t = testing_layout.Layout.init(std.testing.allocator, 300, 200);
+    defer t.deinit();
+    t.begin(null);
+    var rows: [60]*Node = undefined;
+    var names: [60][2][8]u8 = undefined;
+    for (&rows, &names, 0..) |*r, *name, i| {
+        const in = std.fmt.bufPrint(&name[0], "in {d}", .{i}) catch unreachable;
+        const cut = std.fmt.bufPrint(&name[1], "cut {d}", .{i}) catch unreachable;
+        r.* = zigui.col(.{ .height = 20, .shrink = 0, .clip = true }, &.{
+            zigui.col(.{ .height = 20, .shrink = 0 }, &.{zigui.text(in, .{})}),
+            zigui.col(.{ .height = 20, .shrink = 0 }, &.{zigui.text(cut, .{})}),
+        });
+    }
+    var st: node.ScrollState = .{ .y = 400 };
+    try t.layout(zigui.scroll(&st, .{ .height = 200, .width = 300 }, zigui.col(.{}, &rows)));
+    _ = try t.collect_semantics();
+    const s = t.semantics_state.snapshot().?;
+    // Rows 20..29 are in view, and a viewport (10 rows) either side is kept.
+    for ([_][]const u8{ "in 12", "in 25", "in 37" }) |name| {
+        try std.testing.expect(id_of(s, name) != null);
+    }
+    for ([_][]const u8{ "in 5", "in 45", "cut 12", "cut 25", "cut 37" }) |name| {
+        try std.testing.expectEqual(null, id_of(s, name));
+    }
+    try std.testing.expect(act(&t.semantics_state, id_of(s, "in 35").?, .show));
+    // Row 35 ends at 720, and its text a little before.
+    try std.testing.expect(st.y > 510 and st.y <= 520);
 }
 
 test "a horizontal scroll pages across and shows a column left out of view" {
