@@ -61,7 +61,7 @@ pub fn build(b: *std.Build) void {
     }) });
     test_step.dependOn(&b.addRunArtifact(page_align_tests).step);
 
-    add_examples(b, zigui, target, optimize);
+    if (target.result.os.tag != .freestanding) add_examples(b, zigui, target, optimize);
     add_icongen(b);
     add_shadergen(b);
     add_cli(b);
@@ -138,6 +138,8 @@ fn link_platform(b: *std.Build, zigui: *std.Build.Module, target: std.Build.Reso
         .ios => link_ios(b, zigui),
         .windows => link_windows(zigui),
         .linux => link_linux(zigui),
+        .freestanding => if (!target.result.cpu.arch.isWasm())
+            @panic("zigui: freestanding is only supported on wasm"),
         else => @panic("zigui: unsupported target OS"),
     }
 }

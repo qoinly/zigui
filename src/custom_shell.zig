@@ -4,6 +4,7 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
+const is_web = @import("web.zig").is_web;
 const types = @import("window/types.zig");
 const ime = @import("ime.zig");
 
@@ -13,6 +14,8 @@ const ime = @import("ime.zig");
 // exactly so the os.tag == .linux branches below resolve to it unchanged.
 const impl = if (builtin.abi.isAndroid())
     @import("platform/android/custom_shell.zig")
+else if (is_web)
+    @import("platform/web/custom_shell.zig")
 else switch (builtin.os.tag) {
     .macos => @import("platform/macos/custom_shell.zig"),
     .ios => @import("platform/ios/custom_shell.zig"),

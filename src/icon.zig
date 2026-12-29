@@ -1,5 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
+const is_web = @import("web.zig").is_web;
 const color = @import("color.zig");
 const primitives = @import("primitives.zig");
 const text_system = @import("text_system.zig");
@@ -195,7 +196,9 @@ pub const PlatformIconSystem = struct {
     }
 };
 
-const NativeIcons = switch (builtin.os.tag) {
+const NativeIcons = if (is_web)
+    @import("platform/linux/icon.zig").LinuxIconSystem
+else switch (builtin.os.tag) {
     .macos => @import("platform/macos/icon.zig").MacIconSystem,
     .ios => @import("platform/ios/icon.zig").IOSIconSystem,
     .windows => @import("platform/windows/icon.zig").WinIconSystem,

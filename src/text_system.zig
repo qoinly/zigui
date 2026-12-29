@@ -1,5 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
+const is_web = @import("web.zig").is_web;
 const geometry = @import("geometry.zig");
 const color = @import("color.zig");
 const primitives = @import("primitives.zig");
@@ -303,6 +304,8 @@ pub const TextStyle = struct {
 // backend-neutral and stays shared with Linux.
 const native_text_mod = if (builtin.abi.isAndroid())
     @import("platform/android/text_system.zig")
+else if (is_web)
+    @import("platform/web/text_system.zig")
 else switch (builtin.os.tag) {
     .macos, .ios => @import("platform/macos/text_system.zig"),
     .windows => @import("platform/windows/text_system.zig"),
@@ -312,6 +315,8 @@ else switch (builtin.os.tag) {
 
 const NativeText = if (builtin.abi.isAndroid())
     native_text_mod.AndroidTextSystem
+else if (is_web)
+    native_text_mod.WebTextSystem
 else switch (builtin.os.tag) {
     .macos, .ios => native_text_mod.MacTextSystem,
     .windows => native_text_mod.WinTextSystem,
@@ -341,7 +346,9 @@ pub fn shaping_epoch() u32 {
     return shaping_epoch_value;
 }
 
-const NativeAtlas = switch (builtin.os.tag) {
+const NativeAtlas = if (is_web)
+    @import("platform/web/atlas.zig").MonoAtlas
+else switch (builtin.os.tag) {
     .macos => @import("platform/macos/mono_atlas.zig").MetalMonoAtlas,
     .ios => @import("platform/macos/mono_atlas.zig").MetalMonoAtlas,
     .windows => @import("platform/windows/atlas.zig").WinMonoAtlas,
@@ -351,7 +358,9 @@ const NativeAtlas = switch (builtin.os.tag) {
 
 // The RGBA atlas for color glyphs (emoji). Same type the app-icon path uses, so glyphs and icons
 // share one color texture; the two key with different seeds so they can't collide.
-pub const ColorAtlas = switch (builtin.os.tag) {
+pub const ColorAtlas = if (is_web)
+    @import("platform/web/atlas.zig").ColorAtlas
+else switch (builtin.os.tag) {
     .macos => @import("platform/macos/mono_atlas.zig").MetalColorAtlas,
     .ios => @import("platform/macos/mono_atlas.zig").MetalColorAtlas,
     .windows => @import("platform/windows/atlas.zig").WinColorAtlas,

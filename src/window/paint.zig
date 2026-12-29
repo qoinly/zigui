@@ -21,6 +21,7 @@ const debug = @import("../debug.zig");
 const frame_stats = @import("../frame_stats.zig");
 const atlas_pack = @import("../atlas_pack.zig");
 const semantics = @import("../semantics.zig");
+const web = @import("../web.zig");
 
 // The focused-field id a multi-line editor reports while it holds the soft keyboard.
 const DELTA_FIELD_ID: u32 = 0xFFFF_FFFF;
@@ -72,6 +73,7 @@ extern "c" fn clock_gettime(clk: c_int, tp: *timespec) c_int;
 extern "kernel32" fn QueryPerformanceCounter(count: *i64) callconv(.winapi) i32;
 extern "kernel32" fn QueryPerformanceFrequency(freq: *i64) callconv(.winapi) i32;
 fn monotonic_seconds() f64 {
+    if (comptime web.is_web) return web.now_ms() / 1000;
     if (builtin.os.tag == .windows) {
         var freq: i64 = 0;
         var count: i64 = 0;

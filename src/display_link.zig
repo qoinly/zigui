@@ -1,9 +1,12 @@
 const builtin = @import("builtin");
+const is_web = @import("web.zig").is_web;
 
 // Android's vsync source is AChoreographer, not the Linux poll-loop cadence, so
 // it gets its own arm ahead of the os.tag switch (Android is os.tag == .linux).
 const impl = if (builtin.abi.isAndroid())
     @import("platform/android/display_link.zig")
+else if (is_web)
+    @import("platform/web/display_link.zig")
 else switch (builtin.os.tag) {
     .macos => @import("platform/macos/display_link.zig"),
     .ios => @import("platform/ios/display_link.zig"),

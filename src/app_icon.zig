@@ -1,5 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
+const is_web = @import("web.zig").is_web;
 const primitives = @import("primitives.zig");
 const text_system = @import("text_system.zig");
 
@@ -7,7 +8,9 @@ const Allocator = std.mem.Allocator;
 const PolychromeSprite = primitives.PolychromeSprite;
 const AtlasTile = text_system.AtlasTile;
 
-pub const ColorAtlas = switch (builtin.os.tag) {
+pub const ColorAtlas = if (is_web)
+    @import("platform/web/atlas.zig").ColorAtlas
+else switch (builtin.os.tag) {
     .macos => @import("platform/macos/mono_atlas.zig").MetalColorAtlas,
     .ios => @import("platform/macos/mono_atlas.zig").MetalColorAtlas,
     .windows => @import("platform/windows/atlas.zig").WinColorAtlas,
@@ -54,7 +57,9 @@ pub const PlatformAppIcons = struct {
     }
 };
 
-const NativeImpl = switch (builtin.os.tag) {
+const NativeImpl = if (is_web)
+    @import("platform/linux/app_icon.zig").LinuxAppIcons
+else switch (builtin.os.tag) {
     .macos => @import("platform/macos/app_icon.zig").MacAppIcons,
     .ios => @import("platform/ios/app_icon.zig").IOSAppIcons,
     .windows => @import("platform/windows/app_icon.zig").WinAppIcons,

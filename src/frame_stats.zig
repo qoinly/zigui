@@ -12,6 +12,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const debug = @import("debug.zig");
+const web = @import("web.zig");
 
 const log = std.log.scoped(.zigui_frames);
 
@@ -99,6 +100,7 @@ extern "kernel32" fn QueryPerformanceCounter(count: *i64) callconv(.winapi) i32;
 extern "kernel32" fn QueryPerformanceFrequency(freq: *i64) callconv(.winapi) i32;
 
 pub fn now_ns() u64 {
+    if (comptime web.is_web) return @intFromFloat(web.now_ms() * std.time.ns_per_ms);
     if (builtin.os.tag == .windows) {
         var freq: i64 = 0;
         var count: i64 = 0;

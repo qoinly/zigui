@@ -1,6 +1,7 @@
 const builtin = @import("builtin");
+const is_web = @import("web.zig").is_web;
 
-const impl = switch (builtin.os.tag) {
+const impl = if (is_web) @import("platform/web/renderer.zig") else switch (builtin.os.tag) {
     .macos, .ios => @import("platform/macos/metal.zig"),
     .windows => @import("platform/windows/d3d11_renderer.zig"),
     .linux => @import("platform/linux/vulkan_renderer.zig"),

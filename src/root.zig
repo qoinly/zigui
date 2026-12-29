@@ -1762,6 +1762,7 @@ test {
     // The Linux field is plain logic over its own buffer, so its tests run on any host.
     _ = @import("platform/linux/field.zig");
     _ = @import("platform/linux/text_input.zig"); // pure helper, host-testable
+    _ = @import("platform/web/text_system.zig");
     _ = @import("frame_stats.zig");
     _ = @import("atlas_pack.zig");
     _ = @import("dev_scroll.zig");
