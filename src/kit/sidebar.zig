@@ -221,8 +221,8 @@ fn compute_drop(state: *SidebarState) void {
 }
 
 // Drop indicator (line between rows / folder highlight) + a ghost row trailing
-// the cursor. Quads overflow is covered by the opaque header/footer; the ghost
-// label sprite is clipped to the content band by the caller.
+// the cursor. The caller clips both to
+// the rows' area.
 fn render_drag_visuals(
     b: *RenderBuilder,
     state: *SidebarState,
@@ -351,15 +351,36 @@ pub fn render(
     const view_h = h - head_h - foot_h;
     const scroll = std.math.clamp(opts.scroll_y, 0, @max(0, measure(&opts) - view_h));
 
+    try render_rows(b, state, &opts, .{ x, content_top, w, @max(0, view_h) }, scroll);
+
+    if (opts.header) |hd| try render_header(b, &opts, x, y, w, hd);
+    if (opts.footer) |ft| try render_footer(b, &opts, x, y + h - foot_h, w, ft);
+    try render_resize(b, &opts, x, y, w, h);
+    return SizeF.init(w, h);
+}
+
+// The rows, scrolled inside `area` ({ x, y, w, h }), where their drawing and their presses end.
+fn render_rows(
+    b: *RenderBuilder,
+    state: *SidebarState,
+    opts: *const SidebarOptions,
+    area: [4]f32,
+    scroll: f32,
+) !void {
+    std.debug.assert(area[2] >= 0 and area[3] >= 0);
+    std.debug.assert(scroll >= 0);
+    const outer = if (opts.paint) |p| p.push_hit_clip(area) else null;
+    defer if (opts.paint) |p| p.pop_hit_clip(outer);
+    const prim0 = b.prims.items.len;
     const spr0 = b.sprites.items.len;
     const color0 = b.color_sprites.items.len;
     var walk = Walk{
         .b = b,
         .state = state,
-        .opts = &opts,
-        .x = x,
-        .w = w,
-        .y_off = content_top + opts.top_pad - scroll,
+        .opts = opts,
+        .x = area[0],
+        .w = area[2],
+        .y_off = area[1] + opts.top_pad - scroll,
     };
     var first = true;
     var group_open = true;
@@ -373,7 +394,7 @@ pub fn render(
             };
             _ = try label.render(
                 b,
-                x + opts.side_pad + opts.icon_pad_x,
+                area[0] + opts.side_pad + opts.icon_pad_x,
                 walk.y_off + GROUP_LABEL_DY,
                 entry.label,
                 sty,
@@ -391,20 +412,16 @@ pub fn render(
     // included in the clip range below so it can't spill into header/footer).
     if (opts.on_move != null and state.drag_active) {
         compute_drop(state);
-        try render_drag_visuals(b, state, &opts, x, w);
+        try render_drag_visuals(b, state, opts, area[0], area[2]);
     }
 
-    // Clip content glyphs to the scroll band; overflowing backplate/guide quads
-    // are covered by the opaque sticky header/footer drawn on top.
-    const area: [4]f32 = .{ x, content_top, w, view_h };
     inline for (.{ b.sprites.items[spr0..], b.color_sprites.items[color0..] }) |run| {
         for (run) |*sp| sp.clip_bounds = area;
     }
-
-    if (opts.header) |hd| try render_header(b, &opts, x, y, w, hd);
-    if (opts.footer) |ft| try render_footer(b, &opts, x, y + h - foot_h, w, ft);
-    try render_resize(b, &opts, x, y, w, h);
-    return SizeF.init(w, h);
+    for (b.prims.items[prim0..]) |*p| switch (p.*) {
+        .quad => |*q| q.clip_bounds = tr.clip_intersect(q.clip_bounds, area),
+        else => {},
+    };
 }
 
 // Right-edge resize divider, drawn like kit.resizable: a thin line with a centered
@@ -854,8 +871,6 @@ fn render_header(
             .ctx = opts.ctx,
         });
     }
-    // Opaque fill so a scrolled content quad (guide line / backplate) can't
-    // bleed into the sticky region; sprites are already clipped out.
     var hbg = Quad.init(x, y, w, HEADER_H);
     _ = hbg.set_background(theme.card);
     try b.append_quad(hbg);
@@ -910,8 +925,6 @@ fn render_footer(
             .ctx = opts.ctx,
         });
     }
-    // Opaque fill so a scrolled content quad (guide line / backplate) can't
-    // bleed into the sticky region; sprites are already clipped out.
     var fbg = Quad.init(x, y, w, FOOTER_H);
     _ = fbg.set_background(theme.card);
     try b.append_quad(fbg);
@@ -1001,4 +1014,50 @@ fn push_shim(
         .ctx = @ptrCast(&state.shims[state.shim_len]),
     });
     state.shim_len += 1;
+}
+
+test "a row scrolled out of the sidebar shows nothing past its edge and takes no press there" {
+    const gpa = std.testing.allocator;
+    var prims: std.ArrayListUnmanaged(primitives.Primitive) = .empty;
+    defer prims.deinit(gpa);
+    var sprites: std.ArrayListUnmanaged(primitives.MonochromeSprite) = .empty;
+    var colors: std.ArrayListUnmanaged(primitives.PolychromeSprite) = .empty;
+    var b: RenderBuilder = .{
+        .prims = &prims,
+        .sprites = &sprites,
+        .color_sprites = &colors,
+        .color_atlas = undefined, // no text is shaped or drawn
+        .text_system = undefined,
+        .allocator = gpa,
+        .scale_factor = 2,
+    };
+    var pc: custom_paint.PaintContext = undefined;
+    pc.allocator = gpa;
+    pc.hitboxes = .empty;
+    defer pc.hitboxes.deinit(gpa);
+    pc.hit_clip = null;
+    pc.mouse_inside = false;
+    pc.hover_suppressed = false;
+    pc.block_hover = false;
+    const theme = types.Theme.default_light();
+    var state: SidebarState = .{ .selected_id = "a" };
+    const items: [20]SidebarEntry = @splat(.{ .kind = .item, .id = "a", .label = "" });
+    const row: f32 = (SidebarOptions{ .items = &items, .theme = &theme }).row_height;
+    _ = try render(&b, 0, 40, 200, 100, &state, .{
+        .items = &items,
+        .theme = &theme,
+        .paint = &pc,
+        .scroll_y = row * 2.5,
+    });
+    try std.testing.expect(pc.hitboxes.items.len > 0);
+    for (pc.hitboxes.items) |h| try std.testing.expect(h.y >= 40 and h.y + h.h <= 140);
+    var crossing: usize = 0;
+    for (prims.items) |p| {
+        const top = p.quad.bounds[1];
+        if (top >= 40) continue;
+        crossing += 1;
+        try std.testing.expect(p.quad.clip_bounds[1] >= 40);
+    }
+    try std.testing.expect(crossing > 0);
+    try std.testing.expectEqual(null, pc.hit_clip);
 }

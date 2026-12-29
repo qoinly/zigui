@@ -293,14 +293,19 @@ pub fn render(
     const spr0 = b.sprites.items.len;
     const color0 = b.color_sprites.items.len;
     const prim0 = b.prims.items.len;
-    for (opts.tabs, 0..) |tab, i| {
-        const tx = x + @as(f32, @floatFromInt(i)) * tab_w - scroll;
-        if (tx + tab_w <= x or tx >= x + band) continue; // fully scrolled out
-        std.debug.assert(state.slot_len < state.slots.len);
-        state.slots[state.slot_len] = .{ .x = tx, .w = tab_w };
-        state.slot_len += 1;
-        const is_src = opts.on_move != null and state.drag_active and i == state.drag_idx;
-        try render_tab(b, state, &opts, tab, i, tx, y, tab_w, h, is_src);
+    const area: [4]f32 = .{ x, y, band, h };
+    {
+        const outer = if (opts.paint) |p| p.push_hit_clip(area) else null;
+        defer if (opts.paint) |p| p.pop_hit_clip(outer);
+        for (opts.tabs, 0..) |tab, i| {
+            const tx = x + @as(f32, @floatFromInt(i)) * tab_w - scroll;
+            if (tx + tab_w <= x or tx >= x + band) continue; // fully scrolled out
+            std.debug.assert(state.slot_len < state.slots.len);
+            state.slots[state.slot_len] = .{ .x = tx, .w = tab_w };
+            state.slot_len += 1;
+            const is_src = opts.on_move != null and state.drag_active and i == state.drag_idx;
+            try render_tab(b, state, &opts, tab, i, tx, y, tab_w, h, is_src);
+        }
     }
 
     if (opts.on_move != null and state.drag_active) {
@@ -311,7 +316,6 @@ pub fn render(
     // Clip tab glyphs and quads to the band so a scrolled-out tab can't bleed
     // past the strip edges. Intersect so a per-tab title clip survives.
     // Track/base quads and the + button sit before prim0/spr0 so they stay crisp.
-    const area: [4]f32 = .{ x, y, band, h };
     inline for (.{ b.sprites.items[spr0..], b.color_sprites.items[color0..] }) |run| {
         for (run) |*sp| sp.clip_bounds = tr.clip_intersect(sp.clip_bounds, area);
     }
@@ -680,4 +684,42 @@ test "a drawn tab is read back with its index, its span and where its close butt
     try std.testing.expectEqual(@as(f32, 100 + 180 - PAD_X - CLOSE_SZ), sh.close_x);
     try std.testing.expectEqual(@as(usize, 3), st.close_shims[0].index); // made whole for a dirty tab
     try std.testing.expect(shown_at(&st, 1) == null);
+}
+
+test "a tab scrolled out of the strip takes no press past its edges" {
+    const gpa = std.testing.allocator;
+    var prims: std.ArrayListUnmanaged(primitives.Primitive) = .empty;
+    defer prims.deinit(gpa);
+    var sprites: std.ArrayListUnmanaged(primitives.MonochromeSprite) = .empty;
+    var colors: std.ArrayListUnmanaged(primitives.PolychromeSprite) = .empty;
+    var b: RenderBuilder = .{
+        .prims = &prims,
+        .sprites = &sprites,
+        .color_sprites = &colors,
+        .color_atlas = undefined, // no text is shaped or drawn
+        .text_system = undefined,
+        .allocator = gpa,
+        .scale_factor = 2,
+    };
+    var pc: custom_paint.PaintContext = undefined;
+    pc.allocator = gpa;
+    pc.hitboxes = .empty;
+    defer pc.hitboxes.deinit(gpa);
+    pc.hit_clip = null;
+    pc.mouse_inside = false;
+    pc.hover_suppressed = false;
+    pc.block_hover = false;
+    const theme = Theme.default_light();
+    var state: TabBarState = .{};
+    const tabs: [8]TabItem = @splat(.{ .id = "a", .title = "", .dirty = true });
+    _ = try render(&b, 100, 0, 300, &state, .{
+        .tabs = &tabs,
+        .theme = &theme,
+        .paint = &pc,
+        .active = 7,
+        .scroll_x = 50,
+    });
+    try std.testing.expectEqual(3, pc.hitboxes.items.len);
+    for (pc.hitboxes.items) |h| try std.testing.expect(h.x >= 100 and h.x + h.w <= 400);
+    try std.testing.expectEqual(null, pc.hit_clip);
 }
