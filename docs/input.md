@@ -102,9 +102,21 @@ left_option right_option  left_command right_command  caps_lock
 Outside a grab, read app-level key presses with the cursor free:
 
 ```zig
+if (zigui.shortcut(.{ .ch = 's', .mods = .{ .cmd = true } })) save(app);
+if (zigui.shortcut(.{ .code = .escape })) close_panel(app);
+```
+
+`shortcut(chord)` is true in the frame the chord was pressed. The modifiers must match
+exactly, and a letter counts in either case. Ask in every frame the shortcut is on: in a web
+page, the browser is kept from acting on the chords asked for in the last frame (Ctrl+P
+prints otherwise). Some never reach a web app: paste (V), reload (R), the address bar (L),
+zoom (`+` `-` `=` `0`), the developer tools (Ctrl+Shift+I, J, C and U) and switching tabs.
+
+`key_presses()` gives every key instead:
+
+```zig
 for (zigui.key_presses()) |k| {
-    if (k.mods.cmd and k.code == .char and k.ch == 's') save(app);
-    if (k.code == .escape) close_panel(app);
+    if (k.code == .char and k.mods.cmd) run_command(app, k.ch);
 }
 ```
 

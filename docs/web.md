@@ -1,0 +1,151 @@
+# Web
+
+A zigui app runs in a browser through the same node-tree API as on the desktop. It is
+compiled to WebAssembly and draws with WebGPU into a canvas inside an element of your page.
+This is meant for a gallery, a demo or a playground next to other content; for a product, the
+native backends do more.
+
+It needs a browser with WebGPU, and a page served over HTTPS or from `localhost`: browsers
+offer WebGPU nowhere else. There is no fallback yet.
+
+## Building
+
+`examples/web-app` is a complete app. `zig build` there writes four files to `zig-out/web`:
+
+| File | What it is |
+|---|---|
+| `app.wasm` | the app |
+| `zigui.js` | the glue between the app and the browser (`src/platform/web/host.js`) |
+| `app.js` | your script, which loads the app |
+| `index.html` | your page |
+
+```sh
+cd examples/web-app
+zig build -Doptimize=small
+python3 -m http.server -d zig-out/web
+```
+
+Any static server will do, as long as it sends `.wasm` files as `application/wasm`. A page
+with a Content Security Policy needs `'wasm-unsafe-eval'` in its `script-src`.
+
+The target is `wasm32-freestanding`, with `exe.entry = .disabled` and `exe.rdynamic = true` so
+that the page can call what the app exports:
+
+```zig
+export fn start() bool {
+    const app = zigui.App.init(.{ .title = "zigui", .size = .{ 800, 600 } }) catch return false;
+    app.run(&state, .{ .body = body }) catch return false;
+    return true;
+}
+```
+
+`app.run` returns at once on the web, so the state must outlive `start`: keep it in a
+file-level variable. Set `std_options.logFn` as well, because the default writes to stderr,
+which a page does not have.
+
+## Loading
+
+```js
+import { load } from "./zigui.js";
+
+const { app, unload } = await load(document.querySelector("#app"), "app.wasm");
+app.start();
+```
+
+`load(element, url, options)` resolves to the app's exports and to `unload`, which gives back
+the element and the GPU. Stop the app first (export a function that calls `app.deinit()`) and
+call nothing of it afterwards. It rejects when the browser has no WebGPU. An element holds one
+app; a page can hold several.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `lost` | none | called with a reason when the GPU goes away; the page can then load again |
+| `autofocus` | `true` | an app that shows a focused field takes the keyboard, if nothing else on the page has it. `false` waits for a press |
+
+The element is empty until the app has loaded, which a phone's connection makes a wait to
+notice. Build with `-Doptimize=small`, serve the files compressed, and have the page's head ask
+for them, or each is only found once the one before it has come:
+
+```html
+<link rel="modulepreload" href="zigui.js">
+<link rel="preload" href="app.wasm" as="fetch" type="application/wasm" crossorigin>
+```
+
+Let the browser keep the files for a while (`Cache-Control: max-age=600`): with `no-cache`,
+Safari asks for `app.wasm` a second time.
+
+Do not stop or unload the app from a `focusout` or `blur` handler: it may be in the middle of
+a frame.
+
+## Size
+
+The page sets the size of the element, and the app follows it. The element needs a height:
+
+```css
+#app { height: 480px; }
+```
+
+`height: 100%` works when every element around it has a height too. A `min-height` alone does
+not: the canvas inside then has no height, nothing is drawn, and the console says so.
+
+## Keyboard
+
+While the app has the keyboard, it gets the keys, Tab included. Escape and then Tab within two
+seconds leaves the app for the next thing on the page. A screen reader tells this when it
+reaches the app; it takes the app's name from the element's `aria-label` or `aria-labelledby`,
+or else from the page's title.
+
+The browser keeps its own shortcuts, except the ones an editor uses and the ones the app asks
+for with [`zigui.shortcut`](input.md#keyboard-shortcuts). On Windows and Linux, Alt with a
+character and Alt+Left/Right are always the browser's.
+
+Text comes through the browser, so input methods and soft keyboards work. While a phone's
+keyboard covers the app, `zigui.keyboard_inset()` tells how much of it, and a scroll keeps the
+focused field above it, as on Android and iOS. While the page is zoomed in, it stays as it was.
+On a Mac, the keys that move the caret follow the Linux rules.
+
+## Mouse wheel
+
+The wheel scrolls what is under the pointer in the app. Where nothing can scroll that way, it
+scrolls the page. One turn of the wheel stays with whichever it started on.
+
+`zigui.scroll` and the kit take care of this. Code of your own that reads `wheel_dx` or
+`wheel_dy` from a `PaintContext` must call `note_wheel` on it in every frame, or the page gets
+the wheel instead:
+
+```zig
+pc.note_wheel(.{ x, y, w, h }, 1, offset, max_offset);
+```
+
+The number is what the wheel moves: 0 across, 1 down, and 2 where a wheel that turns down moves
+something across. Move that by `pc.wheel_across()`, which leaves out a finger that goes down. A
+finger's scroll comes as a wheel too, so ask `pc.pointer_over(x, y, w, h)` whether it is meant
+for your code, and not `is_hovered`, which is false while a finger scrolls.
+
+## Touch
+
+A finger that sets off up or down scrolls what is under it in the app, or takes the control it
+landed on, such as a slider. Where nothing in the app moves that way, it scrolls the page, and
+the app's touch is cancelled. Drags to the side are always the app's, and two fingers zoom the
+page. A carousel keeps every drag that starts on it, so leave the page some room beside one.
+
+At the top of a page, pulling down can reload it. An app that fills the window turns that off
+in the page's style:
+
+```css
+body { overscroll-behavior: none; }
+```
+
+## Clipboard
+
+Ctrl+C, Ctrl+X and Ctrl+V work as on the desktop. A pasted text is cut at 4096 bytes. A
+button that pastes can only see what was last copied or pasted inside the app, because a
+browser lets a page read the clipboard only with a paste.
+
+## What is missing
+
+- Icons from the `.native` source, which draw nothing; the `.bundled` ones do.
+- Video frames, file dialogs, file drops, further windows and the `napi` surface.
+- Kerning, ligatures and joined scripts such as Arabic: the browser gives no glyph positions.
+- The interface to a screen reader: it hears the name of the app and the text being typed.
+- Images wider or higher than 8192 pixels.

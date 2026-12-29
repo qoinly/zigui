@@ -1873,6 +1873,7 @@ fn draw_scroll(
         };
         st.y = std.math.clamp(st.y, 0, eff_max_y);
     }
+    if (pc) |p| p.note_wheel(view, 1, st.y, eff_max_y);
     // Keyboard-aware scroll: when a text field is focused and the soft keyboard would cover
     // it (its bottom is below the keyboard line), nudge this scroll so the field sits just
     // above the keyboard - once per focus, so it never fights the user's own scrolling. The
@@ -1978,6 +1979,7 @@ fn draw_hscroll(
         std.debug.assert(st.x <= max_x);
     }
     if (pc) |p| p.note_hscroll(.{ view[0], view[1], vw, view[3] });
+    if (pc) |p| p.note_wheel(view, 0, st.x, max_x);
 
     const prim0 = b.prims.items.len;
     const spr0 = b.sprites.items.len;

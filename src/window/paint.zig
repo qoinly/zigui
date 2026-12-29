@@ -1160,9 +1160,12 @@ pub const PaintContext = struct {
     // whose edits come back through the key queue (android ime, ios key_input). [x, y, w, h] is
     // the caret, kept above the keyboard like a focused field. No-op on desktops.
     pub fn show_text_delta(self: *PaintContext, x: f32, y: f32, w: f32, h: f32) void {
-        if (comptime !builtin.abi.isAndroid() and builtin.os.tag != .ios) return;
-        if (!custom_shell.show_text_delta()) return;
-        self.text_field_active = true;
+        if (comptime !has_touch) return;
+        // A browser's keyboard follows place_text_caret.
+        if (comptime !web.is_web) {
+            if (!custom_shell.show_text_delta()) return;
+            self.text_field_active = true;
+        }
         if (self.focused_field_id != DELTA_FIELD_ID) self.focused_field_t = self.now_s;
         // Grown since the last frame: a scroll reads this rect a frame late, so draw once more.
         if (self.focused_field_rect) |r| if (self.focused_field_id == DELTA_FIELD_ID and h > r[3]) self.request_redraw_after(0);
@@ -1540,6 +1543,16 @@ pub const PaintContext = struct {
         self.hscroll_n += 1;
     }
 
+    // Tells the page around a web app where the wheel still moves something: it scrolls the page
+    // elsewhere, and does not reach the app. Whatever reads wheel_dx (axis 0) or wheel_dy (axis 1,
+    // or 2 where that moves it across) calls this every frame, with its offset and the largest one.
+    pub fn note_wheel(self: *const PaintContext, view: [4]f32, axis: u2, pos: f32, max: f32) void {
+        if (comptime !web.is_web) return;
+        if (self.block_hover) return;
+        const seen = if (self.hit_clip) |c| (seen_part(view, c) orelse return) else view;
+        web.rooms.add(seen, axis, pos, max);
+    }
+
     // A yielding control keeps the touch once it moves across or the first YIELD_S has
     // passed; before that, a touch that leaves the slop more down than across is a scroll
     // after all: the control undoes and lets go.
@@ -1663,6 +1676,10 @@ pub const PaintContext = struct {
         self.color_sprites.clearRetainingCapacity();
         self.hitboxes.clearRetainingCapacity();
         self.hscroll_n = 0;
+        if (comptime web.is_web) {
+            web.rooms.clear();
+            web.keyboard.forget_chords();
+        }
         self.hit_clip = null;
 
         const band = titlebar_band(self.handle.titlebar, self.handle.is_fullscreen(), pane_w);
@@ -2281,6 +2298,11 @@ fn mouse_drag_thunk(ctx: *anyopaque, x: f32, y: f32) void {
     paint.on_mouse_dragged(x, y);
 }
 
+fn touch_held_thunk(ctx: *anyopaque) bool {
+    const paint: *PaintContext = @ptrCast(@alignCast(ctx));
+    return paint.drag_cb != null and !paint.drag_yields;
+}
+
 fn touch_sample_thunk(
     ctx: *anyopaque,
     phase: custom_shell.TouchPhase,
@@ -2409,6 +2431,7 @@ pub fn start_paint_loop(
     custom_shell.register_raw_dispatch(.{ .on_event = raw_event_thunk, .ctx = @ptrCast(paint) });
     custom_shell.register_touch_move(touch_move_thunk, @ptrCast(paint));
     custom_shell.register_touch_sample(touch_sample_thunk, @ptrCast(paint));
+    if (comptime web.is_web) web.shell.register_touch_held(touch_held_thunk, @ptrCast(paint));
     custom_shell.register_back(back_thunk, @ptrCast(paint));
     custom_shell.register_back_gesture(back_gesture_thunk, @ptrCast(paint));
     custom_shell.bind_surface_ctx(paint.handle, @ptrCast(paint));

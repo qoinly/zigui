@@ -4,6 +4,7 @@ const types = @import("../../window/types.zig");
 const geometry = @import("../../geometry.zig");
 const host = @import("host.zig");
 const keyboard = @import("keyboard.zig");
+const rooms = @import("rooms.zig");
 const field = @import("../linux/field.zig");
 const shell = @import("../../custom_shell.zig");
 
@@ -38,6 +39,7 @@ var g_shift_down = false;
 var g_touching = false;
 var g_touch_move: ?struct { cb: shell.TouchMoveFn, ctx: *anyopaque } = null;
 var g_touch_sample: ?struct { cb: shell.TouchSampleFn, ctx: *anyopaque } = null;
+var g_touch_held: ?struct { cb: *const fn (ctx: *anyopaque) bool, ctx: *anyopaque } = null;
 var g_cursor: CursorKind = .default;
 
 export fn zigui_resize(width: f32, height: f32, scale: f32) void {
@@ -114,6 +116,16 @@ fn sample(phase: shell.TouchPhase, t: f64, x: f32, y: f32) void {
     s.cb(s.ctx, phase, t, x, y);
 }
 
+// Whether a control under the finger took it, such as a slider or a selection.
+export fn zigui_holds_touch() bool {
+    const held = g_touch_held orelse return false;
+    return g_touching and held.cb(held.ctx);
+}
+
+pub fn register_touch_held(cb: *const fn (ctx: *anyopaque) bool, ctx: *anyopaque) void {
+    g_touch_held = .{ .cb = cb, .ctx = ctx };
+}
+
 pub fn touching() bool {
     return g_touching;
 }
@@ -130,6 +142,14 @@ export fn zigui_pointer_leave() void {
     const mouse = g_mouse orelse return;
     release_left(mouse);
     mouse.on_exit(mouse.ctx);
+}
+
+export fn zigui_can_scroll(is_down: bool, x: f32, y: f32, delta: f32) bool {
+    return rooms.has(.wheel, @intFromBool(is_down), x, y, delta);
+}
+
+export fn zigui_finger_scrolls(x: f32, y: f32, delta: f32) bool {
+    return rooms.has(.finger, 1, x, y, delta);
 }
 
 export fn zigui_wheel(dx: f32, dy: f32) void {
@@ -194,6 +214,7 @@ pub const CustomShellHandle = struct {
         g_touching = false;
         g_touch_move = null;
         g_touch_sample = null;
+        g_touch_held = null;
         g_cursor = .default;
     }
 };
@@ -240,6 +261,7 @@ pub fn apply_cursor(kind: CursorKind) void {
 pub const dev_inject_key = keyboard.send;
 pub const place_text_caret = keyboard.place_caret;
 pub const pasteboard_write_string = keyboard.write_clipboard;
+pub const keyboard_inset = keyboard.inset;
 pub const pasteboard_read_into = keyboard.read_clipboard;
 pub const text_field_value = field.value;
 pub const text_field_caret = field.caret;

@@ -3,6 +3,7 @@ const shell_types = @import("../linux/shell_types.zig");
 const field = @import("../linux/field.zig");
 const field_hint = @import("../../field_hint.zig");
 const host = @import("host.zig");
+const shell = @import("../../custom_shell.zig");
 
 const KeyCode = shell_types.KeyCode;
 const KeyEvent = shell_types.KeyEvent;
@@ -11,6 +12,7 @@ const RedrawFn = shell_types.RedrawFn;
 
 // A multi-line editor has no id of its own.
 const EDITOR_ID: u32 = std.math.maxInt(u32);
+const CHORDS_MAX: usize = 64;
 
 // There is one window, so its field needs no more than some address to be known by.
 var g_window: u8 = 0;
@@ -24,6 +26,9 @@ var g_mode: host.EditorMode = .text;
 var g_secure = false;
 var g_caret: ?[4]f32 = null;
 var g_was_editing = false;
+var g_inset: f32 = 0;
+var g_chords: [CHORDS_MAX]KeyEvent = undefined;
+var g_chords_len: usize = 0;
 
 pub fn connect(dispatch: shell_types.MouseDispatch) void {
     std.debug.assert(g_dispatch == null);
@@ -40,6 +45,7 @@ pub fn disconnect() void {
     g_is_first = true;
     g_caret = null;
     g_was_editing = false;
+    g_inset = 0;
 }
 
 pub fn set_redraw(redraw: RedrawFn, ctx: *anyopaque) void {
@@ -60,6 +66,17 @@ pub fn focused() bool {
     return g_focused;
 }
 
+pub fn inset() f32 {
+    return g_inset;
+}
+
+// How much of the canvas the soft keyboard covers from below, in points.
+export fn zigui_keyboard(covered: f32) void {
+    if (!std.math.isFinite(covered) or covered < 0 or covered == g_inset) return;
+    g_inset = covered;
+    request_redraw();
+}
+
 export fn zigui_focus(on: bool) void {
     if (g_dispatch == null or on == g_focused) return;
     g_focused = on;
@@ -68,13 +85,38 @@ export fn zigui_focus(on: bool) void {
 
 // `code` is a KeyCode, and `mods` has a bit for each of KeyMods.
 export fn zigui_key(code: u32, char: u32, mods: u32) void {
-    if (code > @backingInt(KeyCode.page_down) or mods > 0xF) return;
-    if (code == @backingInt(KeyCode.char) and !is_text(char)) return;
-    send(.{
+    send(event_of(code, char, mods) orelse return);
+}
+
+fn event_of(code: u32, char: u32, mods: u32) ?KeyEvent {
+    if (code > @backingInt(KeyCode.page_down) or mods > 0xF) return null;
+    if (code == @backingInt(KeyCode.char) and !is_text(char)) return null;
+    return .{
         .code = @fromBackingInt(@intCast(code)),
         .ch = if (code == @backingInt(KeyCode.char)) @intCast(char) else 0,
         .mods = @bitCast(@as(u4, @intCast(mods))),
-    });
+    };
+}
+
+pub fn forget_chords() void {
+    g_chords_len = 0;
+}
+
+// Past the last one there is room for, the browser acts on a chord as well as the app.
+pub fn keep_chord(chord: KeyEvent) void {
+    std.debug.assert(g_chords_len <= CHORDS_MAX);
+    if (g_chords_len == CHORDS_MAX or is_kept(chord)) return;
+    g_chords[g_chords_len] = chord;
+    g_chords_len += 1;
+}
+
+export fn zigui_keeps_chord(char: u32, mods: u32) bool {
+    return is_kept(event_of(@backingInt(KeyCode.char), char, mods) orelse return false);
+}
+
+fn is_kept(pressed: KeyEvent) bool {
+    for (g_chords[0..g_chords_len]) |chord| if (shell.is_chord(pressed, chord)) return true;
+    return false;
 }
 
 fn is_text(char: u32) bool {

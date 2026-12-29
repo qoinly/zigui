@@ -26,14 +26,24 @@ const INPUT_MODES = ["none", "text", "url", "decimal"];
 const BROWSER_CHORDS = "vrl+-=0";
 const BROWSER_SHIFT_CHORDS = "ijcu";
 const IS_APPLE = /Mac|iP/.test(navigator.platform);
+// What an editor does with a chord; the text element behind the app would do it to itself.
+const EDITOR_CHORDS = "acxyz";
 // Some soft keyboards tell of no deletion while there is nothing to delete.
 const FILLER = " ";
 // The app holds 32 keys between frames, and other keys are lost.
 const KEYS_PER_FRAME = 16;
 // In the order of the app's Phase.
 const TOUCH_PHASES = ["pointerdown", "pointermove", "pointerup", "pointercancel"];
-// A finger that moved further than this, in CSS pixels, was dragging.
-const TAP_SLOP = 10;
+// In CSS pixels, more than the bars that a phone's browser hides while the page scrolls.
+const KEYBOARD_MIN = 150;
+const ZOOMED_IN = 1.05;
+// Escape also closes things in the app, and a Tab long after that is for the app.
+const ESCAPE_MS = 2000;
+const WAY_OUT = "To leave, press Escape and then Tab.";
+// A finger that moved further than this across or down, in points, is dragging, as in the app.
+const TAP_SLOP = 8;
+// Less than this does not tell yet which way a finger or a touchpad scrolls.
+const SCROLL_SLOP = 3;
 // A finger that stayed this long before it moved is selecting, not scrolling.
 const HOLD_MS = 450;
 // The smallest instance buffer, in bytes.
@@ -44,6 +54,8 @@ const NO_HEIGHT = "zigui: this element has no height, so its app is not drawn. "
   + "Give it a height; a min-height alone does not do.";
 // What a browser scrolls for a wheel that counts in lines.
 const LINE_POINTS = 16;
+const WHEEL_PAUSE_MS = 200;
+const WHEEL_FORGET_MS = 1000;
 
 async function openDevice() {
   const adapter = await navigator.gpu?.requestAdapter();
@@ -333,8 +345,9 @@ const elementsInUse = new WeakSet();
 // size: a minimum height, its own or that of the column it grows in, leaves the canvas without a
 // height. Resolves to the app's exports and `unload`, which gives back the element and the GPU:
 // stop the app first, and call nothing of it after. `lost` is called when the GPU goes away by
-// itself; the page can then load again.
-export async function load(element, url, lost) {
+// itself; the page can then load again. Without `autofocus` an app that shows a field waits for a
+// press before it takes the keyboard.
+export async function load(element, url, { lost, autofocus = true } = {}) {
   if (element.localName === "canvas") throw new Error("give the app an element, not a canvas");
   if (elementsInUse.has(element)) throw new Error("this element already has an app");
   elementsInUse.add(element);
@@ -347,7 +360,7 @@ export async function load(element, url, lost) {
   try {
     const compiling = WebAssembly.compileStreaming(fetch(url));
     const [device, module] = await Promise.all([opening, compiling]);
-    return await start(canvas, device, module, release, lost);
+    return await start(canvas, device, module, release, { lost, autofocus });
   } catch (error) {
     opening.then((device) => device.destroy(), () => {});
     release();
@@ -366,7 +379,7 @@ function addCanvas(element) {
   return canvas;
 }
 
-async function start(canvas, device, module, release, lost) {
+async function start(canvas, device, module, release, { lost, autofocus }) {
   let app;
   let loop;
   let memory;
@@ -388,7 +401,7 @@ async function start(canvas, device, module, release, lost) {
     },
     stop_input: () => input?.abort(),
     place_editor: (...place) => editor.place(...place),
-    offer_focus: () => editor.offerFocus(),
+    offer_focus: () => autofocus && editor.offerFocus(),
     ...clipboardImports(bytes, clipboard),
     ...gpuImports(device, canvas, bytes, () => loop.ended() || app.zigui_redraw()),
     ...textImports(bytes),
@@ -437,10 +450,16 @@ function setStyle(element, name, value) {
 }
 
 function createEditor(canvas) {
-  const text = canvas.ownerDocument.createElement("textarea");
+  const page = canvas.ownerDocument;
+  const text = page.createElement("textarea");
   Object.assign(text, { value: FILLER, inputMode: "none", autocomplete: "off", spellcheck: false });
   text.setAttribute("autocapitalize", "off");
   text.setAttribute("autocorrect", "off");
+  const { ariaLabel } = canvas.parentElement;
+  const labels = canvas.parentElement.getAttribute("aria-labelledby");
+  if (labels) text.setAttribute("aria-labelledby", labels);
+  text.ariaLabel = ariaLabel || page.title || "Application";
+  text.setAttribute("aria-description", WAY_OUT);
   // Fixed, so that it takes no room in the page. Under 16px a phone zooms in on it.
   text.style = `all: unset !important; position: fixed !important; left: 0 !important;
     top: 0 !important; width: 1px !important; height: 1px !important; opacity: 0 !important;
@@ -451,7 +470,7 @@ function createEditor(canvas) {
   return text;
 }
 
-function followCaret(canvas, text) {
+function followCaret(canvas, text, onMode) {
   let caret = [0, 0];
 
   // Measured, as an ancestor may be what a fixed element is placed in, and may scale it.
@@ -460,21 +479,63 @@ function followCaret(canvas, text) {
     setStyle(text, "top", "0px");
     const start = text.getBoundingClientRect();
     const box = canvas.getBoundingClientRect();
-    const scale = box.width / canvas.offsetWidth || 1;
-    setStyle(text, "left", `${(box.left - start.left) / scale + caret[0]}px`);
-    setStyle(text, "top", `${(box.top - start.top) / scale + caret[1]}px`);
+    const scale = scaleOf(canvas, box);
+    // A zoom in the page's style also scales what is set here.
+    const zoom = canvas.currentCSSZoom ?? 1;
+    setStyle(text, "left", `${((box.left - start.left) / scale.x + caret[0]) / zoom}px`);
+    setStyle(text, "top", `${((box.top - start.top) / scale.y + caret[1]) / zoom}px`);
   }
 
   function place(x, y, height, mode, secure) {
+    if (text.inputMode !== INPUT_MODES[mode]) onMode();
     text.inputMode = INPUT_MODES[mode];
     setStyle(text, "-webkit-text-security", secure ? "disc" : "none");
     if (mode === 0 || (caret[0] === x && caret[1] === y)) return;
     caret = [x, y];
-    setStyle(text, "height", `${height}px`);
+    setStyle(text, "height", `${height / (canvas.currentCSSZoom ?? 1)}px`);
     moveToCaret();
   }
 
   return { place, moveToCaret };
+}
+
+// A soft keyboard makes the part of the page that shows lower and leaves the page its size.
+function followKeyboard(canvas, text, app, signal) {
+  const tell = () => {
+    if (signal.aborted) return;
+    const isTyping = text.getRootNode().activeElement === text && text.inputMode !== "none";
+    if (!isTyping) return app.zigui_keyboard(0);
+    const { offsetTop, width, height } = visualViewport;
+    const [pageWidth, pageHeight] = pageSize(canvas.ownerDocument);
+    const zoom = pageWidth / width;
+    if (pageHeight - height * zoom <= KEYBOARD_MIN) return app.zigui_keyboard(0);
+    // Zoomed in, less of the page shows, but the keyboard covers no more of the app.
+    if (zoom > ZOOMED_IN) return;
+    const box = canvas.getBoundingClientRect();
+    const covered = Math.min(box.bottom - offsetTop - height, box.height);
+    app.zigui_keyboard(Math.max(covered / scaleOf(canvas, box).y, 0));
+  };
+  for (const type of ["resize", "scroll"]) {
+    visualViewport.addEventListener(type, tell, { signal });
+  }
+  // The scroll of an element that the app is in does not bubble, nor leave a shadow root.
+  const onScroll = { signal, passive: true, capture: true };
+  window.addEventListener("scroll", tell, onScroll);
+  text.addEventListener("focus", (event) => {
+    for (const node of event.composedPath()) {
+      if (node instanceof ShadowRoot) node.addEventListener("scroll", tell, onScroll);
+    }
+    tell();
+  }, { signal });
+  // Later, as a press may take the keyboard away and give it back at once.
+  text.addEventListener("blur", () => queueMicrotask(tell), { signal });
+  return tell;
+}
+
+// What of the page shows in the window without a soft keyboard, less the scroll bars.
+function pageSize({ scrollingElement: view }) {
+  // Without a doctype, a body that scrolls itself leaves none.
+  return view ? [view.clientWidth, view.clientHeight] : [innerWidth, innerHeight];
 }
 
 // The text element shows what is being composed, and the app gets it when that ends.
@@ -515,7 +576,9 @@ function addEditor(canvas, app, clipboard, signal) {
   const on = (type, handler) => text.addEventListener(type, handler, { signal });
   signal.addEventListener("abort", () => text.remove());
 
-  const { place, moveToCaret } = followCaret(canvas, text);
+  const tellKeyboard = followKeyboard(canvas, text, app, signal);
+  // The app hears of it between frames.
+  const { place, moveToCaret } = followCaret(canvas, text, () => queueMicrotask(tellKeyboard));
   const { sendKey, typeText, drawBeforeKeys } = keySender(app);
   const { forgetEscape } = listenKeys(text, app, { sendKey, typeText }, on);
   listenPaste(clipboard, app, sendKey, on);
@@ -577,9 +640,46 @@ function addEditor(canvas, app, clipboard, signal) {
   };
 }
 
+// What a key press is to the app, and whether it is the browser's instead.
+function readKey(event) {
+  const { key, code, altKey, ctrlKey, metaKey, shiftKey } = event;
+  const isAltGraph = event.getModifierState("AltGraph");
+  const isPrimary = IS_APPLE ? metaKey : ctrlKey && !isAltGraph;
+  const isControl = IS_APPLE && ctrlKey;
+  const isAlt = altKey && !isAltGraph;
+  const named = Math.max(KEYS.indexOf(key), 0);
+  const isChar = named === 0;
+  const isText = isChar && (!(isPrimary || isControl) || [...key].length !== 1);
+  const letter = key > "~" && /^Key[A-Z]$/.test(code) ? code[3].toLowerCase() : key;
+  const mods = isPrimary | (shiftKey << 1) | (isAlt << 2) | (isControl << 3);
+
+  const isSideways = /^Arrow(Left|Right)$/.test(key);
+  // Alt opens the browser's menus and goes through its history.
+  const isBrowserAlt = isAlt && !IS_APPLE && !isPrimary && (isChar || isSideways);
+  const isTabSwitch = (ctrlKey && /^(Tab|Page(Up|Down))$/.test(key))
+    || (IS_APPLE && isPrimary && isAlt && isSideways);
+  const isTools = shiftKey || (IS_APPLE && altKey);
+  const kept = isTools ? BROWSER_CHORDS + BROWSER_SHIFT_CHORDS : BROWSER_CHORDS;
+  const isKept = !isText && isChar && isPrimary && kept.includes(letter.toLowerCase());
+  return {
+    named,
+    char: isChar && !isText ? letter.codePointAt(0) : 0,
+    mods,
+    isPrimary,
+    isText,
+    isBrowsers: isBrowserAlt || isTabSwitch || isKept,
+  };
+}
+
+// With Shift only redo is an editor's.
+function isEditorChord({ altKey, shiftKey }, char) {
+  const letter = String.fromCodePoint(char).toLowerCase();
+  return !altKey && (shiftKey ? letter === "z" : EDITOR_CHORDS.includes(letter));
+}
+
 function listenKeys(text, app, { sendKey, typeText }, on) {
-  let hasEscaped = false;
-  // Some browsers also send the letter of a shortcut they have no use for as text.
+  let escapedAt = -Infinity;
+  // Some browsers also act in the text on a shortcut they have no other use for.
   let isMuted = false;
 
   const unmute = () => {
@@ -588,52 +688,43 @@ function listenKeys(text, app, { sendKey, typeText }, on) {
   on("keyup", unmute);
   on("blur", () => {
     unmute();
-    hasEscaped = false;
+    escapedAt = -Infinity;
   });
   on("keydown", (event) => {
-    const { key, altKey, ctrlKey, metaKey, shiftKey } = event;
+    const { key, altKey } = event;
     isMuted = false;
     // 229 is a key that the input method took.
     if (event.isComposing || event.keyCode === 229) {
-      hasEscaped = false;
+      escapedAt = -Infinity;
       return;
     }
     // Tab is the app's, so Escape before it is the way out for who has no mouse.
-    const isLeaving = hasEscaped && key === "Tab";
-    if (key !== "Shift") hasEscaped = key === "Escape";
+    const isLeaving = key === "Tab" && event.timeStamp - escapedAt < ESCAPE_MS;
+    if (key !== "Shift") escapedAt = key === "Escape" ? event.timeStamp : -Infinity;
     if (isLeaving) return;
 
-    const isAltGraph = event.getModifierState("AltGraph");
-    const isPrimary = IS_APPLE ? metaKey : ctrlKey && !isAltGraph;
-    const isControl = IS_APPLE && ctrlKey;
-    const isAlt = altKey && !isAltGraph;
-    const named = KEYS.indexOf(key);
-    // Alt opens the browser's menus and goes through its history.
-    const isBrowserAlt = isAlt && !IS_APPLE && !isPrimary;
-    if (isBrowserAlt && (named < 0 || /^Arrow(Left|Right)$/.test(key))) {
-      isMuted = true;
+    const { named, char, mods, isPrimary, isText, isBrowsers } = readKey(event);
+    if (isBrowsers) {
+      isMuted = altKey;
       return;
     }
-    // Other characters come as text, which an input method may have changed.
-    if (named < 0 && (!(isPrimary || isControl) || [...key].length !== 1)) return;
-    const letter = key > "~" && /^Key[A-Z]$/.test(event.code) ? event.code[3].toLowerCase() : key;
-    const isTools = shiftKey || (IS_APPLE && altKey);
-    const kept = isTools ? BROWSER_CHORDS + BROWSER_SHIFT_CHORDS : BROWSER_CHORDS;
-    if (isPrimary && kept.includes(letter.toLowerCase())) return;
-
-    event.preventDefault();
-    const mods = isPrimary | (shiftKey << 1) | (isAlt << 2) | (isControl << 3);
+    // Text comes as such, as an input method may have changed it.
+    if (isText) return;
+    const isEditing = named > 0 || isEditorChord(event, char);
+    if (isEditing || app.zigui_keeps_chord(char, mods)) event.preventDefault();
+    else isMuted = true;
     // Moves between fields: what came before is for this one, and what follows for the next.
     if (key === "Tab") app.zigui_frame();
-    sendKey(Math.max(named, 0), named < 0 ? letter.codePointAt(0) : 0, mods);
+    sendKey(named, char, mods);
     if (key === "Tab") app.zigui_frame();
     // Safari lets a page write to the clipboard only while it handles the key.
-    if (isPrimary && /^[cx]$/i.test(letter)) app.zigui_frame();
+    if (isPrimary && /^[cx]$/i.test(String.fromCodePoint(char))) app.zigui_frame();
   });
   on("beforeinput", (event) => {
     // Comes whole when the composition ends.
     if (/Composition/.test(event.inputType)) return;
     event.preventDefault();
+    if (isMuted) return;
     const key = {
       insertLineBreak: "Enter",
       insertParagraph: "Enter",
@@ -641,11 +732,11 @@ function listenKeys(text, app, { sendKey, typeText }, on) {
       deleteContentForward: "Delete",
     }[event.inputType];
     if (key) sendKey(KEYS.indexOf(key), 0, 0);
-    if (event.inputType === "insertText" && !isMuted) typeText(event.data ?? "");
+    if (event.inputType === "insertText") typeText(event.data ?? "");
   });
   return {
     forgetEscape: () => {
-      hasEscaped = false;
+      escapedAt = -Infinity;
     },
   };
 }
@@ -711,11 +802,15 @@ function listen(canvas, app, editor, signal) {
     app.zigui_touch(TOUCH_PHASES.indexOf(type), timeStamp / 1000, offsetX, offsetY);
   };
   let start;
-  // A tap or a hold; a finger that drags at once only scrolls.
+  // A tap, or a hold that a control answered: what drags at once or scrolls is neither.
   let isPress = false;
   const follow = ({ clientX, clientY, timeStamp }) => {
-    const moved = Math.hypot(clientX - start.clientX, clientY - start.clientY);
-    if (moved >= TAP_SLOP && timeStamp - start.timeStamp < HOLD_MS) isPress = false;
+    const dx = (clientX - start.x) / start.scale.x;
+    const dy = (clientY - start.y) / start.scale.y;
+    const far = Math.max(Math.abs(dx), Math.abs(dy));
+    if (far <= TAP_SLOP) return;
+    const isHeld = timeStamp - start.at >= HOLD_MS && app.zigui_holds_touch();
+    if (!isHeld) isPress = false;
   };
   const press = ({ pointerId, button, offsetX, offsetY, shiftKey }) => {
     // So that a drag goes on outside the canvas.
@@ -726,8 +821,9 @@ function listen(canvas, app, editor, signal) {
 
   // The app only tells of a change from its first cursor.
   setStyle(canvas, "cursor", CURSORS[0]);
-  // Otherwise the browser takes a finger's drag for a scroll of the page.
-  setStyle(canvas, "touch-action", "pinch-zoom");
+  // The browser may scroll the page up and down, and leaves every other drag to the app.
+  setStyle(canvas, "touch-action", "pan-y pinch-zoom");
+  shareTouch(app, on);
   signal.addEventListener("abort", () => {
     setStyle(canvas, "cursor", "unset");
     setStyle(canvas, "touch-action", "unset");
@@ -740,7 +836,8 @@ function listen(canvas, app, editor, signal) {
       captured = event.pointerId;
       isTouching = true;
       isPress = true;
-      start = event;
+      const scale = scaleOf(canvas, canvas.getBoundingClientRect());
+      start = { x: event.clientX, y: event.clientY, at: event.timeStamp, scale };
       editor.endComposition();
       touch(event);
       return;
@@ -751,8 +848,8 @@ function listen(canvas, app, editor, signal) {
   });
   onPointer("pointermove", (event) => {
     if (isTouching) {
-      follow(event);
       touch(event);
+      follow(event);
       return;
     }
     const { button, buttons } = event;
@@ -785,18 +882,83 @@ function listen(canvas, app, editor, signal) {
   // the page.
   on("mousedown", (event) => event.preventDefault());
 
+  listenWheel(canvas, app, on, (event) => {
+    endLostTouch(event);
+    if (!isCaptured()) move(event, false);
+  });
+}
+
+// A finger that sets off up or down scrolls the page, unless something in the app takes it. The
+// browser has to know by the first moves, and then cancels the pointer that it takes over.
+function shareTouch(app, on) {
+  let start;
+  let isOurs;
+
+  on("touchstart", ({ touches }) => {
+    [start] = touches;
+    isOurs = undefined;
+  });
+  on("touchmove", (event) => {
+    // Two fingers zoom the page.
+    if (event.touches.length > 1 || !event.cancelable) return;
+    if (!start) return;
+    const { clientX, clientY } = event.touches[0];
+    const far = Math.max(Math.abs(clientX - start.clientX), Math.abs(clientY - start.clientY));
+    if (isOurs === undefined && far < SCROLL_SLOP) return;
+    isOurs ??= takesDrag(app, event.target, start, event.touches[0]);
+    if (isOurs) event.preventDefault();
+  });
+}
+
+function takesDrag(app, canvas, start, { clientX, clientY }) {
+  const dx = clientX - start.clientX;
+  const dy = clientY - start.clientY;
+  if (Math.abs(dx) >= Math.abs(dy) || app.zigui_holds_touch()) return true;
+  const box = canvas.getBoundingClientRect();
+  const scale = scaleOf(canvas, box);
+  const x = (start.clientX - box.left) / scale.x;
+  const y = (start.clientY - box.top) / scale.y;
+  // What a finger pulls down shows what is above.
+  return app.zigui_finger_scrolls(x, y, -dy);
+}
+
+// Who a turn of the wheel starts with keeps it: neither a list that comes to its end nor one that
+// the page brings under the pointer changes what it moves.
+function listenWheel(canvas, app, on, beforeWheel) {
+  let lastAt = -Infinity;
+  let isDecided = false;
+  let isOurs = false;
+  let sum = [0, 0];
+
   on("wheel", (event) => {
     // The browser's own zoom, and a pinch on a touchpad.
     if (event.ctrlKey) return;
-    event.preventDefault();
-    endLostTouch(event);
-    if (!isCaptured()) move(event, false);
     const unit = [1, LINE_POINTS, canvas.clientHeight][event.deltaMode];
-    let dx = event.deltaX * unit;
-    let dy = event.deltaY * unit;
+    let step = [event.deltaX * unit, event.deltaY * unit];
     // Not every browser turns a wheel sideways for Shift itself.
-    if (event.shiftKey && dx === 0) [dx, dy] = [dy, 0];
-    app.zigui_wheel(-dx, -dy);
+    if (event.shiftKey && step[0] === 0) step.reverse();
+    const pause = event.timeStamp - lastAt;
+    if (pause > WHEEL_PAUSE_MS) isDecided = false;
+    if (pause > WHEEL_FORGET_MS) sum = [0, 0];
+    lastAt = event.timeStamp;
+    if (!isDecided) {
+      step = sum = [sum[0] + step[0], sum[1] + step[1]];
+      const isDown = Math.abs(sum[1]) >= Math.abs(sum[0]);
+      const canScroll = (down, by) => app.zigui_can_scroll(down, event.offsetX, event.offsetY, by);
+      // The page is already scrolling when an event cannot be cancelled.
+      isOurs = event.cancelable && canScroll(isDown, sum[Number(isDown)]);
+      const isSmall = Math.hypot(...sum) < SCROLL_SLOP;
+      if (event.cancelable && isSmall && (isOurs || canScroll(!isDown, 0))) {
+        event.preventDefault();
+        return;
+      }
+      isDecided = true;
+      sum = [0, 0];
+    }
+    if (!isOurs) return;
+    event.preventDefault();
+    beforeWheel(event);
+    app.zigui_wheel(-step[0], -step[1]);
   });
 }
 
@@ -867,6 +1029,14 @@ function frameLoop(device, canvas, app) {
   observe();
   resize(canvas.clientWidth, canvas.clientHeight);
   return { schedule, end, ended: () => hasEnded };
+}
+
+// How large a point of the app is on the screen, in CSS pixels, where a transform scales it.
+function scaleOf(canvas, box) {
+  const zoom = canvas.currentCSSZoom ?? 1;
+  const x = box.width / (canvas.offsetWidth * zoom) || 1;
+  const y = box.height / (canvas.offsetHeight * zoom) || 1;
+  return { x, y };
 }
 
 // The box in device pixels is exact, but on an emulated screen it is not in that screen's pixels.

@@ -26,6 +26,7 @@ const frame_mod = @import("frame.zig");
 const image_source = @import("image_source.zig");
 const input_mod = @import("input.zig");
 const custom_shell = @import("custom_shell.zig");
+const web = @import("web.zig");
 const renderer = @import("renderer.zig");
 const app_runtime = @import("app_runtime.zig");
 const callbacks = @import("callbacks.zig");
@@ -279,6 +280,16 @@ pub const KeyCode = custom_shell.KeyCode;
 pub const KeyMods = custom_shell.KeyMods;
 pub fn key_presses() []const KeyEvent {
     return frame_ctx.get().paint.keys();
+}
+
+// Whether this chord was pressed this frame; a letter counts in either case. Ask in every frame
+// the shortcut is on: a web app keeps the browser from acting on the chords asked for in the
+// last frame, but for those that stay the browser's (docs/input.md).
+pub fn shortcut(chord: KeyEvent) bool {
+    std.debug.assert((chord.code == .char) == (chord.ch != 0));
+    if (comptime web.is_web) web.keyboard.keep_chord(chord);
+    for (key_presses()) |pressed| if (custom_shell.is_chord(pressed, chord)) return true;
+    return false;
 }
 
 // The special key (Enter / Shift+Enter / Escape) the focused native text field saw this frame
@@ -1762,6 +1773,7 @@ test {
     // The Linux field is plain logic over its own buffer, so its tests run on any host.
     _ = @import("platform/linux/field.zig");
     _ = @import("platform/linux/text_input.zig"); // pure helper, host-testable
+    _ = @import("platform/web/rooms.zig");
     _ = @import("platform/web/text_system.zig");
     _ = @import("frame_stats.zig");
     _ = @import("atlas_pack.zig");

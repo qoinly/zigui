@@ -2475,6 +2475,7 @@ fn apply_scroll(st: *TextAreaState, opts: TextAreaOptions, g: Geom, caret_moved:
         st.coast.active = false; // else its next step takes the caret out of view again
     }
     st.scroll_y = std.math.clamp(st.scroll_y, 0, max_scroll);
+    p.note_wheel(.{ g.x, g.y, g.w, g.h }, 1, st.scroll_y, max_scroll);
 }
 
 // Android and the web: on the release of a drag that moved the text, it coasts on the finger's
@@ -3346,7 +3347,7 @@ pub fn render(
         custom_shell.set_ime_spot(.{ .id = id, .rect = caret_rect, .insert = insert_thunk });
     }
     if (st.focused and !opts.read_only) custom_shell.place_text_caret(caret_rect);
-    if (touch_input and st.focused and !opts.read_only) {
+    if (has_touch and st.focused and !opts.read_only) {
         p.show_text_delta(caret_rect[0], caret_rect[1], caret_rect[2], caret_rect[3]);
     }
 

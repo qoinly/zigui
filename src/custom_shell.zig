@@ -453,9 +453,10 @@ pub fn hide_soft_keyboard() void {
 }
 
 // The soft-keyboard inset in points (0 when hidden / not applicable), for keyboard-aware
-// scrolling and for a dialog with a text field to sit above it. Android and iOS report it.
+// scrolling and for a dialog with a text field to sit above it. Android, iOS and the web report it.
 pub fn keyboard_inset() f32 {
-    if (comptime builtin.abi.isAndroid() or builtin.os.tag == .ios) return impl.keyboard_inset();
+    const has = is_web or builtin.abi.isAndroid() or builtin.os.tag == .ios;
+    if (comptime has) return impl.keyboard_inset();
     return 0;
 }
 
@@ -481,4 +482,24 @@ pub fn caption_slots() CaptionSlots {
 pub fn hovered_caption_button() CaptionButton {
     if (builtin.os.tag == .macos) return .none;
     return impl.hovered_caption_button();
+}
+
+// Whether a key press is this chord. Shift and caps lock turn a letter around, so its case does
+// not count.
+pub fn is_chord(pressed: KeyEvent, chord: KeyEvent) bool {
+    if (pressed.code != chord.code or !std.meta.eql(pressed.mods, chord.mods)) return false;
+    return lower(pressed.ch) == lower(chord.ch);
+}
+
+fn lower(char: u21) u21 {
+    return if (char < 0x80) std.ascii.toLower(@intCast(char)) else char;
+}
+
+test "a chord matches in either case but only with its own modifiers" {
+    const save: KeyEvent = .{ .ch = 's', .mods = .{ .cmd = true } };
+    try std.testing.expect(is_chord(.{ .ch = 'S', .mods = .{ .cmd = true } }, save));
+    try std.testing.expect(!is_chord(.{ .ch = 's' }, save));
+    const save_as: KeyEvent = .{ .ch = 's', .mods = .{ .cmd = true, .shift = true } };
+    try std.testing.expect(!is_chord(save_as, save));
+    try std.testing.expect(!is_chord(.{ .code = .enter, .mods = .{ .cmd = true } }, save));
 }

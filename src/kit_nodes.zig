@@ -1504,6 +1504,8 @@ const SelectOverlaySpec = struct {
         const search_h: f32 = if (o.search) select_kit.SEARCH_H else 0;
         const max = @max(0, select_kit.measure_height(o.groups) - (o.max_height - search_h));
         o.scroll.* = std.math.clamp(o.scroll.* - pc.wheel_dy, 0, max);
+        // Wherever the pointer is.
+        pc.note_wheel(.{ 0, 0, pc.last_pane_w, pc.last_pane_h }, 1, o.scroll.*, max);
 
         const tg = o.trigger.*;
         const query = if (o.search_field) |fld| fld.slice() else "";
@@ -1888,9 +1890,14 @@ const SidebarSpec = struct {
     fn take_scroll(self: *const SidebarSpec, r: BoundsF) void {
         const pc = self.o.paint orelse return;
         std.debug.assert(!std.math.isNan(self.o.scroll.*));
-        if (!pc.pointer_over(r.origin.x, r.origin.y, r.size.width, r.size.height)) return;
-        const max = sidebar_kit.max_scroll(self.opts(), r.size.height);
-        self.o.scroll.* = std.math.clamp(self.o.scroll.* - pc.wheel_dy, 0, max);
+        const view: [4]f32 = .{ r.origin.x, r.origin.y, r.size.width, r.size.height };
+        const is_over = pc.pointer_over(view[0], view[1], view[2], view[3]);
+        // Measuring the items is only worth it for a wheel, or for the page that asks first.
+        if (!is_over and !is_web) return;
+        const max = sidebar_kit.max_scroll(self.opts(), view[3]);
+        const step = if (is_over) pc.wheel_dy else 0;
+        self.o.scroll.* = std.math.clamp(self.o.scroll.* - step, 0, max);
+        pc.note_wheel(view, 1, self.o.scroll.*, max);
     }
     fn measure(b: *RenderBuilder, ctx: *anyopaque) SizeF {
         _ = b;
@@ -2861,6 +2868,10 @@ const TabbarSpec = struct {
         const max = tabbar_kit.max_scroll_x(o, r.size.width);
         self.take_scroll(r, max);
         o.scroll_x = self.o.scroll_x.*;
+        if (self.o.paint) |pc| {
+            const view = .{ r.origin.x, r.origin.y, r.size.width, self.o.height };
+            for ([_]u2{ 0, 2 }) |axis| pc.note_wheel(view, axis, o.scroll_x, max);
+        }
         _ = try tabbar_kit.render(b, r.origin.x, r.origin.y, r.size.width, self.o.state, o);
     }
 };

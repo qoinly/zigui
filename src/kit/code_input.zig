@@ -19,6 +19,7 @@ pub const Theme = types.Theme;
 pub const Quad = primitives.Quad;
 pub const SizeF = @import("../geometry.zig").SizeF;
 
+const is_web = @import("../web.zig").is_web;
 const touch_input = builtin.abi.isAndroid() or builtin.os.tag == .ios;
 
 pub const MAX_LEN = 16;
@@ -236,7 +237,7 @@ pub fn render(b: *RenderBuilder, x: f32, y: f32, w: f32, o: CodeInputOptions) Re
     if (st.focused) {
         custom_shell.place_text_caret(.{ x0, y + (m.h - m.font) / 2, 2, m.font });
     }
-    if (touch_input and st.focused) {
+    if ((touch_input or is_web) and st.focused) {
         p.show_text_delta(x0, y, total, m.h + o.reveal_below);
     }
     return SizeF.init(w, m.h);
