@@ -13,6 +13,7 @@ const wide_char = @import("wide_char.zig");
 const field_key = @import("field_key.zig");
 const field_reach = @import("../../field_reach.zig");
 const win32 = @import("win32.zig");
+const napi_notifications = @import("napi/notifications.zig");
 const napi_time = @import("../../napi/time.zig");
 const loop = @import("loop.zig");
 const dcomp = @import("dcomp.zig");
@@ -330,6 +331,20 @@ fn grab_target_hwnd() ?win32.HWND {
     return g_main_hwnd orelse g_root_hwnd;
 }
 
+// The app's first window, there from start to end.
+pub fn root_hwnd() ?win32.HWND {
+    return g_root_hwnd;
+}
+
+// The icon the app was built with, or the system's plain one.
+pub fn app_icon() ?win32.HICON {
+    const own = win32.LoadIconW(
+        win32.GetModuleHandleW(null),
+        win32.make_int_resource(APP_ICON_ID),
+    );
+    return own orelse win32.LoadIconW(null, win32.make_int_resource(IDI_APPLICATION));
+}
+
 // Owner for native modal dialogs (the file pickers): parented to the shell
 // window they center over it and block its input, like NSOpenPanel runModal.
 pub fn dialog_owner_hwnd() ?win32.HWND {
@@ -473,6 +488,7 @@ pub fn open(opts: types.NativeShellOptions) Error!CustomShellHandle {
 }
 
 const APP_ICON_ID = 1;
+const IDI_APPLICATION = 32512;
 
 fn ensure_window_class(instance: win32.HINSTANCE) Error!void {
     if (g_class_registered) return;
@@ -822,7 +838,7 @@ fn wnd_proc(
         win32.WM_CHAR,
         => if (handle_key_message(hwnd, msg, w)) |r| return r,
         win32.WM_DROPFILES => return handle_drop_files(hwnd, w),
-        else => {},
+        else => napi_notifications.on_message(hwnd, msg),
     }
     return win32.DefWindowProcW(hwnd, msg, w, l);
 }
@@ -1009,6 +1025,7 @@ fn handle_destroy(hwnd: win32.HWND) win32.LRESULT {
     // A window closed in the middle of a drag takes the drag with it: the capture change its
     // teardown sends must not release into a window that is going away.
     if (win32.GetCapture() == hwnd) g_left_held = false;
+    napi_notifications.cleanup(hwnd);
     if (g_main_hwnd == hwnd) g_main_hwnd = g_root_hwnd;
     if (g_root_hwnd == hwnd) {
         // Stop vsync first so WM_QUIT is not starved by paints against a dying HWND.

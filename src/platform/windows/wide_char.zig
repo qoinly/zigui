@@ -153,7 +153,46 @@ pub fn byte_at(text: []const u8, count: usize) usize {
     return i;
 }
 
+// `text` as UTF-16 into `out` with zeros after it, as many whole characters as fit. Bytes that
+// are no text are left out rather than taking the rest with them.
+pub fn from_utf8_z(out: []u16, text: []const u8) void {
+    std.debug.assert(out.len > 0);
+    @memset(out, 0);
+    var len: usize = 0;
+    var i: usize = 0;
+    while (i < text.len) {
+        const cp = first_char(text[i..]) orelse {
+            i += 1;
+            continue;
+        };
+        i += std.unicode.utf8CodepointSequenceLength(cp) catch unreachable; // just decoded
+        if (cp == 0) continue; // it would end the text
+        var pair: [2]u16 = undefined;
+        const wide = units(cp, &pair);
+        if (len + wide.len >= out.len) break;
+        @memcpy(out[len..][0..wide.len], wide);
+        len += wide.len;
+    }
+    std.debug.assert(out[len] == 0);
+}
+
+fn first_char(text: []const u8) ?u21 {
+    const n = std.unicode.utf8ByteSequenceLength(text[0]) catch return null;
+    if (n > text.len) return null;
+    return std.unicode.utf8Decode(text[0..n]) catch null;
+}
+
 const testing = std.testing;
+
+test "from_utf8_z fits whole characters and skips what is no text" {
+    var out: [4]u16 = undefined;
+    from_utf8_z(&out, "a\xff\x00\u{e9}");
+    try std.testing.expectEqualSlices(u16, &.{ 'a', 0xE9, 0, 0 }, &out);
+    from_utf8_z(&out, "ab\u{1f600}"); // no room for its two halves and the zero
+    try std.testing.expectEqualSlices(u16, &.{ 'a', 'b', 0, 0 }, &out);
+    from_utf8_z(&out, "a\u{1f600}\xf0");
+    try std.testing.expectEqualSlices(u16, &.{ 'a', 0xD83D, 0xDE00, 0 }, &out);
+}
 
 test "byte offsets and UTF-16 units agree across plain, accented, CJK and emoji text" {
     const text = "a\u{e9}\u{65e5}\u{1f600}z"; // 1 + 2 + 3 + 4 + 1 bytes; 1 + 1 + 1 + 2 + 1 units

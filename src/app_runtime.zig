@@ -480,7 +480,8 @@ pub const App = struct {
     pub const Options = struct {
         title: []const u8 = "",
         // The app's id on Wayland (xdg_toplevel app_id), for every window it opens: name it as
-        // the app's .desktop file is named, e.g. "app.example.notes", so the dock shows its icon.
+        // the app's .desktop file is named, e.g. "app.example.notes", so the dock shows its icon
+        // and Linux notifications and the unread badge find the app.
         app_id: []const u8 = "zigui",
         size: [2]f32,
         min_size: ?[2]f32 = null,

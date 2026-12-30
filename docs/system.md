@@ -106,7 +106,7 @@ Availability below: **desktop** = macOS / Windows / Linux, **A** = Android,
 runtime permissions) is covered in [docs/android.md](android.md) and
 [docs/ios.md](ios.md); this is the API catalog.
 
-### Feedback & links (A, i)
+### Feedback & links (A, i; notifications on desktop)
 
 | Call | What it does |
 |---|---|
@@ -117,7 +117,8 @@ runtime permissions) is covered in [docs/android.md](android.md) and
 | `napi.links.share_file(name, mime, bytes)` | share `bytes` as a file named `name` through the share sheet (see below) |
 | `napi.links.share_outcome()` | `?ShareOutcome` once the share ends: `.shared`, `.cancelled` (show nothing), `.failed` |
 | `napi.notifications.post(title, body)` | post a system notification |
-| `napi.notifications.toast(text)` | a transient overlay message (no permission) |
+| `napi.notifications.set_badge(count)` | the unread count on the app's icon; 0 clears it (desktop, iOS) |
+| `napi.notifications.toast(text)` | a transient overlay message (no permission; Android, iOS) |
 
 `share_file` hands the file to whatever the user picks in the sheet: mail, messages, Save to
 Files, AirDrop or Nearby Share, another app. The bytes are copied into a file of the app's own
@@ -152,7 +153,22 @@ if (zigui.napi.links.share_outcome()) |out| switch (out) {
   carries `mime`; the provider answers a type query by the extension in `name`. Android tells
   a pick from a dismissed chooser only through the chooser's callback, which can land just
   after the result: a share first reported `.cancelled` may then be reported `.shared`.
-- **Desktop**: not available; a call is a compile error there.
+- **Desktop**: only `notifications.post` and `notifications.set_badge`; any other call in this
+  section is a compile error there.
+- **Android**: `notifications.set_badge` is a compile error, as launchers have no common one.
+
+A long title or body is cut: to 255 characters of body and 63 of title on Windows, and to 1024
+and 256 bytes on macOS and Linux. By platform:
+
+- **macOS**: the app must run from its `.app` bundle, outside `/tmp`, or `post` does nothing.
+  The first `post` asks for permission and is shown once the user allows it.
+- **iOS**: ask for the notification permission first; the badge needs it too.
+- **Windows**: `post` puts the app's icon in the tray, where it stays until the app quits. The
+  badge is drawn over the taskbar button; more than 99 shows as `99+`.
+- **Linux**: both need a session bus. Set `App.Options.app_id` to the name of the app's
+  `.desktop` file: docks and the notification list find the app by it. The badge shows on docks
+  that support it (KDE Plasma, Dash to Dock). Some desktops take the notifications down when the
+  app quits.
 
 `haptics.feedback` takes a meaning, not a duration: `.selection` (a value changed),
 `.light`, `.medium` and `.heavy` (physical actions of that weight), and `.success`,

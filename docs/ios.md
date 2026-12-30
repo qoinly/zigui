@@ -216,7 +216,7 @@ call is never a crash:
 
 | Domain | Reaches |
 |---|---|
-| `napi.notifications` | post a local notification, show a toast |
+| `napi.notifications` | post a local notification, set the badge on the app icon, show a toast |
 | `napi.clipboard` | read / write the clipboard |
 | `napi.haptics` | the feedback generators (selection, impact, notification), vibrate |
 | `napi.device` | battery level, charging, connectivity, app version, a secret kept out of the app switcher and out of recordings (`secure_screen`) |

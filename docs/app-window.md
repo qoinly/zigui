@@ -29,7 +29,8 @@ matched to the `.desktop` file of the same name. Set `app_id` to that file's nam
 `.desktop` (for `app.example.notes.desktop`, `.app_id = "app.example.notes"`), or the dock shows
 a generic icon. Windows opened later with `open_window` carry the same id. On X11 the same id is
 the window's `WM_CLASS` (instance and class), which docks match to the `.desktop` file's name or
-its `StartupWMClass`. macOS, Windows and the phones don't read it.
+its `StartupWMClass`. Notifications and the unread badge on Linux carry it too (see
+[system.md](system.md)). macOS, Windows and the phones don't read it.
 
 On Windows a window shows the icon its exe carries as icon resource `1`: add a resource file
 with `1 ICON "app.ico"` to the exe (`exe.root_module.addWin32ResourceFile`), and Explorer, the

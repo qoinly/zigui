@@ -58,6 +58,15 @@ pub fn post(title: []const u8, body: []const u8) void {
     objc.msg_send(void, c, "addNotificationRequest:withCompletionHandler:", .{ req, no_comp });
 }
 
+pub fn set_badge(count: u32) void {
+    const UIApplication = objc.get_class("UIApplication") orelse return;
+    const app = objc.msg_send(Id, UIApplication, "sharedApplication", .{});
+    std.debug.assert(@intFromPtr(app) != 0);
+    const num: objc.NSInteger = @intCast(count);
+    std.debug.assert(num >= 0);
+    objc.msg_send(void, app, "setApplicationIconBadgeNumber:", .{num});
+}
+
 // Toast: a transient bottom overlay (iOS has no system toast).
 
 extern "c" var _dispatch_main_q: anyopaque;

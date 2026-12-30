@@ -192,6 +192,7 @@ fn link_macos(zigui: *std.Build.Module) void {
     zigui.linkFramework("CoreText", .{});
     zigui.linkFramework("CoreGraphics", .{});
     zigui.linkFramework("IOKit", .{}); // IOPMAssertion (keep-awake)
+    zigui.linkFramework("UserNotifications", .{});
     zigui.link_libc = true;
 }
 

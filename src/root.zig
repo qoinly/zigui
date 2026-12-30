@@ -1714,6 +1714,7 @@ test {
     _ = @import("napi/inbox.zig");
     _ = @import("napi/time.zig");
     _ = @import("napi/share_types.zig");
+    _ = @import("napi/clean_text.zig");
     if (builtin.os.tag != .ios and !builtin.abi.isAndroid()) _ = @import("napi/picker_desktop.zig");
     _ = @import("kit/textarea.zig"); // refAllDecls is non-recursive; pull kit/* tests in explicitly
     _ = @import("kit/qr_code.zig");
@@ -1727,6 +1728,12 @@ test {
     if (builtin.os.tag == .linux and builtin.abi != .android) {
         _ = @import("platform/linux/wayland_shell.zig");
         _ = @import("platform/linux/x11_shell.zig");
+        _ = @import("platform/linux/dbus.zig");
+    }
+    _ = @import("platform/windows/badge_icon.zig");
+    if (!builtin.abi.isAndroid()) {
+        _ = &napi.notifications.post;
+        _ = &napi.notifications.set_badge;
     }
     _ = @import("dev_type.zig");
     _ = @import("platform/windows/wide_char.zig");

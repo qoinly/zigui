@@ -22,6 +22,7 @@ pub const HWND = *opaque {};
 pub const HINSTANCE = *opaque {};
 pub const HMODULE = *opaque {};
 pub const HICON = *opaque {};
+pub const HBITMAP = *opaque {};
 pub const HCURSOR = *opaque {};
 pub const HBRUSH = *opaque {};
 pub const HMENU = *opaque {};

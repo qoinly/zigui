@@ -346,6 +346,7 @@ fn create_protocol_objects(win: *ShellWindow, opts: types.NativeShellOptions) Er
     wl.toplevel_set_title(win.toplevel.?, @ptrCast(&title_buf));
     var id_buf: [types.MAX_APP_ID + 1]u8 = undefined;
     wl.toplevel_set_app_id(win.toplevel.?, app_id_z(opts.app_id, &id_buf));
+    @import("dbus.zig").set_app_id(opts.app_id);
     win.min_w = @intFromFloat(opts.min_width);
     win.min_h = @intFromFloat(opts.min_height);
     wl.toplevel_set_min_size(win.toplevel.?, win.min_w, win.min_h);

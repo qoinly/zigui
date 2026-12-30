@@ -280,6 +280,7 @@ pub fn open(opts: types.NativeShellOptions) Error!CustomShellHandle {
     apply_delete_protocol(win.window);
     apply_owner(win.window);
     apply_class(win.window, opts.app_id);
+    @import("dbus.zig").set_app_id(opts.app_id);
     apply_xdnd_aware(win.window);
     apply_size_hints(
         win.window,
