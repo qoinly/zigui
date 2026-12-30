@@ -573,6 +573,7 @@ pub const PaintContext = struct {
     // body pass while an overlay is up and cleared for the overlay's own pass, so a
     // text field inside the modal still types.
     block_keys: bool = false,
+    warm_pass: bool = false, // what is built now is thrown away (zigui.warm)
     // A focused text input sets this while showing the native editor; the runtime
     // hides the singleton editor on a frame where nobody claims it (blur / nav away).
     text_field_active: bool = false,
@@ -2220,6 +2221,7 @@ fn paint_tick_thunk(p: ?*anyopaque) callconv(.c) void {
     const frame = s.paint_ctx.tick() orelse return;
     s.paint_ctx.cursor = .default; // consumer re-requests it while hovering an edge
     s.user_cb(s.user_ctx, s.paint_ctx, frame) catch return;
+    custom_shell.end_ime_frame(s.paint_ctx.handle);
     // Keys (and a file drop) are consumed mid-build, so a handler in a late-built
     // view (the body) can mutate state an earlier-built view (the overlay) already
     // rendered - e.g. a drop opens the import dialog. One follow-up frame converges.

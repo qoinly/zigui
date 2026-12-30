@@ -253,6 +253,7 @@ pub const TextAreaState = struct {
     // Valid while the window it was last rendered in lives: don't press a state after that.
     paint: ?*custom_paint.PaintContext = null,
     strings_on: bool = false,
+    inserted: bool = false, // text came in between frames: the next one tells on_change
     // What a double or triple press took, so a drag that follows grows by it and keeps it.
     press_span: ?[2]usize = null,
 
@@ -2100,7 +2101,8 @@ fn apply_key(
                 return apply_cmd_char(st, ev.ch, ev.mods, read_only);
             }
             if (ev.mods.cmd or ev.mods.ctrl) return false; // other shortcuts: not text
-            if (read_only or ev.ch == 0) return false;
+            if (read_only or ev.ch < ' ') return false;
+            if (is_mac and ev.ch >= 0xF700 and ev.ch < 0xF800) return false; // AppKit's F1, Help...
             if (code and ev.ch < 128) if (code_type_char(st, @intCast(ev.ch))) |changed| return changed;
             var scratch: [4]u8 = undefined;
             const n = std.unicode.utf8Encode(ev.ch, &scratch) catch return false;
@@ -2247,6 +2249,141 @@ fn drain_keys(st: *TextAreaState, opts: TextAreaOptions) bool {
     }
     if (p.keys().len > 0) st.blink_phase_t0 = st.now_cached; // any key -> solid caret
     return changed;
+}
+
+// Text from the input method (ime.insert), between frames: one edit and one undo step.
+fn insert_thunk(id: usize, text: []const u8) bool {
+    const st: *TextAreaState = @ptrFromInt(id);
+    const p = st.paint orelse return false;
+    std.debug.assert(p.key_len <= p.key_events.len);
+    // Keys typed just before it still wait for a frame: it queues behind them if it fits.
+    if (p.key_len > 0 and text.len <= p.key_events.len - p.key_len) return false;
+    snap_caret(st); // the app may have shortened the text since the last frame
+    if (edit_at_selection(st, text, true)) st.inserted = true;
+    return true;
+}
+
+// Not under a modal, which owns the keyboard: the input method would type into the text below it.
+fn takes_text(st: *const TextAreaState, opts: TextAreaOptions) bool {
+    return st.focused and !opts.read_only and !opts.paint.block_keys;
+}
+
+// The keys and text since the last frame. Whether the buffer changed.
+fn take_typed(st: *TextAreaState, opts: TextAreaOptions) bool {
+    const p = opts.paint;
+    if (p.warm_pass) return false;
+    if (is_mac and !takes_text(st, opts) and !opts.read_only) keep_composed(st, p);
+    const drained = st.focused and !p.block_keys and drain_keys(st, opts);
+    defer st.inserted = false;
+    return drained or st.inserted;
+}
+
+// Text still being composed when the app took the keyboard away stays where it was typed. The
+// composition ends here, or a field focused later in this frame would commit it again.
+fn keep_composed(st: *TextAreaState, p: *custom_paint.PaintContext) void {
+    const text = custom_shell.ime_preedit(@intFromPtr(st));
+    if (text.len == 0) return;
+    if (edit_at_selection(st, text, true)) st.inserted = true;
+    custom_shell.end_composition(p.handle);
+}
+
+test "text from the input method is one edit and one undo step, in order with waiting keys" {
+    const ime = @import("../ime.zig");
+    var backing: [256]u8 = undefined;
+    var paint: custom_paint.PaintContext = undefined;
+    var st: TextAreaState = .{
+        .buf = .{ .bytes = &backing, .len = 0 },
+        .alloc = std.testing.allocator,
+        .paint = &paint,
+    };
+    defer st.deinit();
+    paint.key_len = 0;
+    ime.publish(.{ .id = @intFromPtr(&st), .rect = .{ 0, 0, 1, 16 }, .insert = insert_thunk });
+    _ = ime.end_frame(1, true);
+    defer ime.release(1);
+    const before = st.buf.edit_seq;
+    const kana: [40][3]u8 = @splat("\u{306b}".*);
+    const long: []const u8 = @ptrCast(&kana); // more characters than the key queue holds
+    try std.testing.expect(ime.insert(long));
+    try std.testing.expectEqual(before + 1, st.buf.edit_seq);
+    try std.testing.expectEqualStrings(long, st.buf.slice());
+    try std.testing.expect(st.inserted);
+    try std.testing.expect(undo(&st));
+    try std.testing.expectEqualStrings("", st.buf.slice());
+    try std.testing.expect(!ime.insert("a\x08"));
+    paint.key_len = 1;
+    try std.testing.expect(!ime.insert("ab"));
+    try std.testing.expect(ime.insert(long)); // never cut short
+    paint.key_len = 0;
+    st.buf.delete_range(0, st.buf.len); // the app clears it after a send
+    try std.testing.expect(ime.insert("bc"));
+    try std.testing.expectEqualStrings("bc", st.buf.slice());
+}
+
+test "only a focused area that can be edited, with no modal over it, takes text" {
+    var paint: custom_paint.PaintContext = undefined;
+    paint.block_keys = false;
+    var st: TextAreaState = .{
+        .buf = .{ .bytes = &.{}, .len = 0 },
+        .alloc = std.testing.allocator,
+    };
+    var opts: TextAreaOptions = undefined;
+    opts.paint = &paint;
+    opts.read_only = false;
+    try std.testing.expect(!takes_text(&st, opts));
+    st.focused = true;
+    try std.testing.expect(takes_text(&st, opts));
+    paint.block_keys = true;
+    try std.testing.expect(!takes_text(&st, opts));
+    paint.block_keys = false;
+    opts.read_only = true;
+    try std.testing.expect(!takes_text(&st, opts));
+}
+
+test "function and control keys type nothing into the text" {
+    var backing: [16]u8 = undefined;
+    var st: TextAreaState = .{
+        .buf = .{ .bytes = &backing, .len = 0 },
+        .alloc = std.testing.allocator,
+    };
+    defer st.deinit();
+    const f5: u21 = 0xF708;
+    if (is_mac) try std.testing.expect(!apply_key(&st, .{ .ch = f5 }, false, false, .{}));
+    try std.testing.expect(!apply_key(&st, .{ .ch = 0x10 }, false, false, .{}));
+    try std.testing.expect(apply_key(&st, .{ .ch = 0xF8FF }, false, false, .{})); // Option+Shift+K
+}
+
+test "text still composed when the app moves the focus goes into its own area, once" {
+    if (!is_mac) return error.SkipZigTest;
+    const ime = @import("../ime.zig");
+    const objc = @import("../platform/macos/objc.zig");
+    var backing: [16]u8 = undefined;
+    var st: TextAreaState = .{
+        .buf = .{ .bytes = &backing, .len = 0 },
+        .alloc = std.testing.allocator,
+    };
+    defer st.deinit();
+    const NSView = objc.get_class("NSView") orelse return error.SkipZigTest;
+    var paint: custom_paint.PaintContext = undefined;
+    paint.handle.content_view = objc.msg_send(objc.Id, objc.alloc(NSView), "init", .{});
+    paint.block_keys = false;
+    paint.warm_pass = false;
+    var opts: TextAreaOptions = undefined;
+    opts.paint = &paint;
+    ime.publish(.{ .id = @intFromPtr(&st), .rect = .{ 0, 0, 1, 16 } });
+    _ = ime.end_frame(1, true);
+    defer ime.release(1);
+    ime.set_preedit("\u{c694}");
+    opts.read_only = true;
+    try std.testing.expect(!take_typed(&st, opts));
+    opts.read_only = false;
+    paint.warm_pass = true;
+    try std.testing.expect(!take_typed(&st, opts));
+    paint.warm_pass = false;
+    try std.testing.expect(take_typed(&st, opts));
+    try std.testing.expectEqual(@as(usize, 0), ime.preedit().len);
+    try std.testing.expect(!take_typed(&st, opts));
+    try std.testing.expectEqualStrings("\u{c694}", st.buf.slice());
 }
 
 // While a completion popup is open, the navigation keys drive it, not the caret. Returns true when
@@ -2536,6 +2673,105 @@ fn draw_rows(
     }
 }
 
+fn caret_point(st: *const TextAreaState, g: Geom) [2]f32 {
+    const row = vis_row_of_offset(st, st.caret);
+    const col = vis_col_of(st, row, st.caret) + row_indent_cols(st, row);
+    return .{
+        g.text_x + @as(f32, @floatFromInt(col)) * st.char_w,
+        g.text_y + @as(f32, @floatFromInt(row)) * g.line_h - st.scroll_y,
+    };
+}
+
+// The text an input method is composing, underlined at the caret, with the rest of the row
+// moved over. `rows` is where the rows' glyphs start in the two sprite lists. Returns how far
+// right of the caret's own place the composed text ends.
+fn draw_preedit(
+    b: *RenderBuilder,
+    st: *const TextAreaState,
+    opts: TextAreaOptions,
+    g: Geom,
+    band: [4]f32,
+    rows: [2]usize,
+) RenderError!f32 {
+    if (!takes_text(st, opts)) return 0;
+    const text = custom_shell.ime_preedit(@intFromPtr(st));
+    if (text.len == 0) return 0;
+    const style = mono_style(opts.font_family, opts.font_size, opts.theme.foreground, .normal);
+    const cx, const cy = caret_point(st, g);
+    const w = label.measure(b, text, style).width;
+    const x = preedit_x(cx, w, band);
+    part_row(b.sprites.items[rows[0]..], .{ cy, cy + g.line_h }, cx, x, w);
+    part_row(b.color_sprites.items[rows[1]..], .{ cy, cy + g.line_h }, cx, x, w);
+    const from = .{ b.sprites.items.len, b.color_sprites.items.len };
+    _ = try label.render(b, x, cy, text, style);
+    const drawn = .{ b.sprites.items[from[0]..], b.color_sprites.items[from[1]..] };
+    inline for (drawn) |run| for (run) |*s| {
+        s.clip_bounds = tr.clip_intersect(s.clip_bounds, band);
+    };
+    var line = Quad.init(x, cy + g.line_h - 1, w, 1);
+    _ = line.set_background(opts.theme.foreground).set_clip_bounds(band);
+    try b.append_quad(line);
+    return x + w - cx;
+}
+
+// Composed text starts at the caret, or further left when it would run out of the band.
+fn preedit_x(caret_x: f32, w: f32, band: [4]f32) f32 {
+    std.debug.assert(w >= 0);
+    return @max(band[0], @min(caret_x, band[0] + band[2] - w - CARET_W));
+}
+
+// Makes room for composed text `w` wide at `x` in one row (`row`: its top and bottom): glyphs
+// after the caret move past it, and glyphs it covers are hidden, as a quad can't cover glyphs.
+fn part_row(run: anytype, row: [2]f32, caret_x: f32, x: f32, w: f32) void {
+    std.debug.assert(row[0] < row[1]);
+    std.debug.assert(w >= 0);
+    for (run) |*s| {
+        const mid_x = s.position[0] + s.size[0] / 2;
+        const mid_y = s.position[1] + s.size[1] / 2;
+        if (mid_y < row[0] or mid_y >= row[1]) continue;
+        if (mid_x >= caret_x) {
+            s.position[0] += x + w - caret_x;
+        } else if (mid_x >= x) {
+            s.clip_bounds = .{ 0, 0, 0, 0 };
+        }
+    }
+}
+
+test "composed text moves the rest of its row over and leaves the other rows" {
+    const Sprite = @import("../primitives.zig").MonochromeSprite;
+    const glyph = struct {
+        fn at(x: f32, y: f32) Sprite {
+            return Sprite.init(x, y, 8, 12, 0, 0, 0, 0, Rgba.from_u8(0, 0, 0, 255));
+        }
+    }.at;
+    var run = [_]Sprite{ glyph(10, 22), glyph(20, 22), glyph(30, 22), glyph(20, 42) };
+    const shown = run[0].clip_bounds;
+    part_row(&run, .{ 20, 40 }, 20, 20, 35); // the caret is before the second glyph
+    try std.testing.expectEqual(@as(f32, 10), run[0].position[0]);
+    try std.testing.expectEqual(@as(f32, 55), run[1].position[0]);
+    try std.testing.expectEqual(@as(f32, 65), run[2].position[0]);
+    try std.testing.expectEqual(@as(f32, 20), run[3].position[0]);
+    for (run) |s| try std.testing.expectEqual(shown, s.clip_bounds);
+}
+
+test "composed text at the end of a full row covers what is before it" {
+    const Sprite = @import("../primitives.zig").MonochromeSprite;
+    const band: [4]f32 = .{ 10, 0, 100, 40 };
+    try std.testing.expectEqual(@as(f32, 50), preedit_x(50, 30, band));
+    const x = preedit_x(100, 30, band);
+    try std.testing.expectEqual(110 - 30 - CARET_W, x);
+    try std.testing.expectEqual(@as(f32, 10), preedit_x(100, 300, band));
+    const black = Rgba.from_u8(0, 0, 0, 255);
+    var run = [_]Sprite{
+        Sprite.init(50, 2, 8, 12, 0, 0, 0, 0, black),
+        Sprite.init(90, 2, 8, 12, 0, 0, 0, 0, black),
+    };
+    const shown = run[0].clip_bounds;
+    part_row(&run, .{ 0, 20 }, 100, x, 30);
+    try std.testing.expectEqual(shown, run[0].clip_bounds);
+    try std.testing.expectEqual([4]f32{ 0, 0, 0, 0 }, run[1].clip_bounds);
+}
+
 // A thin bar at the active end (st.caret), shown while focused (incl. during a
 // selection, where it marks the moving end), blinking ~2x/s.
 fn draw_caret(
@@ -2544,14 +2780,12 @@ fn draw_caret(
     opts: TextAreaOptions,
     g: Geom,
     band: [4]f32,
+    composed_w: f32,
 ) RenderError!void {
     if (!(st.focused and caret_visible(st, st.now_cached))) return;
-    const caret_row = vis_row_of_offset(st, st.caret);
-    const ccol = vis_col_of(st, caret_row, st.caret);
-    const cx = g.text_x + @as(f32, @floatFromInt(ccol + row_indent_cols(st, caret_row))) * st.char_w;
-    const cy = g.text_y + @as(f32, @floatFromInt(caret_row)) * g.line_h - st.scroll_y;
+    const cx, const cy = caret_point(st, g);
     if (cy + g.line_h > g.text_y and cy < g.text_y + g.view_h) {
-        var caret = Quad.init(cx, cy, CARET_W, g.line_h);
+        var caret = Quad.init(cx + composed_w, cy, CARET_W, g.line_h);
         _ = caret.set_background(opts.theme.foreground)
             .set_clip_bounds(tr.clip_intersect(.{ -1e9, -1e9, 2e9, 2e9 }, band));
         try b.append_quad(caret);
@@ -2967,7 +3201,7 @@ pub fn render(
     const caret_before = st.caret;
     // Stay focused (caret/selection persist) but stop draining keys while a modal
     // owns the keyboard, else its arrows would also walk this editor's caret.
-    const changed = if (st.focused and !p.block_keys) drain_keys(st, opts) else false;
+    const changed = take_typed(st, opts);
     if (changed) if (opts.on_change) |cb| cb(opts.ctx);
     apply_scroll(st, opts, g, changed or st.caret != caret_before);
 
@@ -2995,9 +3229,11 @@ pub fn render(
     try draw_match_bands(b, st, opts, g, first_row, last_row, band);
     if (opts.line_numbers) try draw_gutter(b, st, opts, g, first_row, last_row);
     const drawn = with_window_spans(st, opts, first_row, last_row);
+    const row_glyphs = .{ b.sprites.items.len, b.color_sprites.items.len };
     try draw_rows(b, st, drawn, g, first_row, last_row, band);
+    const composed_w = try draw_preedit(b, st, opts, g, band, row_glyphs);
     try draw_error_squiggles(b, st, opts, g, first_row, last_row, band);
-    try draw_caret(b, st, opts, g, band);
+    try draw_caret(b, st, opts, g, band, composed_w);
     try draw_error_tooltip(b, st, opts, g, band); // last: overlays the glyphs
     const hit0 = p.hitboxes.items.len;
     try add_body_hitbox(st, opts, g);
@@ -3019,16 +3255,14 @@ pub fn render(
     // an overlay anchor via caret_out (zeroed when unfocused so a stale popup can hide), and on a
     // touch screen the spot the soft keyboard must not cover.
     const caret_rect: [4]f32 = if (st.focused) blk: {
-        const crow = vis_row_of_offset(st, st.caret);
-        const ccol = vis_col_of(st, crow, st.caret);
-        break :blk .{
-            g.text_x + @as(f32, @floatFromInt(ccol)) * st.char_w,
-            g.text_y + @as(f32, @floatFromInt(crow)) * g.line_h - st.scroll_y,
-            CARET_W,
-            g.line_h,
-        };
+        const cx, const cy = caret_point(st, g);
+        break :blk .{ cx, cy, CARET_W, g.line_h };
     } else .{ 0, 0, 0, 0 };
     if (opts.caret_out) |co| co.* = caret_rect;
+    if (takes_text(st, opts)) {
+        const id = @intFromPtr(st);
+        custom_shell.set_ime_spot(.{ .id = id, .rect = caret_rect, .insert = insert_thunk });
+    }
     if (touch_input and st.focused and !opts.read_only) {
         p.show_text_delta(caret_rect[0], caret_rect[1], caret_rect[2], caret_rect[3]);
     }

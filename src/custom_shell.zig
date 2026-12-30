@@ -5,6 +5,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const types = @import("window/types.zig");
+const ime = @import("ime.zig");
 
 // Android is os.tag == .linux but has no desktop shell (NativeActivity owns one
 // fullscreen surface, no CSD, no clipboard/grab); it gets its own arm ahead of
@@ -202,6 +203,35 @@ pub fn set_field_intercept(on: bool) void {
         .linux, .macos, .windows => impl.set_field_intercept(on),
         else => {},
     }
+}
+
+// Where this library draws the text an input method composes. The phones' keyboards and the
+// native fields on macOS and Windows do it themselves.
+const draws_ime = builtin.os.tag == .macos;
+
+pub const ImeSpot = ime.Spot;
+
+// A focused control that takes text calls this on every frame it draws, so the input method
+// knows where to open; a frame without the call turns the input method off. A password field
+// leaves it out.
+pub fn set_ime_spot(spot: ImeSpot) void {
+    if (comptime draws_ime) ime.publish(spot);
+}
+
+// The text being composed in control `id`, not yet in its value.
+pub fn ime_preedit(id: usize) []const u8 {
+    return if (comptime draws_ime) ime.preedit_for(id) else "";
+}
+
+// Ends the composition in this window; the control has put its text in place.
+pub fn end_composition(handle: CustomShellHandle) void {
+    if (comptime builtin.os.tag == .macos) impl.end_composition(handle);
+}
+
+// After every frame that was built, never after a tick that drew nothing.
+pub fn end_ime_frame(handle: CustomShellHandle) void {
+    if (comptime !draws_ime) return;
+    if (!ime.idle()) impl.end_ime_frame(handle);
 }
 
 // Dev tools (dev_type.zig): a key typed into whatever has keyboard focus, through the same path a

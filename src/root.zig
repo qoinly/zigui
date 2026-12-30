@@ -1739,6 +1739,8 @@ test {
     if (builtin.os.tag == .windows or builtin.cpu.arch == .x86_64) {
         _ = @import("platform/windows/text_system.zig");
     }
+    _ = @import("platform/macos/ime_keys.zig"); // pure helper, host-testable
+    _ = @import("ime.zig");
     if (builtin.os.tag == .linux and builtin.abi != .android) {
         _ = @import("platform/linux/wayland_shell.zig");
         _ = @import("platform/linux/x11_shell.zig");

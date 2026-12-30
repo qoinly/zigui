@@ -122,6 +122,13 @@ a focused text field still gets its own typing. (`input_events()` only fills und
 `enter`, `tab`, `escape`, `home`, `end`, `page_up`, `page_down`: logical keys,
 unlike the physical `scancode` on the grab path.
 
+On macOS, typing into a focused text area passes through the input method first. Text from a
+composition or a dead key goes straight into the area and doesn't show up here. Option types its
+own character (Option+B gives U+222B, not `b`), Ctrl+Cmd+Space opens the emoji picker, and a
+held letter repeats, with no accent menu. A chord with Cmd, or with Ctrl outside a composition,
+keeps its plain character. A Cmd key, a press, a menu or a focus change first puts the text
+being composed into the area.
+
 ## File drop
 
 Files dragged from the OS file manager onto the window land here (macOS, Windows,

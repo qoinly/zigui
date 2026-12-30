@@ -364,6 +364,8 @@ fn render_warm(
     pc.semantics.collecting = false;
     pc.block_hover = true;
     pc.block_keys = true;
+    pc.warm_pass = true;
+    defer pc.warm_pass = false;
     pc.wheel_dx = 0;
     pc.wheel_dy = 0;
     const bounds = geometry.BoundsF{ .origin = .{ .x = 0, .y = 0 }, .size = size };

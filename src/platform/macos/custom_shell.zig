@@ -7,6 +7,8 @@ const geometry = @import("../../geometry.zig");
 const display_link = @import("../../display_link.zig");
 const metal = @import("metal.zig");
 const debug = @import("../../debug.zig");
+const ime = @import("../../ime.zig");
+const ime_keys = @import("ime_keys.zig");
 
 const Id = objc.Id;
 const Sel = objc.Sel;
@@ -319,6 +321,7 @@ fn custom_body_mouse_down_imp(self: Id, _: Sel, event: Id) callconv(.c) void {
             return;
         }
     }
+    keep_composed(self);
     d.on_down(view_ctx(self, d.ctx), lx, ly);
 }
 
@@ -332,6 +335,7 @@ fn custom_body_right_mouse_down_imp(self: Id, _: Sel, event: Id) callconv(.c) vo
         "convertPoint:fromView:",
         .{ win_loc, @as(?Id, null) },
     );
+    keep_composed(self);
     d.on_right_down(view_ctx(self, d.ctx), @floatCast(loc.x), @floatCast(loc.y));
 }
 
@@ -383,6 +387,7 @@ fn custom_body_other_mouse_down_imp(self: Id, _: Sel, event: Id) callconv(.c) vo
         "convertPoint:fromView:",
         .{ win_loc, @as(?Id, null) },
     );
+    keep_composed(self);
     d.on_middle_down(view_ctx(self, d.ctx), @floatCast(loc.x), @floatCast(loc.y));
 }
 
@@ -579,7 +584,9 @@ const FK_END: u16 = 0xF72B;
 const FK_PAGE_UP: u16 = 0xF72C;
 const FK_PAGE_DOWN: u16 = 0xF72D;
 const CH_TAB: u16 = 0x09;
+const CH_BACK_TAB: u16 = 0x19; // Tab with Shift held
 const CH_ENTER: u16 = 0x0D;
+const CH_KEYPAD_ENTER: u16 = 0x03;
 const CH_ESCAPE: u16 = 0x1B;
 const CH_BACKSPACE: u16 = 0x7F; // the Backspace key reports DEL, not 0x08
 
@@ -594,8 +601,8 @@ fn key_code_for(ch: u16) KeyCode {
         FK_END => .end,
         FK_PAGE_UP => .page_up,
         FK_PAGE_DOWN => .page_down,
-        CH_TAB => .tab,
-        CH_ENTER => .enter,
+        CH_TAB, CH_BACK_TAB => .tab,
+        CH_ENTER, CH_KEYPAD_ENTER => .enter,
         CH_ESCAPE => .escape,
         CH_BACKSPACE => .backspace,
         else => .char,
@@ -605,24 +612,250 @@ fn key_code_for(ch: u16) KeyCode {
 fn custom_body_key_down_imp(self: Id, _: Sel, event: Id) callconv(.c) void {
     if (g_grabbed) return raw_key(event, true);
     const d = g_mouse_dispatch orelse return;
-    const chars: Id = objc.msg_send(Id, event, "charactersIgnoringModifiers", .{});
-    if (@intFromPtr(chars) == 0) return;
-    const len: NSUInteger = objc.msg_send(NSUInteger, chars, "length", .{});
-    if (len == 0) return;
-    // First BMP unichar only; surrogate pairs and dead-key composition not handled.
-    const ch: u16 = objc.msg_send(u16, chars, "characterAtIndex:", .{@as(NSUInteger, 0)});
+    var ev = key_event_from(event);
+    if (ime.spot_in(@intFromPtr(self)) != null) {
+        if (ev.mods.cmd) keep_composed(self);
+        if (ev.mods.cmd and ev.mods.ctrl and ev.ch == ' ') {
+            return shared_app_send("orderFrontCharacterPalette:");
+        }
+        const composing = ime.preedit().len > 0;
+        const key: ime_keys.Key = .{
+            .types = ev.code == .char,
+            .cmd = ev.mods.cmd,
+            .ctrl = ev.mods.ctrl,
+            .repeat = objc.msg_send(bool, event, "isARepeat", .{}),
+        };
+        if (ime_keys.offered(key, composing)) {
+            const answer = offer_key(self, event, ev.mods);
+            if (!ime_keys.passed_on(answer, composing)) return;
+        } else if (key.types and !ev.mods.cmd and !ev.mods.ctrl) {
+            ev.ch = first_char(objc.msg_send(?Id, event, "characters", .{})); // as the press typed
+        }
+    }
+    if (ev.code == .char and ev.ch == 0) return;
+    d.on_key(view_ctx(self, d.ctx), ev);
+}
+
+// `ch` stays 0 for a key with no character of its own, as a dead key.
+fn key_event_from(event: Id) KeyEvent {
+    std.debug.assert(@intFromPtr(event) != 0);
     const flags: NSUInteger = objc.msg_send(NSUInteger, event, "modifierFlags", .{});
-    const code = key_code_for(ch);
-    d.on_key(view_ctx(self, d.ctx), .{
-        .code = code,
-        .ch = if (code == .char) @as(u21, ch) else 0,
-        .mods = .{
-            .cmd = (flags & MOD_COMMAND) != 0,
-            .shift = (flags & MOD_SHIFT) != 0,
-            .alt = (flags & MOD_OPTION) != 0,
-            .ctrl = (flags & MOD_CONTROL) != 0,
+    var ev: KeyEvent = .{ .mods = .{
+        .cmd = (flags & MOD_COMMAND) != 0,
+        .shift = (flags & MOD_SHIFT) != 0,
+        .alt = (flags & MOD_OPTION) != 0,
+        .ctrl = (flags & MOD_CONTROL) != 0,
+    } };
+    const ch = first_char(objc.msg_send(?Id, event, "charactersIgnoringModifiers", .{}));
+    ev.code = key_code_for(ch);
+    if (ev.code == .char) ev.ch = ch;
+    return ev;
+}
+
+// 0 for no text or half a surrogate pair.
+fn first_char(string: ?Id) u16 {
+    const chars = string orelse return 0;
+    if (objc.msg_send(NSUInteger, chars, "length", .{}) == 0) return 0;
+    const ch: u16 = objc.msg_send(u16, chars, "characterAtIndex:", .{@as(NSUInteger, 0)});
+    return if (std.unicode.utf16IsHighSurrogate(ch)) 0 else ch;
+}
+
+// The key being offered: its modifiers go on the text it brings, and the calls it causes tell
+// what became of it.
+var g_offer_mods: KeyMods = .{};
+var g_offer_answer: ime_keys.Answer = .{};
+
+fn offer_key(self: Id, event: Id, mods: KeyMods) ime_keys.Answer {
+    std.debug.assert(@intFromPtr(self) != 0);
+    const NSArray = objc.get_class("NSArray") orelse return .{};
+    // Cmd and Ctrl stay off: a control would read the text as a shortcut.
+    g_offer_mods = .{ .shift = mods.shift, .alt = mods.alt };
+    defer g_offer_mods = .{};
+    g_offer_answer = .{};
+    const events = objc.msg_send(Id, NSArray, "arrayWithObject:", .{event});
+    objc.msg_send(void, self, "interpretKeyEvents:", .{events});
+    return g_offer_answer;
+}
+
+pub fn end_ime_frame(handle: CustomShellHandle) void {
+    const view = handle.content_view;
+    std.debug.assert(@intFromPtr(view) != 0);
+    // Only when there is some: in a window that is not key it also silences the next keys.
+    const marked = composed_units(view) > 0;
+    const change = ime.end_frame(@intFromPtr(view), handle.is_key());
+    if (marked and change == .switched) discard_marked(view);
+}
+
+// Ends the composition once its text is in the control.
+pub fn end_composition(handle: CustomShellHandle) void {
+    ime.set_preedit("");
+    discard_marked(handle.content_view);
+}
+
+// The input method still holds what it was composing for the last control.
+fn discard_marked(view: Id) void {
+    const context = objc.msg_send(?Id, view, "inputContext", .{}) orelse return;
+    objc.msg_send(void, context, "discardMarkedText", .{});
+}
+
+// Puts the composed text in where it stands, ahead of what would move the caret or the focus, or
+// use the text: Korean has its last syllable marked until the next key.
+fn keep_composed(self: Id) void {
+    if (composed_units(self) == 0) return;
+    text_unmark_imp(self, objc.sel("unmarkText"));
+    discard_marked(self);
+}
+
+// AppKit asks this before it looks at the menu, whose shortcuts never reach keyDown:.
+fn key_equivalent_imp(self: Id, sel: Sel, event: Id) callconv(.c) bool {
+    const flags: NSUInteger = objc.msg_send(NSUInteger, event, "modifierFlags", .{});
+    if (flags & MOD_COMMAND != 0) keep_composed(self);
+    var super = custom_body_super(self);
+    return objc.msg_send_super_sel(bool, &super, sel, .{event});
+}
+
+// NSTextInputClient. The text itself stays the control's: AppKit is told of the composed text
+// alone, with the caret after it.
+fn text_insert_imp(self: Id, _: Sel, string: ?Id, _: NSRange) callconv(.c) void {
+    g_offer_answer.typed = true;
+    if (ime.spot_in(@intFromPtr(self)) == null) return;
+    const text = utf8_of(string);
+    if (!ime.insert(text)) type_keys(self, text);
+    ime.set_preedit("");
+    redraw_view(self);
+}
+
+fn text_set_marked_imp(
+    self: Id,
+    _: Sel,
+    string: ?Id,
+    _: NSRange,
+    _: NSRange,
+) callconv(.c) void {
+    g_offer_answer.typed = true;
+    if (ime.spot_in(@intFromPtr(self)) == null) return;
+    ime.set_preedit(utf8_of(string));
+    redraw_view(self);
+}
+
+// AppKit's word for keeping the composed text as it stands.
+fn text_unmark_imp(self: Id, _: Sel) callconv(.c) void {
+    g_offer_answer.typed = true;
+    if (ime.spot_in(@intFromPtr(self)) == null) return;
+    if (!ime.insert(ime.preedit())) type_keys(self, ime.preedit());
+    ime.set_preedit("");
+    redraw_view(self);
+}
+
+fn type_keys(self: Id, text: []const u8) void {
+    const d = g_mouse_dispatch orelse return;
+    const ctx = view_ctx(self, d.ctx);
+    var rest = text;
+    while (ime.next_key(KeyEvent, &rest)) |key| {
+        var ev = key;
+        ev.mods = g_offer_mods;
+        d.on_key(ctx, ev);
+    }
+}
+
+fn redraw_view(self: Id) void {
+    const cb = g_redraw orelse return;
+    if (g_hit_ctx) |fallback| cb(view_ctx(self, fallback));
+}
+
+// The UTF-8 of an NSString or NSAttributedString, good until the autorelease pool drains.
+// Empty for text with half a surrogate pair.
+fn utf8_of(string: ?Id) []const u8 {
+    const given = string orelse return "";
+    const styled = objc.msg_send(bool, given, "respondsToSelector:", .{objc.sel("string")});
+    const plain = if (styled) objc.msg_send(?Id, given, "string", .{}) orelse return "" else given;
+    const utf8 = objc.msg_send(?[*:0]const u8, plain, "UTF8String", .{}) orelse return "";
+    return std.mem.span(utf8);
+}
+
+fn composed_units(self: Id) NSUInteger {
+    if (ime.spot_in(@intFromPtr(self)) == null) return 0;
+    return NSUTF16.units_of(ime.preedit());
+}
+
+fn text_has_marked_imp(self: Id, _: Sel) callconv(.c) bool {
+    return composed_units(self) > 0;
+}
+
+fn text_marked_range_imp(self: Id, _: Sel) callconv(.c) NSRange {
+    const units = composed_units(self);
+    if (units == 0) return .{ .location = NSNotFound, .length = 0 };
+    return .{ .location = 0, .length = units };
+}
+
+fn text_selected_range_imp(self: Id, _: Sel) callconv(.c) NSRange {
+    return .{ .location = composed_units(self), .length = 0 };
+}
+
+fn text_substring_imp(_: Id, _: Sel, _: NSRange, _: ?*NSRange) callconv(.c) ?Id {
+    return null;
+}
+
+fn text_attributes_imp(_: Id, _: Sel) callconv(.c) ?Id {
+    const NSArray = objc.get_class("NSArray") orelse return null;
+    return objc.msg_send(Id, NSArray, "array", .{});
+}
+
+fn text_first_rect_imp(self: Id, _: Sel, _: NSRange, _: ?*NSRange) callconv(.c) NSRect {
+    const none: NSRect = .{ .origin = .{ .x = 0, .y = 0 }, .size = .{ .width = 0, .height = 0 } };
+    const spot = ime.spot_in(@intFromPtr(self)) orelse return none;
+    const window = objc.msg_send(?Id, self, "window", .{}) orelse return none;
+    const local: NSRect = .{
+        .origin = .{ .x = spot.rect[0], .y = spot.rect[1] },
+        .size = .{ .width = spot.rect[2], .height = spot.rect[3] },
+    };
+    const to: ?Id = null; // the window's own coordinates
+    const in_window = objc.msg_send(NSRect, self, "convertRect:toView:", .{ local, to });
+    return objc.msg_send(NSRect, window, "convertRectToScreen:", .{in_window});
+}
+
+fn text_index_at_imp(_: Id, _: Sel, _: NSPoint) callconv(.c) NSUInteger {
+    return NSNotFound;
+}
+
+fn text_command_imp(_: Id, _: Sel, _: Sel) callconv(.c) void {
+    g_offer_answer.command = true;
+}
+
+fn add_text_client(cls: Class) void {
+    std.debug.assert(@intFromPtr(cls) != 0);
+    const range = "{_NSRange=QQ}";
+    const rect = "{CGRect={CGPoint=dd}{CGSize=dd}}";
+    inline for (.{
+        .{ "insertText:replacementRange:", &text_insert_imp, "v@:@" ++ range },
+        .{
+            "setMarkedText:selectedRange:replacementRange:",
+            &text_set_marked_imp,
+            "v@:@" ++ range ++ range,
         },
-    });
+        .{ "unmarkText", &text_unmark_imp, "v@:" },
+        .{ "hasMarkedText", &text_has_marked_imp, "B@:" },
+        .{ "markedRange", &text_marked_range_imp, range ++ "@:" },
+        .{ "selectedRange", &text_selected_range_imp, range ++ "@:" },
+        .{
+            "attributedSubstringForProposedRange:actualRange:",
+            &text_substring_imp,
+            "@@:" ++ range ++ "^" ++ range,
+        },
+        .{ "validAttributesForMarkedText", &text_attributes_imp, "@@:" },
+        .{
+            "firstRectForCharacterRange:actualRange:",
+            &text_first_rect_imp,
+            rect ++ "@:" ++ range ++ "^" ++ range,
+        },
+        .{ "characterIndexForPoint:", &text_index_at_imp, "Q@:{CGPoint=dd}" },
+        .{ "doCommandBySelector:", &text_command_imp, "v@::" },
+    }) |method| {
+        const name = objc.sel(method[0]);
+        const added = objc.class_addMethod(cls, name, @ptrCast(method[1]), method[2]);
+        std.debug.assert(added);
+    }
+    if (objc.objc_getProtocol("NSTextInputClient")) |p| _ = objc.class_addProtocol(cls, p);
 }
 
 // Dev tools (dev_type.zig): a typed key. A focused native field edits through its field editor
@@ -843,6 +1076,8 @@ fn ensure_custom_body_class() ?Class {
     const ptr_align: u8 = @ctz(@as(usize, @alignOf(?*anyopaque)));
     _ = objc.class_addIvar(cls, CTX_IVAR, @sizeOf(?*anyopaque), ptr_align, "^v");
     _ = objc.class_addMethod(cls, objc.sel("isFlipped"), @ptrCast(&is_flipped_yes_imp), "B@:");
+    const key_equivalent = objc.sel("performKeyEquivalent:");
+    _ = objc.class_addMethod(cls, key_equivalent, @ptrCast(&key_equivalent_imp), "B@:@");
     _ = objc.class_addMethod(
         cls,
         objc.sel("setFrameSize:"),
@@ -976,6 +1211,7 @@ fn ensure_custom_body_class() ?Class {
         @ptrCast(&perform_drag_operation_imp),
         "B@:@",
     );
+    add_text_client(cls);
     objc.objc_registerClassPair(cls);
     g_custom_body_class = cls;
     return cls;
@@ -1098,6 +1334,22 @@ fn window_wake_imp(_: Id, _: Sel, _: Id) callconv(.c) void {
     display_link.wake_any();
 }
 
+fn window_resign_key_imp(_: Id, _: Sel, notif: Id) callconv(.c) void {
+    display_link.wake_any();
+    keep_composed_in(objc.msg_send(?Id, notif, "object", .{}));
+}
+
+fn menu_opened_imp(_: Id, _: Sel, _: Id) callconv(.c) void {
+    const NSApp = objc.get_class("NSApplication") orelse return;
+    const app = objc.msg_send(Id, NSApp, "sharedApplication", .{});
+    keep_composed_in(objc.msg_send(?Id, app, "keyWindow", .{}));
+}
+
+fn keep_composed_in(window: ?Id) void {
+    const root = objc.msg_send(?Id, window orelse return, "contentView", .{}) orelse return;
+    if (body_view_of(root)) |body| keep_composed(body);
+}
+
 fn window_did_resize_imp(_: Id, _: Sel, notif: Id) callconv(.c) void {
     display_link.wake_any(); // a link stopped while idle draws the new size, not a stretched frame
     const win = objc.msg_send(Id, notif, "object", .{});
@@ -1110,7 +1362,7 @@ fn window_did_resize_imp(_: Id, _: Sel, notif: Id) callconv(.c) void {
 // edge would race other windows' ticks and could leave this one stale. Strictly
 // the ivar, no global fallback: both go stale when a closing window's context is
 // freed, and the ivar is the one cleared on close.
-fn window_occlusion_imp(_: Id, _: Sel, notif: Id) callconv(.c) void {
+fn window_redraw_imp(_: Id, _: Sel, notif: Id) callconv(.c) void {
     const cb = g_redraw orelse return;
     const win = objc.msg_send(Id, notif, "object", .{});
     if (@intFromPtr(win) == 0) return;
@@ -1156,7 +1408,10 @@ fn window_will_close_imp(_: Id, _: Sel, notif: Id) callconv(.c) void {
     var cv: ?Id = null;
     if (@intFromPtr(win) != 0) {
         if (objc.msg_send(?Id, win, "contentView", .{})) |root| cv = body_view_of(root);
-        if (cv) |v| release_editor_if_owned(v);
+        if (cv) |v| {
+            release_editor_if_owned(v);
+            ime.release(@intFromPtr(v));
+        }
     }
     // The close callback frees the window's render context, but AppKit keeps the
     // window (and delegate) alive until the close finishes - clear the ivar first so
@@ -1211,14 +1466,23 @@ fn ensure_window_delegate() ?Id {
         _ = objc.class_addMethod(
             c,
             objc.sel("windowDidChangeOcclusionState:"),
-            @ptrCast(&window_occlusion_imp),
+            @ptrCast(&window_redraw_imp),
             "v@:@",
         );
         // State a view reads each frame without an input event: the screen it is on, and
         // whether it is the key window.
-        inline for (.{ "windowDidChangeScreen:", "windowDidBecomeKey:", "windowDidResignKey:" }) |name| {
-            _ = objc.class_addMethod(c, objc.sel(name), @ptrCast(&window_wake_imp), "v@:@");
-        }
+        inline for (.{
+            .{ "windowDidChangeScreen:", &window_wake_imp },
+            .{ "windowDidResignKey:", &window_resign_key_imp },
+            .{ "menuOpened:", &menu_opened_imp },
+        }) |m| _ = objc.class_addMethod(c, objc.sel(m[0]), @ptrCast(m[1]), "v@:@");
+        // The input method follows the key window, and learns where from a frame.
+        _ = objc.class_addMethod(
+            c,
+            objc.sel("windowDidBecomeKey:"),
+            @ptrCast(&window_redraw_imp),
+            "v@:@",
+        );
         _ = objc.class_addMethod(
             c,
             objc.sel("windowWillReturnFieldEditor:toObject:"),
@@ -1230,6 +1494,14 @@ fn ensure_window_delegate() ?Id {
         break :blk c;
     };
     const obj = objc.msg_send(Id, objc.alloc(cls), "init", .{});
+    if (objc.get_class("NSNotificationCenter")) |NSNotificationCenter| {
+        const center = objc.msg_send(Id, NSNotificationCenter, "defaultCenter", .{});
+        var buf: [64]u8 = undefined;
+        const opened = nsstring_from_stack(&buf, "NSMenuDidBeginTrackingNotification");
+        const any: ?Id = null;
+        const args = .{ obj, objc.sel("menuOpened:"), opened, any };
+        objc.msg_send(void, center, "addObserver:selector:name:object:", args);
+    }
     g_window_delegate = obj;
     return obj;
 }
@@ -2608,4 +2880,266 @@ test "a clipboard with only a TIFF is read as PNG, and data after a PNG is left 
     _ = objc.msg_send(NSInteger, pb, "clearContents", .{});
     _ = objc.msg_send(bool, pb, "setData:forType:", .{ data, pasteboard_png_type() });
     try std.testing.expectEqualSlices(u8, sample, clipboard.read_image(&buf));
+}
+
+const TestKeys = struct {
+    var got: [16]KeyEvent = undefined;
+    var len: usize = 0;
+    var text: [64]u8 = undefined; // what went straight into the text control
+    var text_len: usize = 0;
+
+    fn on_key(_: *anyopaque, ev: KeyEvent) void {
+        got[len] = ev;
+        len += 1;
+    }
+
+    fn on_down(ctx: *anyopaque, _: f32, _: f32) void {
+        on_key(ctx, TEST_DOWN);
+    }
+
+    fn insert(_: usize, new: []const u8) bool {
+        @memcpy(text[text_len..][0..new.len], new);
+        text_len += new.len;
+        return true;
+    }
+
+    // What arrived since the last call.
+    fn take() []const KeyEvent {
+        defer len = 0;
+        return got[0..len];
+    }
+
+    fn take_text() []const u8 {
+        defer text_len = 0;
+        return text[0..text_len];
+    }
+};
+
+const TEST_DOWN: KeyEvent = .{ .code = .page_down }; // stands for a press in TestKeys
+
+extern "CoreGraphics" fn CGEventCreateKeyboardEvent(?*anyopaque, u16, bool) ?*anyopaque;
+extern "CoreGraphics" fn CGEventSetFlags(*anyopaque, u64) void;
+extern "CoreGraphics" fn CGEventCreateMouseEvent(?*anyopaque, u32, NSPoint, u32) ?*anyopaque;
+extern "CoreGraphics" fn CGEventSetIntegerValueField(*anyopaque, u32, i64) void;
+const TEST_REPEAT_FIELD: u32 = 8; // kCGKeyboardEventAutorepeat
+
+const TestKey = struct { code: u16, flags: u64 = 0, repeat: bool = false };
+
+fn test_key_event(key: TestKey) !Id {
+    const NSEvent = objc.get_class("NSEvent") orelse return error.SkipZigTest;
+    const raw = CGEventCreateKeyboardEvent(null, key.code, true) orelse return error.SkipZigTest;
+    defer CFRelease(raw);
+    CGEventSetFlags(raw, key.flags);
+    CGEventSetIntegerValueField(raw, TEST_REPEAT_FIELD, @intFromBool(key.repeat));
+    return objc.msg_send(?Id, NSEvent, "eventWithCGEvent:", .{raw}) orelse error.SkipZigTest;
+}
+
+fn test_press(view: Id, key: TestKey) !void {
+    objc.msg_send(void, view, "keyDown:", .{try test_key_event(key)});
+}
+
+// A body view in a window that is never shown, with its keys and presses going to TestKeys.
+const TestView = struct {
+    view: Id,
+    window: Id,
+    before: ?MouseDispatch,
+    var owner: u8 = 0;
+
+    fn init() !TestView {
+        const cls = ensure_custom_body_class() orelse return error.SkipZigTest;
+        const NSApp = objc.get_class("NSApplication") orelse return error.SkipZigTest;
+        const NSWindow = objc.get_class("NSWindow") orelse return error.SkipZigTest;
+        const app = objc.msg_send(Id, NSApp, "sharedApplication", .{});
+        const prohibited: isize = 2; // NSApplicationActivationPolicyProhibited: no Dock icon
+        _ = objc.msg_send(bool, app, "setActivationPolicy:", .{prohibited});
+        const window = objc.msg_send(Id, objc.alloc(NSWindow), "init", .{});
+        const view = objc.msg_send(Id, objc.alloc(cls), "init", .{});
+        objc.msg_send(void, window, "setContentView:", .{view});
+        _ = objc.msg_send(bool, window, "makeFirstResponder:", .{view});
+        if (objc.msg_send(?Id, view, "inputContext", .{})) |context| {
+            objc.msg_send(void, context, "activate", .{});
+        }
+        var dispatch: MouseDispatch = undefined;
+        dispatch.on_key = TestKeys.on_key;
+        dispatch.on_down = TestKeys.on_down;
+        dispatch.ctx = &owner;
+        defer g_mouse_dispatch = dispatch;
+        TestKeys.len = 0;
+        TestKeys.text_len = 0;
+        return .{ .view = view, .window = window, .before = g_mouse_dispatch };
+    }
+
+    fn deinit(self: TestView) void {
+        ime.release(@intFromPtr(self.view));
+        g_mouse_dispatch = self.before;
+    }
+
+    fn focus_text(self: TestView) void {
+        ime.publish(.{ .id = 5, .rect = .{ 0, 0, 1, 16 }, .insert = TestKeys.insert });
+        _ = ime.end_frame(@intFromPtr(self.view), true);
+    }
+
+    fn notify(self: TestView, comptime method: [:0]const u8) void {
+        const NSNotification = objc.get_class("NSNotification").?;
+        var buf: [32]u8 = undefined;
+        const name = nsstring_from_stack(&buf, "test");
+        const with = "notificationWithName:object:";
+        const note = objc.msg_send(Id, NSNotification, with, .{ name, self.window });
+        objc.msg_send(void, ensure_window_delegate().?, method, .{note});
+    }
+
+    fn compose(self: TestView, text: []const u8) void {
+        var buf: [32]u8 = undefined;
+        const string = nsstring_from_stack(&buf, text);
+        const set_marked = "setMarkedText:selectedRange:replacementRange:";
+        objc.msg_send(void, self.view, set_marked, .{ string, TEST_NONE, TEST_NONE });
+    }
+
+    fn insert(self: TestView, text: []const u8) void {
+        var buf: [32]u8 = undefined;
+        const string = nsstring_from_stack(&buf, text);
+        objc.msg_send(void, self.view, "insertText:replacementRange:", .{ string, TEST_NONE });
+    }
+};
+
+const TEST_NONE: NSRange = .{ .location = NSNotFound, .length = 0 };
+
+test "the body view answers an input method and keeps shortcuts out of it" {
+    const pool = objc.autorelease_pool_push();
+    defer objc.autorelease_pool_pop(pool);
+    const t = try TestView.init();
+    defer t.deinit();
+    const kana = "\u{306b}\u{1F600}";
+
+    // With no control focused nothing is composed and no text becomes a key.
+    t.insert(kana);
+    try std.testing.expectEqual(@as(usize, 0), TestKeys.take().len);
+
+    t.focus_text();
+    t.compose(kana);
+    try std.testing.expect(objc.msg_send(bool, t.view, "hasMarkedText", .{}));
+    // Three UTF-16 units: the emoji is two.
+    const marked = objc.msg_send(NSRange, t.view, "markedRange", .{});
+    try std.testing.expectEqual(NSRange{ .location = 0, .length = 3 }, marked);
+    try std.testing.expectEqual(@as(usize, 0), TestKeys.take().len);
+
+    t.insert(kana);
+    try std.testing.expect(!objc.msg_send(bool, t.view, "hasMarkedText", .{}));
+    try std.testing.expectEqualStrings(kana, TestKeys.take_text());
+    // A letter outside a composition is typing, and more than one is not.
+    t.insert("a");
+    try std.testing.expectEqualSlices(KeyEvent, &.{.{ .ch = 'a' }}, TestKeys.take());
+    t.insert("ab");
+    try std.testing.expectEqualStrings("ab", TestKeys.take_text());
+
+    const slash: u16 = 44;
+    try test_press(t.view, .{ .code = slash, .flags = MOD_COMMAND | MOD_OPTION });
+    const chord = TestKeys.take();
+    try std.testing.expectEqual(@as(usize, 1), chord.len);
+    try std.testing.expect(chord[0].mods.cmd and chord[0].mods.alt);
+    // The character without Option, on any layout: never the one Option makes.
+    try std.testing.expect(chord[0].ch < 0x80);
+}
+
+test "composed text goes in before a Cmd key, a menu shortcut, a press and losing the keyboard" {
+    const pool = objc.autorelease_pool_push();
+    defer objc.autorelease_pool_pop(pool);
+    const t = try TestView.init();
+    defer t.deinit();
+    const syllable = "\u{c694}";
+    t.focus_text();
+
+    t.compose(syllable);
+    try test_press(t.view, .{ .code = 36, .flags = MOD_COMMAND }); // Cmd+Enter
+    try std.testing.expectEqualStrings(syllable, TestKeys.take_text());
+    const send: KeyEvent = .{ .code = .enter, .mods = .{ .cmd = true } };
+    try std.testing.expectEqualSlices(KeyEvent, &.{send}, TestKeys.take());
+
+    t.compose(syllable);
+    const cmd_s = try test_key_event(.{ .code = 1, .flags = MOD_COMMAND });
+    _ = objc.msg_send(bool, t.view, "performKeyEquivalent:", .{cmd_s});
+    try std.testing.expectEqualStrings(syllable, TestKeys.take_text());
+
+    t.compose(syllable);
+    const LEFT_DOWN: u32 = 1;
+    const raw = CGEventCreateMouseEvent(null, LEFT_DOWN, .{ .x = 1, .y = 1 }, 0) orelse
+        return error.SkipZigTest;
+    defer CFRelease(raw);
+    const NSEvent = objc.get_class("NSEvent").?;
+    const press = objc.msg_send(?Id, NSEvent, "eventWithCGEvent:", .{raw}) orelse
+        return error.SkipZigTest;
+    objc.msg_send(void, t.view, "mouseDown:", .{press});
+    try std.testing.expectEqualStrings(syllable, TestKeys.take_text());
+    try std.testing.expectEqualSlices(KeyEvent, &.{TEST_DOWN}, TestKeys.take());
+
+    t.compose(syllable);
+    t.notify("windowDidResignKey:");
+    try std.testing.expectEqualStrings(syllable, TestKeys.take_text());
+    try std.testing.expectEqual(@as(usize, 0), ime.preedit().len);
+}
+
+test "keys through AppKit: letters, held keys, named keys, dead keys" {
+    const pool = objc.autorelease_pool_push();
+    defer objc.autorelease_pool_pop(pool);
+    const t = try TestView.init();
+    defer t.deinit();
+    t.focus_text();
+    const CAPS_LOCK = 1 << 16;
+    for ([_]u64{ 0, CAPS_LOCK }) |flags| {
+        try test_press(t.view, .{ .code = 0, .flags = flags });
+        try test_press(t.view, .{ .code = 0, .flags = flags, .repeat = true });
+        const typed = TestKeys.take();
+        try std.testing.expectEqual(@as(usize, 2), typed.len);
+        try std.testing.expectEqual(KeyCode.char, typed[0].code);
+        try std.testing.expectEqual(typed[0], typed[1]);
+    }
+    try test_press(t.view, .{ .code = 36 });
+    try test_press(t.view, .{ .code = 76 }); // on the keypad
+    try test_press(t.view, .{ .code = 48, .flags = MOD_SHIFT });
+    try std.testing.expectEqualSlices(KeyEvent, &.{
+        .{ .code = .enter },
+        .{ .code = .enter },
+        .{ .code = .tab, .mods = .{ .shift = true } },
+    }, TestKeys.take());
+    try test_press(t.view, .{ .code = 102 }); // Eisu
+    try test_press(t.view, .{ .code = 104 }); // Kana
+    try std.testing.expectEqual(@as(usize, 0), TestKeys.take().len);
+    try test_press(t.view, .{ .code = 96 });
+    try std.testing.expectEqualSlices(KeyEvent, &.{.{ .ch = 0xF708 }}, TestKeys.take()); // F5
+
+    // Losing a spot with nothing composed leaves the next keys alone.
+    var handle: CustomShellHandle = undefined;
+    handle.content_view = t.view;
+    handle.window = t.window;
+    end_ime_frame(handle);
+    t.focus_text();
+    try test_press(t.view, .{ .code = 0 });
+    try std.testing.expectEqual(@as(usize, 1), TestKeys.take().len);
+
+    // The rest depends on the layout.
+    const context = objc.msg_send(?Id, t.view, "inputContext", .{}) orelse return;
+    const source = utf8_of(objc.msg_send(?Id, context, "selectedKeyboardInputSource", .{}));
+    if (!std.mem.endsWith(u8, source, ".ABC") and !std.mem.endsWith(u8, source, ".US")) return;
+    try test_press(t.view, .{ .code = 14, .flags = MOD_OPTION }); // the acute accent
+    try std.testing.expectEqualStrings("\u{b4}", ime.preedit());
+    try std.testing.expectEqual(@as(usize, 0), TestKeys.take().len);
+    try test_press(t.view, .{ .code = 14 });
+    try std.testing.expectEqualStrings("\u{e9}", TestKeys.take_text());
+    const option_b: KeyEvent = .{ .ch = 0x222b, .mods = .{ .alt = true } };
+    try test_press(t.view, .{ .code = 11, .flags = MOD_OPTION });
+    try test_press(t.view, .{ .code = 11, .flags = MOD_OPTION, .repeat = true });
+    try std.testing.expectEqualSlices(KeyEvent, &.{ option_b, option_b }, TestKeys.take());
+}
+
+test "closing the window lets go of its text control" {
+    const pool = objc.autorelease_pool_push();
+    defer objc.autorelease_pool_pop(pool);
+    const t = try TestView.init();
+    defer t.deinit();
+    t.focus_text();
+    const saved = g_window_close;
+    g_window_close = null;
+    defer g_window_close = saved;
+    t.notify("windowWillClose:");
+    try std.testing.expect(ime.idle());
 }
