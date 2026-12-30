@@ -26,6 +26,8 @@ const csd = @import("csd.zig");
 const key_translate = @import("key_translate.zig");
 const field = @import("field.zig");
 const clip_transfer = @import("clip_transfer.zig");
+const text_input = @import("text_input.zig");
+const ime = @import("../../ime.zig");
 
 pub const KeyMods = shell_types.KeyMods;
 pub const KeyCode = shell_types.KeyCode;
@@ -159,6 +161,9 @@ var g_pressed_caption: CaptionButton = .none;
 var g_xkb_context: ?*xkb.Context = null;
 var g_xkb_keymap: ?*xkb.Keymap = null;
 var g_xkb_state: ?*xkb.State = null;
+var g_text_input: ?*wl.wl_proxy = null;
+var g_text_window: ?*ShellWindow = null; // where the compositor last gave it focus
+var g_text_pending: text_input.Pending = .{};
 var g_mod_shift: u32 = xkb.MOD_INVALID;
 var g_mod_ctrl: u32 = xkb.MOD_INVALID;
 var g_mod_alt: u32 = xkb.MOD_INVALID;
@@ -486,6 +491,8 @@ fn destroy_window(win: *ShellWindow) void {
         set_hover_caption(.none);
     }
     if (g_keyboard_focus == win) g_keyboard_focus = null;
+    if (g_text_window == win) g_text_window = null;
+    ime.release(@intFromPtr(win));
     if (g_grab_win == win) set_grab(false);
     field.forget_window(win);
     if (win.retiring) |buffer| wl.buffer_destroy(buffer);
@@ -761,6 +768,12 @@ fn ctx_for(win: ?*ShellWindow, fallback: *anyopaque) *anyopaque {
         if (w.surface_ctx) |ctx| return ctx;
     }
     return fallback;
+}
+
+// The window with the keyboard: g_ctx alone is the first window's.
+fn redraw_focused() void {
+    const cb = g_redraw orelse return;
+    if (g_ctx) |ctx| cb(ctx_for(g_keyboard_focus, ctx));
 }
 
 fn window_by_surface(surface: ?*wl.wl_proxy) ?*ShellWindow {
@@ -1197,6 +1210,118 @@ fn rebuild_keymap(keymap_text: [*:0]const u8) void {
     g_mod_ctrl = xkb.mod_index(keymap, "Control");
     g_mod_alt = xkb.mod_index(keymap, "Mod1");
     g_mod_caps = xkb.mod_index(keymap, "Lock");
+    if (g_text_input == null) open_text_input();
+}
+
+const TextInputListener = extern struct {
+    enter: *const fn (?*anyopaque, ?*wl.wl_proxy, ?*wl.wl_proxy) callconv(.c) void,
+    leave: *const fn (?*anyopaque, ?*wl.wl_proxy, ?*wl.wl_proxy) callconv(.c) void,
+    preedit: *const fn (?*anyopaque, ?*wl.wl_proxy, ?[*:0]const u8, i32, i32) callconv(.c) void,
+    commit: *const fn (?*anyopaque, ?*wl.wl_proxy, ?[*:0]const u8) callconv(.c) void,
+    delete_surrounding: *const fn (?*anyopaque, ?*wl.wl_proxy, u32, u32) callconv(.c) void,
+    done: *const fn (?*anyopaque, ?*wl.wl_proxy, u32) callconv(.c) void,
+};
+
+const text_input_listener: TextInputListener = .{
+    .enter = on_text_enter,
+    .leave = on_text_leave,
+    .preedit = on_text_preedit,
+    .commit = on_text_commit,
+    .delete_surrounding = on_text_delete_surrounding,
+    .done = on_text_done,
+};
+
+// Made with the keyboard, not at the first text focus: a compositor may announce only the
+// focus changes that come after it. Null without an input method on this compositor.
+fn open_text_input() void {
+    const seat = wl.conn.seat orelse return;
+    const object = wl.get_text_input(seat) orelse return;
+    wl.add_listener(object, &text_input_listener, null);
+    g_text_input = object;
+}
+
+fn on_text_enter(_: ?*anyopaque, _: ?*wl.wl_proxy, surface: ?*wl.wl_proxy) callconv(.c) void {
+    g_text_window = window_by_surface(surface);
+    const win = g_text_window orelse return;
+    if (ime.spot_in(@intFromPtr(win)) != null) send_spot(true);
+}
+
+fn on_text_leave(_: ?*anyopaque, _: ?*wl.wl_proxy, _: ?*wl.wl_proxy) callconv(.c) void {
+    g_text_window = null;
+    g_text_pending.clear();
+    ime.set_preedit("");
+    redraw_focused();
+}
+
+fn on_text_preedit(
+    _: ?*anyopaque,
+    _: ?*wl.wl_proxy,
+    text: ?[*:0]const u8,
+    _: i32,
+    _: i32,
+) callconv(.c) void {
+    g_text_pending.preedit.set(text);
+}
+
+fn on_text_commit(_: ?*anyopaque, _: ?*wl.wl_proxy, text: ?[*:0]const u8) callconv(.c) void {
+    g_text_pending.commit.set(text);
+}
+
+// Only for a client that sends the text around the caret, which this one does not.
+fn on_text_delete_surrounding(_: ?*anyopaque, _: ?*wl.wl_proxy, _: u32, _: u32) callconv(.c) void {}
+
+// `done` counts the commits the compositor had seen, so an older serial means it answers an
+// earlier state. Its text counts all the same. The protocol asks to hold the next cursor
+// rectangle until the serials match; it goes out at once here, as plain typing moves the caret
+// with no `done` to wait for.
+fn on_text_done(_: ?*anyopaque, _: ?*wl.wl_proxy, _: u32) callconv(.c) void {
+    // With no text control focused there is nothing to type into, only shortcuts to set off.
+    const win = g_text_window orelse return g_text_pending.clear();
+    if (ime.spot_in(@intFromPtr(win)) == null) return g_text_pending.clear();
+    g_text_pending.apply(struct {
+        pub const type_text = type_committed;
+
+        pub fn set_preedit(text: []const u8) void {
+            if (text.len == 0 and ime.preedit().len == 0) return;
+            ime.set_preedit(text);
+            redraw_focused();
+        }
+    });
+}
+
+fn type_committed(text: []const u8) void {
+    if (ime.insert(text)) return redraw_focused();
+    if (g_keyboard_focus == null) return;
+    var rest = text;
+    while (ime.next_key(KeyEvent, &rest)) |event| inject_key(event);
+}
+
+pub fn end_ime_frame(handle: CustomShellHandle) void {
+    const win = handle.window;
+    std.debug.assert(win.in_use);
+    // Keyboard focus, not is_key: the activated state can come a configure later.
+    const takes_text = g_keyboard_focus == win and !field.takes_number(win);
+    const change = ime.end_frame(@intFromPtr(win), takes_text);
+    if (change == .none) return;
+    if (change == .switched) key_translate.reset_compose();
+    send_spot(change == .switched);
+}
+
+// `fresh` starts over for a new control, which drops what the last one was composing.
+fn send_spot(fresh: bool) void {
+    const object = g_text_input orelse return;
+    const win = g_text_window orelse return;
+    if (ime.spot_in(@intFromPtr(win))) |spot| {
+        if (fresh) wl.text_input_enable(object);
+        var rect: [4]i32 = undefined;
+        for (&rect, spot.rect) |*to, from| to.* = @intFromFloat(std.math.clamp(from, -1e6, 1e6));
+        const w = @max(rect[2], 1);
+        const h = @max(rect[3], 1);
+        wl.text_input_set_cursor_rectangle(object, rect[0], rect[1], w, h);
+    } else {
+        wl.text_input_disable(object);
+    }
+    wl.text_input_commit(object);
 }
 
 fn on_keyboard_enter(
@@ -1212,6 +1337,7 @@ fn on_keyboard_enter(
     std.debug.assert(keyboard != null);
     g_keyboard_focus = window_by_surface(surface);
     refresh_desktop_prefs();
+    redraw_focused(); // its frame turns the input method on
 }
 
 // Focus gain is the moment a user returns from the settings panel, so the
@@ -1241,6 +1367,10 @@ fn on_keyboard_leave(
     _ = serial;
     _ = surface;
     std.debug.assert(keyboard != null);
+    // The text control goes with this frame, not here: the input method's last text can still
+    // come before its own leave.
+    redraw_focused();
+    key_translate.reset_compose();
     g_keyboard_focus = null;
     g_repeat_key = 0; // the release will go to the new focus, never to us
 }
@@ -1270,12 +1400,18 @@ fn on_keyboard_key(
     if (dispatch_key(key)) arm_key_repeat(key);
 }
 
-// Dev tools: a typed key (dev_type.zig) takes the tail of dispatch_key, so a focused native field
-// edits it through its own editor and anything else gets the widget key event.
+// The end of every key's way: a real press, committed text and the dev tools' typed keys
+// (dev_type.zig).
 pub fn inject_key(event: KeyEvent) void {
     std.debug.assert(event.code != .char or event.ch != 0);
+    // The visible editor is the windows EDIT child with focus: it consumes
+    // every key; widget dispatch resumes when the field hides.
+    // A chord the field has no use for (Ctrl+Enter, Ctrl+T, ...) goes on to the app as it does
+    // with no field focused.
     if (field.consumes_key(g_keyboard_focus) and field.apply_key(event, field_clipboard)) {
-        if (g_redraw) |cb| if (g_ctx) |ctx| cb(ctx);
+        // The field edits its own buffer and the kit does not redraw every refresh while a
+        // field holds focus, so ask for the frame here.
+        redraw_focused();
         return;
     }
     const d = g_dispatch orelse return;
@@ -1301,18 +1437,16 @@ fn dispatch_key(key: u32) bool {
         .alt = xkb.mod_active(xkb_state, g_mod_alt),
         .ctrl = false,
     };
-    const event = key_translate.key_event_for(sym, keycode, xkb_state, mods) orelse return false;
-    // The visible editor is the windows EDIT child with focus: it consumes
-    // every key; widget dispatch resumes when the field hides.
-    // A chord the field has no use for (Ctrl+Enter, Ctrl+T, ...) goes on to the app as it does
-    // with no field focused.
-    if (field.consumes_key(g_keyboard_focus) and field.apply_key(event, field_clipboard)) {
-        // The field edits its own buffer and the kit does not redraw every refresh while a
-        // field holds focus, so ask for the frame here.
-        if (g_redraw) |cb| if (g_ctx) |ctx| cb(ctx);
-        return true;
+    const win = g_keyboard_focus.?;
+    // A password field takes dead keys too, though never an input method.
+    if (ime.spot_in(@intFromPtr(win)) != null or field.consumes_key(win)) {
+        var buf: [64]u8 = undefined;
+        if (key_translate.compose(g_xkb_context.?, sym, mods, &buf)) |text| {
+            type_committed(text);
+            return false;
+        }
     }
-    if (g_dispatch) |d| d.on_key(ctx_for(g_keyboard_focus, d.ctx), event);
+    inject_key(key_translate.key_event_for(sym, keycode, xkb_state, mods) orelse return false);
     return true;
 }
 

@@ -1742,6 +1742,7 @@ test {
     _ = @import("platform/macos/ime_keys.zig"); // pure helper, host-testable
     _ = @import("ime.zig");
     if (builtin.os.tag == .linux and builtin.abi != .android) {
+        _ = @import("platform/linux/key_translate.zig");
         _ = @import("platform/linux/wayland_shell.zig");
         _ = @import("platform/linux/x11_shell.zig");
         _ = @import("platform/linux/dbus.zig");
@@ -1759,6 +1760,7 @@ test {
     _ = @import("ios_resource.zig");
     // The Linux field is plain logic over its own buffer, so its tests run on any host.
     _ = @import("platform/linux/field.zig");
+    _ = @import("platform/linux/text_input.zig"); // pure helper, host-testable
     _ = @import("frame_stats.zig");
     _ = @import("atlas_pack.zig");
     _ = @import("dev_scroll.zig");

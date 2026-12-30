@@ -23,6 +23,8 @@ const csd = @import("csd.zig");
 const key_translate = @import("key_translate.zig");
 const field = @import("field.zig");
 const clip_transfer = @import("clip_transfer.zig");
+const xim = @import("xim.zig");
+const ime = @import("../../ime.zig");
 
 pub const Error = shell_types.Error;
 pub const ContentSize = shell_types.ContentSize;
@@ -504,6 +506,8 @@ fn destroy_window(win: *X11Window) void {
         set_hover_caption(.none);
     }
     if (g_keyboard_focus == win) g_keyboard_focus = null;
+    ime.release(@intFromPtr(win));
+    xim.forget_window(win.window);
     if (g_grab_win == win) set_grab(false);
     field.forget_window(win);
     if (g_clip_window == win.window) g_clip.release();
@@ -674,6 +678,12 @@ fn request_redraw() void {
     }
 }
 
+// The window with the keyboard: g_ctx alone is the first window's.
+fn redraw_focused() void {
+    const cb = g_redraw orelse return;
+    if (g_ctx) |ctx| cb(ctx_for(g_keyboard_focus, ctx));
+}
+
 fn caption_button_at(win: *const X11Window, x: f32, y: f32) CaptionButton {
     std.debug.assert(win.in_use);
     const w: f32 = @floatFromInt(win.width_pt);
@@ -751,6 +761,7 @@ fn on_enter(ev: *const xcb.EnterLeaveEvent) void {
 }
 
 fn on_leave(ev: *const xcb.EnterLeaveEvent) void {
+    if (ev.detail == xcb.NOTIFY_INFERIOR) return; // the input method's 1x1 window at the caret
     const win = window_by_id(ev.event) orelse return;
     if (g_pointer_focus != win) return;
     g_pointer_focus = null;
@@ -1134,10 +1145,76 @@ fn on_key_press(ev: *const xcb.InputDeviceEvent) void {
     }
     const win = window_by_id(ev.event) orelse return;
     g_keyboard_focus = win;
-    sync_mods(ev.state);
-    const xkb_state = g_xkb_state orelse return;
-    const keycode: u32 = ev.detail;
+    // A password field takes dead keys too, though never an input method.
+    if (ime.spot_in(@intFromPtr(win)) != null or field.consumes_key(win)) {
+        if (compose_key(ev.detail, ev.state)) return;
+    }
+    if (offer_to_ime(ev, true)) return process_ime();
+    press_key(ev.detail, ev.state);
+}
+
+// Whether the key belongs to a dead key or compose sequence, which types what it makes.
+fn compose_key(keycode: u32, state: u16) bool {
     std.debug.assert(keycode >= 8);
+    sync_mods(state);
+    const context = g_xkb_context orelse return false;
+    const xkb_state = g_xkb_state orelse return false;
+    const mods: KeyMods = .{ .cmd = xkb.mod_active(xkb_state, g_mod_ctrl) };
+    var buf: [64]u8 = undefined;
+    const sym = xkb.key_sym(xkb_state, keycode);
+    type_text(key_translate.compose(context, sym, mods, &buf) orelse return false);
+    return true;
+}
+
+fn offer_to_ime(ev: *const xcb.InputDeviceEvent, press: bool) bool {
+    const screen = xcb.screen orelse return false;
+    return xim.takes(
+        screen.root,
+        .{ .code = ev.detail, .state = ev.state, .time = ev.time, .press = press },
+    );
+}
+
+// What the input method made of the keys it took. One it hands back goes on as if it had just
+// been pressed.
+pub fn process_ime() void {
+    while (xim.next()) |answer| switch (answer) {
+        .text => |text| type_text(text),
+        .key => |key| press_key(key.code, @truncate(key.state)),
+    };
+}
+
+pub fn ime_fd() i32 {
+    return xim.fd();
+}
+
+fn type_text(text: []const u8) void {
+    if (ime.insert(text)) return redraw_focused();
+    var rest = text;
+    while (ime.next_key(shell_types.KeyEvent, &rest)) |event| inject_key(event);
+}
+
+pub fn end_ime_frame(handle: CustomShellHandle) void {
+    const win = handle.window;
+    std.debug.assert(win.in_use);
+    const takes_text = handle.is_key() and !field.takes_number(win);
+    const change = ime.end_frame(@intFromPtr(win), takes_text);
+    if (change == .none) return;
+    if (change == .switched) key_translate.reset_compose();
+    const spot = ime.spot_in(@intFromPtr(win)) orelse return xim.unfocus();
+    // The input method's window opens below its own 1x1 one: under the caret's line.
+    const scale: f32 = @floatFromInt(win.scale);
+    const x: i32 = @intFromFloat(std.math.clamp(spot.rect[0] * scale, -PX_MAX, PX_MAX));
+    const bottom = (spot.rect[1] + spot.rect[3]) * scale;
+    const y: i32 = @intFromFloat(std.math.clamp(bottom, -PX_MAX, PX_MAX));
+    xim.focus(win.window, x, y, change == .switched);
+}
+
+const PX_MAX: f32 = std.math.maxInt(i16); // X11 positions are 16 bits
+
+fn press_key(keycode: u32, state: u16) void {
+    std.debug.assert(keycode >= 8);
+    sync_mods(state);
+    const xkb_state = g_xkb_state orelse return;
     const sym = xkb.key_sym(xkb_state, keycode);
     const mods = KeyMods{
         // Ctrl is the command modifier here (the windows mapping): cmd alone,
@@ -1149,26 +1226,22 @@ fn on_key_press(ev: *const xcb.InputDeviceEvent) void {
         .ctrl = false,
     };
     const event = key_translate.key_event_for(sym, keycode, xkb_state, mods) orelse return;
+    inject_key(event);
+}
+
+// The end of every key's way: a real press, committed text and the dev tools' typed keys
+// (dev_type.zig).
+pub fn inject_key(event: shell_types.KeyEvent) void {
+    std.debug.assert(event.code != .char or event.ch != 0);
+    const win = g_keyboard_focus;
     // The visible editor is the windows EDIT child with focus: it consumes
     // every key; widget dispatch resumes when the field hides.
     // A chord the field has no use for (Ctrl+Enter, Ctrl+T, ...) goes on to the app as it does
     // with no field focused.
-    if (field.consumes_key(g_keyboard_focus) and field.apply_key(event, field_clipboard)) {
+    if (field.consumes_key(win) and field.apply_key(event, field_clipboard)) {
         // The field edits its own buffer and the kit does not redraw every refresh while a
         // field holds focus, so ask for the frame here.
-        request_redraw();
-        return;
-    }
-    if (g_dispatch) |d| d.on_key(ctx_for(win, d.ctx), event);
-}
-
-// Dev tools: a typed key (dev_type.zig) takes the tail of on_key_press, so a focused native field
-// edits it through its own editor and anything else gets the widget key event.
-pub fn inject_key(event: shell_types.KeyEvent) void {
-    std.debug.assert(event.code != .char or event.ch != 0);
-    const win = g_keyboard_focus;
-    if (field.consumes_key(win) and field.apply_key(event, field_clipboard)) {
-        request_redraw();
+        redraw_focused();
         return;
     }
     const d = g_dispatch orelse return;
@@ -1176,10 +1249,13 @@ pub fn inject_key(event: shell_types.KeyEvent) void {
     std.debug.assert(event.code != .char or event.ch != 0);
 }
 
-// Server-side autorepeat re-sends KeyPress while held; outside a grab a
-// release carries no input of its own, so no client repeat timer exists.
+// Server-side autorepeat re-sends KeyPress while held; outside a grab only the
+// input method cares for a release, so no client repeat timer exists.
 fn on_key_release(ev: *const xcb.InputDeviceEvent) void {
-    if (!g_grabbed) return;
+    if (!g_grabbed) {
+        _ = offer_to_ime(ev, false);
+        return;
+    }
     raw_key_event(@as(u32, ev.detail) - 8, false);
 }
 
@@ -1209,8 +1285,12 @@ fn on_focus(ev: *const xcb.FocusEvent, gained: bool) void {
     if (gained) {
         g_keyboard_focus = win;
         refresh_desktop_prefs();
+        redraw_focused(); // its frame turns the input method on
     } else if (g_keyboard_focus == win) {
         g_keyboard_focus = null;
+        ime.release(@intFromPtr(win));
+        xim.unfocus();
+        key_translate.reset_compose();
     }
     request_redraw();
 }

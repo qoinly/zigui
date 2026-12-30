@@ -313,6 +313,13 @@ pub fn text_field_special() ?shell_types.FieldKey {
     return field.take_special();
 }
 
+pub fn end_ime_frame(handle: CustomShellHandle) void {
+    switch (backend.active) {
+        .wayland => wayland_shell.end_ime_frame(handle.wl()),
+        .x11 => x11_shell.end_ime_frame(handle.x11()),
+    }
+}
+
 pub fn dev_inject_key(ev: KeyEvent) void {
     switch (backend.active) {
         .wayland => wayland_shell.inject_key(ev),

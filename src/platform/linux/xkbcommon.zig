@@ -7,6 +7,15 @@ const std = @import("std");
 pub const Context = opaque {};
 pub const Keymap = opaque {};
 pub const State = opaque {};
+pub const ComposeTable = opaque {};
+pub const ComposeState = opaque {};
+
+pub const ComposeStatus = enum(c_int) {
+    nothing = 0,
+    composing = 1,
+    composed = 2,
+    cancelled = 3,
+};
 
 pub const Error = error{LibraryLoadFailed};
 
@@ -28,7 +37,10 @@ pub const MOD_INVALID: u32 = 0xFFFFFFFF;
 
 extern "c" fn dlopen(file: [*:0]const u8, mode: c_int) ?*anyopaque;
 extern "c" fn dlsym(handle: ?*anyopaque, name: [*:0]const u8) ?*anyopaque;
+extern "c" fn getenv(name: [*:0]const u8) ?[*:0]const u8;
 const RTLD_NOW: c_int = 2;
+const COMPOSE_COMPILE_NO_FLAGS: c_int = 0;
+const COMPOSE_STATE_NO_FLAGS: c_int = 0;
 
 const Fns = struct {
     xkb_context_new: *const fn (c_int) callconv(.c) ?*Context,
@@ -52,6 +64,17 @@ const Fns = struct {
     xkb_state_key_get_utf32: *const fn (*State, u32) callconv(.c) u32,
     xkb_state_update_mask: *const fn (*State, u32, u32, u32, u32, u32, u32) callconv(.c) u32,
     xkb_state_mod_index_is_active: *const fn (*State, u32, c_int) callconv(.c) c_int,
+    xkb_compose_table_new_from_locale: *const fn (
+        *Context,
+        [*:0]const u8,
+        c_int,
+    ) callconv(.c) ?*ComposeTable,
+    xkb_compose_table_unref: *const fn (*ComposeTable) callconv(.c) void,
+    xkb_compose_state_new: *const fn (*ComposeTable, c_int) callconv(.c) ?*ComposeState,
+    xkb_compose_state_feed: *const fn (*ComposeState, u32) callconv(.c) c_int,
+    xkb_compose_state_get_status: *const fn (*ComposeState) callconv(.c) ComposeStatus,
+    xkb_compose_state_get_utf8: *const fn (*ComposeState, [*]u8, usize) callconv(.c) c_int,
+    xkb_compose_state_reset: *const fn (*ComposeState) callconv(.c) void,
 };
 
 var fns: Fns = undefined;
@@ -66,6 +89,44 @@ pub fn load() Error!void {
     }
     g_loaded = true;
     std.debug.assert(g_loaded);
+}
+
+fn locale_name() [*:0]const u8 {
+    for ([_][*:0]const u8{ "LC_ALL", "LC_CTYPE", "LANG" }) |key| {
+        const name = getenv(key) orelse continue;
+        if (name[0] != 0) return name;
+    }
+    return "C";
+}
+
+// The locale's compose sequences, or US English's when it has none. Parses the whole compose
+// file, so call it once.
+pub fn compose_open(context: *Context) ?*ComposeState {
+    std.debug.assert(g_loaded);
+    const from_locale = fns.xkb_compose_table_new_from_locale;
+    const table = from_locale(context, locale_name(), COMPOSE_COMPILE_NO_FLAGS) orelse
+        from_locale(context, "en_US.UTF-8", COMPOSE_COMPILE_NO_FLAGS) orelse return null;
+    defer fns.xkb_compose_table_unref(table); // the state keeps its own reference
+    return fns.xkb_compose_state_new(table, COMPOSE_STATE_NO_FLAGS);
+}
+
+pub fn compose_feed(state: *ComposeState, sym: u32) ComposeStatus {
+    std.debug.assert(g_loaded);
+    _ = fns.xkb_compose_state_feed(state, sym);
+    return fns.xkb_compose_state_get_status(state);
+}
+
+pub fn compose_utf8(state: *ComposeState, buf: []u8) []const u8 {
+    std.debug.assert(g_loaded);
+    std.debug.assert(buf.len > 0);
+    const n = fns.xkb_compose_state_get_utf8(state, buf.ptr, buf.len);
+    if (n <= 0) return "";
+    return buf[0..@min(@as(usize, @intCast(n)), buf.len - 1)]; // it ends the text with a 0
+}
+
+pub fn compose_reset(state: *ComposeState) void {
+    std.debug.assert(g_loaded);
+    fns.xkb_compose_state_reset(state);
 }
 
 pub fn context_new() ?*Context {

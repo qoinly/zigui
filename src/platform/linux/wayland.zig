@@ -504,6 +504,7 @@ pub const Connection = struct {
     pointer_constraints: ?*wl_proxy = null,
     relative_pointer_manager: ?*wl_proxy = null,
     data_device_manager: ?*wl_proxy = null,
+    text_input_manager: ?*wl_proxy = null,
 };
 
 pub var conn: Connection = .{};
@@ -842,6 +843,9 @@ fn on_registry_global(
         // v1 is all the clipboard needs; higher versions only add DND actions.
         conn.data_device_manager =
             registry_bind(registry.?, name, &wl_data_device_manager_interface, 1);
+    } else if (std.mem.eql(u8, interface_name, "zwp_text_input_manager_v3")) {
+        conn.text_input_manager =
+            registry_bind(registry.?, name, &zwp_text_input_manager_v3_interface, 1);
     }
 }
 
@@ -1432,4 +1436,101 @@ pub fn data_offer_receive(offer: *wl_proxy, mime: [*:0]const u8, fd: i32) void {
 pub fn data_offer_destroy(offer: *wl_proxy) void {
     std.debug.assert(g_loaded);
     marshal_destructor(offer, WL_DATA_OFFER_DESTROY);
+}
+
+pub const zwp_text_input_v3_interface: wl_interface = .{
+    .name = "zwp_text_input_v3",
+    .version = 1,
+    .method_count = 8,
+    .methods = &[_]wl_message{
+        .{ .name = "destroy", .signature = "", .types = &null_types },
+        .{ .name = "enable", .signature = "", .types = &null_types },
+        .{ .name = "disable", .signature = "", .types = &null_types },
+        .{ .name = "set_surrounding_text", .signature = "sii", .types = &null_types },
+        .{ .name = "set_text_change_cause", .signature = "u", .types = &null_types },
+        .{ .name = "set_content_type", .signature = "uu", .types = &null_types },
+        .{ .name = "set_cursor_rectangle", .signature = "iiii", .types = &null_types },
+        .{ .name = "commit", .signature = "", .types = &null_types },
+    },
+    .event_count = 6,
+    .events = &[_]wl_message{
+        .{
+            .name = "enter",
+            .signature = "o",
+            .types = &[_]?*const wl_interface{&wl_surface_interface},
+        },
+        .{
+            .name = "leave",
+            .signature = "o",
+            .types = &[_]?*const wl_interface{&wl_surface_interface},
+        },
+        .{ .name = "preedit_string", .signature = "?sii", .types = &null_types },
+        .{ .name = "commit_string", .signature = "?s", .types = &null_types },
+        .{ .name = "delete_surrounding_text", .signature = "uu", .types = &null_types },
+        .{ .name = "done", .signature = "u", .types = &null_types },
+    },
+};
+
+pub const zwp_text_input_manager_v3_interface: wl_interface = .{
+    .name = "zwp_text_input_manager_v3",
+    .version = 1,
+    .method_count = 2,
+    .methods = &[_]wl_message{
+        .{ .name = "destroy", .signature = "", .types = &null_types },
+        .{
+            .name = "get_text_input",
+            .signature = "no",
+            .types = &[_]?*const wl_interface{
+                &zwp_text_input_v3_interface,
+                &wl_seat_input_interface,
+            },
+        },
+    },
+    .event_count = 0,
+    .events = null,
+};
+
+const TEXT_INPUT_ENABLE: u32 = 1;
+const TEXT_INPUT_DISABLE: u32 = 2;
+const TEXT_INPUT_SET_CURSOR_RECT: u32 = 6;
+const TEXT_INPUT_COMMIT: u32 = 7;
+const TEXT_INPUT_MANAGER_GET: u32 = 1;
+
+pub fn get_text_input(seat: *wl_proxy) ?*wl_proxy {
+    std.debug.assert(g_loaded);
+    std.debug.assert(conn.display != null);
+    const manager = conn.text_input_manager orelse return null;
+    var args = [_]wl_argument{ .{ .n = 0 }, .{ .o = seat } };
+    return marshal_constructor(
+        manager,
+        TEXT_INPUT_MANAGER_GET,
+        &zwp_text_input_v3_interface,
+        &args,
+    );
+}
+
+pub fn text_input_enable(ti: *wl_proxy) void {
+    std.debug.assert(g_loaded);
+    std.debug.assert(conn.display != null);
+    marshal(ti, TEXT_INPUT_ENABLE, null);
+}
+
+pub fn text_input_disable(ti: *wl_proxy) void {
+    std.debug.assert(g_loaded);
+    std.debug.assert(conn.display != null);
+    marshal(ti, TEXT_INPUT_DISABLE, null);
+}
+
+pub fn text_input_set_cursor_rectangle(ti: *wl_proxy, x: i32, y: i32, w: i32, h: i32) void {
+    std.debug.assert(g_loaded);
+    std.debug.assert(conn.display != null);
+    std.debug.assert(w >= 1 and h >= 1);
+    var args = [_]wl_argument{ .{ .i = x }, .{ .i = y }, .{ .i = w }, .{ .i = h } };
+    marshal(ti, TEXT_INPUT_SET_CURSOR_RECT, &args);
+}
+
+pub fn text_input_commit(ti: *wl_proxy) void {
+    std.debug.assert(g_loaded);
+    std.debug.assert(conn.display != null);
+    marshal(ti, TEXT_INPUT_COMMIT, null);
 }

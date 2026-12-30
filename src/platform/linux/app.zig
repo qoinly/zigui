@@ -188,17 +188,20 @@ pub const App = struct {
         var timeout: c_int = 0; // render the first frame immediately
         while (!x11_shell.quit_requested) {
             xcb.flush();
+            // poll skips a negative fd: no wake fd, or no input method.
             var fds = [_]pollfd{
                 .{ .fd = xcb.connection_fd(), .events = POLLIN, .revents = 0 },
                 .{ .fd = wake, .events = POLLIN, .revents = 0 },
+                .{ .fd = x11_shell.ime_fd(), .events = POLLIN, .revents = 0 },
             };
-            _ = poll(&fds, if (wake >= 0) 2 else 1, timeout);
+            _ = poll(&fds, fds.len, timeout);
             if (hung_up(fds[0]) or xcb.connection_error() != 0) {
                 lose_display("x11", xcb.connection_error(), fds[0].revents);
                 break;
             }
             if (wake >= 0 and (fds[1].revents & POLLIN) != 0) loop.drain_wake(wake);
             x11_shell.process_events();
+            x11_shell.process_ime();
             shell.tick_key_repeat();
             // The render layer reports its wakeup needs during tick_all; reset the
             // signals first, then size the next sleep from what it asked for.

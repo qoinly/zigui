@@ -207,7 +207,8 @@ pub fn set_field_intercept(on: bool) void {
 
 // Where this library draws the text an input method composes. The phones' keyboards and the
 // native fields on macOS and Windows do it themselves.
-const draws_ime = builtin.os.tag == .macos;
+const draws_ime = builtin.os.tag == .macos or
+    (builtin.os.tag == .linux and !builtin.abi.isAndroid());
 
 pub const ImeSpot = ime.Spot;
 

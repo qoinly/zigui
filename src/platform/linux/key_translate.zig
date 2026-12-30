@@ -76,3 +76,61 @@ pub fn key_event_for(sym: u32, keycode: u32, state: *xkb.State, mods: KeyMods) ?
     std.debug.assert(ch <= 0x10FFFF);
     return .{ .code = .char, .ch = @intCast(ch), .mods = mods };
 }
+
+// One keyboard, so one compose sequence at a time.
+var g_compose: ?*xkb.ComposeState = null;
+var g_compose_tried = false;
+
+// Opened by the first key typed into a text control, so an app without text never parses
+// the table.
+fn compose_state(context: *xkb.Context) ?*xkb.ComposeState {
+    if (!g_compose_tried) {
+        g_compose_tried = true;
+        g_compose = xkb.compose_open(context);
+    }
+    return g_compose;
+}
+
+pub fn reset_compose() void {
+    if (g_compose) |state| xkb.compose_reset(state);
+}
+
+// Null when the key is no part of a dead key or compose sequence. Otherwise the text it
+// makes: empty while the sequence goes on, or when the key broke it.
+pub fn compose(context: *xkb.Context, sym: u32, mods: KeyMods, buf: *[64]u8) ?[]const u8 {
+    if (mods.cmd) return null;
+    const state = compose_state(context) orelse return null;
+    switch (xkb.compose_feed(state, sym)) {
+        .nothing => return null,
+        .composing => return "",
+        .cancelled => {
+            xkb.compose_reset(state);
+            return "";
+        },
+        .composed => {
+            const text = xkb.compose_utf8(state, buf);
+            xkb.compose_reset(state);
+            return text;
+        },
+    }
+}
+
+test "a dead key and a compose sequence make one character; plain keys and Ctrl pass" {
+    xkb.load() catch return error.SkipZigTest;
+    const context = xkb.context_new() orelse return error.SkipZigTest;
+    if (compose_state(context) == null) return error.SkipZigTest; // no compose file here
+    defer reset_compose();
+    const dead_acute = 0xfe51;
+    const multi_key = 0xff20;
+    var buf: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("", compose(context, dead_acute, .{}, &buf).?);
+    try std.testing.expectEqualStrings("\u{e1}", compose(context, 'a', .{}, &buf).?);
+    try std.testing.expectEqualStrings("", compose(context, multi_key, .{}, &buf).?);
+    try std.testing.expectEqualStrings("", compose(context, '\'', .{}, &buf).?);
+    try std.testing.expectEqualStrings("\u{e9}", compose(context, 'e', .{}, &buf).?);
+    // A key that fits no sequence ends it, and the next one is plain again.
+    try std.testing.expectEqualStrings("", compose(context, dead_acute, .{}, &buf).?);
+    try std.testing.expectEqualStrings("", compose(context, 0xff0d, .{}, &buf).?);
+    try std.testing.expect(compose(context, 'x', .{}, &buf) == null);
+    try std.testing.expect(compose(context, dead_acute, .{ .cmd = true }, &buf) == null);
+}

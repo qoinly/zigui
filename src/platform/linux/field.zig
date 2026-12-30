@@ -277,6 +277,12 @@ pub fn consumes_key(keyboard_focus: ?*anyopaque) bool {
     return g_visible and g_win != null and g_win == keyboard_focus;
 }
 
+// A number field is typed with plain keys: an input method may make its digits full-width, which
+// the field refuses.
+pub fn takes_number(win: *anyopaque) bool {
+    return g_numeric and consumes_key(win);
+}
+
 pub fn value(buf: []u8) []const u8 {
     std.debug.assert(g_len <= FIELD_BUF_MAX);
     const n = @min(g_len, buf.len);

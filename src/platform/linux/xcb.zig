@@ -229,6 +229,7 @@ pub const BUTTON_RELEASE: u8 = 5;
 pub const MOTION_NOTIFY: u8 = 6;
 pub const ENTER_NOTIFY: u8 = 7;
 pub const LEAVE_NOTIFY: u8 = 8;
+pub const NOTIFY_INFERIOR: u8 = 2; // detail: the pointer went into a child window
 pub const FOCUS_IN: u8 = 9;
 pub const FOCUS_OUT: u8 = 10;
 pub const EXPOSE: u8 = 12;

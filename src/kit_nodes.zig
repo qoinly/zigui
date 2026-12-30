@@ -2142,7 +2142,10 @@ fn draw_field_overlay(
         mask_offset(value, raw_sel[1], shown_value),
     };
     const caret_x = label_render.measure(b, shown_value[0..caret], sty).width;
-    const shift = field_scroll(scroll.*, caret_x, m.width, w);
+    // The buffer's address names the field, as in g_field_pointer.
+    const preedit = if (secure) "" else custom_shell.ime_preedit(@intFromPtr(value.ptr));
+    const composed_w = if (preedit.len > 0) label_render.measure(b, preedit, sty).width else 0;
+    const shift = field_scroll(scroll.*, caret_x + composed_w, m.width + composed_w, w);
     scroll.* = shift;
     const top = label_render.centered_top(y, h, m);
     const line_h = @max(m.ascent + m.descent, theme.font_size);
@@ -2150,7 +2153,9 @@ fn draw_field_overlay(
 
     // Publish the caret (window-abs rect + raw byte offset) for anchoring a completion popup.
     if (caret_index_out) |ci| ci.* = custom_shell.text_field_caret();
-    if (caret_out) |co| co.* = .{ x - shift + caret_x, top, 1.5, line_h };
+    const caret_rect: [4]f32 = .{ x - shift + caret_x, top, 1.5, line_h };
+    if (caret_out) |co| co.* = caret_rect;
+    if (!secure) custom_shell.set_ime_spot(.{ .id = @intFromPtr(value.ptr), .rect = caret_rect });
 
     if (sel[0] != sel[1] and sel[1] <= shown_value.len) {
         // The textarea's selection recipe, so the two editors read as one family.
@@ -2163,24 +2168,47 @@ fn draw_field_overlay(
         try b.append_quad(band);
     }
 
+    const caret_end = caret_rect[0] + composed_w;
+    // Never colored token runs on a secure field: its plaintext must not leak, and the mask
+    // offsets would not line up with the value's spans.
+    const runs = if (secure) &.{} else spans;
+    if (preedit.len > 0) {
+        try draw_field_text(b, x - shift, top, shown_value[0..caret], sty, &.{}, clip);
+        try draw_field_text(b, caret_rect[0], top, preedit, sty, &.{}, clip);
+        try draw_field_text(b, caret_end, top, shown_value[caret..], sty, &.{}, clip);
+        var line = primitives.Quad.init(caret_rect[0], top + line_h - 1, composed_w, 1);
+        _ = line.set_background(theme.foreground).set_clip_bounds(clip);
+        try b.append_quad(line);
+    } else {
+        try draw_field_text(b, x - shift, top, shown_value, sty, runs, clip);
+    }
+
+    if (@mod(pc.now_s, 1.0) < 0.5) {
+        var caret_q = primitives.Quad.init(caret_end, top, 1.5, line_h);
+        _ = caret_q.set_background(theme.foreground).set_clip_bounds(clip);
+        try b.append_quad(caret_q);
+    }
+}
+
+fn draw_field_text(
+    b: *RenderBuilder,
+    x: f32,
+    y: f32,
+    text: []const u8,
+    sty: label_render.Style,
+    spans: []const textarea_kit.TextSpan,
+    clip: [4]f32,
+) RenderError!void {
     const t0 = b.sprites.items.len;
     const color0 = b.color_sprites.items.len;
-    // Colored token runs (never on a secure field: its plaintext must not leak, and
-    // the mask offsets would not line up with the value's spans).
-    if (spans.len > 0 and !secure) {
-        try render_field_runs(b, x - shift, top, shown_value, sty, spans);
+    if (spans.len > 0) {
+        try render_field_runs(b, x, y, text, sty, spans);
     } else {
-        _ = try label_render.render(b, x - shift, top, shown_value, sty);
+        _ = try label_render.render(b, x, y, text, sty);
     }
     inline for (.{ b.sprites.items[t0..], b.color_sprites.items[color0..] }) |run| for (run) |*sp| {
         sp.clip_bounds = theme_resolve.clip_intersect(sp.clip_bounds, clip);
     };
-
-    if (@mod(pc.now_s, 1.0) < 0.5) {
-        var caret_q = primitives.Quad.init(x - shift + caret_x, top, 1.5, line_h);
-        _ = caret_q.set_background(theme.foreground).set_clip_bounds(clip);
-        try b.append_quad(caret_q);
-    }
 }
 
 // The pointer in the focused one-line field. A press or a drag only records where it went;
