@@ -21,7 +21,7 @@ pub const ImageSource = struct {
     tex: ?*anyopaque = null, // backend texture handle (created lazily on the render thread)
     gone: bool = false, // the texture was lost and no pixels are left to make it again
 
-    // Decode encoded bytes (PNG or baseline JPEG) into an image source.
+    // Decode encoded bytes (PNG or JPEG) into an image source.
     pub fn decode(gpa: std.mem.Allocator, bytes: []const u8) DecodeError!ImageSource {
         const img = try image.decode(gpa, bytes);
         defer img.deinit(gpa);

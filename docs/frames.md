@@ -55,7 +55,7 @@ fn render(f: *zigui.Frame, app: *App) *zigui.Node {
 
 ## Static images
 
-A `frame` is for *live* pixels. For a decoded still (a PNG or baseline JPEG
+A `frame` is for *live* pixels. For a decoded still (a PNG or JPEG
 bundled with the app, an avatar, an icon sheet), use an `ImageSource` and the
 `image` node. It uploads one texture once, drops the CPU copy, and (unlike
 `frame`) does **not** keep the render loop animating; a still needs no repaint.
@@ -71,11 +71,15 @@ defer app.logo.deinit();
 zigui.image(&app.logo, .{ .fit = .contain })
 ```
 
-The decoders are pure Zig, no C dependency (PNG and baseline JPEG).
+The decoders are pure Zig, no C dependency (PNG and JPEG).
+A JPEG may be up to 16384 pixels a side and 128 megapixels, 64 if it is progressive; a larger
+one gives `error.Unsupported`. A JPEG cut short decodes to what arrived: the rows so far over
+gray, or the whole picture less sharp when it is progressive. Damaged picture data
+usually gives a picture too, not an error.
 
 | `ImageSource` method | What it does |
 |---|---|
-| `decode(gpa, bytes) !ImageSource` | decode PNG / baseline JPEG bytes into an image source |
+| `decode(gpa, bytes) !ImageSource` | decode PNG or JPEG bytes into an image source |
 | `init_rgba(gpa, rgba, width, height) !ImageSource` | take already-decoded 8-bit RGBA (`width*height*4`); the input is not retained |
 | `dims() [2]f32` | source pixel size |
 | `lost() bool` | the texture went with its GPU device; the image draws nothing until `reload` |

@@ -231,7 +231,7 @@ pub fn frame(source: *FrameSource, opts: FrameOpts) *node.Node {
     return kit_nodes.frame(fc.arena, source, opts);
 }
 
-// A static decoded image (PNG / baseline JPEG). Decode once into an App-owned ImageSource,
+// A static decoded image (PNG or JPEG). Decode once into an App-owned ImageSource,
 // then draw it with image(); the texture is uploaded lazily and the still image needs no
 // per-frame repaint. opts.fit controls aspect within the cell (default .contain).
 pub const ImageSource = image_source.ImageSource;
@@ -1715,6 +1715,7 @@ test {
     _ = @import("napi/time.zig");
     _ = @import("napi/share_types.zig");
     _ = @import("napi/clean_text.zig");
+    _ = @import("image/image.zig");
     if (builtin.os.tag != .ios and !builtin.abi.isAndroid()) _ = @import("napi/picker_desktop.zig");
     _ = @import("kit/textarea.zig"); // refAllDecls is non-recursive; pull kit/* tests in explicitly
     _ = @import("kit/qr_code.zig");

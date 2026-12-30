@@ -14,7 +14,7 @@ pub fn detect(bytes: []const u8) Format {
 
 pub const Error = error{UnknownFormat} || png.Error || jpeg.Error;
 
-// Decode an encoded image (PNG or baseline JPEG) into 8-bit RGBA. Caller frees `pixels`.
+// Decode an encoded image (PNG or JPEG) into 8-bit RGBA. Caller frees `pixels`.
 pub fn decode(gpa: std.mem.Allocator, bytes: []const u8) Error!Rgba {
     return switch (detect(bytes)) {
         .png => png.decode(gpa, bytes),

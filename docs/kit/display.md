@@ -56,7 +56,7 @@ them and sizes the text to the circle.
 
 ## image
 
-A decoded PNG or baseline JPEG, drawn as a node: a real avatar photo, a logo, an
+A decoded PNG or JPEG, drawn as a node: a real avatar photo, a logo, an
 illustration. Decode once into an App-owned `ImageSource`, then reference it; the
 texture uploads lazily and a still image never re-renders on its own.
 
