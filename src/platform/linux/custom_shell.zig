@@ -384,6 +384,27 @@ pub fn clipboard_changed_external() bool {
     };
 }
 
+pub fn pasteboard_has_image() bool {
+    return switch (backend.active) {
+        .wayland => wayland_shell.pasteboard_has_image(),
+        .x11 => x11_shell.pasteboard_has_image(),
+    };
+}
+
+pub fn pasteboard_read_image(buf: []u8) []const u8 {
+    return switch (backend.active) {
+        .wayland => wayland_shell.pasteboard_read_image(buf),
+        .x11 => x11_shell.pasteboard_read_image(buf),
+    };
+}
+
+pub fn pasteboard_write_image(png: []const u8) bool {
+    return switch (backend.active) {
+        .wayland => wayland_shell.pasteboard_write_image(png),
+        .x11 => x11_shell.pasteboard_write_image(png),
+    };
+}
+
 pub fn desktop_accent_color() ?types.Rgba {
     return switch (backend.active) {
         .wayland => wayland_shell.desktop_accent_color(),

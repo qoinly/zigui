@@ -176,7 +176,171 @@ fn eq(a: *const [4]u8, comptime b: *const [4:0]u8) bool {
     return std.mem.eql(u8, a, b);
 }
 
+const chunks_max: u32 = 65536;
+const dim_max: u32 = 16384;
+const pixels_max: u64 = 32 * 1024 * 1024; // an 8K screen, or two 4K ones
+
+pub fn fits(width: u64, height: u64) bool {
+    if (width == 0 or width > dim_max) return false;
+    if (height == 0 or height > dim_max) return false;
+    return width * height <= pixels_max;
+}
+
+pub const Info = struct { len: usize, width: u32, height: u32 };
+
+/// Finds where the PNG at the start of `bytes` ends, and its size, from the chunk headers alone,
+/// before anything is unpacked: a small file can claim gigabytes.
+pub fn inspect(bytes: []const u8) ?Info {
+    if (bytes.len < 8 + 25 + 12) return null;
+    if (!std.mem.eql(u8, bytes[0..8], signature)) return null;
+    if (readU32(bytes[8..12]) != 13 or !eq(bytes[12..16], "IHDR")) return null;
+    const width = readU32(bytes[16..20]);
+    const height = readU32(bytes[20..24]);
+    if (!fits(width, height)) return null;
+    var i: usize = 8 + 25;
+    for (0..chunks_max) |_| {
+        if (bytes.len - i < 12) return null;
+        const len: usize = readU32(bytes[i..][0..4]);
+        const kind = bytes[i + 4 ..][0..4];
+        if (bytes.len - i - 12 < len) return null;
+        i += 12 + len;
+        std.debug.assert(i <= bytes.len);
+        // decode() keeps the last header it meets, so a second one could hide a larger size.
+        if (eq(kind, "IHDR")) return null;
+        if (eq(kind, "IEND")) {
+            return if (len == 0) .{ .len = i, .width = width, .height = height } else null;
+        }
+    }
+    return null;
+}
+
+/// Writes RGBA rows as a PNG into a fixed buffer; error.WriteFailed means it does not fit.
+/// About 350 KiB, so it belongs on the heap, and it points into itself, so it must not move.
+pub const RowWriter = struct {
+    out: std.Io.Writer,
+    deflate: flate.Compress,
+    window: [flate.max_window_len]u8,
+    above: [dim_max * 4]u8, // the last row, which the next one is written against
+    row_len: usize,
+    rows_left: u32,
+
+    const flate = std.compress.flate;
+    const idat_at = 8 + 25;
+
+    pub fn init(self: *RowWriter, buf: []u8, width: u32, height: u32) std.Io.Writer.Error!void {
+        std.debug.assert(fits(width, height));
+        self.out = .fixed(buf);
+        self.row_len = @as(usize, width) * 4;
+        self.rows_left = height;
+        @memset(self.above[0..self.row_len], 0);
+        var ihdr: [13]u8 = @splat(0);
+        std.mem.writeInt(u32, ihdr[0..4], width, .big);
+        std.mem.writeInt(u32, ihdr[4..8], height, .big);
+        ihdr[8] = 8;
+        ihdr[9] = 6;
+        try self.out.writeAll(signature);
+        try self.begin_chunk("IHDR", ihdr.len);
+        try self.out.writeAll(&ihdr);
+        try self.end_chunk(8);
+        try self.begin_chunk("IDAT", 0);
+        // The fastest level: a 4K screenshot must not hold up the frame.
+        self.deflate = try .init(&self.out, &self.window, .zlib, .fastest);
+    }
+
+    /// Leaves `rgba` changed. Every row gets the "up" filter: for photos it is smaller and no
+    /// slower than none, and choosing one per row would cost more than it saves.
+    pub fn write_row(self: *RowWriter, rgba: []u8) std.Io.Writer.Error!void {
+        std.debug.assert(rgba.len == self.row_len);
+        std.debug.assert(self.rows_left > 0);
+        self.rows_left -= 1;
+        for (rgba, self.above[0..rgba.len]) |*byte, *above| {
+            const value = byte.*;
+            byte.* = value -% above.*;
+            above.* = value;
+        }
+        try self.deflate.writer.writeByte(2);
+        try self.deflate.writer.writeAll(rgba);
+    }
+
+    pub fn finish(self: *RowWriter) std.Io.Writer.Error![]const u8 {
+        std.debug.assert(self.rows_left == 0);
+        try self.deflate.finish();
+        const len = self.out.end - idat_at - 8;
+        if (len > std.math.maxInt(u32)) return error.WriteFailed;
+        std.mem.writeInt(u32, self.out.buffer[idat_at..][0..4], @intCast(len), .big);
+        try self.end_chunk(idat_at);
+        const iend_at = self.out.end;
+        try self.begin_chunk("IEND", 0);
+        try self.end_chunk(iend_at);
+        std.debug.assert(self.out.end > iend_at);
+        return self.out.buffered();
+    }
+
+    fn begin_chunk(self: *RowWriter, kind: *const [4]u8, len: u32) std.Io.Writer.Error!void {
+        try self.out.writeInt(u32, len, .big);
+        try self.out.writeAll(kind);
+    }
+
+    fn end_chunk(self: *RowWriter, start: usize) std.Io.Writer.Error!void {
+        std.debug.assert(start + 8 <= self.out.end);
+        const crc = std.hash.Crc32.hash(self.out.buffer[start + 4 .. self.out.end]);
+        try self.out.writeInt(u32, crc, .big);
+    }
+};
+
 const testing = std.testing;
+
+fn encode_for_test(buf: []u8, width: u32, height: u32, rgba: []const u8) ![]const u8 {
+    const rows = try testing.allocator.create(RowWriter);
+    defer testing.allocator.destroy(rows);
+    try rows.init(buf, width, height);
+    const row = try testing.allocator.alloc(u8, width * 4);
+    defer testing.allocator.free(row);
+    for (0..height) |y| {
+        @memcpy(row, rgba[y * width * 4 ..][0 .. width * 4]);
+        try rows.write_row(row);
+    }
+    return rows.finish();
+}
+
+test "png: rows written out decode to the same pixels, and a short buffer is an error" {
+    const width = 300;
+    const height = 200; // more than the compressor's window
+    const rgba = try testing.allocator.alloc(u8, width * height * 4);
+    defer testing.allocator.free(rgba);
+    var prng = std.Random.DefaultPrng.init(1);
+    for (rgba, 0..) |*b, i| {
+        b.* = if (i < rgba.len / 2) prng.random().int(u8) else @truncate(i / 1200);
+    }
+    const buf = try testing.allocator.alloc(u8, rgba.len * 2);
+    defer testing.allocator.free(buf);
+    const enc = try encode_for_test(buf, width, height, rgba);
+    try testing.expect(enc.len < rgba.len);
+    const img = try decode(testing.allocator, enc);
+    defer img.deinit(testing.allocator);
+    try testing.expectEqual(@as(u32, width), img.width);
+    try testing.expectEqualSlices(u8, rgba, img.pixels);
+    for ([_]usize{ 0, 20, 45, 1000, enc.len - 1 }) |short| {
+        const got = encode_for_test(buf[0..short], width, height, rgba);
+        try testing.expectError(error.WriteFailed, got);
+    }
+}
+
+test "png: inspect finds the end, and refuses a cut, a second header or too many pixels" {
+    const sample = @embedFile("testdata/rgba_2x1.png");
+    const padded = sample ++ "tail";
+    const info = inspect(padded) orelse return error.TestUnexpectedResult;
+    try testing.expectEqual(Info{ .len = sample.len, .width = 2, .height = 1 }, info);
+    for (0..sample.len) |cut| try testing.expectEqual(@as(?Info, null), inspect(sample[0..cut]));
+    const twice = sample[0..33] ++ sample[8..33] ++ sample[33..];
+    try testing.expectEqual(@as(?Info, null), inspect(twice));
+    var huge = sample.*;
+    std.mem.writeInt(u32, huge[16..20], dim_max, .big);
+    std.mem.writeInt(u32, huge[20..24], pixels_max / dim_max, .big);
+    try testing.expect(inspect(&huge) != null);
+    std.mem.writeInt(u32, huge[20..24], pixels_max / dim_max + 1, .big);
+    try testing.expectEqual(@as(?Info, null), inspect(&huge));
+}
 
 test "png: decode an 8-bit RGB image written by PIL matches the source pixels" {
     // A 3x2 PNG produced by PIL with known pixels (see the generator in the test data).

@@ -125,6 +125,14 @@ pub const FocusEvent = extern struct {
     pad0: [3]u8,
 };
 
+pub const DestroyNotifyEvent = extern struct {
+    response_type: u8,
+    pad0: u8,
+    sequence: u16,
+    event: u32,
+    window: u32,
+};
+
 pub const PropertyNotifyEvent = extern struct {
     response_type: u8,
     pad0: u8,
@@ -200,7 +208,7 @@ pub const GetPropertyReply = extern struct {
     pad0: [12]u8,
 };
 
-const GetPropertyCookie = extern struct { sequence: c_uint };
+pub const GetPropertyCookie = extern struct { sequence: c_uint };
 
 const InternAtomReply = extern struct {
     response_type: u8,
@@ -211,7 +219,7 @@ const InternAtomReply = extern struct {
 };
 
 const InternAtomCookie = extern struct { sequence: c_uint };
-const VoidCookie = extern struct { sequence: c_uint };
+pub const VoidCookie = extern struct { sequence: c_uint };
 
 // Event response_type values (top bit flags a sent event; mask it off).
 pub const KEY_PRESS: u8 = 2;
@@ -406,8 +414,8 @@ const GrabPointerReply = extern struct {
     length: u32,
 };
 
-var fns: Fns = undefined;
-var g_loaded = false;
+pub var fns: Fns = undefined; // a test puts its own server here
+pub var g_loaded = false;
 
 pub var conn: ?*Connection = null;
 pub var screen: ?*Screen = null;
@@ -725,6 +733,33 @@ pub fn read_property(
     const bytes: [*]const u8 = @ptrCast(value);
     @memcpy(buf[0..copy_len], bytes[0..copy_len]);
     return .{ .bytes = buf[0..copy_len], .property_type = reply.type };
+}
+
+// Reads a property into `buf`, as far as it fits, and deletes it.
+pub fn take_property(window: u32, property: u32, buf: []u8) ?PropertyValue {
+    std.debug.assert(conn != null);
+    std.debug.assert(property != 0);
+    // A word more than fits: the server deletes only what was read to its end.
+    const words: u32 = @intCast(buf.len / 4 + 1);
+    const cookie = fns.xcb_get_property(conn.?, 1, window, property, 0, 0, words);
+    const reply = fns.xcb_get_property_reply(conn.?, cookie, null) orelse return null;
+    defer free(reply);
+    if (reply.type == 0) return null;
+    if (reply.bytes_after > 0) delete_property(window, property);
+    const value = fns.xcb_get_property_value(reply) orelse return null;
+    const bytes: [*]const u8 = @ptrCast(value);
+    const len = @min(@as(usize, @intCast(fns.xcb_get_property_value_length(reply))), buf.len);
+    @memcpy(buf[0..len], bytes[0..len]);
+    return .{ .bytes = buf[0..len], .property_type = reply.type };
+}
+
+/// Reports the property changes and the end of a window of another app.
+pub fn watch_window(window: u32, enable: bool) void {
+    std.debug.assert(conn != null);
+    std.debug.assert(window != 0);
+    const mask = EVENT_MASK_PROPERTY_CHANGE | EVENT_MASK_STRUCTURE_NOTIFY;
+    const values = [_]u32{if (enable) mask else 0};
+    _ = fns.xcb_change_window_attributes(conn.?, window, CW_EVENT_MASK, &values);
 }
 
 pub fn change_property(

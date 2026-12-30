@@ -26,10 +26,35 @@ included):
 | `napi.clipboard.write_sensitive(text, expire_seconds)` | write a secret (a password, a recovery phrase): kept off other devices and clipboard history where the platform allows (macOS: current host only plus the nspasteboard.org concealed and transient markers; iOS: local only; Android: marked sensitive, hidden from the preview on API 33+; Windows: the `ExcludeClipboardContentFromMonitorProcessing` marker and `CanIncludeInClipboardHistory`/`CanUploadToCloudClipboard` set to 0, so it stays out of Win+V history and the cloud clipboard; Linux: X11 and Wayland both offer the `x-kde-passwordManagerHint` = `secret` target beside the text, that managers such as Klipper and CopyQ honour by keeping the clip out of their history), dropped by the system after `expire_seconds` on iOS; still clear it yourself elsewhere |
 | `napi.clipboard.read(buf)` | read the clipboard into `buf`, returns the slice |
 | `napi.clipboard.changed()` | true once when something *outside* this app changed it |
+| `napi.clipboard.has_image()` | desktop: true when the clipboard holds an image |
+| `napi.clipboard.read_image(buf)` | desktop: read the image into `buf` as PNG, returns the slice, empty when there is nothing usable |
+| `napi.clipboard.write_image(png)` | desktop: put a PNG on the clipboard, returns false when it was not taken |
 
 There is one clipboard for the whole app. `changed()` fires once per change and
 your own writes don't count, so poll it once a frame. See
 `examples/clipboard_demo.zig`.
+
+The three image calls exist on macOS, Windows and Linux only; using one in an Android or iOS
+build is a compile error.
+
+- An image is always PNG to the app: at most `napi.clipboard.image_bytes_max` (32 MiB), 16384
+  pixels a side and 33.5 million pixels in all, enough for an 8K screen. Both `read_image` and
+  `write_image` refuse a larger one. `buf` has to hold the whole file, or `read_image` returns
+  nothing.
+- macOS reads PNG and TIFF. Windows reads PNG and bitmaps, and `write_image` offers a bitmap
+  beside the PNG when it is in one of the usual 8-bit formats. Linux reads and writes `image/png`
+  only.
+- TIFF and bitmaps are converted during the call, so read on a paste, not every frame. On an
+  Apple silicon Mac a 4K bitmap took 0.1 seconds for a screenshot (under 1 MB as PNG) and 0.2 for
+  a photo (10 MB). An 8K screenshot took 0.4 seconds; a detailed 8K photo comes out larger than
+  32 MiB, so `read_image` returns nothing.
+- On Windows `write_image` unpacks the PNG to make the bitmap. On the same Mac that took 0.06
+  seconds for a 4K screenshot, 0.2 for a 4K photo and up to 0.6 for an 8K photo.
+- On Linux the other app sends the image while `read_image` waits, for 2 seconds at most. On X11
+  `has_image` also asks the other app, once after each clipboard change, and waits up to half a
+  second. On Wayland `write_image` returns false until the window has had some input.
+- On Linux what the app copied stays on the clipboard while the app runs; on X11, while the window
+  it was copied from is open.
 
 On Android, `changed()` compares the clip's timestamp and never reads its content, so it
 shows no "pasted" toast. While the app is unfocused, Android 10 and up hide the clipboard

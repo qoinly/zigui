@@ -203,7 +203,9 @@ pub const WM_LBUTTONDBLCLK: UINT = 0x0203;
 pub const MK_LBUTTON: WPARAM = 0x0001;
 pub const WM_CAPTURECHANGED: UINT = 0x0215;
 pub const EM_SETPASSWORDCHAR: UINT = 0x00CC;
+pub const CF_DIB: UINT = 8;
 pub const CF_UNICODETEXT: UINT = 13;
+pub const CF_DIBV5: UINT = 17;
 pub const GMEM_MOVEABLE: UINT = 0x0002;
 
 // ShowWindow commands.
@@ -647,6 +649,8 @@ pub extern "user32" fn CloseClipboard() callconv(.winapi) BOOL;
 pub extern "user32" fn EmptyClipboard() callconv(.winapi) BOOL;
 pub extern "user32" fn GetClipboardData(format: UINT) callconv(.winapi) ?HGLOBAL;
 pub extern "user32" fn SetClipboardData(format: UINT, mem: HGLOBAL) callconv(.winapi) ?HGLOBAL;
+pub extern "user32" fn IsClipboardFormatAvailable(format: UINT) callconv(.winapi) BOOL;
+pub extern "user32" fn EnumClipboardFormats(format: UINT) callconv(.winapi) UINT;
 pub extern "user32" fn RegisterClipboardFormatW(name: [*:0]const u16) callconv(.winapi) UINT;
 pub extern "user32" fn GetClipboardSequenceNumber() callconv(.winapi) DWORD;
 
@@ -654,6 +658,7 @@ pub extern "kernel32" fn GlobalAlloc(flags: UINT, bytes: usize) callconv(.winapi
 pub extern "kernel32" fn GlobalLock(mem: HGLOBAL) callconv(.winapi) ?*anyopaque;
 pub extern "kernel32" fn GlobalUnlock(mem: HGLOBAL) callconv(.winapi) BOOL;
 pub extern "kernel32" fn GlobalFree(mem: HGLOBAL) callconv(.winapi) ?HGLOBAL;
+pub extern "kernel32" fn GlobalSize(mem: HGLOBAL) callconv(.winapi) usize;
 
 pub extern "gdi32" fn CreateSolidBrush(color: COLORREF) callconv(.winapi) ?HBRUSH;
 pub extern "gdi32" fn SetTextColor(hdc: HDC, color: COLORREF) callconv(.winapi) COLORREF;

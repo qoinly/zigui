@@ -2002,17 +2002,34 @@ fn nsstring_from_stack(buf: []u8, s: []const u8) Id {
 // UTI for plain UTF-8 text (NSPasteboardTypeString). Built once as an NSString
 // and cached; the read/write calls want an NSString type.
 const PASTEBOARD_TYPE = "public.utf8-plain-text";
+const PASTEBOARD_PNG_TYPE = "public.png";
+const PASTEBOARD_TIFF_TYPE = "public.tiff";
+const png_file = @import("../../image/png.zig");
 var g_pb_type: ?Id = null;
+var g_pb_png_type: ?Id = null;
+var g_pb_tiff_type: ?Id = null;
 
-fn pasteboard_type() Id {
-    if (g_pb_type) |t| return t;
+fn cached_pb_type(slot: *?Id, name: [*:0]const u8) Id {
+    if (slot.*) |t| return t;
     const NSString = objc.get_class("NSString") orelse unreachable;
-    const pb_type_cstr = @as([*:0]const u8, PASTEBOARD_TYPE);
-    const t = objc.msg_send(Id, NSString, "stringWithUTF8String:", .{pb_type_cstr});
+    const t = objc.msg_send(Id, NSString, "stringWithUTF8String:", .{name});
+    std.debug.assert(@intFromPtr(t) != 0);
     // Retain so it survives past the autorelease pool of this call.
     _ = objc.msg_send(Id, t, "retain", .{});
-    g_pb_type = t;
+    slot.* = t;
     return t;
+}
+
+fn pasteboard_type() Id {
+    return cached_pb_type(&g_pb_type, PASTEBOARD_TYPE);
+}
+
+fn pasteboard_png_type() Id {
+    return cached_pb_type(&g_pb_png_type, PASTEBOARD_PNG_TYPE);
+}
+
+fn pasteboard_tiff_type() Id {
+    return cached_pb_type(&g_pb_tiff_type, PASTEBOARD_TIFF_TYPE);
 }
 
 // A test writes to a pasteboard of its own, never the person's clipboard.
@@ -2085,6 +2102,70 @@ pub fn pasteboard_write_sensitive(text: []const u8) void {
     }
     g_pb_own = objc.msg_send(NSInteger, pb, "changeCount", .{});
     std.debug.assert(g_pb_own > before);
+}
+
+pub fn pasteboard_has_image() bool {
+    const pool = objc.autorelease_pool_push();
+    defer objc.autorelease_pool_pop(pool);
+    const pb = general_pasteboard() orelse return false;
+    const NSArray = objc.get_class("NSArray") orelse return false;
+    const kinds = [_]Id{ pasteboard_png_type(), pasteboard_tiff_type() };
+    const wanted = objc.msg_send(Id, NSArray, "arrayWithObjects:count:", .{
+        @as([*]const Id, &kinds), @as(NSUInteger, kinds.len),
+    });
+    std.debug.assert(@intFromPtr(wanted) != 0);
+    return objc.msg_send(?Id, pb, "availableTypeFromArray:", .{wanted}) != null;
+}
+
+pub fn pasteboard_read_image(buf: []u8) []const u8 {
+    std.debug.assert(buf.len > 0);
+    const pool = objc.autorelease_pool_push();
+    defer objc.autorelease_pool_pop(pool);
+    const pb = general_pasteboard() orelse return "";
+    const data = objc.msg_send(?Id, pb, "dataForType:", .{pasteboard_png_type()}) orelse
+        tiff_as_png(pb) orelse return "";
+    const len: usize = objc.msg_send(NSUInteger, data, "length", .{});
+    if (len > buf.len) return "";
+    const bytes = objc.msg_send(?[*]const u8, data, "bytes", .{}) orelse return "";
+    @memcpy(buf[0..len], bytes[0..len]);
+    return buf[0..len];
+}
+
+// Many apps copy an image as TIFF alone.
+fn tiff_as_png(pb: Id) ?Id {
+    std.debug.assert(@intFromPtr(pb) != 0);
+    const tiff = objc.msg_send(?Id, pb, "dataForType:", .{pasteboard_tiff_type()}) orelse
+        return null;
+    const NSBitmapImageRep = objc.get_class("NSBitmapImageRep") orelse return null;
+    const NSDictionary = objc.get_class("NSDictionary") orelse return null;
+    const rep = objc.msg_send(?Id, NSBitmapImageRep, "imageRepWithData:", .{tiff}) orelse
+        return null;
+    // Checked before anything is unpacked: a small TIFF can claim gigabytes.
+    const width = objc.msg_send(NSInteger, rep, "pixelsWide", .{});
+    const height = objc.msg_send(NSInteger, rep, "pixelsHigh", .{});
+    if (width <= 0 or height <= 0 or !png_file.fits(@abs(width), @abs(height))) return null;
+    const png_kind: NSUInteger = 4; // NSBitmapImageFileTypePNG
+    const no_options = objc.msg_send(Id, NSDictionary, "dictionary", .{});
+    return objc.msg_send(?Id, rep, "representationUsingType:properties:", .{
+        png_kind, no_options,
+    });
+}
+
+pub fn pasteboard_write_image(png: []const u8) bool {
+    std.debug.assert(png.len > 0);
+    const pool = objc.autorelease_pool_push();
+    defer objc.autorelease_pool_pop(pool);
+    const pb = general_pasteboard() orelse return false;
+    const NSData = objc.get_class("NSData") orelse return false;
+    const data = objc.msg_send(?Id, NSData, "dataWithBytes:length:", .{
+        @as(?*const anyopaque, png.ptr), @as(NSUInteger, png.len),
+    }) orelse return false;
+    _ = objc.msg_send(NSInteger, pb, "clearContents", .{});
+    const taken = objc.msg_send(bool, pb, "setData:forType:", .{ data, pasteboard_png_type() });
+    // Clearing alone changed the clipboard, so this counts as the app's own write either way.
+    g_pb_own = objc.msg_send(NSInteger, pb, "changeCount", .{});
+    std.debug.assert(g_pb_own > 0);
+    return taken;
 }
 
 // macOS has no clipboard-change event, only NSPasteboard.changeCount, so the app
@@ -2470,4 +2551,61 @@ test "copy and cut out of a shown secret go to the clipboard marked concealed" {
     const left_c = objc.msg_send([*:0]const u8, left, "UTF8String", .{});
     try std.testing.expectEqualStrings("alpha ", std.mem.span(left_c));
     try std.testing.expectEqualStrings("bravo", pasteboard_read_into(&buf));
+}
+
+test "an image goes to the clipboard and back, and text replaces it" {
+    const clipboard = @import("../../napi/clipboard.zig");
+    const NSPasteboard = objc.get_class("NSPasteboard") orelse return error.SkipZigTest;
+    const pb = objc.msg_send(Id, NSPasteboard, "pasteboardWithUniqueName", .{});
+    defer objc.msg_send(void, pb, "releaseGlobally", .{});
+    g_test_pasteboard = pb;
+    defer g_test_pasteboard = null;
+    const sample = @embedFile("../../image/testdata/rgba_2x1.png");
+    g_pb_primed = false;
+    try std.testing.expect(!clipboard.changed());
+    try std.testing.expect(!clipboard.has_image());
+    try std.testing.expect(clipboard.write_image(sample));
+    try std.testing.expect(!clipboard.changed());
+    try std.testing.expect(clipboard.has_image());
+    var buf: [256]u8 = undefined;
+    try std.testing.expectEqualStrings("", clipboard.read(&buf));
+    try std.testing.expectEqualSlices(u8, sample, clipboard.read_image(&buf));
+    try std.testing.expectEqualStrings("", clipboard.read_image(buf[0 .. sample.len - 1]));
+    try std.testing.expect(!clipboard.write_image("not a png"));
+    try std.testing.expect(!clipboard.write_image(sample ++ "tail"));
+    try std.testing.expect(clipboard.has_image());
+    clipboard.write("text");
+    try std.testing.expect(!clipboard.has_image());
+    try std.testing.expectEqualStrings("", clipboard.read_image(&buf));
+    try std.testing.expectEqualStrings("text", clipboard.read(&buf));
+}
+
+test "a clipboard with only a TIFF is read as PNG, and data after a PNG is left out" {
+    const clipboard = @import("../../napi/clipboard.zig");
+    const pool = objc.autorelease_pool_push();
+    defer objc.autorelease_pool_pop(pool);
+    const NSPasteboard = objc.get_class("NSPasteboard") orelse return error.SkipZigTest;
+    const NSData = objc.get_class("NSData") orelse return error.SkipZigTest;
+    const NSBitmapImageRep = objc.get_class("NSBitmapImageRep") orelse return error.SkipZigTest;
+    const pb = objc.msg_send(Id, NSPasteboard, "pasteboardWithUniqueName", .{});
+    defer objc.msg_send(void, pb, "releaseGlobally", .{});
+    g_test_pasteboard = pb;
+    defer g_test_pasteboard = null;
+    const sample = @embedFile("../../image/testdata/rgb_3x2.png");
+    const padded = sample ++ "tail";
+    const data = objc.msg_send(Id, NSData, "dataWithBytes:length:", .{
+        @as(?*const anyopaque, padded), @as(NSUInteger, padded.len),
+    });
+    const rep = objc.msg_send(Id, NSBitmapImageRep, "imageRepWithData:", .{data});
+    const tiff = objc.msg_send(Id, rep, "TIFFRepresentation", .{});
+    _ = objc.msg_send(NSInteger, pb, "clearContents", .{});
+    _ = objc.msg_send(bool, pb, "setData:forType:", .{ tiff, pasteboard_tiff_type() });
+    try std.testing.expect(clipboard.has_image());
+    var buf: [4096]u8 = undefined;
+    const got = png_file.inspect(clipboard.read_image(&buf)) orelse return error.NoImage;
+    try std.testing.expectEqual(@as(u32, 3), got.width);
+    try std.testing.expectEqual(@as(u32, 2), got.height);
+    _ = objc.msg_send(NSInteger, pb, "clearContents", .{});
+    _ = objc.msg_send(bool, pb, "setData:forType:", .{ data, pasteboard_png_type() });
+    try std.testing.expectEqualSlices(u8, sample, clipboard.read_image(&buf));
 }

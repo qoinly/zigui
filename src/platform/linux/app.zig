@@ -15,6 +15,7 @@ const paint = @import("../../window/paint.zig");
 const pollfd = extern struct { fd: i32, events: i16, revents: i16 };
 extern "c" fn poll(fds: [*]pollfd, count: c_ulong, timeout_ms: c_int) c_int;
 const POLLIN: i16 = 1;
+const POLLOUT: i16 = 4;
 const POLLERR: i16 = 8;
 const POLLHUP: i16 = 16;
 const POLLNVAL: i16 = 32;
@@ -147,12 +148,14 @@ pub const App = struct {
             // have asked for a frame, so tick again before sleeping.
             if (dispatched > 0) timeout = 0;
             wl.flush();
-            var fds = [_]pollfd{
-                .{ .fd = wl.display_fd(), .events = POLLIN, .revents = 0 },
-                .{ .fd = wake, .events = POLLIN, .revents = 0 },
-            };
-            const count: c_ulong = if (wake >= 0) 2 else 1;
-            const rc = poll(&fds, count, timeout);
+            const send_fds = wayland_shell.g_clip.pipes();
+            var fds: [2 + send_fds.len]pollfd = undefined; // poll skips an fd of -1
+            fds[0] = .{ .fd = wl.display_fd(), .events = POLLIN, .revents = 0 };
+            fds[1] = .{ .fd = wake, .events = POLLIN, .revents = 0 };
+            for (fds[2..], send_fds) |*entry, fd| {
+                entry.* = .{ .fd = fd, .events = POLLOUT, .revents = 0 };
+            }
+            const rc = poll(&fds, fds.len, timeout);
             if (rc > 0 and (fds[0].revents & POLLIN) != 0) {
                 wl.read_events();
             } else {
@@ -163,6 +166,7 @@ pub const App = struct {
                 break;
             }
             if (wake >= 0 and (fds[1].revents & POLLIN) != 0) loop.drain_wake(wake);
+            wayland_shell.g_clip.continue_pipes();
             wayland_shell.flush_configures();
             shell.tick_key_repeat();
             // As on X11: the render layer reports its wakeup needs during tick_all, and the

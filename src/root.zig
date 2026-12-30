@@ -1716,6 +1716,14 @@ test {
     _ = @import("napi/share_types.zig");
     _ = @import("napi/clean_text.zig");
     _ = @import("image/image.zig");
+    _ = @import("platform/windows/dib.zig");
+    if (builtin.os.tag != .ios and !builtin.abi.isAndroid()) {
+        std.testing.refAllDecls(napi.clipboard);
+        if (builtin.os.tag != .windows) {
+            _ = @import("platform/linux/clip_transfer.zig");
+            _ = @import("platform/linux/x11_shell.zig"); // its tests bring their own X server
+        }
+    }
     if (builtin.os.tag != .ios and !builtin.abi.isAndroid()) _ = @import("napi/picker_desktop.zig");
     _ = @import("kit/textarea.zig"); // refAllDecls is non-recursive; pull kit/* tests in explicitly
     _ = @import("kit/qr_code.zig");

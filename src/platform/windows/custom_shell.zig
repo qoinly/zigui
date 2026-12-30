@@ -2131,6 +2131,113 @@ pub fn pasteboard_write_sensitive(text: []const u8) void {
     write_text(text, true);
 }
 
+const dib = @import("dib.zig");
+const png_file = @import("../../image/png.zig");
+const heap = @import("../../heap.zig");
+
+// A whole PNG file goes by either name; "PNG" is the common one.
+fn png_formats() [2]win32.UINT {
+    const literal = std.unicode.utf8ToUtf16LeStringLiteral;
+    return .{
+        win32.RegisterClipboardFormatW(literal("PNG").ptr),
+        win32.RegisterClipboardFormatW(literal("image/png").ptr),
+    };
+}
+
+pub fn pasteboard_has_image() bool {
+    for (png_formats()) |format| {
+        if (win32.IsClipboardFormatAvailable(format) != 0) return true;
+    }
+    // Windows offers any bitmap on the clipboard as CF_DIB too.
+    return win32.IsClipboardFormatAvailable(win32.CF_DIB) != 0;
+}
+
+pub fn pasteboard_read_image(buf: []u8) []const u8 {
+    std.debug.assert(buf.len > 0);
+    if (win32.OpenClipboard(g_main_hwnd) == 0) return "";
+    defer _ = win32.CloseClipboard();
+    for (png_formats()) |format| {
+        if (read_format(format, buf)) |png| return png;
+    }
+    // The owner's own format is listed before what Windows converts from it, which can lose
+    // the alpha. The first one read is the answer, also when it does not fit: the other would
+    // take as long to find out the same.
+    var format = win32.EnumClipboardFormats(0);
+    while (format != 0) : (format = win32.EnumClipboardFormats(format)) {
+        if (format != win32.CF_DIB and format != win32.CF_DIBV5) continue;
+        if (read_format(format, buf)) |png| return png;
+    }
+    return "";
+}
+
+fn read_format(format: win32.UINT, buf: []u8) ?[]const u8 {
+    std.debug.assert(buf.len > 0);
+    if (format == 0) return null;
+    const mem = win32.GetClipboardData(format) orelse return null;
+    const ptr = win32.GlobalLock(mem) orelse return null;
+    defer _ = win32.GlobalUnlock(mem);
+    const bytes = @as([*]const u8, @ptrCast(ptr))[0..win32.GlobalSize(mem)];
+    if (format == win32.CF_DIB or format == win32.CF_DIBV5) {
+        return dib.dib_to_png(heap.gpa, bytes, buf);
+    }
+    const info = png_file.inspect(bytes) orelse return null;
+    if (info.len > buf.len) return null;
+    @memcpy(buf[0..info.len], bytes[0..info.len]);
+    return buf[0..info.len];
+}
+
+fn png_memory(png: []const u8) ?win32.HGLOBAL {
+    std.debug.assert(png.len > 0);
+    const mem = win32.GlobalAlloc(win32.GMEM_MOVEABLE, png.len) orelse return null;
+    const ptr = win32.GlobalLock(mem) orelse {
+        _ = win32.GlobalFree(mem);
+        return null;
+    };
+    @memcpy(@as([*]u8, @ptrCast(ptr))[0..png.len], png);
+    _ = win32.GlobalUnlock(mem);
+    return mem;
+}
+
+// The same image as a bitmap, for the many apps that do not read PNG. The caller has checked
+// how large it unpacks.
+fn dib_memory(png: []const u8) ?win32.HGLOBAL {
+    std.debug.assert(png.len > 0);
+    const img = png_file.decode(heap.gpa, png) catch return null;
+    defer img.deinit(heap.gpa);
+    const len = dib.dib_len(img);
+    const mem = win32.GlobalAlloc(win32.GMEM_MOVEABLE, len) orelse return null;
+    const ptr = win32.GlobalLock(mem) orelse {
+        _ = win32.GlobalFree(mem);
+        return null;
+    };
+    dib.write_dib(img, @as([*]u8, @ptrCast(ptr))[0..len]);
+    _ = win32.GlobalUnlock(mem);
+    return mem;
+}
+
+pub fn pasteboard_write_image(png: []const u8) bool {
+    std.debug.assert(png.len > 0);
+    const png_mem = png_memory(png) orelse return false;
+    const dib_mem = dib_memory(png);
+    // Memory stays this app's to free until SetClipboardData takes it.
+    var png_taken = false;
+    var dib_taken = false;
+    if (win32.OpenClipboard(g_main_hwnd) != 0) {
+        const emptied = win32.EmptyClipboard() != 0;
+        if (emptied) {
+            png_taken = win32.SetClipboardData(png_formats()[0], png_mem) != null;
+            if (dib_mem) |mem| dib_taken = win32.SetClipboardData(win32.CF_DIB, mem) != null;
+        }
+        _ = win32.CloseClipboard();
+        if (emptied) g_clipboard_own = win32.GetClipboardSequenceNumber();
+    }
+    if (!png_taken) _ = win32.GlobalFree(png_mem);
+    if (dib_mem) |mem| {
+        if (!dib_taken) _ = win32.GlobalFree(mem);
+    }
+    return png_taken or dib_taken;
+}
+
 fn write_text(text: []const u8, sensitive: bool) void {
     const wlen = std.unicode.calcUtf16LeLen(text) catch return;
     const bytes = (wlen + 1) * 2;

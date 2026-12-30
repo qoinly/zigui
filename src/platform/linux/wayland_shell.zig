@@ -25,6 +25,7 @@ const shell_types = @import("shell_types.zig");
 const csd = @import("csd.zig");
 const key_translate = @import("key_translate.zig");
 const field = @import("field.zig");
+const clip_transfer = @import("clip_transfer.zig");
 
 pub const KeyMods = shell_types.KeyMods;
 pub const KeyCode = shell_types.KeyCode;
@@ -150,7 +151,7 @@ var g_pointer_x: f32 = 0;
 var g_pointer_y: f32 = 0;
 var g_left_down: bool = false;
 var g_enter_serial: u32 = 0;
-var g_button_serial: u32 = 0;
+var g_input_serial: u32 = 0;
 var g_disc_v: i32 = 0;
 var g_disc_h: i32 = 0;
 var g_hover_caption: CaptionButton = .none;
@@ -839,6 +840,7 @@ fn on_pointer_enter(
     std.debug.assert(pointer != null);
     g_pointer_focus = window_by_surface(surface);
     g_enter_serial = serial;
+    g_input_serial = serial;
     g_pointer_x = fixed_to_f32(sx);
     g_pointer_y = fixed_to_f32(sy);
     g_applied_cursor = .default;
@@ -945,7 +947,7 @@ fn on_pointer_button(
     const pressed = state == 1;
     if (button == BTN_LEFT) {
         if (pressed) {
-            g_button_serial = serial;
+            g_input_serial = serial;
             handle_left_press(win);
         } else {
             handle_left_release(win);
@@ -964,7 +966,7 @@ fn handle_left_press(win: *ShellWindow) void {
     const y = g_pointer_y;
     const edge = resize_edge_at(win, x, y);
     if (edge != 0) {
-        wl.toplevel_resize(win.toplevel.?, seat, g_button_serial, edge);
+        wl.toplevel_resize(win.toplevel.?, seat, g_input_serial, edge);
         return;
     }
     if (y < g_titlebar_height and !win.fullscreen) {
@@ -980,7 +982,7 @@ fn handle_left_press(win: *ShellWindow) void {
         if (!over_control) {
             // Empty band area drags the window; the compositor takes the
             // pointer over (a leave event follows).
-            wl.toplevel_move(win.toplevel.?, seat, g_button_serial);
+            wl.toplevel_move(win.toplevel.?, seat, g_input_serial);
             return;
         }
     }
@@ -1252,7 +1254,7 @@ fn on_keyboard_key(
     state: u32,
 ) callconv(.c) void {
     _ = data;
-    _ = serial;
+    g_input_serial = serial;
     _ = time;
     std.debug.assert(keyboard != null);
     if (g_grabbed) {
@@ -1639,38 +1641,30 @@ fn show_cursor() void {
     set_cursor_image(g_cursor);
 }
 
-const MAX_CLIPBOARD_BYTES: usize = 64 * 1024;
-const CLIPBOARD_POLL_MS: c_int = 10;
-const CLIPBOARD_POLL_MAX: u32 = 50;
 const O_CLOEXEC: c_int = 0x80000;
-const POLLIN: i16 = 1;
 
 const MIME_UTF8_PLAIN = "text/plain;charset=utf-8";
 const MIME_UTF8_STRING = "UTF8_STRING";
 const MIME_PLAIN = "text/plain";
+const MIME_IMAGE_PNG = "image/png";
 
 // Ranked: a reader picks the best text flavor an offer advertised.
 const TextMime = enum(u8) { none, plain, utf8_string, utf8_plain };
 
 extern "c" fn pipe2(fds: *[2]i32, flags: c_int) c_int;
-extern "c" fn read(fd: i32, buf: [*]u8, count: usize) isize;
-extern "c" fn write(fd: i32, buf: [*]const u8, count: usize) isize;
-const clip_pollfd = extern struct { fd: i32, events: i16, revents: i16 };
-extern "c" fn poll(fds: [*]clip_pollfd, count: c_ulong, timeout_ms: c_int) c_int;
 
 var g_data_device: ?*wl.wl_proxy = null;
 // The offer being announced (mimes still arriving) vs the one holding the
 // current selection; a selection event promotes pending to selection.
 var g_pending_offer: ?*wl.wl_proxy = null;
 var g_pending_mime: TextMime = .none;
+var g_pending_has_png: bool = false;
 var g_selection_offer: ?*wl.wl_proxy = null;
 var g_selection_mime: TextMime = .none;
-// Our outstanding claim: the source plus a local copy of the text it serves.
+var g_selection_has_png: bool = false;
+// Our outstanding claim: the source plus a local copy of what it serves.
 var g_own_source: ?*wl.wl_proxy = null;
-var g_own_text: [MAX_CLIPBOARD_BYTES]u8 = undefined;
-var g_own_len: usize = 0;
-// The owned clip is a secret: the source also offers the password-manager hint.
-var g_own_secret: bool = false;
+pub var g_clip: clip_transfer.Clip = .{ .on_end = clip_transfer.close_pipe };
 // Selection generation counter, the windows GetClipboardSequenceNumber shape.
 var g_clipboard_seq: u32 = 0;
 var g_clipboard_seen: u32 = 0;
@@ -1693,37 +1687,6 @@ fn mime_string(mime: TextMime) ?[*:0]const u8 {
         .utf8_string => MIME_UTF8_STRING,
         .utf8_plain => MIME_UTF8_PLAIN,
     };
-}
-
-// The source app writes the pipe on its own schedule; the bounded poll keeps
-// a dead source from wedging the paint loop (500ms worst case, only on the
-// read that follows a changed() edge).
-fn read_pipe_bounded(fd: i32, buf: []u8) usize {
-    std.debug.assert(fd >= 0);
-    std.debug.assert(buf.len > 0);
-    var total: usize = 0;
-    var spins: u32 = 0;
-    while (total < buf.len and spins < CLIPBOARD_POLL_MAX) : (spins += 1) {
-        var pfd = [_]clip_pollfd{.{ .fd = fd, .events = POLLIN, .revents = 0 }};
-        const rc = poll(&pfd, 1, CLIPBOARD_POLL_MS);
-        if (rc < 0) break;
-        if (rc == 0) continue;
-        const got = read(fd, buf.ptr + total, buf.len - total);
-        if (got <= 0) break; // EOF or error: the transfer is over either way
-        total += @intCast(got);
-    }
-    return total;
-}
-
-fn write_all(fd: i32, bytes: []const u8) void {
-    std.debug.assert(fd >= 0);
-    var at: usize = 0;
-    var spins: u32 = 0;
-    while (at < bytes.len and spins < CLIPBOARD_POLL_MAX) : (spins += 1) {
-        const put = write(fd, bytes.ptr + at, bytes.len - at);
-        if (put <= 0) return; // reader hung up: nothing left to deliver
-        at += @intCast(put);
-    }
 }
 
 const DataDeviceListener = extern struct {
@@ -1767,6 +1730,7 @@ fn on_data_offer(
     }
     g_pending_offer = offer;
     g_pending_mime = .none;
+    g_pending_has_png = false;
     if (offer) |o| wl.add_listener(o, &data_offer_listener, null);
 }
 
@@ -1825,10 +1789,13 @@ fn on_data_selection(
     g_selection_offer = offer;
     if (offer != null and offer == g_pending_offer) {
         g_selection_mime = g_pending_mime;
+        g_selection_has_png = g_pending_has_png;
         g_pending_offer = null;
         g_pending_mime = .none;
-    } else if (offer == null) {
+        g_pending_has_png = false;
+    } else {
         g_selection_mime = .none;
+        g_selection_has_png = false;
     }
     g_clipboard_seq +%= 1;
     // The first selection after our own write is its echo. A foreign claim
@@ -1859,6 +1826,10 @@ fn on_offer_mime(
     _ = data;
     if (offer == null or offer != g_pending_offer) return;
     const mime = std.mem.span(mime_z orelse return);
+    if (std.mem.eql(u8, mime, MIME_IMAGE_PNG)) {
+        g_pending_has_png = true;
+        return;
+    }
     const rank: TextMime = if (std.mem.eql(u8, mime, MIME_UTF8_PLAIN))
         .utf8_plain
     else if (std.mem.eql(u8, mime, MIME_UTF8_STRING))
@@ -1922,16 +1893,24 @@ fn on_source_send(
 ) callconv(.c) void {
     _ = data;
     std.debug.assert(fd >= 0);
+    const mime = if (mime_z) |z| std.mem.span(z) else "";
+    if (source == g_own_source and offers(mime)) return g_clip.start_pipe(fd);
     defer _ = close(fd);
-    if (source != g_own_source) return;
-    std.debug.assert(g_own_len <= MAX_CLIPBOARD_BYTES);
-    const mime = std.mem.span(mime_z orelse return);
-    if (std.mem.eql(u8, mime, shell_types.PASSWORD_HINT_MIME)) {
-        // Only offered for a secret; a reader asking anyway gets nothing to keep.
-        if (g_own_secret) write_all(fd, shell_types.PASSWORD_HINT_VALUE);
-        return;
-    }
-    write_all(fd, g_own_text[0..g_own_len]);
+    // Only offered for a secret; a reader asking anyway gets nothing to keep.
+    if (source != g_own_source or !g_clip.secret) return;
+    if (!std.mem.eql(u8, mime, shell_types.PASSWORD_HINT_MIME)) return;
+    var offset: usize = 0;
+    if (!clip_transfer.prepare_write(fd)) return;
+    _ = clip_transfer.write_some(fd, shell_types.PASSWORD_HINT_VALUE, &offset);
+}
+
+// Whether a reader asking for `mime` gets the clip itself.
+fn offers(mime: []const u8) bool {
+    return switch (g_clip.kind) {
+        .none => false,
+        .text => !std.mem.eql(u8, mime, shell_types.PASSWORD_HINT_MIME),
+        .png => std.mem.eql(u8, mime, MIME_IMAGE_PNG),
+    };
 }
 
 fn on_source_cancelled(data: ?*anyopaque, source: ?*wl.wl_proxy) callconv(.c) void {
@@ -1940,7 +1919,7 @@ fn on_source_cancelled(data: ?*anyopaque, source: ?*wl.wl_proxy) callconv(.c) vo
     if (source != g_own_source) return;
     wl.data_source_destroy(source.?);
     g_own_source = null;
-    g_own_len = 0;
+    g_clip.release();
 }
 
 fn on_source_dnd_drop(data: ?*anyopaque, source: ?*wl.wl_proxy) callconv(.c) void {
@@ -2051,11 +2030,7 @@ pub fn pasteboard_read_into(buf: []u8) []const u8 {
     // Our own selection reads back from the local copy: receive() would route
     // to our send handler, which cannot run while this thread blocks on the
     // pipe (one thread owns both ends of that dance).
-    if (g_own_source != null) {
-        const n = @min(g_own_len, buf.len);
-        @memcpy(buf[0..n], g_own_text[0..n]);
-        return buf[0..n];
-    }
+    if (g_own_source != null) return g_clip.read(.text, buf);
     const offer = g_selection_offer orelse return "";
     const mime = mime_string(g_selection_mime) orelse return "";
     var fds: [2]i32 = .{ -1, -1 };
@@ -2063,42 +2038,70 @@ pub fn pasteboard_read_into(buf: []u8) []const u8 {
     wl.data_offer_receive(offer, mime, fds[1]);
     _ = close(fds[1]);
     wl.flush();
-    const len = read_pipe_bounded(fds[0], buf);
+    const text = clip_transfer.read_pipe(fds[0], buf, clip_transfer.TEXT_TIMEOUT_MS);
     _ = close(fds[0]);
-    return buf[0..len];
+    return text;
 }
 
 pub fn pasteboard_write_string(text: []const u8) void {
-    own_selection(text, false);
+    _ = own_selection(.text, text, false);
 }
 
 // A secret clip: the same text, plus the hint that keeps it out of clipboard history.
 pub fn pasteboard_write_secret(text: []const u8) void {
-    own_selection(text, true);
+    _ = own_selection(.text, text, true);
 }
 
-fn own_selection(text: []const u8, secret: bool) void {
-    const device = g_data_device orelse return;
+pub fn pasteboard_has_image() bool {
+    if (g_own_source != null) return g_clip.kind == .png;
+    return g_selection_offer != null and g_selection_has_png;
+}
+
+pub fn pasteboard_read_image(buf: []u8) []const u8 {
+    std.debug.assert(buf.len > 0);
+    if (g_own_source != null) return g_clip.read(.png, buf);
+    if (!pasteboard_has_image()) return "";
+    var fds: [2]i32 = .{ -1, -1 };
+    if (pipe2(&fds, O_CLOEXEC) != 0) return "";
+    wl.data_offer_receive(g_selection_offer.?, MIME_IMAGE_PNG, fds[1]);
+    _ = close(fds[1]);
+    wl.flush();
+    const bytes = clip_transfer.read_pipe(fds[0], buf, clip_transfer.IMAGE_TIMEOUT_MS);
+    _ = close(fds[0]);
+    return bytes;
+}
+
+pub fn pasteboard_write_image(png: []const u8) bool {
+    std.debug.assert(png.len > 0);
+    return own_selection(.png, png, false);
+}
+
+fn own_selection(kind: clip_transfer.Kind, bytes: []const u8, secret: bool) bool {
+    const device = g_data_device orelse return false;
     // A selection claim needs the serial of a real input event; without any
     // interaction yet there is nothing to anchor it to and compositors drop it.
-    const serial = if (g_button_serial != 0) g_button_serial else g_enter_serial;
-    if (serial == 0) return;
-    const source = wl.create_data_source() orelse return;
+    if (g_input_serial == 0) return false;
+    const source = wl.create_data_source() orelse return false;
+    if (!g_clip.hold(kind, bytes, secret)) {
+        wl.data_source_destroy(source);
+        return false;
+    }
     wl.add_listener(source, &data_source_listener, null);
-    wl.data_source_offer(source, MIME_UTF8_PLAIN);
-    wl.data_source_offer(source, MIME_UTF8_STRING);
-    wl.data_source_offer(source, MIME_PLAIN);
+    if (kind == .png) {
+        wl.data_source_offer(source, MIME_IMAGE_PNG);
+    } else {
+        wl.data_source_offer(source, MIME_UTF8_PLAIN);
+        wl.data_source_offer(source, MIME_UTF8_STRING);
+        wl.data_source_offer(source, MIME_PLAIN);
+    }
     if (secret) wl.data_source_offer(source, shell_types.PASSWORD_HINT_MIME);
-    wl.data_device_set_selection(device, source, serial);
+    wl.data_device_set_selection(device, source, g_input_serial);
     if (g_own_source) |old| wl.data_source_destroy(old);
     g_own_source = source;
-    g_own_len = @min(text.len, MAX_CLIPBOARD_BYTES);
-    @memcpy(g_own_text[0..g_own_len], text[0..g_own_len]);
-    std.debug.assert(g_own_len <= MAX_CLIPBOARD_BYTES);
-    std.debug.assert(g_own_source == source);
-    g_own_secret = secret;
     g_own_echo_pending = true;
+    std.debug.assert(g_clip.kind == kind);
     wl.flush();
+    return true;
 }
 
 // Edge-triggered external-change poll, the windows clipboard-sequence shape:

@@ -22,6 +22,7 @@ const shell_types = @import("shell_types.zig");
 const csd = @import("csd.zig");
 const key_translate = @import("key_translate.zig");
 const field = @import("field.zig");
+const clip_transfer = @import("clip_transfer.zig");
 
 pub const Error = shell_types.Error;
 pub const ContentSize = shell_types.ContentSize;
@@ -118,6 +119,7 @@ var g_atom_clipboard: u32 = 0;
 var g_atom_targets: u32 = 0;
 var g_atom_incr: u32 = 0;
 var g_atom_text: u32 = 0;
+var g_atom_image_png: u32 = 0;
 var g_atom_password_hint: u32 = 0;
 var g_atom_clip_prop: u32 = 0;
 
@@ -142,27 +144,22 @@ var g_xdnd_x: f32 = 0;
 var g_xdnd_y: f32 = 0;
 var g_xdnd_scratch: [16384]u8 = undefined; // the dropped uri-list (own buffer, not the clipboard's)
 
-const MAX_CLIPBOARD_BYTES: usize = 64 * 1024;
-const CLIPBOARD_POLL_MS: c_int = 10;
-const CLIPBOARD_POLL_MAX: u32 = 50;
-const INCR_CHUNKS_MAX: u32 = 64;
+const INCR_CHUNK_BYTES: usize = 128 * 1024;
 
-var g_own_active: bool = false;
-var g_own_text: [MAX_CLIPBOARD_BYTES]u8 = undefined;
-var g_own_len: usize = 0;
-// The owned clip is a secret: TARGETS also offers the password-manager hint.
-var g_own_secret: bool = false;
+// An image goes out a chunk each time its reader takes the last one.
+var g_clip: clip_transfer.Clip = .{ .on_end = unwatch_reader };
+var g_clip_window: u32 = 0; // owns the selection, and the clip goes with it
 var g_clipboard_seq: u32 = 0;
 var g_clipboard_seen: u32 = 0;
 var g_clipboard_own_seq: u32 = 0;
 var g_clipboard_primed: bool = false;
 var g_own_echo_pending: bool = false;
 var g_clip_reading: bool = false;
+// Whether the clip of selection g_image_seq has an image: asking its owner blocks.
+var g_image_seq: ?u32 = null;
+var g_image_offered: bool = false;
 var g_selection_notify: ?xcb.SelectionNotifyEvent = null;
 var g_incr_chunk_ready: bool = false;
-// One static scratch for property reads: the read path is single-threaded
-// (g_clip_reading guards reentry) and two stack copies would cost 128KiB.
-var g_clip_scratch: [MAX_CLIPBOARD_BYTES]u8 = undefined;
 
 var g_grabbed: bool = false;
 var g_grab_win: ?*X11Window = null;
@@ -359,6 +356,7 @@ fn intern_atoms() void {
     g_atom_targets = xcb.intern_atom("TARGETS");
     g_atom_incr = xcb.intern_atom("INCR");
     g_atom_text = xcb.intern_atom("TEXT");
+    g_atom_image_png = xcb.intern_atom("image/png");
     g_atom_password_hint = xcb.intern_atom(shell_types.PASSWORD_HINT_MIME);
     g_atom_clip_prop = xcb.intern_atom("ZIGUI_CLIP");
     g_atom_xdnd_aware = xcb.intern_atom("XdndAware");
@@ -508,6 +506,7 @@ fn destroy_window(win: *X11Window) void {
     if (g_keyboard_focus == win) g_keyboard_focus = null;
     if (g_grab_win == win) set_grab(false);
     field.forget_window(win);
+    if (g_clip_window == win.window) g_clip.release();
     if (win.window != 0) xcb.destroy_window(win.window);
     xcb.flush();
     win.* = .{};
@@ -592,6 +591,7 @@ fn handle_event(event: *xcb.GenericEvent) void {
         // xkb group switch both raise this).
         xcb.MAPPING_NOTIFY => rebuild_keymap(),
         xcb.PROPERTY_NOTIFY => on_property(@ptrCast(event)),
+        xcb.DESTROY_NOTIFY => on_reader_gone(@ptrCast(event)),
         xcb.SELECTION_REQUEST => on_selection_request(@ptrCast(event)),
         xcb.SELECTION_CLEAR => on_selection_clear(@ptrCast(event)),
         // Replies to our convert_selection; the read loop consumes the stash.
@@ -1241,6 +1241,11 @@ fn refresh_desktop_prefs() void {
 }
 
 fn on_property(ev: *const xcb.PropertyNotifyEvent) void {
+    // state 1 is Delete: the reader took the last chunk.
+    if (ev.state == 1 and ev.window != 0) {
+        const reader = reader_key(ev.window, ev.atom);
+        if (g_clip.find(reader)) |send| return send_chunk(send);
+    }
     // state 0 is NewValue: an INCR sender wrote the next clipboard chunk.
     if (ev.atom != 0 and ev.atom == g_atom_clip_prop and ev.state == 0) {
         g_incr_chunk_ready = true;
@@ -1383,39 +1388,52 @@ fn ensure_blank_cursor() u32 {
     return g_blank_cursor;
 }
 
-// Serves a selection request from the owned local copy: TARGETS, the text targets,
+fn reader_key(window: u32, property: u32) u64 {
+    return @as(u64, window) << 32 | property;
+}
+
+fn unwatch_reader(reader: u64) void {
+    for (&g_clip.sends) |*other| {
+        if (other.reader >> 32 == reader >> 32) return;
+    }
+    watch_reader(@intCast(reader >> 32), false);
+}
+
+fn on_reader_gone(ev: *const xcb.DestroyNotifyEvent) void {
+    for (&g_clip.sends) |*send| {
+        if (send.reader != 0 and send.reader >> 32 == ev.window) g_clip.end(send);
+    }
+}
+
+// Our own windows already report these.
+fn watch_reader(window: u32, enable: bool) void {
+    std.debug.assert(window != 0);
+    if (window_by_id(window) == null) xcb.watch_window(window, enable);
+}
+
+fn send_chunk(send: *clip_transfer.Send) void {
+    std.debug.assert(send.reader != 0);
+    std.debug.assert(send.offset <= send.bytes.len);
+    const window: u32 = @intCast(send.reader >> 32);
+    const property: u32 = @truncate(send.reader);
+    const left = send.bytes[send.offset..];
+    const chunk = left[0..@min(INCR_CHUNK_BYTES, left.len)];
+    xcb.change_property(window, property, g_atom_image_png, 8, @intCast(chunk.len), chunk.ptr);
+    send.offset += chunk.len;
+    send.moved_ms = clip_transfer.now_ms();
+    if (chunk.len == 0) g_clip.end(send); // the empty chunk told the reader it has everything
+    xcb.flush();
+}
+
+// Serves a selection request from the owned local copy: TARGETS, the text targets, the image,
 // and a secret's password-manager hint; anything else is refused with property None.
 fn on_selection_request(ev: *const xcb.SelectionRequestEvent) void {
-    var granted_property: u32 = 0;
-    if (g_own_active and ev.property != 0) {
-        if (ev.target == g_atom_targets) {
-            const targets = [_]u32{
-                g_atom_targets,
-                g_atom_utf8_string,
-                xcb.ATOM_STRING,
-                g_atom_password_hint,
-            };
-            const offered: u32 = if (g_own_secret and g_atom_password_hint != 0) 4 else 3;
-            std.debug.assert(offered <= targets.len);
-            xcb.change_property(ev.requestor, ev.property, xcb.ATOM_ATOM, 32, offered, &targets);
-            granted_property = ev.property;
-        } else if (g_own_secret and ev.target == g_atom_password_hint and ev.target != 0) {
-            const hint = shell_types.PASSWORD_HINT_VALUE;
-            xcb.change_property(ev.requestor, ev.property, ev.target, 8, hint.len, hint);
-            granted_property = ev.property;
-        } else if (is_text_target(ev.target)) {
-            std.debug.assert(g_own_len <= MAX_CLIPBOARD_BYTES);
-            xcb.change_property(
-                ev.requestor,
-                ev.property,
-                ev.target,
-                8,
-                @intCast(g_own_len),
-                &g_own_text,
-            );
-            granted_property = ev.property;
-        }
-    }
+    if (ev.requestor == 0) return; // any client can send one, with nobody to answer
+    const granted = ev.property != 0 and switch (g_clip.kind) {
+        .none => false,
+        .text => serve_text(ev),
+        .png => serve_png(ev),
+    };
     var reply: [8]u32 = @splat(0);
     const notify: *xcb.SelectionNotifyEvent = @ptrCast(&reply);
     notify.response_type = xcb.SELECTION_NOTIFY;
@@ -1423,9 +1441,55 @@ fn on_selection_request(ev: *const xcb.SelectionRequestEvent) void {
     notify.requestor = ev.requestor;
     notify.selection = ev.selection;
     notify.target = ev.target;
-    notify.property = granted_property;
+    notify.property = if (granted) ev.property else 0;
     xcb.send_event_to(ev.requestor, @ptrCast(&reply));
     xcb.flush();
+}
+
+fn serve_text(ev: *const xcb.SelectionRequestEvent) bool {
+    std.debug.assert(g_clip.kind == .text);
+    std.debug.assert(ev.property != 0);
+    if (ev.target == g_atom_targets) {
+        const targets = [_]u32{
+            g_atom_targets,
+            g_atom_utf8_string,
+            xcb.ATOM_STRING,
+            g_atom_password_hint,
+        };
+        const offered: u32 = if (g_clip.secret and g_atom_password_hint != 0) 4 else 3;
+        xcb.change_property(ev.requestor, ev.property, xcb.ATOM_ATOM, 32, offered, &targets);
+        return true;
+    }
+    if (g_clip.secret and ev.target == g_atom_password_hint and ev.target != 0) {
+        const hint = shell_types.PASSWORD_HINT_VALUE;
+        xcb.change_property(ev.requestor, ev.property, ev.target, 8, hint.len, hint);
+        return true;
+    }
+    if (!is_text_target(ev.target)) return false;
+    const len: u32 = @intCast(g_clip.bytes.len);
+    xcb.change_property(ev.requestor, ev.property, ev.target, 8, len, g_clip.bytes.ptr);
+    return true;
+}
+
+fn serve_png(ev: *const xcb.SelectionRequestEvent) bool {
+    std.debug.assert(g_clip.kind == .png);
+    std.debug.assert(ev.property != 0);
+    if (ev.target == g_atom_targets) {
+        const targets = [_]u32{ g_atom_targets, g_atom_image_png };
+        xcb.change_property(ev.requestor, ev.property, xcb.ATOM_ATOM, 32, targets.len, &targets);
+        return true;
+    }
+    if (ev.target != g_atom_image_png) return false;
+    const len: u32 = @intCast(g_clip.bytes.len);
+    if (len <= INCR_CHUNK_BYTES) {
+        xcb.change_property(ev.requestor, ev.property, ev.target, 8, len, g_clip.bytes.ptr);
+        return true;
+    }
+    if (g_atom_incr == 0) return false;
+    if (!g_clip.start(reader_key(ev.requestor, ev.property), 0)) return false;
+    watch_reader(ev.requestor, true);
+    xcb.change_property(ev.requestor, ev.property, g_atom_incr, 32, 1, &[_]u32{len});
+    return true;
 }
 
 fn is_text_target(target: u32) bool {
@@ -1434,30 +1498,69 @@ fn is_text_target(target: u32) bool {
 
 fn on_selection_clear(ev: *const xcb.SelectionClearEvent) void {
     if (ev.selection != g_atom_clipboard) return;
-    g_own_active = false;
+    g_clip.release();
 }
 
 pub fn pasteboard_write_string(text: []const u8) void {
-    own_clipboard(text, false);
+    _ = own_clipboard(.text, text, false);
 }
 
 // A secret clip: the same text, plus the hint that keeps it out of clipboard history.
 pub fn pasteboard_write_secret(text: []const u8) void {
-    own_clipboard(text, true);
+    _ = own_clipboard(.text, text, true);
 }
 
-fn own_clipboard(text: []const u8, secret: bool) void {
-    if (g_atom_clipboard == 0) return;
-    const win = g_keyboard_focus orelse g_pointer_focus orelse first_window() orelse return;
+fn own_clipboard(kind: clip_transfer.Kind, bytes: []const u8, secret: bool) bool {
+    if (g_atom_clipboard == 0) return false;
+    const win = g_keyboard_focus orelse g_pointer_focus orelse first_window() orelse return false;
     std.debug.assert(win.in_use);
-    g_own_len = @min(text.len, MAX_CLIPBOARD_BYTES);
-    @memcpy(g_own_text[0..g_own_len], text[0..g_own_len]);
-    std.debug.assert(g_own_len <= MAX_CLIPBOARD_BYTES);
-    g_own_secret = secret;
-    g_own_active = true;
+    if (!g_clip.hold(kind, bytes, secret)) return false;
+    std.debug.assert(g_clip.kind == kind);
+    g_clip_window = win.window;
     g_own_echo_pending = true;
     xcb.set_selection_owner(win.window, g_atom_clipboard);
     xcb.flush();
+    return true;
+}
+
+pub fn pasteboard_has_image() bool {
+    if (g_clip.kind != .none) return g_clip.kind == .png;
+    // Without XFixes nothing tells when the clip changes, so no answer can be kept.
+    if (xcb_xfixes.first_event != 0 and g_image_seq == g_clipboard_seq) return g_image_offered;
+    if (g_clip_reading) return false;
+    const seq = g_clipboard_seq;
+    g_image_offered = ask_for_image();
+    g_image_seq = seq;
+    return g_image_offered;
+}
+
+fn ask_for_image() bool {
+    std.debug.assert(!g_clip_reading);
+    if (g_atom_clipboard == 0 or g_atom_targets == 0 or g_atom_image_png == 0) return false;
+    const win = first_window() orelse return false;
+    g_clip_reading = true;
+    defer g_clip_reading = false;
+    const deadline = clip_transfer.now_ms() + clip_transfer.TEXT_TIMEOUT_MS;
+    if (!convert_selection(win, g_atom_targets, deadline)) return false;
+    var buf: [4096]u8 = undefined; // a thousand targets; apps offer a few dozen
+    const value = xcb.take_property(win.window, g_atom_clip_prop, &buf) orelse return false;
+    var atoms = std.mem.window(u8, value.bytes, 4, 4);
+    while (atoms.next()) |atom| {
+        if (std.mem.eql(u8, atom, std.mem.asBytes(&g_atom_image_png))) return true;
+    }
+    return false;
+}
+
+pub fn pasteboard_read_image(buf: []u8) []const u8 {
+    std.debug.assert(buf.len > 0);
+    if (g_clip.kind != .none) return g_clip.read(.png, buf);
+    if (g_atom_image_png == 0) return "";
+    return read_clipboard(&.{g_atom_image_png}, buf, clip_transfer.IMAGE_TIMEOUT_MS);
+}
+
+pub fn pasteboard_write_image(png: []const u8) bool {
+    std.debug.assert(png.len > 0);
+    return g_atom_image_png != 0 and own_clipboard(.png, png, false);
 }
 
 fn first_window() ?*X11Window {
@@ -1469,53 +1572,74 @@ fn first_window() ?*X11Window {
 
 pub fn pasteboard_read_into(buf: []u8) []const u8 {
     if (buf.len == 0) return "";
-    if (g_atom_clipboard == 0 or g_atom_clip_prop == 0) return "";
     // Our own selection reads back from the local copy: a conversion would
     // route to our request handler, which cannot answer while this thread
     // waits on the reply (one thread owns both ends of that dance).
-    if (g_own_active) {
-        const n = @min(g_own_len, buf.len);
-        @memcpy(buf[0..n], g_own_text[0..n]);
-        return buf[0..n];
-    }
+    if (g_clip.kind != .none) return g_clip.read(.text, buf);
+    // Older owners only speak STRING (Latin-1; ASCII reads fine either way).
+    const targets = [_]u32{ g_atom_utf8_string, xcb.ATOM_STRING };
+    return read_clipboard(&targets, buf, 2 * clip_transfer.TEXT_TIMEOUT_MS); // a busy app is late
+}
+
+// The first of `targets` the owner grants, as far as it fits. The owner has `answer_ms` to say
+// yes to one, and what it sends in chunks (INCR: it deletes and refills the property, an empty
+// chunk ends it) may take as long as an image.
+fn read_clipboard(targets: []const u32, buf: []u8, answer_ms: i64) []const u8 {
+    std.debug.assert(buf.len > 0);
+    std.debug.assert(answer_ms <= clip_transfer.IMAGE_TIMEOUT_MS);
+    if (g_atom_clipboard == 0 or g_atom_clip_prop == 0) return "";
     if (g_clip_reading) return ""; // a nested paste re-entered the wait loop
     const win = first_window() orelse return "";
     g_clip_reading = true;
     defer g_clip_reading = false;
-    if (read_selection(win, g_atom_utf8_string, buf)) |text| return text;
-    // Older owners only speak STRING (Latin-1; ASCII reads fine either way).
-    if (read_selection(win, xcb.ATOM_STRING, buf)) |text| return text;
-    return "";
+    const start = clip_transfer.now_ms();
+    for (targets) |target| {
+        if (convert_selection(win, target, start + answer_ms)) break;
+        if (clip_transfer.now_ms() >= start + answer_ms) return ""; // the next has no time left
+    } else return "";
+    g_incr_chunk_ready = false;
+    const whole = xcb.take_property(win.window, g_atom_clip_prop, buf) orelse return "";
+    if (whole.property_type != g_atom_incr) return whole.bytes;
+    var len: usize = 0;
+    while (len < buf.len and wait_incr_chunk(start + clip_transfer.IMAGE_TIMEOUT_MS)) {
+        g_incr_chunk_ready = false;
+        const chunk = xcb.take_property(win.window, g_atom_clip_prop, buf[len..]) orelse break;
+        if (chunk.bytes.len == 0) break;
+        len += chunk.bytes.len;
+    }
+    return buf[0..len];
 }
 
-fn read_selection(win: *X11Window, target: u32, buf: []u8) ?[]const u8 {
-    std.debug.assert(win.in_use);
-    g_selection_notify = null;
-    xcb.convert_selection(win.window, g_atom_clipboard, target, g_atom_clip_prop);
-    xcb.flush();
-    const notify = wait_selection_notify() orelse return null;
-    if (notify.property == 0) return null; // the owner refused this target
-    const value = xcb.read_property(win.window, g_atom_clip_prop, true, &g_clip_scratch) orelse
-        return buf[0..0];
-    if (value.property_type == g_atom_incr) return read_incr(win, buf);
-    const n = @min(value.bytes.len, buf.len);
-    @memcpy(buf[0..n], value.bytes[0..n]);
-    return buf[0..n];
-}
-
+// False when the owner refused or ran late.
 // Blocks bounded on the xcb fd while the owner answers; selection traffic is
 // consumed here, everything else flows through the normal handler. Key
 // events are dropped for the wait's duration - a keystroke racing a paste
 // reply has no sound ordering anyway.
-fn wait_selection_notify() ?xcb.SelectionNotifyEvent {
-    var spins: u32 = 0;
-    while (spins < CLIPBOARD_POLL_MAX) : (spins += 1) {
+fn convert_selection(win: *X11Window, target: u32, deadline: i64) bool {
+    std.debug.assert(target != 0);
+    if (!win.in_use) return false; // closed during the wait for another target
+    g_selection_notify = null;
+    xcb.convert_selection(win.window, g_atom_clipboard, target, g_atom_clip_prop);
+    xcb.flush();
+    while (true) {
         drain_for_selection();
-        if (g_selection_notify) |notify| return notify;
-        var pfd = clip_pollfd{ .fd = xcb.connection_fd(), .events = POLLIN, .revents = 0 };
-        _ = poll(&pfd, 1, CLIPBOARD_POLL_MS);
+        if (g_selection_notify) |notify| {
+            // Another target is a late answer to a request that already ran out of time.
+            if (notify.target == target) return notify.property != 0;
+            g_selection_notify = null;
+        }
+        if (!wait_for_events(deadline)) return false;
     }
-    return null;
+}
+
+// Sleeps until the server sends something; false once the time is up or the server is gone.
+fn wait_for_events(deadline: i64) bool {
+    const left = deadline - clip_transfer.now_ms();
+    if (left <= 0) return false;
+    std.debug.assert(left <= clip_transfer.IMAGE_TIMEOUT_MS);
+    var pfd = clip_pollfd{ .fd = xcb.connection_fd(), .events = POLLIN, .revents = 0 };
+    _ = poll(&pfd, 1, @intCast(left));
+    return (pfd.revents & ~POLLIN) == 0;
 }
 
 fn drain_for_selection() void {
@@ -1528,34 +1652,11 @@ fn drain_for_selection() void {
     }
 }
 
-// INCR transfer: the owner deletes-and-refills the property chunk by chunk;
-// a zero-length chunk ends the stream. Bounded by the clipboard cap.
-fn read_incr(win: *X11Window, buf: []u8) []const u8 {
-    std.debug.assert(win.in_use);
-    var len: usize = 0;
-    var chunks: u32 = 0;
-    g_incr_chunk_ready = false;
-    while (chunks < INCR_CHUNKS_MAX) : (chunks += 1) {
-        if (!wait_incr_chunk()) break;
-        g_incr_chunk_ready = false;
-        const value =
-            xcb.read_property(win.window, g_atom_clip_prop, true, &g_clip_scratch) orelse break;
-        if (value.bytes.len == 0) break; // end-of-stream marker
-        const n = @min(value.bytes.len, buf.len - len);
-        @memcpy(buf[len .. len + n], value.bytes[0..n]);
-        len += n;
-        if (len == buf.len) break;
-    }
-    return buf[0..len];
-}
-
-fn wait_incr_chunk() bool {
-    var spins: u32 = 0;
-    while (spins < CLIPBOARD_POLL_MAX) : (spins += 1) {
+fn wait_incr_chunk(deadline: i64) bool {
+    while (clip_transfer.now_ms() < deadline) {
         drain_for_selection();
         if (g_incr_chunk_ready) return true;
-        var pfd = clip_pollfd{ .fd = xcb.connection_fd(), .events = POLLIN, .revents = 0 };
-        _ = poll(&pfd, 1, CLIPBOARD_POLL_MS);
+        if (!wait_for_events(deadline)) return false;
     }
     return false;
 }
@@ -1673,4 +1774,258 @@ pub fn display_bounds(index: u32) geometry.BoundsF {
             .height = @as(f32, @floatFromInt(monitor.height)) / scale,
         },
     };
+}
+
+const testing = std.testing;
+
+// The X server, with properties told apart by atom alone. The test plays the other app.
+const fake = struct {
+    const peer: u32 = 200;
+    const Property = struct { atom: u32, kind: u32, data: []const u8 };
+    const C = xcb.Connection;
+    const Void = xcb.VoidCookie;
+    const Reply = xcb.GetPropertyReply;
+    const Ask = xcb.GetPropertyCookie;
+
+    var arena: std.heap.ArenaAllocator = undefined;
+    var properties: std.ArrayList(Property) = .empty;
+    var events: std.ArrayList(xcb.GenericEvent) = .empty;
+    var peer_watched = false;
+    var granted = false;
+    var peer_text: ?[]const u8 = null; // what the peer owns, sent in chunks; null: it is silent
+    var asked: Property = undefined;
+
+    fn start() void {
+        arena = .init(testing.allocator);
+        properties = .empty;
+        events = .empty;
+        xcb.conn = @ptrFromInt(0x1000);
+        inline for (comptime std.meta.fieldNames(@TypeOf(xcb.fns))) |name| {
+            if (@hasDecl(fake, name)) @field(xcb.fns, name) = @field(fake, name);
+        }
+        g_atom_clipboard = 300;
+        g_atom_clip_prop = 301;
+        g_atom_incr = 302;
+        g_atom_utf8_string = 303;
+        g_atom_image_png = 304;
+        g_windows[0] = .{ .in_use = true, .window = 100 };
+    }
+
+    fn stop() void {
+        g_clip.release();
+        g_windows[0] = .{};
+        xcb.conn = null;
+        arena.deinit();
+    }
+
+    fn push(comptime Event: type, kind: u8, fields: anytype) void {
+        var raw = std.mem.zeroes(xcb.GenericEvent);
+        const event: *Event = @ptrCast(&raw);
+        event.response_type = kind;
+        inline for (comptime std.meta.fieldNames(@TypeOf(fields))) |name| {
+            @field(event, name) = @field(fields, name);
+        }
+        events.append(arena.allocator(), raw) catch unreachable;
+    }
+
+    fn push_property(window: u32, atom: u32, state: u8) void {
+        const fields = .{ .window = window, .atom = atom, .state = state };
+        push(xcb.PropertyNotifyEvent, xcb.PROPERTY_NOTIFY, fields);
+    }
+
+    fn put(atom: u32, kind: u32, data: []const u8) void {
+        _ = remove(atom);
+        const copy = arena.allocator().dupe(u8, data) catch unreachable;
+        const property: Property = .{ .atom = atom, .kind = kind, .data = copy };
+        properties.append(arena.allocator(), property) catch unreachable;
+        if (atom == g_atom_clip_prop) push_property(100, atom, 0);
+    }
+
+    fn remove(atom: u32) ?Property {
+        for (properties.items, 0..) |property, i| {
+            if (property.atom == atom) return properties.swapRemove(i);
+        }
+        return null;
+    }
+
+    fn take(atom: u32) !Property {
+        const property = remove(atom) orelse return error.NothingSent;
+        if (peer_watched) push_property(peer, atom, 1);
+        process_events();
+        return property;
+    }
+
+    fn take_image(atom: u32) ![]const u8 {
+        var image: std.ArrayList(u8) = .empty;
+        while (true) {
+            const chunk = try take(atom);
+            if (chunk.data.len == 0) return image.items;
+            try image.appendSlice(arena.allocator(), chunk.data);
+        }
+    }
+
+    fn request(requestor: u32, property: u32, target: u32) bool {
+        granted = false;
+        push(xcb.SelectionRequestEvent, xcb.SELECTION_REQUEST, .{
+            .requestor = requestor,
+            .target = target,
+            .property = property,
+        });
+        process_events();
+        return granted;
+    }
+
+    pub fn xcb_change_property(
+        _: *C,
+        _: u8,
+        _: u32,
+        atom: u32,
+        kind: u32,
+        format: u8,
+        len: u32,
+        data: ?*const anyopaque,
+    ) callconv(.c) Void {
+        put(atom, kind, @as([*]const u8, @ptrCast(data.?))[0 .. len * format / 8]);
+        return .{ .sequence = 0 };
+    }
+
+    pub fn xcb_change_window_attributes(_: *C, _: u32, _: u32, v: [*]const u32) callconv(.c) Void {
+        peer_watched = v[0] != 0;
+        return .{ .sequence = 0 };
+    }
+
+    // Every read deletes. The peer then sends its next chunk; the one after the last is empty.
+    pub fn xcb_get_property(_: *C, _: u8, _: u32, a: u32, _: u32, _: u32, _: u32) callconv(.c) Ask {
+        asked = remove(a) orelse .{ .atom = a, .kind = 0, .data = "" };
+        if (peer_text) |text| {
+            const len = @min(text.len, 5);
+            put(a, g_atom_utf8_string, text[0..len]);
+            peer_text = text[len..];
+        }
+        return .{ .sequence = 0 };
+    }
+
+    pub fn xcb_get_property_reply(_: *C, _: Ask, _: ?*?*anyopaque) callconv(.c) ?*Reply {
+        var reply = std.mem.zeroes(Reply);
+        reply.type = asked.kind;
+        return on_c_heap(reply);
+    }
+
+    pub fn xcb_get_property_value(_: *const Reply) callconv(.c) ?*anyopaque {
+        return @constCast(asked.data.ptr);
+    }
+
+    pub fn xcb_get_property_value_length(_: *const Reply) callconv(.c) c_int {
+        return @intCast(asked.data.len);
+    }
+
+    // The peer knows only the older text target.
+    pub fn xcb_convert_selection(_: *C, _: u32, _: u32, to: u32, _: u32, _: u32) callconv(.c) Void {
+        if (peer_text == null) return .{ .sequence = 0 };
+        const property = if (to == xcb.ATOM_STRING) g_atom_clip_prop else 0;
+        if (property != 0) put(property, g_atom_incr, "size");
+        push(xcb.SelectionNotifyEvent, xcb.SELECTION_NOTIFY, .{
+            .selection = g_atom_clipboard,
+            .target = to,
+            .property = property,
+        });
+        return .{ .sequence = 0 };
+    }
+
+    pub fn xcb_send_event(_: *C, _: u8, _: u32, _: u32, raw: [*]const u8) callconv(.c) Void {
+        granted = std.mem.bytesToValue(xcb.SelectionNotifyEvent, raw).property != 0;
+        return .{ .sequence = 0 };
+    }
+
+    pub fn xcb_set_selection_owner(_: *C, _: u32, _: u32, _: u32) callconv(.c) Void {
+        return .{ .sequence = 0 };
+    }
+
+    pub fn xcb_destroy_window(_: *C, _: u32) callconv(.c) Void {
+        return .{ .sequence = 0 };
+    }
+
+    pub fn xcb_flush(_: *C) callconv(.c) c_int {
+        return 1;
+    }
+
+    pub fn xcb_get_file_descriptor(_: *C) callconv(.c) c_int {
+        return -1; // poll then sleeps until its timeout
+    }
+
+    pub fn xcb_poll_for_event(_: *C) callconv(.c) ?*xcb.GenericEvent {
+        return if (events.items.len > 0) on_c_heap(events.orderedRemove(0)) else null;
+    }
+
+    fn on_c_heap(value: anytype) *@TypeOf(value) {
+        const copy: *@TypeOf(value) = @ptrCast(@alignCast(std.c.malloc(@sizeOf(@TypeOf(value))).?));
+        copy.* = value;
+        return copy;
+    }
+};
+
+test "x11: readers get the whole image, through a new copy and a lost clipboard" {
+    fake.start();
+    defer fake.stop();
+    const image = try fake.arena.allocator().alloc(u8, 300_000);
+    for (image, 0..) |*b, i| b.* = @truncate(i / 251 + i);
+    try testing.expect(pasteboard_write_image(image));
+    try testing.expect(fake.request(fake.peer, 50, g_atom_image_png));
+    try testing.expect(fake.request(fake.peer, 51, g_atom_image_png));
+    try testing.expectEqual(g_atom_incr, (try fake.take(50)).kind);
+    try testing.expectEqual(g_atom_incr, (try fake.take(51)).kind);
+    pasteboard_write_string("text");
+    try testing.expect(fake.request(fake.peer, 52, g_atom_utf8_string));
+    try testing.expectEqualStrings("text", (try fake.take(52)).data);
+    try testing.expect(!fake.request(fake.peer, 52, g_atom_image_png));
+    try testing.expectEqualSlices(u8, image, try fake.take_image(50));
+    try testing.expectEqualSlices(u8, image, try fake.take_image(51));
+    try testing.expect(!fake.peer_watched);
+
+    try testing.expect(pasteboard_write_image(image));
+    try testing.expect(fake.request(fake.peer, 50, g_atom_image_png));
+    try testing.expectEqual(g_atom_incr, (try fake.take(50)).kind);
+    const clipboard = .{ .selection = g_atom_clipboard };
+    fake.push(xcb.SelectionClearEvent, xcb.SELECTION_CLEAR, clipboard);
+    try testing.expectEqualSlices(u8, image, try fake.take_image(50));
+    try testing.expect(!fake.request(fake.peer, 50, g_atom_image_png));
+}
+
+test "x11: a reader that goes away gives the image back" {
+    fake.start();
+    defer fake.stop();
+    const image = try fake.arena.allocator().alloc(u8, 300_000);
+    @memset(image, 7);
+    try testing.expect(pasteboard_write_image(image));
+    try testing.expect(fake.request(fake.peer, 50, g_atom_image_png));
+    pasteboard_write_string("text");
+    try testing.expectEqual(image.len, g_clip.replaced.len);
+    const gone = .{ .event = fake.peer, .window = fake.peer };
+    fake.push(xcb.DestroyNotifyEvent, xcb.DESTROY_NOTIFY, gone);
+    process_events();
+    try testing.expectEqual(@as(usize, 0), g_clip.replaced.len);
+}
+
+test "x11: text goes with its window, and a request from no window is ignored" {
+    fake.start();
+    defer fake.stop();
+    pasteboard_write_string("text");
+    try testing.expect(!fake.request(0, 50, g_atom_utf8_string));
+    try testing.expect(fake.request(fake.peer, 50, g_atom_utf8_string));
+    destroy_window(&g_windows[0]);
+    try testing.expect(!fake.request(fake.peer, 50, g_atom_utf8_string));
+}
+
+test "x11: text arrives in chunks, and a silent owner is given up on once" {
+    fake.start();
+    defer fake.stop();
+    var buf: [64]u8 = undefined;
+    fake.peer_text = "text in chunks";
+    try testing.expectEqualStrings("text in chunks", pasteboard_read_into(&buf));
+    fake.peer_text = "text in chunks";
+    try testing.expectEqualStrings("text in", pasteboard_read_into(buf[0..7]));
+    fake.peer_text = null;
+    const start = clip_transfer.now_ms();
+    try testing.expectEqualStrings("", pasteboard_read_into(&buf));
+    try testing.expect(clip_transfer.now_ms() - start < 3 * clip_transfer.TEXT_TIMEOUT_MS);
 }
