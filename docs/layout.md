@@ -179,17 +179,39 @@ spacers. Indices in `keep` past `count` or repeated are ignored.
 | `keep` | `[]const usize` | `&.{}` | rows always built |
 | `key` | `?fn (key_ctx, index) u64` | `null` | the stable id of the item at `index`, for screen readers: rows keep their identity when items are inserted (see [Screen readers](semantics.md)); null keys rows by index |
 | `key_ctx` | `?*const anyopaque` | `null` | handed back to `key` |
+| `hold_position` | `bool` | `false` | rows inserted or removed above the top visible row leave what is on screen in place; needs `key` |
+| `stick_to_bottom` | `bool` | `false` | open at the end and follow new rows until the user scrolls up |
 | `grow`, `height`, `bar`, `bg` | | | as `ScrollOpts` |
 
 `zigui.virtual_ensure_visible(&state, index, row_height)` scrolls just enough to show a
 row (for arrow keys; before the first frame lays the list out it can only scroll up, as the
 viewport height is not known yet); `zigui.virtual_index_at(&state, count, row_height, y)` maps a point in
-the viewport to a row. The state holds only the scroll: nothing per row. At most 1024 rows
+the viewport to a row.
+
+A chat sets both `hold_position` and `stick_to_bottom`:
+
+- `hold_position` finds the top visible row again by its key, up to 2048 rows from where the
+  change in `count` puts it. If that row itself is gone, the offset stays as it is. An app that
+  sets `state.scroll.y` in the frame it changes the items also sets `state.anchor = null`. A
+  list without keys calls `zigui.virtual_prepend(&state, added, row_height)` after putting rows
+  above the ones it had (not when it loads its first ones).
+- `stick_to_bottom` lets go when the user scrolls more than 2 pt up and takes hold again at the
+  end. It also follows the end when the viewport is resized or the keyboard covers part of it.
+  A jump with `virtual_ensure_visible` or a new `state.scroll.y` lets go too, unless it lands
+  there; to go to the end, use `virtual_scroll_to_bottom`.
+- A state used again for another conversation starts over with `state = .{}`; it opens at the
+  end like a new one.
+- `zigui.virtual_scroll_to_bottom(&state)` jumps to the end, with or without `stick_to_bottom`.
+  `zigui.virtual_at_bottom(&state)` tells whether the list was at its end when last drawn, for a
+  "new messages" button. A list that fits its viewport is at its end.
+
+The state holds only the scroll and the top row's key: nothing per row. At most 1024 rows
 plus the `keep` ones are built a frame. Rows are chosen from the scroll offset, so a frame
-that moves it (a wheel step, a resize, a keyboard lifting a field) asks for one more frame to build the rows it now
-shows; a list at rest draws no extra frames. A row height of 0 builds nothing. Offsets
-are `f32`, so past about 16 million points (500,000 rows of 32) a row's position is only
-exact to a point or two.
+that moves it (a wheel step, a resize, a keyboard lifting a field) asks for one more frame
+to build the rows it now shows, and so does one that reaches or leaves the end; a list at
+rest draws no extra frames. A row height of 0 builds nothing. Offsets are `f32`, so past
+about 16 million points (500,000 rows of 32) a row's position is only exact to a point or
+two.
 
 The viewport draws only what it shows (and 64 px past each edge, for shadows): rows
 scrolled away cost their layout but no quads or glyphs. They still report a `rect_out`

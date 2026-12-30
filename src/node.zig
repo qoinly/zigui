@@ -550,6 +550,16 @@ pub const ScrollState = struct {
     // moves the offset or resizes the viewport asks for one more to build the rows now shown.
     // Never cleared: the state belongs to that one list for its life.
     windowed: bool = false,
+    // Where the content ended last frame: the largest y (the soft keyboard adds what it covers),
+    // the height left above the keyboard, and whether y was there. Content that fits is at its
+    // end wherever y is.
+    end_y: f32 = 0,
+    usable_h: f32 = 0,
+    at_end: bool = false,
+    seen_y: f32 = 0, // y as last drawn: another y now is the app's own jump
+    jumped: bool = false, // by a jump to a row, until the next draw: new rows don't pull it down
+    // While at the end, stay there as the content or the viewport changes size.
+    follow_end: bool = false,
     // Android: the coast a release left (fling.zig), and the touch that last dragged this
     // scroll, which claims that touch's release velocity once.
     fling: fling_mod.Fling = .{},
@@ -1707,19 +1717,95 @@ fn needs_cull_walk(n: *const Node) bool {
 // Whether a windowed scroll moved or resized this frame and so needs one more frame: its
 // rows were built for the old offset. One frame per change, never more: once the offset
 // and the viewport hold, it stops.
-fn windowed_moved(st: *const ScrollState, was_y: f32, was_vh: f32) bool {
+// Reaching or leaving the end counts: what the app shows for it was built before the draw.
+fn windowed_moved(st: *const ScrollState, was_y: f32, was_vh: f32, was_at_end: bool) bool {
     std.debug.assert(st.viewport_h >= 0);
     std.debug.assert(was_vh >= 0);
-    return st.windowed and (st.y != was_y or st.viewport_h != was_vh);
+    return st.windowed and
+        (st.y != was_y or st.viewport_h != was_vh or st.at_end != was_at_end);
 }
 
 test "a windowed scroll asks for a frame only when its offset or viewport changed" {
     var st: ScrollState = .{ .y = 40, .viewport_h = 200 };
-    try std.testing.expect(!windowed_moved(&st, 0, 200)); // not windowed: never
+    try std.testing.expect(!windowed_moved(&st, 0, 200, false)); // not windowed: never
     st.windowed = true;
-    try std.testing.expect(windowed_moved(&st, 0, 200)); // scrolled
-    try std.testing.expect(windowed_moved(&st, 40, 100)); // resized
-    try std.testing.expect(!windowed_moved(&st, 40, 200)); // settled: no more frames
+    try std.testing.expect(windowed_moved(&st, 0, 200, false)); // scrolled
+    try std.testing.expect(windowed_moved(&st, 40, 100, false)); // resized
+    try std.testing.expect(!windowed_moved(&st, 40, 200, false)); // settled: no more frames
+    try std.testing.expect(windowed_moved(&st, 40, 200, true)); // left the end
+}
+
+const END_EPS: f32 = 2; // rounding, and a finger resting on the end, still count as there
+
+pub fn scroll_at_end(st: *const ScrollState) bool {
+    return st.at_end and !st.jumped and st.y == st.seen_y;
+}
+
+// Move y by `dy` without the coast in progress noticing.
+pub fn scroll_shift(st: *ScrollState, dy: f32) void {
+    st.y += dy;
+    st.seen_y += dy;
+    if (st.fling.active) st.fling.from += dy;
+}
+
+// The end is now at `end_y`: go along with it. What a finger already moved, or an iOS
+// overscroll, is kept, so a slow drag still gets away while rows stream in.
+pub fn scroll_follow_end(st: *ScrollState, end_y: f32) void {
+    std.debug.assert(end_y >= 0);
+    if (st.follow_end and scroll_at_end(st) and end_y != st.end_y) {
+        const off = st.y - st.end_y;
+        // Before the end: the content fitted. More than a viewport past it is no overscroll: the
+        // list was cleared while scrolled away.
+        const to = end_y + if (off < -END_EPS or off > st.viewport_h) 0 else off;
+        scroll_shift(st, to - st.y);
+        st.y = to;
+        st.seen_y = to;
+    }
+    st.end_y = end_y;
+}
+
+pub fn scroll_note_end(st: *ScrollState) void {
+    st.at_end = st.end_y <= END_EPS or st.y >= st.end_y - END_EPS;
+    st.seen_y = st.y;
+    st.jumped = false;
+}
+
+test "a followed end takes the offset along, a scroll away stays put" {
+    var st: ScrollState = .{ .follow_end = true, .viewport_h = 100 };
+    scroll_follow_end(&st, 0);
+    scroll_note_end(&st);
+    try std.testing.expect(st.at_end); // fits
+    st.y = -30; // pulled past the top on iOS while it fits
+    scroll_note_end(&st);
+    scroll_follow_end(&st, 100);
+    scroll_note_end(&st);
+    try std.testing.expectEqual(@as(f32, 100), st.y);
+    scroll_follow_end(&st, 40); // the viewport grew
+    scroll_note_end(&st);
+    try std.testing.expectEqual(@as(f32, 40), st.y);
+    st.y = 52; // overscrolled past the bottom
+    scroll_note_end(&st);
+    scroll_follow_end(&st, 60);
+    try std.testing.expectEqual(@as(f32, 72), st.y);
+
+    // A drag of 1 pt a frame gets away though the end moves every frame.
+    st.y = 60;
+    for (1..5) |i| {
+        scroll_note_end(&st);
+        scroll_follow_end(&st, 60 + @as(f32, @floatFromInt(i)) * 20);
+        st.y -= 1;
+    }
+    scroll_note_end(&st);
+    try std.testing.expect(!st.at_end);
+
+    // The app moved it: the next end leaves it alone.
+    st = .{ .follow_end = true, .at_end = true, .end_y = 500, .seen_y = 500, .y = 0 };
+    scroll_follow_end(&st, 600);
+    try std.testing.expectEqual(@as(f32, 0), st.y);
+
+    st = .{ .at_end = true, .end_y = 500, .seen_y = 500, .y = 500 }; // not following
+    scroll_follow_end(&st, 600);
+    try std.testing.expectEqual(@as(f32, 500), st.y);
 }
 
 // The child kept its natural height (flex_shrink 0), so its laid-out height is
@@ -1748,17 +1834,21 @@ fn draw_scroll(
     // up past it, so a focused field down there can be revealed (otherwise content that fits
     // the full height but not the keyboard-reduced height would be unscrollable).
     var eff_max_y = max_y;
+    st.usable_h = vh;
     if (pc) |p| {
         const vb = view[1] + vh;
         const line = kbd_line(p);
         if (line < vb) {
             const usable = @max(1, vh - (vb - line));
             eff_max_y = @max(0, content_h - usable);
+            st.usable_h = usable;
         }
     }
     const was_y = st.y;
     const was_vh = st.viewport_h;
+    const was_at_end = st.at_end;
     st.viewport_h = vh;
+    scroll_follow_end(st, eff_max_y);
     if (builtin.os.tag == .ios) {
         if (pc) |p| scroll_step_ios(p, st, eff_max_y, vh, view);
     } else if (comptime builtin.abi.isAndroid()) {
@@ -1797,9 +1887,10 @@ fn draw_scroll(
             }
         }
     };
+    scroll_note_end(st);
     // After the keyboard nudge too: it moves y as much as a scroll, and the rows near the field
     // were built for the old offset.
-    if (windowed_moved(st, was_y, was_vh)) if (pc) |p| {
+    if (windowed_moved(st, was_y, was_vh, was_at_end)) if (pc) |p| {
         p.animating = true;
     };
 

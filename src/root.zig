@@ -89,6 +89,9 @@ pub const VirtualListOpts = virtual_list_mod.VirtualListOpts;
 pub const virtual_list = virtual_list_mod.virtual_list;
 pub const virtual_ensure_visible = virtual_list_mod.ensure_visible;
 pub const virtual_index_at = virtual_list_mod.index_at;
+pub const virtual_prepend = virtual_list_mod.prepend;
+pub const virtual_at_bottom = virtual_list_mod.at_bottom;
+pub const virtual_scroll_to_bottom = virtual_list_mod.scroll_to_bottom;
 
 // Lay `root` out at `size` and record it in a pass that is then thrown away: nothing of it is
 // drawn, hit or read by a screen reader, but the fonts, shaped lines and glyphs it needs are

@@ -16,6 +16,15 @@ const A = std.mem.Allocator;
 
 pub const VirtualListState = struct {
     scroll: node.ScrollState = .{},
+    // The top row as last built, for `hold_position`. An app that sets scroll.y itself in the
+    // same frame as it changes the items sets this to null, or the hold moves y again.
+    anchor: ?Anchor = null,
+    built: ?Built = null, // what the last frame was built from
+    to_end: bool = false, // virtual_scroll_to_bottom, until the next build
+    prepended: bool = false, // virtual_prepend, until the next build
+
+    const Anchor = struct { key: u64, index: usize, count: usize };
+    const Built = struct { count: usize, row_height: f32 };
 };
 
 pub const VirtualListOpts = struct {
@@ -33,11 +42,19 @@ pub const VirtualListOpts = struct {
     // only for a list that never inserts. `key_ctx` is handed back as the first argument.
     key: ?*const fn (key_ctx: ?*const anyopaque, index: usize) u64 = null,
     key_ctx: ?*const anyopaque = null,
+    // Rows inserted or removed above the top visible row leave what is on screen where it is.
+    // Needs `key`. Off by default: a list that is sorted or filtered should not chase a row.
+    hold_position: bool = false,
+    // Open at the end and follow new rows until the user scrolls up; again once back there.
+    stick_to_bottom: bool = false,
     grow: f32 = 1,
     height: ?f32 = null,
     bar: node.ScrollBar = .auto,
     bg: ?color.Rgba = null,
 };
+
+// How far from its expected place a held row is looked for, so a lost one costs little.
+const ANCHOR_SEARCH_MAX: usize = 2048;
 
 // Until the viewport has been laid out once (viewport_h 0), plan for a tall screen; the next
 // frame narrows to the real height.
@@ -69,7 +86,7 @@ pub fn plan(
     // Past the end after the count shrank: the scroll will clamp to the last page this
     // frame, so plan for that page, not for the stale offset.
     const content = @as(f32, @floatFromInt(o.count)) * o.row_height;
-    const at = if (viewport_h > 0) @min(y, @max(content - viewport_h, 0)) else y;
+    const at = @min(y, @max(content - view, 0));
     const over = @max(o.overscan_px, 0); // a negative or NaN overscan is none
     // The window holds at most MAX_BUILT rows, cut from its far end. A lead longer than the
     // room left past the viewport and overscan would push the viewport's own rows past the
@@ -115,6 +132,7 @@ pub fn virtual_list(
     const fc = frame_ctx.get();
     const a = fc.arena;
     state.scroll.windowed = true;
+    sync_scroll(state, &o);
     var built: std.ArrayList(usize) = .empty;
     const lead = pending_move(fc.paint.wheel_dy, state.scroll.vel);
     const sy = state.scroll.y;
@@ -178,6 +196,10 @@ fn grouped(a: A, kids: []const *Node) *Node {
     return grouped(a, outer);
 }
 
+// A row this little past the edge counts as in view: the laid-out end can be rounded a little
+// short of it, and a call on every frame would ask for another each time.
+const ROUNDING: f32 = 0.5;
+
 // Scrolls just enough that `index` is fully in view (a keyboard move off the edge). Before the
 // list has been laid out once (viewport_h 0) the viewport is unknown, so it only scrolls up
 // to a row above the offset; a row below waits for a call after the first frame.
@@ -186,13 +208,21 @@ pub fn ensure_visible(state: *VirtualListState, index: usize, row_height: f32) v
     std.debug.assert(!std.math.isNan(state.scroll.viewport_h));
     if (!(row_height > 0)) return;
     const top = @as(f32, @floatFromInt(index)) * row_height;
-    const view = state.scroll.viewport_h;
+    // Above the keyboard, once the list has been drawn, unless it leaves no room for the row.
+    const st = &state.scroll;
+    const view = if (st.usable_h > 0)
+        @min(st.viewport_h, @max(st.usable_h, row_height))
+    else
+        st.viewport_h;
     if (top < state.scroll.y) {
         state.scroll.y = top;
-    } else if (view > 0 and top + row_height > state.scroll.y + view) {
+    } else if (view > 0 and top + row_height > state.scroll.y + view + ROUNDING) {
         state.scroll.y = top + row_height - view;
     }
     state.scroll.vel = 0; // a jump, not a fling
+    state.scroll.fling.active = false;
+    state.anchor = null; // `index` is a row of the items as they are now
+    state.scroll.jumped = true; // rows that come with the jump don't pull it to the end
 }
 
 // The row under a y inside the list's viewport, or null past the last.
@@ -204,6 +234,123 @@ pub fn index_at(state: *const VirtualListState, count: usize, row_height: f32, y
     if (!(at >= 0)) return null; // above the list, or a NaN point
     const i = row_at(at, row_height);
     return if (i < count) i else null;
+}
+
+fn end_of(state: *const VirtualListState, count: usize, row_height: f32) f32 {
+    const view = if (state.scroll.usable_h > 0) state.scroll.usable_h else FIRST_VIEWPORT;
+    return @max(0, @as(f32, @floatFromInt(count)) * row_height - view);
+}
+
+// Moves the offset to where the draw will put it, so the rows built are the ones shown. The
+// draw settles it against the laid-out height.
+fn sync_scroll(state: *VirtualListState, o: *const VirtualListOpts) void {
+    const st = &state.scroll;
+    const first = state.built == null;
+    st.follow_end = o.stick_to_bottom or state.to_end;
+    if (first and st.follow_end) {
+        st.at_end = true;
+        st.seen_y = st.y;
+        st.jumped = false;
+    }
+    state.to_end = false;
+    if (!(o.row_height > 0) or o.count == 0) {
+        state.anchor = null;
+        state.prepended = false;
+        state.built = .{ .count = 0, .row_height = o.row_height };
+        return;
+    }
+    const was = state.built orelse VirtualListState.Built{ .count = 0, .row_height = 0 };
+    const changed = was.count != o.count or was.row_height != o.row_height;
+    if (st.follow_end and node.scroll_at_end(st)) {
+        // Only on a change: this end can be a rounding away from the drawn one, and moving
+        // to it every frame would keep the list drawing.
+        if (changed) node.scroll_follow_end(st, end_of(state, o.count, o.row_height));
+    } else {
+        const held = o.hold_position and hold(state, o);
+        // The rows left below may not fill the viewport: stop at the end, which iOS would
+        // otherwise show as an overscroll. One already in progress is left to spring back.
+        if ((held or state.prepended) and st.y <= st.end_y) {
+            const end = end_of(state, o.count, o.row_height);
+            if (st.y > end) node.scroll_shift(st, end - st.y);
+        }
+    }
+    state.prepended = false;
+    state.built = .{ .count = o.count, .row_height = o.row_height };
+    state.anchor = null;
+    if (o.hold_position) if (o.key) |key| {
+        const top = @min(row_at(@max(st.y, 0), o.row_height), o.count - 1);
+        state.anchor = .{ .key = key(o.key_ctx, top), .index = top, .count = o.count };
+    };
+}
+
+// Moves the offset by as many rows as the held one moved; false when it stayed or is gone.
+fn hold(state: *VirtualListState, o: *const VirtualListOpts) bool {
+    const at = state.anchor orelse return false;
+    std.debug.assert(at.index < at.count);
+    const i = find_row(o, at) orelse return false;
+    std.debug.assert(i < o.count);
+    if (i == at.index) return false;
+    const h = o.row_height;
+    const by = if (i > at.index)
+        @as(f32, @floatFromInt(i - at.index)) * h
+    else
+        -@as(f32, @floatFromInt(at.index - i)) * h;
+    node.scroll_shift(&state.scroll, by);
+    state.scroll.end_y = @max(0, state.scroll.end_y + by);
+    return true;
+}
+
+// Where the held row is now: where it was, or moved by the change in count (a prepend, a trim),
+// or near there.
+fn find_row(o: *const VirtualListOpts, at: VirtualListState.Anchor) ?usize {
+    const key = o.key orelse return null;
+    std.debug.assert(o.count > 0);
+    const last = o.count - 1;
+    if (at.index <= last and key(o.key_ctx, at.index) == at.key) return at.index;
+    const from = @min(last, if (o.count >= at.count)
+        at.index +| (o.count - at.count)
+    else
+        at.index -| (at.count - o.count));
+    if (key(o.key_ctx, from) == at.key) return from;
+    for (1..ANCHOR_SEARCH_MAX + 1) |step| {
+        if (step > from and step > last - from) return null;
+        if (step <= last - from and key(o.key_ctx, from + step) == at.key) return from + step;
+        if (step <= from and key(o.key_ctx, from - step) == at.key) return from - step;
+    }
+    return null;
+}
+
+// For a list without keys: `added` rows were just put on top, keep what is on screen in place.
+pub fn prepend(state: *VirtualListState, added: usize, row_height: f32) void {
+    if (added == 0 or !(row_height > 0)) return;
+    std.debug.assert(state.scroll.end_y >= 0);
+    const by = @as(f32, @floatFromInt(added)) * row_height;
+    node.scroll_shift(&state.scroll, by);
+    state.scroll.end_y += by;
+    state.prepended = true;
+    if (state.anchor) |*at| {
+        at.index +|= added; // already moved: the hold finds the row in place
+        at.count +|= added;
+    }
+}
+
+// Whether the list was at its end (within 2 pt) when last drawn. One that fits always is.
+pub fn at_bottom(state: *const VirtualListState) bool {
+    return state.scroll.at_end;
+}
+
+// Jump to the end, counting rows added before the next frame.
+pub fn scroll_to_bottom(state: *VirtualListState) void {
+    const st = &state.scroll;
+    std.debug.assert(st.end_y >= 0);
+    st.y = st.end_y;
+    st.seen_y = st.y;
+    st.at_end = true;
+    st.jumped = false;
+    st.vel = 0;
+    st.fling.active = false;
+    st.edge = .{};
+    state.to_end = true;
 }
 
 fn test_plan(o: VirtualListOpts, y: f32, viewport_h: f32) ![]usize {
@@ -326,5 +473,274 @@ test "for any lead the viewport's rows are inside the window" {
         const seen_last = @min(row_at(y + view, h), count - 1);
         try std.testing.expect(out.items[0] <= seen_first);
         try std.testing.expect(out.items[out.items.len - 1] >= seen_last);
+    }
+}
+
+const Chat = struct {
+    first: u64 = 1000,
+    fn key(ctx: ?*const anyopaque, i: usize) u64 {
+        const self: *const Chat = @ptrCast(@alignCast(ctx.?));
+        return self.first + i;
+    }
+};
+
+// One frame as a window runs it on the desktop: the build's offset, then the draw's.
+fn test_frame(st: *VirtualListState, o: VirtualListOpts, viewport_h: f32) void {
+    sync_scroll(st, &o);
+    const content = @as(f32, @floatFromInt(o.count)) * o.row_height;
+    st.scroll.viewport_h = viewport_h;
+    st.scroll.usable_h = viewport_h;
+    node.scroll_follow_end(&st.scroll, @max(0, content - viewport_h));
+    st.scroll.y = std.math.clamp(st.scroll.y, 0, st.scroll.end_y);
+    node.scroll_note_end(&st.scroll);
+}
+
+test "a held list keeps its rows in place when rows come and go above them" {
+    var chat: Chat = .{};
+    var st: VirtualListState = .{};
+    var o: VirtualListOpts = .{
+        .count = 100,
+        .row_height = 20,
+        .key = Chat.key,
+        .key_ctx = &chat,
+        .hold_position = true,
+    };
+    test_frame(&st, o, 100);
+    st.scroll.y = 207.5;
+    test_frame(&st, o, 100);
+    try std.testing.expectEqual(@as(f32, 207.5), st.scroll.y);
+
+    chat.first -= 50; // older rows on top
+    o.count += 50;
+    test_frame(&st, o, 100);
+    try std.testing.expectEqual(@as(f32, 1207.5), st.scroll.y);
+
+    o.count += 25; // newer ones below
+    test_frame(&st, o, 100);
+    try std.testing.expectEqual(@as(f32, 1207.5), st.scroll.y);
+
+    chat.first += 30; // the oldest dropped
+    o.count -= 30;
+    st.scroll.fling = .{ .active = true, .from = 1000 };
+    test_frame(&st, o, 100);
+    try std.testing.expectEqual(@as(f32, 607.5), st.scroll.y);
+    try std.testing.expectEqual(@as(f32, 400), st.scroll.fling.from);
+
+    chat.first = 50_000; // every row replaced: the offset stays
+    test_frame(&st, o, 100);
+    try std.testing.expectEqual(@as(f32, 607.5), st.scroll.y);
+
+    chat.first -= 10; // a jump to a row of the new items wins over the hold
+    o.count += 10;
+    ensure_visible(&st, 0, o.row_height);
+    test_frame(&st, o, 100);
+    try std.testing.expectEqual(@as(f32, 0), st.scroll.y);
+}
+
+test "a held list pulled past its top keeps the pull, and few rows stop at the end" {
+    var chat: Chat = .{};
+    var st: VirtualListState = .{};
+    var o: VirtualListOpts = .{
+        .count = 3,
+        .row_height = 20,
+        .key = Chat.key,
+        .key_ctx = &chat,
+        .hold_position = true,
+    };
+    test_frame(&st, o, 600);
+    st.scroll.y = -30; // iOS leaves it there between frames
+    sync_scroll(&st, &o);
+    try std.testing.expectEqual(@as(f32, -30), st.scroll.y);
+
+    st.scroll.y = 0;
+    chat.first -= 50;
+    o.count += 50;
+    sync_scroll(&st, &o);
+    try std.testing.expectEqual(@as(f32, 460), st.scroll.y);
+}
+
+test "keys alone never move the offset" {
+    var chat: Chat = .{};
+    var st: VirtualListState = .{};
+    var o: VirtualListOpts = .{ .count = 100, .row_height = 20, .key = Chat.key, .key_ctx = &chat };
+    test_frame(&st, o, 100);
+    st.scroll.y = 40;
+    chat.first -= 5;
+    o.count += 5;
+    test_frame(&st, o, 100);
+    try std.testing.expectEqual(@as(f32, 40), st.scroll.y);
+}
+
+test "prepend moves an unkeyed list, once even when it is held too" {
+    var st: VirtualListState = .{};
+    var o: VirtualListOpts = .{ .count = 100, .row_height = 20 };
+    test_frame(&st, o, 100);
+    st.scroll.y = 40;
+    prepend(&st, 15, 20);
+    o.count += 15;
+    test_frame(&st, o, 100);
+    try std.testing.expectEqual(@as(f32, 340), st.scroll.y);
+
+    var chat: Chat = .{};
+    st = .{};
+    o.count = 100;
+    o.key = Chat.key;
+    o.key_ctx = &chat;
+    o.hold_position = true;
+    test_frame(&st, o, 100);
+    st.scroll.y = 200;
+    test_frame(&st, o, 100);
+    prepend(&st, 20, 20);
+    chat.first -= 20;
+    o.count += 20;
+    test_frame(&st, o, 100);
+    try std.testing.expectEqual(@as(f32, 600), st.scroll.y);
+
+    st = .{}; // fits: there is no more to show than the end
+    o = .{ .count = 3, .row_height = 20 };
+    test_frame(&st, o, 600);
+    prepend(&st, 50, 20);
+    o.count += 50;
+    sync_scroll(&st, &o);
+    try std.testing.expectEqual(@as(f32, 460), st.scroll.y);
+}
+
+test "a sticking list opens at the end, follows, lets go and comes back" {
+    var st: VirtualListState = .{};
+    var o: VirtualListOpts = .{ .count = 50, .row_height = 20, .stick_to_bottom = true };
+    test_frame(&st, o, 100);
+    try std.testing.expectEqual(@as(f32, 900), st.scroll.y);
+    o.count = 51;
+    sync_scroll(&st, &o);
+    try std.testing.expectEqual(@as(f32, 920), st.scroll.y); // built for where it is drawn
+    test_frame(&st, o, 100);
+    test_frame(&st, o, 60); // the viewport shrinks, then grows as a row arrives
+    try std.testing.expectEqual(@as(f32, 960), st.scroll.y);
+    test_frame(&st, o, 200);
+    o.count = 53;
+    test_frame(&st, o, 200);
+    try std.testing.expectEqual(@as(f32, 860), st.scroll.y);
+    o.row_height = 24; // larger text
+    test_frame(&st, o, 200);
+    try std.testing.expectEqual(@as(f32, 1072), st.scroll.y);
+
+    st.scroll.y = 500;
+    test_frame(&st, o, 200);
+    try std.testing.expect(!at_bottom(&st));
+    o.count = 60;
+    test_frame(&st, o, 200);
+    try std.testing.expectEqual(@as(f32, 500), st.scroll.y);
+    st.scroll.y = 1239; // back within 2 pt of the end
+    test_frame(&st, o, 200);
+    o.count = 61;
+    test_frame(&st, o, 200);
+    try std.testing.expect(at_bottom(&st));
+
+    st.scroll.y = 0;
+    test_frame(&st, o, 200);
+    o.count = 0; // cleared while scrolled away: a list that fits is at its end
+    test_frame(&st, o, 200);
+    o.count = 30;
+    test_frame(&st, o, 200);
+    try std.testing.expectEqual(@as(f32, 520), st.scroll.y);
+}
+
+test "a jump to a row of a sticking list goes to that row, also with new rows" {
+    var st: VirtualListState = .{};
+    var o: VirtualListOpts = .{ .count = 50, .row_height = 20, .stick_to_bottom = true };
+    test_frame(&st, o, 100);
+    o.count = 100;
+    ensure_visible(&st, 99, o.row_height);
+    sync_scroll(&st, &o);
+    try std.testing.expectEqual(@as(f32, 1900), st.scroll.y);
+    test_frame(&st, o, 100);
+    try std.testing.expect(at_bottom(&st)); // the last row is the end: it sticks again
+    o.count = 101;
+    test_frame(&st, o, 100);
+    try std.testing.expectEqual(@as(f32, 1920), st.scroll.y);
+
+    st = .{}; // a short list grows, and opens at its first unread row
+    o.count = 2;
+    test_frame(&st, o, 100);
+    o.count = 60;
+    ensure_visible(&st, 30, o.row_height);
+    test_frame(&st, o, 100);
+    try std.testing.expectEqual(@as(f32, 520), st.scroll.y);
+    o.count = 61;
+    test_frame(&st, o, 100);
+    try std.testing.expectEqual(@as(f32, 520), st.scroll.y);
+
+    st = .{}; // to a row in view already: nothing to move, and nothing may move it
+    o.count = 0;
+    test_frame(&st, o, 100);
+    o.count = 60;
+    ensure_visible(&st, 2, o.row_height);
+    test_frame(&st, o, 100);
+    try std.testing.expectEqual(@as(f32, 0), st.scroll.y);
+    scroll_to_bottom(&st);
+    test_frame(&st, o, 100);
+    o.count = 110;
+    ensure_visible(&st, 56, o.row_height);
+    test_frame(&st, o, 100);
+    try std.testing.expectEqual(@as(f32, 1100), st.scroll.y);
+}
+
+test "a jump to a row clears the part the keyboard covers" {
+    var st: VirtualListState = .{};
+    st.scroll.viewport_h = 600;
+    st.scroll.usable_h = 300;
+    ensure_visible(&st, 69, 20);
+    try std.testing.expectEqual(@as(f32, 1100), st.scroll.y);
+
+    st.scroll = .{ .y = 100, .viewport_h = 300, .usable_h = 1 }; // covered whole
+    ensure_visible(&st, 10, 20);
+    ensure_visible(&st, 5, 20);
+    try std.testing.expectEqual(@as(f32, 100), st.scroll.y);
+}
+
+test "a jump within view leaves the end reported until it is drawn away from" {
+    var st: VirtualListState = .{};
+    var o: VirtualListOpts = .{ .count = 50, .row_height = 20, .stick_to_bottom = true };
+    ensure_visible(&st, 3, o.row_height); // before the first frame: it opens at the end
+    test_frame(&st, o, 100);
+    try std.testing.expectEqual(@as(f32, 900), st.scroll.y);
+    ensure_visible(&st, 47, o.row_height);
+    try std.testing.expect(at_bottom(&st));
+    test_frame(&st, o, 100);
+    o.count = 51; // it was still at its end, so it follows
+    test_frame(&st, o, 100);
+    try std.testing.expectEqual(@as(f32, 920), st.scroll.y);
+}
+
+test "a jump to the bottom counts rows added with it and leaves a plain list free" {
+    var st: VirtualListState = .{};
+    var o: VirtualListOpts = .{ .count = 50, .row_height = 20 };
+    test_frame(&st, o, 100);
+    try std.testing.expectEqual(@as(f32, 0), st.scroll.y);
+    scroll_to_bottom(&st);
+    o.count = 52;
+    sync_scroll(&st, &o);
+    try std.testing.expectEqual(@as(f32, 940), st.scroll.y);
+    test_frame(&st, o, 100);
+    try std.testing.expectEqual(@as(f32, 940), st.scroll.y);
+    o.count = 60;
+    test_frame(&st, o, 100);
+    try std.testing.expectEqual(@as(f32, 940), st.scroll.y);
+}
+
+test "a long sticking list with fractional rows keeps following and comes to rest" {
+    var st: VirtualListState = .{};
+    var o: VirtualListOpts = .{ .count = 100_000, .row_height = 20.3, .stick_to_bottom = true };
+    const off: f32 = 6; // the laid-out height, summed row by row, rounds another way
+    for (0..20) |_| {
+        o.count += 1;
+        sync_scroll(&st, &o);
+        const end = @as(f32, @floatFromInt(o.count)) * o.row_height - 400 + off;
+        st.scroll.usable_h = 400;
+        node.scroll_follow_end(&st.scroll, end);
+        node.scroll_note_end(&st.scroll);
+        try std.testing.expectEqual(end, st.scroll.y);
+        sync_scroll(&st, &o); // nothing new: nothing moves, so nothing redraws
+        try std.testing.expectEqual(end, st.scroll.y);
     }
 }
