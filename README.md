@@ -173,7 +173,7 @@ What works:
   composition in a window of its own; one started after the app needs an app restart.
 - Colour emoji on Windows take Windows 10 1703 or later and a font with `COLR` layers
   (Segoe UI Emoji has them). Gradients are left out. Emoji sequences (ZWJ, skin tones,
-  flags) combine only on macOS, iOS, Linux and in a browser.
+  flags) combine only on macOS, iOS, Linux and in a browser, where its font has them.
 - Linux draws CJK only if the main font covers it. No bidi/RTL.
 - Images decode from 8-bit non-interlaced PNG and baseline or progressive JPEG.
   CMYK and arithmetic-coded JPEG, 16-bit or interlaced PNG, WebP and GIF are not
