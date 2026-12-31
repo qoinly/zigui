@@ -10,7 +10,8 @@
 
 - Zig 0.17.1
 - macOS (Metal), Windows (Direct3D 11), Linux (Vulkan; Wayland or X11),
-  Android (Vulkan; min API 26), or iOS (Metal; min 15.0, Simulator)
+  Android (Vulkan; min API 26), iOS (Metal; min 15.0, Simulator), or a browser
+  (WebAssembly; WebGPU or WebGL 2)
 
 ## Install
 
@@ -57,8 +58,8 @@ for each toolchain.
 The API docs live in [docs/](docs/README.md): app & window, layout, theming, the
 kit, rendering, plus external frames, input capture, and system integration
 (clipboard, fullscreen, displays). [docs/android.md](docs/android.md) and
-[docs/ios.md](docs/ios.md) cover the mobile backends, and [docs/cli.md](docs/cli.md)
-the project-scaffolding CLI.
+[docs/ios.md](docs/ios.md) cover the mobile backends, [docs/web.md](docs/web.md) the
+browser, and [docs/cli.md](docs/cli.md) the project-scaffolding CLI.
 
 ## Build from source
 
@@ -103,6 +104,7 @@ Everything returns `*Node` and nests. Full APIs in [docs/kit](docs/kit/overview.
 | Linux | works | Vulkan (Wayland + X11) |
 | Android | works | Vulkan (NativeActivity) |
 | iOS | works | Metal (Simulator) |
+| Web | works | WebGPU, or WebGL 2 |
 
 What works:
 
@@ -153,6 +155,8 @@ What works:
   Dash to Dock) and an `app_id` named as the app's `.desktop` file. A click on a
   desktop notification does not reach the app.
 - On Android and iOS the clipboard holds text only.
+- In a browser there are no clipboard images, notifications or unread badge, nor the rest
+  of the `napi` surface, and one window only. See [docs/web.md](docs/web.md).
 - On Linux, fractional display scaling falls back to the nearest integer factor.
 - On Android and iOS there is one fullscreen surface: no extra windows, no custom
   chrome, and `app.run` hands the loop to the framework (it never returns), so the
@@ -160,8 +164,8 @@ What works:
   [docs/ios.md](docs/ios.md).
 - iOS ships for the Simulator only; a real-device build (code signing + `devicectl`)
   is not wired up yet.
-- Screen readers work on iOS (VoiceOver) and Android (TalkBack) through the
-  semantics tree ([docs/semantics.md](docs/semantics.md)). macOS, Windows and Linux
+- Screen readers work on iOS (VoiceOver), Android (TalkBack) and in a browser through
+  the semantics tree ([docs/semantics.md](docs/semantics.md)). macOS, Windows and Linux
   screen readers see nothing yet.
 - `input` takes IME (CJK) input on every platform; `textarea` shows the composition in
   the text on macOS and Linux only. On Linux this needs a Wayland compositor with
@@ -169,7 +173,7 @@ What works:
   composition in a window of its own; one started after the app needs an app restart.
 - Colour emoji on Windows take Windows 10 1703 or later and a font with `COLR` layers
   (Segoe UI Emoji has them). Gradients are left out. Emoji sequences (ZWJ, skin tones,
-  flags) combine only on macOS, iOS and Linux.
+  flags) combine only on macOS, iOS, Linux and in a browser.
 - Linux draws CJK only if the main font covers it. No bidi/RTL.
 - Images decode from 8-bit non-interlaced PNG and baseline or progressive JPEG.
   CMYK and arithmetic-coded JPEG, 16-bit or interlaced PNG, WebP and GIF are not
