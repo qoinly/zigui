@@ -3959,6 +3959,7 @@ const CoastCase = struct {
         rebuild_line_index(&self.st);
         rebuild_vis_index(&self.st, 0, true);
         self.paint.wheel_dy = 0;
+        self.paint.scrolls_as_ios = false;
         self.paint.kbd_top_y = 1e9;
         self.paint.kbd_riders_last = 0;
         self.paint.mouse_inside = false;
@@ -4005,6 +4006,38 @@ test "a key that moves the caret ends the coast, and the caret's row stays in vi
     const held = c.st.scroll_y;
     for (0..5) |_| try std.testing.expect(c.caret_shows_after_frame(false));
     try std.testing.expectEqual(held, c.st.scroll_y);
+}
+
+test "a finger drags the text with it, and the text coasts on the same way" {
+    custom_shell.finger_in_test = true;
+    defer custom_shell.finger_in_test = false;
+    var c: CoastCase = .{};
+    c.start();
+    defer c.st.deinit();
+    c.paint.block_hover = false;
+    c.paint.mouse_inside = true;
+    c.paint.mouse_x = 50;
+    c.paint.mouse_y = 50;
+    c.paint.over = .{};
+    c.paint.last_over = .{};
+    c.paint.touch_owner = 0;
+    c.paint.release_seq = 0;
+    for (0..3) |_| {
+        c.paint.wheel_dy = -20;
+        _ = c.caret_shows_after_frame(false);
+    }
+    try std.testing.expectEqual(@as(f32, 60), c.st.scroll_y);
+    try std.testing.expect(!c.st.coast.active);
+    try std.testing.expectEqual(@intFromPtr(&c.st), c.paint.touch_owner);
+
+    c.paint.release_seq = 1;
+    c.paint.release_v = .{ 0, -1200 };
+    c.paint.last_drawn_s = c.paint.now_s;
+    for (0..5) |_| {
+        const before = c.st.scroll_y;
+        _ = c.caret_shows_after_frame(false);
+        try std.testing.expect(c.st.scroll_y > before);
+    }
 }
 
 test "going to an offset ends the coast" {

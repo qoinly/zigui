@@ -1415,8 +1415,52 @@ fn scroll_step_fling(
     std.debug.assert(pos.* <= max);
 }
 
+test "a finger drags a list with it, and the list coasts on the same way" {
+    custom_shell.finger_in_test = true;
+    defer custom_shell.finger_in_test = false;
+    var p: paint.PaintContext = undefined;
+    p.scrolls_as_ios = false;
+    p.stretch_ends = false;
+    p.block_hover = false;
+    p.mouse_inside = true;
+    p.mouse_x = 50;
+    p.mouse_y = 50;
+    p.caught = 0;
+    p.touch_owner = 0;
+    p.touch_seq = 1;
+    p.release_seq = 0;
+    p.last_drawn_s = 1;
+    p.now_s = 1;
+    const view: [4]f32 = .{ 0, 0, 100, 100 };
+    var st: ScrollState = .{};
+    var pos: f32 = 100;
+    for (0..3) |_| scroll_step_fling(&p, &st, &pos, 20, 1, 5000, view);
+    try std.testing.expectEqual(@as(f32, 160), pos);
+    try std.testing.expectEqual(@intFromPtr(&st), p.touch_owner);
+
+    p.mouse_inside = false;
+    p.release_seq = 1;
+    p.release_v = .{ 0, -1200 };
+    for (0..5) |_| {
+        const before = pos;
+        p.last_drawn_s = p.now_s;
+        p.now_s += 0.016;
+        scroll_step_fling(&p, &st, &pos, 0, 1, 5000, view);
+        try std.testing.expect(pos > before);
+    }
+
+    p.mouse_inside = true;
+    p.touch_seq = 2;
+    p.caught = @intFromPtr(&st);
+    const held = pos;
+    scroll_step_fling(&p, &st, &pos, 0, 1, 5000, view);
+    try std.testing.expect(!st.fling.active);
+    try std.testing.expectEqual(held, pos);
+}
+
 test "a list's coast covers the frame of the release" {
     var p: paint.PaintContext = undefined;
+    p.scrolls_as_ios = false;
     p.stretch_ends = false;
     p.mouse_inside = false;
     p.caught = 0;

@@ -341,10 +341,14 @@ pub fn register_paint_now(cb: RedrawFn) void {
     impl.register_paint_now(cb);
 }
 
+// Lets a test on a desktop take the branches that only a phone's build has.
+pub var finger_in_test = false;
+
 // Whether the press being handled is a finger's. A phone has no other pointer; in a browser each
 // press says what made it.
 pub inline fn touching() bool {
     if (comptime is_web) return impl.touching();
+    if (comptime builtin.is_test) return finger_in_test;
     return comptime (builtin.abi.isAndroid() or builtin.os.tag == .ios);
 }
 
