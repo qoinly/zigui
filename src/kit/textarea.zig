@@ -4009,8 +4009,9 @@ test "a key that moves the caret ends the coast, and the caret's row stays in vi
 }
 
 test "a finger drags the text with it, and the text coasts on the same way" {
+    const was_finger = custom_shell.finger_in_test;
     custom_shell.finger_in_test = true;
-    defer custom_shell.finger_in_test = false;
+    defer custom_shell.finger_in_test = was_finger;
     var c: CoastCase = .{};
     c.start();
     defer c.st.deinit();
@@ -4038,6 +4039,14 @@ test "a finger drags the text with it, and the text coasts on the same way" {
         _ = c.caret_shows_after_frame(false);
         try std.testing.expect(c.st.scroll_y > before);
     }
+
+    // The next press on it stops it where it is.
+    c.paint.caught = @intFromPtr(&c.st);
+    c.paint.touch_seq +%= 1;
+    const stopped = c.st.scroll_y;
+    for (0..3) |_| _ = c.caret_shows_after_frame(false);
+    try std.testing.expectEqual(stopped, c.st.scroll_y);
+    try std.testing.expect(!c.st.coast.active);
 }
 
 test "going to an offset ends the coast" {

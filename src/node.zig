@@ -1416,8 +1416,9 @@ fn scroll_step_fling(
 }
 
 test "a finger drags a list with it, and the list coasts on the same way" {
+    const was_finger = custom_shell.finger_in_test;
     custom_shell.finger_in_test = true;
-    defer custom_shell.finger_in_test = false;
+    defer custom_shell.finger_in_test = was_finger;
     var p: paint.PaintContext = undefined;
     p.scrolls_as_ios = false;
     p.stretch_ends = false;
