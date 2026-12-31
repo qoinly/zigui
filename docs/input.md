@@ -112,6 +112,10 @@ page, the browser is kept from acting on the chords asked for in the last frame 
 prints otherwise). Some never reach a web app: paste (V), reload (R), the address bar (L),
 zoom (`+` `-` `=` `0`), the developer tools (Ctrl+Shift+I, J, C and U) and switching tabs.
 
+On Windows and Linux, Ctrl is `.cmd` and `.ctrl` is always false, so a chord with `.ctrl` never
+fires there. On Android a hardware key arrives only while a `textarea` has the keyboard, and only
+the keys that edit do: a chord with a letter or Escape never fires, and Ctrl is `.ctrl`, not `.cmd`.
+
 `key_presses()` gives every key instead:
 
 ```zig
