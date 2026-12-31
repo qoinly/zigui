@@ -2,6 +2,7 @@ const std = @import("std");
 const objc = @import("objc.zig");
 const text_system = @import("../../text_system.zig");
 const geometry = @import("../../geometry.zig");
+const utf8_char = @import("../../utf8_char.zig");
 
 const Allocator = std.mem.Allocator;
 const FontId = text_system.FontId;
@@ -176,23 +177,22 @@ pub const MacTextSystem = struct {
         self.run_buffer.clearRetainingCapacity();
         self.glyph_buffer.clearRetainingCapacity();
         const ink_fallback = font_size * 0.7;
-
-        if (text.len == 0 or font_id >= self.fonts.items.len) {
-            return .{
-                .width = 0,
-                .ascent = font_size * 0.8,
-                .descent = font_size * 0.2,
-                .ink_ascent = ink_fallback,
-                .ink_descent = 0,
-                .runs = &.{},
-            };
-        }
+        const blank: LineLayout = .{
+            .width = 0,
+            .ascent = font_size * 0.8,
+            .descent = font_size * 0.2,
+            .ink_ascent = ink_fallback,
+            .ink_descent = 0,
+            .runs = &.{},
+        };
+        if (text.len == 0 or font_id >= self.fonts.items.len) return blank;
 
         const base_font = self.fonts.items[font_id];
         const font = c.CTFontCreateCopyWithAttributes(base_font, font_size, null, null);
         defer c.CFRelease(font);
 
-        const cf_string = create_cf_string(text);
+        const whole = create_cf_string(text) orelse self.create_repaired(text);
+        const cf_string = whole orelse return blank;
         defer c.CFRelease(cf_string);
 
         const attrs = create_attributes_dict(font);
@@ -258,6 +258,23 @@ pub const MacTextSystem = struct {
             .ink_descent = ink_bot,
             .runs = self.run_buffer.items,
         };
+    }
+
+    // CoreFoundation makes no string of broken UTF-8: this one has U+FFFD for every bad byte.
+    fn create_repaired(self: *Self, text: []const u8) CFStringRef {
+        const most = std.unicode.replacement_character_utf8.len; // for one byte of `text`
+        const repaired = self.allocator.alloc(u8, text.len * most) catch return null;
+        defer self.allocator.free(repaired);
+        var len: usize = 0;
+        var at: usize = 0;
+        while (at < text.len) {
+            const char = utf8_char.at(text, at);
+            // Never an error: `at` gives no half of a surrogate pair.
+            len += std.unicode.utf8Encode(char.cp, repaired[len..]) catch return null;
+            at = char.end;
+        }
+        std.debug.assert(len <= repaired.len);
+        return create_cf_string(repaired[0..len]);
     }
 
     fn extract_glyphs_from_run(self: *Self, run: CTRunRef, default_font_id: FontId) void {
@@ -522,6 +539,7 @@ pub const MacTextSystem = struct {
     }
 };
 
+// Null when `str` is not valid UTF-8.
 fn create_cf_string(str: []const u8) CFStringRef {
     return c.CFStringCreateWithBytes(
         null,
@@ -641,4 +659,22 @@ fn ct_weight_from_font_weight(weight: FontWeight) CGFloat {
         .extra_bold => 0.56,
         .black => 0.8,
     };
+}
+
+test "broken UTF-8 is shaped with a replacement for every bad byte" {
+    var system = MacTextSystem.init(std.testing.allocator);
+    defer system.deinit();
+    const font = system.get_or_create_font("SF Mono", .normal);
+    const cases = [_][2][]const u8{
+        .{ "ab\xffc", "ab\u{FFFD}c" },
+        .{ "say \x93hi\x94 now", "say \u{FFFD}hi\u{FFFD} now" },
+        .{ "\u{e9}\xe4\xb8", "\u{e9}\u{FFFD}\u{FFFD}" },
+        .{ "\xed\xa0\x80", "\u{FFFD}\u{FFFD}\u{FFFD}" }, // half of a surrogate pair
+    };
+    for (cases) |case| {
+        const want = system.layout_line(case[1], 13, font).width;
+        const got = system.layout_line(case[0], 13, font);
+        try std.testing.expect(got.runs.len > 0);
+        try std.testing.expectApproxEqAbs(want, got.width, 0.01);
+    }
 }
