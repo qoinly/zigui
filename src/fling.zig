@@ -5,6 +5,8 @@
 // owns the clock, so the numbers are tested against Android's off a device. Further down is the
 // same for a finger on an iPhone, as UIScrollView has it.
 const std = @import("std");
+const builtin = @import("builtin");
+const is_web = @import("web.zig").is_web;
 
 // VelocityTracker: how much of the drag counts, and when a still finger has stopped.
 pub const HISTORY = 20; // samples kept per touch
@@ -221,6 +223,8 @@ pub const Step = struct {
 
 pub fn at(f: Fling, now: f64) Step {
     std.debug.assert(f.active);
+    // Only a browser sets off the others, so an Android app is built without them.
+    if (comptime !is_web and !builtin.is_test) return spline_at(f, now);
     return switch (f.law) {
         .spline => spline_at(f, now),
         .decay => decay_at(f, now),

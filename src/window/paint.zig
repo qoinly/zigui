@@ -1580,7 +1580,9 @@ pub const PaintContext = struct {
     // The coast that the release's `velocity` sets off from `from`.
     pub fn coast(self: *const PaintContext, from: f32, velocity: f32) fling.Fling {
         const now = self.coast_start();
-        if (self.scrolls_as_ios) return fling.start_decay(from, velocity, now);
+        if (comptime web.is_web) {
+            if (self.scrolls_as_ios) return fling.start_decay(from, velocity, now);
+        }
         return fling.start(from, velocity, now);
     }
 
