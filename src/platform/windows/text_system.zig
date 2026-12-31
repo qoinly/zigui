@@ -1,13 +1,15 @@
 // WinTextSystem: the MacTextSystem analogue over DirectWrite. Shaping is a plain
 // per-codepoint advance walk - enough for UI labels, not real text layout. Glyph
 // coverage arrives as cleartype-3x1 subpixel and is averaged to grayscale, since
-// the atlas is single-channel alpha.
+// the atlas is single-channel alpha. A colour emoji is such a coverage per layer,
+// blended to one RGBA tile for the colour atlas.
 
 const std = @import("std");
 const win32 = @import("win32.zig");
 const com = @import("com.zig");
 const dwrite = @import("dwrite.zig");
 const wide_char = @import("wide_char.zig");
+const glyph_color = @import("glyph_color.zig");
 const ts = @import("../../text_system.zig");
 const geometry = @import("../../geometry.zig");
 
@@ -28,6 +30,7 @@ const MAX_GLYPHS = 4096; // shaped-run cap; a longer line is truncated, not cras
 // The system families asked, in order, for a character the line's own font lacks: symbols
 // before emoji (a check mark stays a text symbol), then Japanese, Chinese and Korean, then the
 // scripts Segoe UI leaves to its siblings. A family this machine doesn't have is passed over.
+// A character that is an emoji first asks EMOJI_SLOT before all of them.
 const FALLBACK_CHAIN = [_][]const u8{
     "Segoe UI",
     "Segoe UI Symbol",
@@ -42,10 +45,17 @@ const FALLBACK_CHAIN = [_][]const u8{
     "Segoe UI Historic",
 };
 
+const EMOJI_SLOT = 2;
+comptime {
+    std.debug.assert(std.mem.eql(u8, FALLBACK_CHAIN[EMOJI_SLOT], "Segoe UI Emoji"));
+}
+
 // A character's glyph in a fallback font; `font` is null when no family in the chain has one.
 const Fallback = struct { font: ?FontId, gid: u16, metrics: dwrite.DWRITE_GLYPH_METRICS };
+const FallbackKey = struct { cp: u32, emoji_first: bool };
 const FALLBACK_CACHE_MAX = 4096;
 const MAX_GLYPH_PIXELS = 1024 * 1024; // one rasterized glyph's pixel budget
+const COLOR_LAYERS_MAX = 256; // a glyph that reaches it is drawn as text is
 
 // App fonts live in their own DirectWrite collection built from the registered
 // files (GDI AddFontResourceEx, even FR_PRIVATE, never reaches DirectWrite
@@ -129,11 +139,26 @@ const FontEntry = struct {
     line_gap: f32,
     cap_height: f32,
     x_height: f32,
+    has_color: bool,
+};
+
+// A colour glyph's layers, bottom first. Each analysis holds a reference until release().
+const ColorLayers = struct {
+    len: usize = 0,
+    analyses: [COLOR_LAYERS_MAX]*dwrite.IDWriteGlyphRunAnalysis = undefined,
+    layers: [COLOR_LAYERS_MAX]glyph_color.Layer = undefined,
+
+    fn release(self: *ColorLayers) void {
+        std.debug.assert(self.len <= COLOR_LAYERS_MAX);
+        for (self.analyses[0..self.len]) |analysis| analysis.release();
+        self.len = 0;
+    }
 };
 
 pub const WinTextSystem = struct {
     allocator: Allocator,
     factory: ?*dwrite.IDWriteFactory = null,
+    factory5: ?*dwrite.IDWriteFactory5 = null, // null before Windows 10 1703: no colour glyphs
     collection: ?*dwrite.IDWriteFontCollection = null,
 
     fonts: std.ArrayListUnmanaged(FontEntry) = .empty,
@@ -150,7 +175,10 @@ pub const WinTextSystem = struct {
     // The chain's faces, made the first time a character needs them.
     fallback_fonts: [FALLBACK_CHAIN.len]?FontId = @splat(null),
     fallback_asked: [FALLBACK_CHAIN.len]bool = @splat(false),
-    fallback_cache: std.AutoHashMapUnmanaged(u32, Fallback) = .empty,
+    fallback_cache: std.AutoHashMapUnmanaged(FallbackKey, Fallback) = .empty,
+    // The last glyph drawn in colour and its box, so that asking for the box after the pixels
+    // does not lay out the layers again.
+    color_drawn: ?struct { params: RenderGlyphParams, area: win32.RECT } = null,
 
     const Self = @This();
 
@@ -163,6 +191,12 @@ pub const WinTextSystem = struct {
             &factory,
         ))) {
             self.factory = @ptrCast(@alignCast(factory.?));
+            var factory5: ?*anyopaque = null;
+            if (com.succeeded(com.query_interface(
+                factory.?,
+                &dwrite.IID_IDWriteFactory5,
+                &factory5,
+            ))) self.factory5 = @ptrCast(@alignCast(factory5));
             var collection: ?*dwrite.IDWriteFontCollection = null;
             if (com.succeeded(self.factory.?.get_system_font_collection(
                 &collection,
@@ -189,6 +223,7 @@ pub const WinTextSystem = struct {
         self.gfonts.deinit(self.allocator);
         self.fallback_cache.deinit(self.allocator);
         if (self.collection) |c| c.release();
+        com.release(&self.factory5);
         if (self.factory) |f| f.release();
     }
 
@@ -327,6 +362,7 @@ pub const WinTextSystem = struct {
 
     fn rasterize_glyph_impl(ptr: *anyopaque, params: RenderGlyphParams) ?GlyphBitmap {
         const self: *Self = @ptrCast(@alignCast(ptr));
+        if (self.rasterize_color(params)) |bitmap| return bitmap;
         var rect: win32.RECT = undefined;
         const analysis = self.glyph_analysis(params, &rect) orelse return null;
         defer analysis.release();
@@ -336,7 +372,7 @@ pub const WinTextSystem = struct {
         // The analysis worked and its box is empty: no ink at this size (a space). Null is
         // only for a failure, which is asked again.
         if (w == 0 or h == 0) return ts.NO_INK;
-        std.debug.assert(@as(u64, w) * @as(u64, h) <= MAX_GLYPH_PIXELS);
+        if (@as(u64, w) * h > MAX_GLYPH_PIXELS) return null;
 
         const rgb_len = w * h * 3;
         self.bitmap_buffer.resize(self.allocator, rgb_len) catch return null;
@@ -370,10 +406,17 @@ pub const WinTextSystem = struct {
 
     fn glyph_raster_bounds_impl(ptr: *anyopaque, params: RenderGlyphParams) geometry.Bounds(i32) {
         const self: *Self = @ptrCast(@alignCast(ptr));
+        if (self.color_drawn) |drawn| {
+            if (std.meta.eql(drawn.params, params)) return bounds_of(drawn.area);
+        }
         var rect: win32.RECT = undefined;
         const analysis = self.glyph_analysis(params, &rect) orelse
             return geometry.Bounds(i32).init(0, 0, 0, 0);
         defer analysis.release();
+        return bounds_of(rect);
+    }
+
+    fn bounds_of(rect: win32.RECT) geometry.Bounds(i32) {
         return geometry.Bounds(i32).init(
             rect.left,
             rect.top,
@@ -382,34 +425,128 @@ pub const WinTextSystem = struct {
         );
     }
 
-    fn glyph_analysis(
-        self: *Self,
-        params: RenderGlyphParams,
-        out_rect: *win32.RECT,
-    ) ?*dwrite.IDWriteGlyphRunAnalysis {
-        const factory = self.factory orelse return null;
+    // The glyph in its font's own colours. Null when it has none or any part of it fails: it
+    // is drawn as text is then, whole and tinted, and no partial tile gets into the atlas.
+    fn rasterize_color(self: *Self, params: RenderGlyphParams) ?GlyphBitmap {
+        self.color_drawn = null;
         if (params.font_id >= self.fonts.items.len) return null;
-        const face = self.fonts.items[params.font_id].face;
+        if (!self.fonts.items[params.font_id].has_color) return null;
+        var color: ColorLayers = .{};
+        defer color.release();
+        if (!self.collect_color_layers(params, &color)) return null;
+        const layers = color.layers[0..color.len];
+        const area = glyph_color.tile_area(layers) orelse return null;
+        const w: u32 = @intCast(area.right - area.left);
+        const h: u32 = @intCast(area.bottom - area.top);
+        const pixels = @as(u64, w) * h;
+        if (pixels > MAX_GLYPH_PIXELS) return null;
 
-        var ids = [_]u16{@intCast(params.glyph_id)};
-        const run = dwrite.DWRITE_GLYPH_RUN{
-            .fontFace = face,
+        // The tile, then room for one layer's coverage, which is never larger than the tile.
+        self.bitmap_buffer.resize(self.allocator, @intCast(pixels * (4 + 3))) catch return null;
+        const tile = self.bitmap_buffer.items[0..@intCast(pixels * 4)];
+        @memset(tile, 0);
+        for (layers, color.analyses[0..color.len]) |layer, analysis| {
+            const layer_w: u32 = @intCast(layer.area.right - layer.area.left);
+            const layer_h: u32 = @intCast(layer.area.bottom - layer.area.top);
+            const coverage = self.bitmap_buffer.items[tile.len..][0 .. layer_w * layer_h * 3];
+            if (com.failed(analysis.create_alpha_texture(
+                dwrite.DWRITE_TEXTURE_CLEARTYPE_3x1,
+                &layer.area,
+                coverage.ptr,
+                @intCast(coverage.len),
+            ))) return null;
+            glyph_color.blend(tile, area, layer, coverage);
+        }
+        glyph_color.unpremultiply(tile);
+        self.color_drawn = .{ .params = params, .area = area };
+        return .{ .width = w, .height = h, .data = tile, .is_colored = true };
+    }
+
+    // False when the glyph has no layers, too many, or one that DirectWrite fails on.
+    fn collect_color_layers(self: *Self, params: RenderGlyphParams, out: *ColorLayers) bool {
+        std.debug.assert(out.len == 0);
+        const factory5 = self.factory5 orelse return false;
+        var ids: [1]u16 = undefined;
+        const base = self.glyph_run(params, &ids);
+        var runs: ?*dwrite.IDWriteColorGlyphRunEnumerator = null;
+        if (com.failed(factory5.translate_color_glyph_run(&base, &runs))) return false;
+        defer com.release(&runs);
+        const it = runs orelse return false;
+        for (0..COLOR_LAYERS_MAX) |_| {
+            var has_run: win32.BOOL = win32.FALSE;
+            if (com.failed(it.move_next(&has_run))) return false;
+            if (has_run == win32.FALSE) return true;
+            var current: ?*const dwrite.DWRITE_COLOR_GLYPH_RUN = null;
+            if (com.failed(it.get_current_run(&current))) return false;
+            const run = current orelse return false;
+            var area: win32.RECT = undefined;
+            // Smoothed on both axes: steps left by one layer show against the next.
+            const analysis = self.run_analysis(
+                &run.glyphRun,
+                dwrite.DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
+                .{ .x = run.baselineOriginX, .y = run.baselineOriginY },
+                &area,
+            ) orelse return false;
+            if (area.right <= area.left or area.bottom <= area.top) {
+                analysis.release();
+                continue;
+            }
+            const own = run.paletteIndex != dwrite.DWRITE_NO_PALETTE_INDEX;
+            out.analyses[out.len] = analysis;
+            out.layers[out.len] = .{
+                .area = area,
+                .color = if (own) glyph_color.rgba8(run.runColor) else null,
+            };
+            out.len += 1;
+        }
+        return false;
+    }
+
+    // The one-glyph run for `params`, which must name a font. It points at `ids`.
+    fn glyph_run(self: *Self, params: RenderGlyphParams, ids: *[1]u16) dwrite.DWRITE_GLYPH_RUN {
+        std.debug.assert(params.font_id < self.fonts.items.len);
+        std.debug.assert(params.glyph_id <= std.math.maxInt(u16));
+        ids[0] = @intCast(params.glyph_id);
+        return .{
+            .fontFace = self.fonts.items[params.font_id].face,
             .fontEmSize = params.font_size * params.scale_factor,
             .glyphCount = 1,
-            .glyphIndices = &ids,
+            .glyphIndices = ids,
             .glyphAdvances = null,
             .glyphOffsets = null,
             .isSideways = win32.FALSE,
             .bidiLevel = 0,
         };
+    }
+
+    fn glyph_analysis(
+        self: *Self,
+        params: RenderGlyphParams,
+        out_rect: *win32.RECT,
+    ) ?*dwrite.IDWriteGlyphRunAnalysis {
+        if (params.font_id >= self.fonts.items.len) return null;
+        var ids: [1]u16 = undefined;
+        const run = self.glyph_run(params, &ids);
+        const mode = dwrite.DWRITE_RENDERING_MODE_NATURAL;
+        return self.run_analysis(&run, mode, .{ .x = 0, .y = 0 }, out_rect);
+    }
+
+    fn run_analysis(
+        self: *Self,
+        run: *const dwrite.DWRITE_GLYPH_RUN,
+        rendering_mode: u32,
+        baseline: geometry.Point(f32),
+        out_rect: *win32.RECT,
+    ) ?*dwrite.IDWriteGlyphRunAnalysis {
+        const factory = self.factory orelse return null;
         var analysis: ?*dwrite.IDWriteGlyphRunAnalysis = null;
         if (com.failed(factory.create_glyph_run_analysis(
-            &run,
+            run,
             1.0,
-            dwrite.DWRITE_RENDERING_MODE_NATURAL,
+            rendering_mode,
             dwrite.DWRITE_MEASURING_MODE_NATURAL,
-            0,
-            0,
+            baseline.x,
+            baseline.y,
             &analysis,
         ))) return null;
         const a = analysis orelse return null;
@@ -475,7 +612,6 @@ pub const WinTextSystem = struct {
         for (self.gids.items, 0..) |gid, i| {
             const cp = self.codepoints.items[i];
             const blank = cp <= 0x10FFFF and wide_char.draws_nothing(@intCast(cp));
-            if (gid != 0 and !blank) continue;
             if (blank) {
                 self.gmetrics.items[i] = std.mem.zeroes(dwrite.DWRITE_GLYPH_METRICS);
                 var space = [1]u32{' '};
@@ -484,21 +620,40 @@ pub const WinTextSystem = struct {
                 self.gids.items[i] = space_gid[0];
                 continue;
             }
-            const hit = self.fallback_for(cp);
-            const fid = hit.font orelse continue;
+            const next = if (i + 1 < n) self.codepoints.items[i + 1] else 0;
+            const hit = self.replacement(font_id, gid, cp, next) orelse continue;
             self.gids.items[i] = hit.gid;
             self.gmetrics.items[i] = hit.metrics;
-            self.gfonts.items[i] = fid;
+            self.gfonts.items[i] = hit.font.?;
         }
     }
 
-    // Where `cp` can be drawn from when the line's font has no glyph for it. Remembered, a
-    // miss included, so a line full of such characters asks each font once.
-    fn fallback_for(self: *Self, cp: u32) Fallback {
+    // What to draw for `cp` in place of the line's own glyph `gid`, null to keep that one. A
+    // glyph the line has only gives way to an emoji that is asked for by U+FE0F.
+    fn replacement(self: *Self, line_font: FontId, gid: u16, cp: u32, next: u32) ?Fallback {
+        std.debug.assert(line_font < self.fonts.items.len);
+        if (gid != 0) {
+            if (next != 0xFE0F) return null;
+            if (cp < 0x80) return null; // a digit, # or * of a keycap
+            if (self.fonts.items[line_font].has_color) return null; // its own emoji
+        }
+        const hit = self.fallback_for(cp, next);
+        const font = hit.font orelse return null;
+        std.debug.assert(hit.gid != 0);
+        if (gid != 0 and font != self.fallback_fonts[EMOJI_SLOT]) return null;
+        return hit;
+    }
+
+    // Where `cp`, with `next` after it, can be drawn from when the line's font has no glyph for
+    // it. Remembered, a miss included, so a line full of such characters asks each font once.
+    fn fallback_for(self: *Self, cp: u32, next: u32) Fallback {
         std.debug.assert(self.fallback_cache.count() <= FALLBACK_CACHE_MAX);
-        if (self.fallback_cache.get(cp)) |known| return known;
+        const key: FallbackKey = .{ .cp = cp, .emoji_first = glyph_color.emoji_first(cp, next) };
+        if (self.fallback_cache.get(key)) |known| return known;
         var found: Fallback = .{ .font = null, .gid = 0, .metrics = undefined };
-        for (0..FALLBACK_CHAIN.len) |slot| {
+        // Step 0 is the emoji font's turn before the chain.
+        for (@intFromBool(!key.emoji_first)..FALLBACK_CHAIN.len + 1) |step| {
+            const slot = if (step == 0) EMOJI_SLOT else step - 1;
             const fid = self.fallback_font(slot) orelse continue;
             const face = self.fonts.items[fid].face;
             var one = [1]u32{cp};
@@ -514,7 +669,7 @@ pub const WinTextSystem = struct {
         if (self.fallback_cache.count() >= FALLBACK_CACHE_MAX) {
             self.fallback_cache.clearRetainingCapacity();
         }
-        self.fallback_cache.put(self.allocator, cp, found) catch {};
+        self.fallback_cache.put(self.allocator, key, found) catch {};
         return found;
     }
 
@@ -624,6 +779,326 @@ pub const WinTextSystem = struct {
             .line_gap = @floatFromInt(m.lineGap),
             .cap_height = @floatFromInt(m.capHeight),
             .x_height = @floatFromInt(m.xHeight),
+            .has_color = has_color(face),
+        };
+    }
+
+    fn has_color(face: *dwrite.IDWriteFontFace) bool {
+        var face2: ?*anyopaque = null;
+        if (com.failed(com.query_interface(face, &dwrite.IID_IDWriteFontFace2, &face2)))
+            return false;
+        defer com.release(&face2);
+        const typed: *dwrite.IDWriteFontFace2 = @ptrCast(@alignCast(face2 orelse return false));
+        return typed.is_color_font();
+    }
+};
+
+// DirectWrite as far as shaping a line and drawing a glyph reach it, so both run on any host.
+const Fake = struct {
+    const Call = enum { none, translate, move, current, analyse, bounds, texture };
+    const Object = extern struct {
+        vtable: *const anyopaque,
+        index: usize = 0,
+        x: i32 = 0,
+        y: i32 = 0,
+    };
+    // The colour glyph is a red layer, a smaller one half covered over it and an empty one, all
+    // moved by ORIGIN; the last box is its plain outline.
+    const AREAS = [_]win32.RECT{
+        .{ .left = 0, .top = -2, .right = 2, .bottom = 0 },
+        .{ .left = 1, .top = -3, .right = 2, .bottom = -1 },
+        .{ .left = 0, .top = 0, .right = 0, .bottom = 0 },
+        .{ .left = 0, .top = -1, .right = 1, .bottom = 0 },
+    };
+    const ORIGIN = 5;
+    const OUTLINE = AREAS.len - 1;
+    const LINE_FONT = 0;
+    const SYMBOL_FONT = 1;
+    const EMOJI_FONT = 2;
+
+    var fails: Call = .none;
+    var fails_at: usize = 0; // the layer whose call fails
+    var layer: usize = 0; // the one being read, OUTLINE outside the walk over the layers
+    var held: i32 = 0; // references handed out and not given back
+    var translated: u32 = 0;
+    var palette: [OUTLINE]u16 = undefined;
+    var areas: [AREAS.len]win32.RECT = undefined;
+    var current: dwrite.DWRITE_COLOR_GLYPH_RUN = undefined;
+    var analyses: [AREAS.len]Object = undefined;
+    var faces: [3]Object = undefined;
+    var runs: Object = undefined;
+    var factory: Object = undefined;
+    var factory5: Object = undefined;
+    var face_table: dwrite.IDWriteFontFace.VTable = undefined;
+    var runs_table: dwrite.IDWriteColorGlyphRunEnumerator.VTable = undefined;
+    var analysis_table: dwrite.IDWriteGlyphRunAnalysis.VTable = undefined;
+    var factory_table: dwrite.IDWriteFactory.VTable = undefined;
+    var factory5_table: dwrite.IDWriteFactory5.VTable = undefined;
+
+    fn failing(call: Call, at: usize) bool {
+        return fails == call and at == fails_at;
+    }
+    fn release(_: *anyopaque) callconv(.winapi) u32 {
+        held -= 1;
+        return 0;
+    }
+    fn translate(
+        _: *dwrite.IDWriteFactory5,
+        _: f32,
+        _: f32,
+        base: *const dwrite.DWRITE_GLYPH_RUN,
+        _: ?*const anyopaque,
+        _: u32,
+        _: ?*const anyopaque,
+        _: u32,
+        out: *?*dwrite.IDWriteColorGlyphRunEnumerator,
+    ) callconv(.winapi) win32.HRESULT {
+        translated += 1;
+        if (failing(.translate, 0)) return -1;
+        current.glyphRun = base.*;
+        current.runColor = .{ 1, 0, 0, 1 };
+        current.baselineOriginX = ORIGIN;
+        current.baselineOriginY = -ORIGIN;
+        layer = std.math.maxInt(usize);
+        held += 1;
+        out.* = @ptrCast(&runs);
+        return 0;
+    }
+    fn move(
+        _: *dwrite.IDWriteColorGlyphRunEnumerator,
+        has_run: *win32.BOOL,
+    ) callconv(.winapi) win32.HRESULT {
+        layer +%= 1;
+        if (failing(.move, layer)) return -1;
+        has_run.* = @intFromBool(layer < OUTLINE);
+        return 0;
+    }
+    fn get_current(
+        _: *dwrite.IDWriteColorGlyphRunEnumerator,
+        out: *?*const dwrite.DWRITE_COLOR_GLYPH_RUN,
+    ) callconv(.winapi) win32.HRESULT {
+        if (failing(.current, layer)) return -1;
+        current.paletteIndex = palette[layer];
+        out.* = &current;
+        return 0;
+    }
+    fn analyse(
+        _: *dwrite.IDWriteFactory,
+        run: *const dwrite.DWRITE_GLYPH_RUN,
+        _: f32,
+        _: ?*const anyopaque,
+        _: u32,
+        _: u32,
+        x: f32,
+        y: f32,
+        out: *?*dwrite.IDWriteGlyphRunAnalysis,
+    ) callconv(.winapi) win32.HRESULT {
+        const of = if (run == &current.glyphRun) layer else OUTLINE;
+        if (failing(.analyse, of)) return -1;
+        analyses[of].x = @intFromFloat(x);
+        analyses[of].y = @intFromFloat(y);
+        held += 1;
+        out.* = @ptrCast(&analyses[of]);
+        return 0;
+    }
+    fn bounds(
+        self: *dwrite.IDWriteGlyphRunAnalysis,
+        _: u32,
+        out: *win32.RECT,
+    ) callconv(.winapi) win32.HRESULT {
+        const of: *const Object = @ptrCast(@alignCast(self));
+        if (failing(.bounds, of.index)) return -1;
+        const area = areas[of.index];
+        out.* = .{
+            .left = area.left + of.x,
+            .top = area.top + of.y,
+            .right = area.right + of.x,
+            .bottom = area.bottom + of.y,
+        };
+        return 0;
+    }
+    fn texture(
+        self: *dwrite.IDWriteGlyphRunAnalysis,
+        _: u32,
+        _: *const win32.RECT,
+        out: [*]u8,
+        size: u32,
+    ) callconv(.winapi) win32.HRESULT {
+        const of = @as(*const Object, @ptrCast(@alignCast(self))).index;
+        if (failing(.texture, of)) return -1;
+        @memset(out[0..size], if (of == 1) 128 else 255);
+        return 0;
+    }
+    // The line's font has Latin, the other two everything else, and all three a star. The
+    // emoji font has digits too, and lacks the check mark, which the line has.
+    fn glyph_indices(
+        self: *dwrite.IDWriteFontFace,
+        cps: [*]const u32,
+        count: u32,
+        out: [*]u16,
+    ) callconv(.winapi) win32.HRESULT {
+        const index = @as(*const Object, @ptrCast(@alignCast(self))).index;
+        for (cps[0..count], out[0..count]) |cp, *gid| {
+            gid.* = @intFromBool(switch (cp) {
+                0x2B50 => true,
+                '0'...'9' => index != SYMBOL_FONT,
+                0x2713 => index != EMOJI_FONT,
+                else => (cp < 0x80) == (index == LINE_FONT),
+            });
+        }
+        return 0;
+    }
+    fn glyph_metrics(
+        _: *dwrite.IDWriteFontFace,
+        _: [*]const u16,
+        count: u32,
+        out: [*]dwrite.DWRITE_GLYPH_METRICS,
+        _: win32.BOOL,
+    ) callconv(.winapi) win32.HRESULT {
+        @memset(out[0..count], std.mem.zeroes(dwrite.DWRITE_GLYPH_METRICS));
+        return 0;
+    }
+
+    fn text_system() !WinTextSystem {
+        fails = .none;
+        held = 0;
+        translated = 0;
+        palette = @splat(0);
+        areas = AREAS;
+        face_table.Release = @ptrCast(&release);
+        face_table.GetGlyphIndices = glyph_indices;
+        face_table.GetDesignGlyphMetrics = glyph_metrics;
+        runs_table.Release = @ptrCast(&release);
+        runs_table.MoveNext = move;
+        runs_table.GetCurrentRun = get_current;
+        analysis_table.Release = @ptrCast(&release);
+        analysis_table.GetAlphaTextureBounds = bounds;
+        analysis_table.CreateAlphaTexture = texture;
+        factory_table.Release = @ptrCast(&release);
+        factory_table.CreateGlyphRunAnalysis = analyse;
+        factory5_table.Release = @ptrCast(&release);
+        factory5_table.TranslateColorGlyphRun = translate;
+        runs = .{ .vtable = &runs_table };
+        factory = .{ .vtable = &factory_table };
+        factory5 = .{ .vtable = &factory5_table };
+        for (&analyses, 0..) |*a, i| a.* = .{ .vtable = &analysis_table, .index = i };
+
+        var self: WinTextSystem = .{ .allocator = std.testing.allocator };
+        errdefer self.deinit();
+        for (&faces, 0..) |*f, i| {
+            f.* = .{ .vtable = &face_table, .index = i };
+            try self.fonts.append(self.allocator, .{
+                .face = @ptrCast(f),
+                .units_per_em = 1,
+                .ascent = 1,
+                .descent = 0,
+                .line_gap = 0,
+                .cap_height = 1,
+                .x_height = 1,
+                .has_color = i == EMOJI_FONT,
+            });
+        }
+        self.factory = @ptrCast(&factory);
+        self.factory5 = @ptrCast(&factory5);
+        self.fallback_asked = @splat(true);
+        self.fallback_fonts[EMOJI_SLOT - 1] = SYMBOL_FONT;
+        self.fallback_fonts[EMOJI_SLOT] = EMOJI_FONT;
+        return self;
+    }
+
+    fn glyph(font: FontId) RenderGlyphParams {
+        return .{
+            .font_id = font,
+            .glyph_id = 1,
+            .font_size = 16,
+            .subpixel_variant = .{ .x = 0, .y = 0 },
+            .scale_factor = 1,
         };
     }
 };
+
+test "a glyph is drawn from all its colour layers, or as a tinted outline when one fails" {
+    var self = try Fake.text_system();
+    defer self.deinit();
+    const platform = self.platform_text_system();
+    const emoji = Fake.glyph(Fake.EMOJI_FONT);
+    _ = platform.rasterize_glyph(emoji).?;
+    @memset(self.bitmap_buffer.items, 0xEE); // what an earlier glyph leaves behind
+    Fake.translated = 0;
+    const colored = platform.rasterize_glyph(emoji).?;
+    try std.testing.expect(colored.is_colored);
+    try std.testing.expectEqual([2]u32{ 2, 3 }, .{ colored.width, colored.height });
+    var want: [2 * 3][4]u8 = @splat(.{ 255, 0, 0, 255 });
+    want[0] = @splat(0); // no layer reaches it
+    want[1][3] = 128;
+    try std.testing.expectEqualSlices(u8, std.mem.asBytes(&want), colored.data);
+    const box = geometry.Bounds(i32).init(Fake.ORIGIN, -3 - Fake.ORIGIN, 2, 3);
+    try std.testing.expectEqual(box, platform.glyph_raster_bounds(emoji));
+    try std.testing.expectEqual(@as(u32, 1), Fake.translated); // the box came with the pixels
+    try std.testing.expectEqual(@as(i32, 0), Fake.held);
+
+    // The box kept is for this very glyph: at another size or offset it is asked for.
+    const outline = geometry.Bounds(i32).init(0, -1, 1, 1);
+    var other = emoji;
+    other.font_size += 1;
+    try std.testing.expectEqual(outline, platform.glyph_raster_bounds(other));
+    other = emoji;
+    other.subpixel_variant.x = 1;
+    try std.testing.expectEqual(outline, platform.glyph_raster_bounds(other));
+
+    for (std.enums.values(Fake.Call)[1..]) |call| {
+        for (0..2) |at| {
+            if (call == .translate and at > 0) continue;
+            Fake.fails = call;
+            Fake.fails_at = at;
+            const plain = platform.rasterize_glyph(emoji).?;
+            try std.testing.expect(!plain.is_colored);
+            try std.testing.expectEqualSlices(u8, &.{255}, plain.data);
+            try std.testing.expectEqual(outline, platform.glyph_raster_bounds(emoji));
+            try std.testing.expectEqual(@as(i32, 0), Fake.held);
+        }
+    }
+    // Past the pixel cap no tile is made, nor an outline.
+    Fake.fails = .none;
+    Fake.areas[0].right = MAX_GLYPH_PIXELS;
+    try std.testing.expect(!platform.rasterize_glyph(emoji).?.is_colored);
+    Fake.areas[Fake.OUTLINE].right = MAX_GLYPH_PIXELS + 1;
+    try std.testing.expect(platform.rasterize_glyph(emoji) == null);
+    Fake.areas = Fake.AREAS;
+    // Every layer left to the text colour: the outline takes it, a tile could not.
+    Fake.palette = @splat(dwrite.DWRITE_NO_PALETTE_INDEX);
+    try std.testing.expect(!platform.rasterize_glyph(emoji).?.is_colored);
+    // A font without colour is never asked for layers.
+    Fake.translated = 0;
+    try std.testing.expect(!platform.rasterize_glyph(Fake.glyph(Fake.LINE_FONT)).?.is_colored);
+    try std.testing.expectEqual(@as(u32, 0), Fake.translated);
+}
+
+test "a missing character comes from the emoji or the symbol font, one the line has stays" {
+    var self = try Fake.text_system();
+    defer self.deinit();
+    // a, a star, a watch, one as text, one more; a heart, one as emoji, one more; pause.
+    const text = "a\u{2B50}\u{231A}\u{231A}\u{FE0E}\u{231A}" ++
+        "\u{2764}\u{2764}\u{FE0F}\u{2764}\u{23F8}";
+    try self.shape_codepoints(text, Fake.LINE_FONT);
+    const L = Fake.LINE_FONT;
+    const S = Fake.SYMBOL_FONT;
+    const E = Fake.EMOJI_FONT;
+    const want = [_]FontId{ L, L, E, S, L, E, S, E, L, S, S };
+    try std.testing.expectEqualSlices(FontId, &want, self.gfonts.items);
+}
+
+test "U+FE0F takes a character the line has to the emoji font, if that has it" {
+    var self = try Fake.text_system();
+    defer self.deinit();
+    // A star, one as text, one as emoji; a digit and a check mark, both asked for as emoji.
+    const text = "\u{2B50}\u{2B50}\u{FE0E}\u{2B50}\u{FE0F}1\u{FE0F}\u{2713}\u{FE0F}";
+    try self.shape_codepoints(text, Fake.LINE_FONT);
+    const L = Fake.LINE_FONT;
+    const want = [_]FontId{ L, L, L, Fake.EMOJI_FONT, L, L, L, L, L };
+    try std.testing.expectEqualSlices(FontId, &want, self.gfonts.items);
+    // A colour font on the line keeps every glyph it has.
+    self.fonts.items[L].has_color = true;
+    try self.shape_codepoints(text, L);
+    try std.testing.expectEqualSlices(FontId, &@as([9]FontId, @splat(L)), self.gfonts.items);
+}

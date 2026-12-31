@@ -1725,7 +1725,12 @@ test {
     _ = @import("platform/android/napi/utf8.zig"); // pure helper, host-testable
     _ = @import("platform/android/napi/secure_cache.zig"); // pure helper, host-testable
     _ = @import("platform/android/glyph_color.zig"); // pure helper, host-testable
+    _ = @import("platform/windows/glyph_color.zig"); // pure helper, host-testable
     _ = @import("platform/ios/key_filter.zig"); // pure helper, host-testable
+    // Its tests bring a fake DirectWrite; other arm64 systems cannot build Windows' calls.
+    if (builtin.os.tag == .windows or builtin.cpu.arch == .x86_64) {
+        _ = @import("platform/windows/text_system.zig");
+    }
     if (builtin.os.tag == .linux and builtin.abi != .android) {
         _ = @import("platform/linux/wayland_shell.zig");
         _ = @import("platform/linux/x11_shell.zig");

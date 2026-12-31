@@ -1,8 +1,9 @@
 // DirectWrite bindings: factory + font collection/family/font/fontface +
 // glyph-run analysis, enough to look up a system font, shape one line (glyph
 // indices + design advances), read metrics, and rasterize a glyph to a
-// grayscale coverage mask. Vtable prefixes are typed only through the methods
-// the text system calls; earlier slots are pointer-sized placeholders.
+// coverage mask, one per layer for a colour glyph. Vtable prefixes are typed
+// only through the methods the text system calls; earlier slots are
+// pointer-sized placeholders.
 
 const std = @import("std");
 const win32 = @import("win32.zig");
@@ -20,6 +21,7 @@ pub const DWRITE_FONT_STRETCH_NORMAL: u32 = 5;
 pub const DWRITE_FONT_STYLE_NORMAL: u32 = 0;
 
 pub const DWRITE_RENDERING_MODE_NATURAL: u32 = 4;
+pub const DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC: u32 = 5;
 pub const DWRITE_MEASURING_MODE_NATURAL: u32 = 0;
 
 pub const DWRITE_TEXTURE_CLEARTYPE_3x1: u32 = 1;
@@ -75,6 +77,22 @@ pub const DWRITE_GLYPH_RUN = extern struct {
     glyphOffsets: ?[*]const DWRITE_GLYPH_OFFSET,
     isSideways: BOOL,
     bidiLevel: u32,
+};
+
+pub const DWRITE_NO_PALETTE_INDEX: u16 = 0xFFFF;
+
+pub const DWRITE_COLOR_GLYPH_RUN = extern struct {
+    glyphRun: DWRITE_GLYPH_RUN,
+    glyphRunDescription: ?*const anyopaque,
+    baselineOriginX: f32,
+    baselineOriginY: f32,
+    runColor: [4]f32,
+    paletteIndex: u16,
+
+    comptime {
+        std.debug.assert(@offsetOf(DWRITE_COLOR_GLYPH_RUN, "runColor") == 64);
+        std.debug.assert(@sizeOf(DWRITE_COLOR_GLYPH_RUN) == 88);
+    }
 };
 
 pub const IDWriteFactory = extern struct {
@@ -181,8 +199,8 @@ pub const IID_IDWriteFactory5 = com.guid(
     0xd3,
 );
 
-// IDWriteFactory5 (Win10 1703+), typed only at the two slots the app-font path
-// calls. Factory5 carries the whole factory..factory4 chain, so the factory3
+// IDWriteFactory5 (Win10 1703+), typed only at the slots the app-font and
+// colour-glyph paths call. Factory5 carries the whole factory..factory4 chain, so the factory3
 // CreateFontCollectionFromFontSet slot lives in this same vtable. The
 // CreateFontFaceReference and ComputeGlyphOrigins overload pairs each occupy
 // two fixed slots, so the indices below are stable.
@@ -222,7 +240,17 @@ pub const IDWriteFactory5 = extern struct {
         // IDWriteFactory2 (slots 26..30).
         GetSystemFontFallback: *const anyopaque,
         CreateFontFallbackBuilder: *const anyopaque,
-        TranslateColorGlyphRun: *const anyopaque,
+        TranslateColorGlyphRun: *const fn (
+            *IDWriteFactory5,
+            f32,
+            f32,
+            *const DWRITE_GLYPH_RUN,
+            ?*const anyopaque,
+            u32,
+            ?*const anyopaque,
+            u32,
+            *?*IDWriteColorGlyphRunEnumerator,
+        ) callconv(.winapi) HRESULT,
         CreateCustomRenderingParams2: *const anyopaque,
         CreateGlyphRunAnalysis2: *const anyopaque,
         // IDWriteFactory3 (slots 31..39).
@@ -251,12 +279,23 @@ pub const IDWriteFactory5 = extern struct {
     };
 
     comptime {
+        std.debug.assert(@offsetOf(VTable, "TranslateColorGlyphRun") ==
+            28 * @sizeOf(*const anyopaque));
         std.debug.assert(@offsetOf(VTable, "CreateFontCollectionFromFontSet") ==
             37 * @sizeOf(*const anyopaque));
         std.debug.assert(@offsetOf(VTable, "CreateFontSetBuilder1") ==
             43 * @sizeOf(*const anyopaque));
     }
 
+    // The run as its COLR layers in the font's first palette; fails when it has none.
+    pub fn translate_color_glyph_run(
+        self: *IDWriteFactory5,
+        run: *const DWRITE_GLYPH_RUN,
+        out: *?*IDWriteColorGlyphRunEnumerator,
+    ) HRESULT {
+        const mode = DWRITE_MEASURING_MODE_NATURAL;
+        return self.vtable.TranslateColorGlyphRun(self, 0, 0, run, null, mode, null, 0, out);
+    }
     pub fn create_font_set_builder(self: *IDWriteFactory5, out: *?*IDWriteFontSetBuilder1) HRESULT {
         return self.vtable.CreateFontSetBuilder1(self, out);
     }
@@ -459,6 +498,60 @@ pub const IDWriteFontFace = extern struct {
     }
     pub fn release(self: *IDWriteFontFace) void {
         _ = self.vtable.Release(self);
+    }
+};
+
+pub const IID_IDWriteFontFace2 = com.guid(
+    0xd8b768ff,
+    0x64bc,
+    0x4e66,
+    0x98,
+    0x2b,
+    0xec,
+    0x8e,
+    0x87,
+    0xf6,
+    0x93,
+    0xf7,
+);
+
+pub const IDWriteFontFace2 = extern struct {
+    vtable: *const VTable,
+
+    pub const VTable = extern struct {
+        // IUnknown, IDWriteFontFace and IDWriteFontFace1 (slots 0..29).
+        inherited: [30]*const anyopaque,
+        IsColorFont: *const fn (*IDWriteFontFace2) callconv(.winapi) BOOL,
+    };
+
+    pub fn is_color_font(self: *IDWriteFontFace2) bool {
+        return self.vtable.IsColorFont(self) != win32.FALSE;
+    }
+};
+
+pub const IDWriteColorGlyphRunEnumerator = extern struct {
+    vtable: *const VTable,
+
+    pub const VTable = extern struct {
+        QueryInterface: *const anyopaque,
+        AddRef: *const anyopaque,
+        Release: *const anyopaque,
+        MoveNext: *const fn (*IDWriteColorGlyphRunEnumerator, *BOOL) callconv(.winapi) HRESULT,
+        GetCurrentRun: *const fn (
+            *IDWriteColorGlyphRunEnumerator,
+            *?*const DWRITE_COLOR_GLYPH_RUN,
+        ) callconv(.winapi) HRESULT,
+    };
+
+    pub fn move_next(self: *IDWriteColorGlyphRunEnumerator, has_run: *BOOL) HRESULT {
+        return self.vtable.MoveNext(self, has_run);
+    }
+    // The run belongs to the enumerator and lasts until the next move.
+    pub fn get_current_run(
+        self: *IDWriteColorGlyphRunEnumerator,
+        out: *?*const DWRITE_COLOR_GLYPH_RUN,
+    ) HRESULT {
+        return self.vtable.GetCurrentRun(self, out);
     }
 };
 
