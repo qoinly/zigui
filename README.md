@@ -126,8 +126,9 @@ What works:
 - External frames: draw a decoded video / remote screen as a node (NV12,
   YUV to RGB on the GPU; zero-copy import on macOS, Windows, and Linux).
 - Input capture: grab the mouse and keyboard for raw relative motion + scancodes.
-- System integration: text clipboard (read, write, change notify), native
-  fullscreen, displays, keep awake, open and save file dialogs, and file drop.
+- System integration: clipboard (text and PNG images, change notify), system
+  notifications and an unread badge, native fullscreen, displays, keep awake, open
+  and save file dialogs, and file drop.
 - SF Symbols on macOS, with a bundled Lucide fallback. Over 100 icon names
   resolve on either path.
 - Android: the same kit renders through Vulkan with touch input and a soft
@@ -147,7 +148,11 @@ What works:
 ## Limitations
 
 - Detached panels (`open_panel`) are macOS only. Linux file dialogs need `zenity`.
-- Desktop has no system notifications, and the clipboard holds text only.
+- Notifications on macOS need the app in a `.app` bundle. On Linux they need a
+  notification server, and the unread badge a dock that shows one (KDE Plasma,
+  Dash to Dock) and an `app_id` named as the app's `.desktop` file. A click on a
+  desktop notification does not reach the app.
+- On Android and iOS the clipboard holds text only.
 - On Linux, fractional display scaling falls back to the nearest integer factor.
 - On Android and iOS there is one fullscreen surface: no extra windows, no custom
   chrome, and `app.run` hands the loop to the framework (it never returns), so the
@@ -158,14 +163,17 @@ What works:
 - Screen readers work on iOS (VoiceOver) and Android (TalkBack) through the
   semantics tree ([docs/semantics.md](docs/semantics.md)). macOS, Windows and Linux
   screen readers see nothing yet.
-- Text support differs by platform. `input` takes IME (CJK) input on macOS, iOS,
-  Windows and Android, not on Linux. `textarea` has no IME composition anywhere,
-  and on macOS it takes only BMP characters. Colour emoji draw on macOS, iOS,
-  Linux and Android, not on Windows. Emoji sequences (ZWJ, skin tones, flags)
-  combine only on macOS, iOS and Linux. Linux has no dead keys and draws CJK only
-  if the main font covers it. No bidi/RTL.
-- Images decode from 8-bit non-interlaced PNG and baseline JPEG only.
-  Progressive JPEG, 16-bit or interlaced PNG, WebP and GIF are not supported.
+- `input` takes IME (CJK) input on every platform; `textarea` shows the composition in
+  the text on macOS and Linux only. On Linux this needs a Wayland compositor with
+  `text-input-v3`, or on X11 an XIM input method named by `XMODIFIERS`, which shows the
+  composition in a window of its own; one started after the app needs an app restart.
+- Colour emoji on Windows take Windows 10 1703 or later and a font with `COLR` layers
+  (Segoe UI Emoji has them). Gradients are left out. Emoji sequences (ZWJ, skin tones,
+  flags) combine only on macOS, iOS and Linux.
+- Linux draws CJK only if the main font covers it. No bidi/RTL.
+- Images decode from 8-bit non-interlaced PNG and baseline or progressive JPEG.
+  CMYK and arithmetic-coded JPEG, 16-bit or interlaced PNG, WebP and GIF are not
+  supported.
 - No absolute positioning, `inset`, `overflow` clipping in layout or `margin` (use
   padding, a gap or a `layers` box). Percent padding/gap, baseline align and
   `wrap_reverse` are declared but silently no-op, and `row_reverse`/`col_reverse`
