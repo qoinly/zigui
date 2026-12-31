@@ -7,6 +7,7 @@
 const std = @import("std");
 const ts = @import("../../text_system.zig");
 const geometry = @import("../../geometry.zig");
+const utf8_char = @import("../../utf8_char.zig");
 const fc = @import("fontconfig.zig");
 const ft = @import("freetype.zig");
 const hb = @import("harfbuzz.zig");
@@ -247,19 +248,15 @@ pub const LinuxTextSystem = struct {
 
         var acc: LineAcc = .{};
         // Split the line into maximal runs the primary font covers vs the emoji font, shaping each with
-        // its own font. Whitespace/control stay on the primary font (it covers them; no run split).
+        // its own font. Whitespace, control and broken bytes stay on the primary font.
         var seg_start: usize = 0;
         var seg_primary = true;
         var have_seg = false;
         var off: usize = 0;
         while (off < text.len) {
-            const len = std.unicode.utf8ByteSequenceLength(text[off]) catch 1;
-            const end = @min(off + len, text.len);
-            const cp = std.unicode.utf8Decode(text[off..end]) catch {
-                off += 1;
-                continue;
-            };
-            const use_primary = cp <= 0x20 or !has_emoji or hb.has_glyph(primary.hb_font, cp);
+            const char = utf8_char.at(text, off);
+            const use_primary = char.cp <= 0x20 or char.cp == std.unicode.replacement_character or
+                !has_emoji or hb.has_glyph(primary.hb_font, char.cp);
             if (!have_seg) {
                 seg_primary = use_primary;
                 seg_start = off;
@@ -269,7 +266,7 @@ pub const LinuxTextSystem = struct {
                 seg_start = off;
                 seg_primary = use_primary;
             }
-            off = end;
+            off = char.end;
         }
         if (have_seg) {
             self.shape_segment(text[seg_start..], if (seg_primary) primary else emoji, if (seg_primary) font_id else emoji_id, font_size, seg_start, &acc);
