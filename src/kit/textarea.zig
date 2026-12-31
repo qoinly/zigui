@@ -1263,10 +1263,11 @@ fn paste_at_caret(st: *TextAreaState) bool {
 }
 
 // cmd-letter shortcuts (macOS): select-all / copy / cut / paste / undo / redo.
-// Lowercased so Cmd-A and Cmd-Shift-A both match; mods carries Shift so cmd-Z and
-// cmd-Shift-Z split. Returns whether the buffer changed.
+// Lowercased for Caps Lock. With Shift only redo is the area's: the rest are the app's, which may
+// bind Cmd+Shift+C. Returns whether the buffer changed.
 fn apply_cmd_char(st: *TextAreaState, ch: u21, mods: custom_shell.KeyMods, read_only: bool) bool {
     const lower: u21 = if (ch >= 'A' and ch <= 'Z') ch + 32 else ch;
+    if (mods.shift and lower != 'z') return false;
     switch (lower) {
         'a' => {
             st.sel_anchor = 0;
@@ -4099,6 +4100,25 @@ test "the block toggle wraps and unwraps a selection, keeping its direction" {
     // Two blocks are not one: wrapping them is the safe reading.
     const two = "/* a */ b /* c */";
     try comment_case(two, .{ 0, 17 }, BLOCK_SLASH, "/* " ++ two ++ " */", .{ 0, 23 });
+}
+
+test "an edit chord with Shift is the app's, but for redo; Caps Lock changes nothing" {
+    var bytes: [16]u8 = "one two\x00\x00\x00\x00\x00\x00\x00\x00\x00".*;
+    var st: TextAreaState = .{
+        .buf = .{ .bytes = &bytes, .len = 7 },
+        .alloc = std.testing.allocator,
+    };
+    defer st.deinit();
+    rebuild_line_index(&st);
+    st.sel_anchor = 0;
+    st.caret = 3;
+    for ("aAcCxXvVyY") |ch| {
+        try std.testing.expect(!apply_cmd_char(&st, ch, .{ .cmd = true, .shift = true }, false));
+    }
+    try std.testing.expectEqualStrings("one two", st.buf.bytes[0..st.buf.len]);
+    try std.testing.expectEqual(@as(usize, 3), st.caret);
+    _ = apply_cmd_char(&st, 'A', .{ .cmd = true }, false);
+    try std.testing.expectEqual(@as(usize, 7), st.caret);
 }
 
 test "a comment or indent over many lines is one undo step, and one redo" {

@@ -459,14 +459,17 @@ fn apply_char(ch: u21) void {
 
 // Whether a key held with the primary modifier is the field's: its edit chords (select all, copy,
 // cut, paste, undo, redo), Escape, and the caret and delete keys. Enter and every other chord are
-// the app's. Undo and redo stay the field's, so an app's own undo never fires while the user is
+// the app's, and so are the edit chords with Shift or Alt (an app may bind Ctrl+Shift+C). Undo and
+// redo (Ctrl+Shift+Z too) stay the field's, so an app's own undo never fires while the user is
 // typing.
 fn field_chord(event: KeyEvent) bool {
     std.debug.assert(event.mods.cmd);
+    const plain = !event.mods.shift and !event.mods.alt;
     return switch (event.code) {
         .enter => false,
         .char => switch (event.ch) {
-            'a', 'A', 'c', 'C', 'x', 'X', 'v', 'V', 'z', 'Z', 'y', 'Y' => true,
+            'z', 'Z' => !event.mods.alt,
+            'a', 'A', 'c', 'C', 'x', 'X', 'v', 'V', 'y', 'Y' => plain,
             else => false,
         },
         else => true,
@@ -485,6 +488,13 @@ test "with the primary modifier, enter and app chords are the app's; edit chords
     try t.expect(field_chord(.{ .code = .char, .ch = 'z', .mods = cmd }));
     const cmd_shift: KeyMods = .{ .cmd = true, .shift = true };
     try t.expect(field_chord(.{ .code = .char, .ch = 'Z', .mods = cmd_shift }));
+    const cmd_alt: KeyMods = .{ .cmd = true, .alt = true };
+    try t.expect(!field_chord(.{ .code = .char, .ch = 'z', .mods = cmd_alt }));
+    for ("aAcCxXvVyY") |ch| {
+        try t.expect(field_chord(.{ .code = .char, .ch = ch, .mods = cmd })); // Caps Lock too
+        try t.expect(!field_chord(.{ .code = .char, .ch = ch, .mods = cmd_shift }));
+        try t.expect(!field_chord(.{ .code = .char, .ch = ch, .mods = cmd_alt }));
+    }
     try t.expect(field_chord(.{ .code = .char, .ch = 'y', .mods = cmd }));
     try t.expect(field_chord(.{ .code = .escape, .mods = cmd }));
     try t.expect(field_chord(.{ .code = .left, .mods = cmd }));

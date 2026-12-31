@@ -144,7 +144,8 @@ fn drain_keys(o: CodeInputOptions) bool {
     var changed = false;
     for (o.paint.keys()) |ev| switch (ev.code) {
         .char => {
-            if (ev.mods.cmd and !ev.mods.ctrl and !ev.mods.alt and (ev.ch == 'v' or ev.ch == 'V')) {
+            const more = ev.mods.ctrl or ev.mods.alt or ev.mods.shift; // then it is the app's
+            if (ev.mods.cmd and !more and (ev.ch == 'v' or ev.ch == 'V')) {
                 if (st.paste(o.length, o.accept)) changed = true;
                 continue;
             }
