@@ -18,6 +18,7 @@ const ts = @import("../../text_system.zig");
 const geometry = @import("../../geometry.zig");
 const jni = @import("jni.zig");
 const utf8 = @import("napi/utf8.zig");
+const utf8_char = @import("../../utf8_char.zig");
 const glyph_color = @import("glyph_color.zig");
 
 const Allocator = std.mem.Allocator;
@@ -370,11 +371,13 @@ pub const AndroidTextSystem = struct {
         var pen: f32 = 0;
         var ink_top: f32 = 0; // points above baseline (positive)
         var ink_bottom: f32 = 0;
-        var it = std.unicode.Utf8Iterator{ .bytes = text, .i = 0 };
-        while (it.nextCodepoint()) |cp| {
+        var at: usize = 0;
+        while (at < text.len) {
             if (self.glyph_buffer.items.len >= MAX_GLYPHS) break;
-            const seq_len = std.unicode.utf8CodepointSequenceLength(cp) catch 1;
-            const byte_index = it.i - seq_len; // it.i already moved past this codepoint
+            const byte_index = at;
+            const char = utf8_char.at(text, at);
+            const cp = char.cp;
+            at = char.end;
             const str = self.jstring(cp) orelse continue;
             defer t.DeleteLocalRef(e, str);
             var ma = [_]jni.jvalue{.{ .l = str }};
