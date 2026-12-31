@@ -76,7 +76,8 @@ On Linux, `write_sensitive` keeps the same text targets as `write` (`UTF8_STRING
 `STRING` on X11; `text/plain;charset=utf-8`, `UTF8_STRING`, `text/plain` on Wayland) and
 adds `x-kde-passwordManagerHint`, whose content is `secret`. A clipboard manager that does
 not know the hint still records the clip. Linux has no clipboard expiry, so
-`expire_seconds` is yours to act on here too.
+`expire_seconds` is yours to act on here too. On Wayland every clip also lists an empty
+`application/x-zigui-clip-` type, by which the app knows its own clip.
 
 ## Fullscreen
 

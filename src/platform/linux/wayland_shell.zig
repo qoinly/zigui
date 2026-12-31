@@ -153,7 +153,7 @@ var g_pointer_x: f32 = 0;
 var g_pointer_y: f32 = 0;
 var g_left_down: bool = false;
 var g_enter_serial: u32 = 0;
-var g_input_serial: u32 = 0;
+var g_input_serial: u32 = 0; // of the last press or key: a compositor may refuse any other
 var g_disc_v: i32 = 0;
 var g_disc_h: i32 = 0;
 var g_hover_caption: CaptionButton = .none;
@@ -853,7 +853,6 @@ fn on_pointer_enter(
     std.debug.assert(pointer != null);
     g_pointer_focus = window_by_surface(surface);
     g_enter_serial = serial;
-    g_input_serial = serial;
     g_pointer_x = fixed_to_f32(sx);
     g_pointer_y = fixed_to_f32(sy);
     g_applied_cursor = .default;
@@ -952,15 +951,15 @@ fn on_pointer_button(
     _ = data;
     _ = time;
     std.debug.assert(pointer != null);
+    const pressed = state == 1;
+    if (pressed) g_input_serial = serial;
     if (g_grabbed) {
-        raw_button_event(button, state == 1);
+        raw_button_event(button, pressed);
         return;
     }
     const win = g_pointer_focus orelse return;
-    const pressed = state == 1;
     if (button == BTN_LEFT) {
         if (pressed) {
-            g_input_serial = serial;
             handle_left_press(win);
         } else {
             handle_left_release(win);
@@ -1793,9 +1792,15 @@ var g_data_device: ?*wl.wl_proxy = null;
 var g_pending_offer: ?*wl.wl_proxy = null;
 var g_pending_mime: TextMime = .none;
 var g_pending_has_png: bool = false;
+var g_pending_own: bool = false;
 var g_selection_offer: ?*wl.wl_proxy = null;
 var g_selection_mime: TextMime = .none;
 var g_selection_has_png: bool = false;
+var g_selection_own: bool = false;
+// Offered beside every clip, under a name no other process has: tells our own selection from
+// another app's when it comes back, also after a claim the compositor refused without a word.
+var g_own_mime_buf: [48]u8 = undefined;
+var g_own_mime: ?[:0]const u8 = null;
 // Our outstanding claim: the source plus a local copy of what it serves.
 var g_own_source: ?*wl.wl_proxy = null;
 pub var g_clip: clip_transfer.Clip = .{ .on_end = clip_transfer.close_pipe };
@@ -1865,6 +1870,7 @@ fn on_data_offer(
     g_pending_offer = offer;
     g_pending_mime = .none;
     g_pending_has_png = false;
+    g_pending_own = false;
     if (offer) |o| wl.add_listener(o, &data_offer_listener, null);
 }
 
@@ -1924,20 +1930,20 @@ fn on_data_selection(
     if (offer != null and offer == g_pending_offer) {
         g_selection_mime = g_pending_mime;
         g_selection_has_png = g_pending_has_png;
+        g_selection_own = g_pending_own;
         g_pending_offer = null;
         g_pending_mime = .none;
         g_pending_has_png = false;
+        g_pending_own = false;
     } else {
         g_selection_mime = .none;
         g_selection_has_png = false;
+        g_selection_own = false;
     }
     g_clipboard_seq +%= 1;
-    // The first selection after our own write is its echo. A foreign claim
-    // racing in between mislabels one edge; the next change reports normally.
-    if (g_own_echo_pending) {
-        g_clipboard_own_seq = g_clipboard_seq;
-        g_own_echo_pending = false;
-    }
+    // Our own clip comes back after a write and each time a window takes the keyboard.
+    if (g_selection_own) g_clipboard_own_seq = g_clipboard_seq;
+    g_own_echo_pending = false;
 }
 
 const DataOfferListener = extern struct {
@@ -1962,6 +1968,10 @@ fn on_offer_mime(
     const mime = std.mem.span(mime_z orelse return);
     if (std.mem.eql(u8, mime, MIME_IMAGE_PNG)) {
         g_pending_has_png = true;
+        return;
+    }
+    if (is_own_mime(mime)) {
+        g_pending_own = true;
         return;
     }
     const rank: TextMime = if (std.mem.eql(u8, mime, MIME_UTF8_PLAIN))
@@ -2042,9 +2052,35 @@ fn on_source_send(
 fn offers(mime: []const u8) bool {
     return switch (g_clip.kind) {
         .none => false,
-        .text => !std.mem.eql(u8, mime, shell_types.PASSWORD_HINT_MIME),
+        .text => !std.mem.eql(u8, mime, shell_types.PASSWORD_HINT_MIME) and !is_own_mime(mime),
         .png => std.mem.eql(u8, mime, MIME_IMAGE_PNG),
     };
+}
+
+fn own_mime() [:0]const u8 {
+    if (g_own_mime) |name| return name;
+    // The process id alone repeats between sandboxes; the time in it makes it one of a kind.
+    const id = [2]u64{ @intCast(std.c.getpid()), @bitCast(now_ms()) };
+    const hash = std.hash.Wyhash.hash(0, std.mem.sliceAsBytes(&id));
+    const name = std.fmt.bufPrintSentinel(
+        &g_own_mime_buf,
+        "application/x-zigui-clip-{x}",
+        .{hash},
+        0,
+    ) catch unreachable; // 25 characters and at most 16 digits
+    g_own_mime = name;
+    return name;
+}
+
+fn is_own_mime(mime: []const u8) bool {
+    return std.mem.eql(u8, mime, g_own_mime orelse return false);
+}
+
+// Whether the clipboard holds our clip, which is then read from the local copy: receive() would
+// route to our send handler, which cannot run while this thread blocks on the pipe. Until the
+// first selection after a write says otherwise, the write is taken to have worked.
+fn holds_own_clip() bool {
+    return g_own_source != null and (g_own_echo_pending or g_selection_own);
 }
 
 fn on_source_cancelled(data: ?*anyopaque, source: ?*wl.wl_proxy) callconv(.c) void {
@@ -2161,10 +2197,7 @@ pub fn text_field_secure() bool {
 
 pub fn pasteboard_read_into(buf: []u8) []const u8 {
     if (buf.len == 0) return "";
-    // Our own selection reads back from the local copy: receive() would route
-    // to our send handler, which cannot run while this thread blocks on the
-    // pipe (one thread owns both ends of that dance).
-    if (g_own_source != null) return g_clip.read(.text, buf);
+    if (holds_own_clip()) return g_clip.read(.text, buf);
     const offer = g_selection_offer orelse return "";
     const mime = mime_string(g_selection_mime) orelse return "";
     var fds: [2]i32 = .{ -1, -1 };
@@ -2187,13 +2220,13 @@ pub fn pasteboard_write_secret(text: []const u8) void {
 }
 
 pub fn pasteboard_has_image() bool {
-    if (g_own_source != null) return g_clip.kind == .png;
+    if (holds_own_clip()) return g_clip.kind == .png;
     return g_selection_offer != null and g_selection_has_png;
 }
 
 pub fn pasteboard_read_image(buf: []u8) []const u8 {
     std.debug.assert(buf.len > 0);
-    if (g_own_source != null) return g_clip.read(.png, buf);
+    if (holds_own_clip()) return g_clip.read(.png, buf);
     if (!pasteboard_has_image()) return "";
     var fds: [2]i32 = .{ -1, -1 };
     if (pipe2(&fds, O_CLOEXEC) != 0) return "";
@@ -2229,6 +2262,7 @@ fn own_selection(kind: clip_transfer.Kind, bytes: []const u8, secret: bool) bool
         wl.data_source_offer(source, MIME_PLAIN);
     }
     if (secret) wl.data_source_offer(source, shell_types.PASSWORD_HINT_MIME);
+    wl.data_source_offer(source, own_mime());
     wl.data_device_set_selection(device, source, g_input_serial);
     if (g_own_source) |old| wl.data_source_destroy(old);
     g_own_source = source;
@@ -2319,4 +2353,74 @@ test "the app id reaches the protocol NUL-terminated, cut to the cap, never empt
     try std.testing.expectEqualStrings("zigui", std.mem.span(app_id_z("", &buf)));
     const long: [types.MAX_APP_ID + 10]u8 = @splat('x');
     try std.testing.expectEqual(types.MAX_APP_ID, std.mem.span(app_id_z(&long, &buf)).len);
+}
+
+test "a press of any button gives the serial a copy needs, a release or a hover does not" {
+    var proxy: u8 = 0;
+    const pointer: *wl.wl_proxy = @ptrCast(@alignCast(&proxy));
+    const before = .{ g_input_serial, g_pointer_focus, g_enter_serial };
+    defer g_enter_serial = before[2];
+    defer g_input_serial = before[0];
+    defer g_pointer_focus = before[1];
+    g_pointer_focus = null;
+    for ([_]u32{ BTN_LEFT, BTN_RIGHT, BTN_MIDDLE }, 7..) |button, serial| {
+        on_pointer_button(null, pointer, @intCast(serial), 0, button, 1);
+        try std.testing.expectEqual(@as(u32, @intCast(serial)), g_input_serial);
+        on_pointer_button(null, pointer, 99, 0, button, 0);
+        on_pointer_enter(null, pointer, 99, null, 0, 0);
+        try std.testing.expectEqual(@as(u32, @intCast(serial)), g_input_serial);
+    }
+    g_grabbed = true;
+    defer g_grabbed = false;
+    on_pointer_button(null, pointer, 20, 0, BTN_LEFT, 1);
+    try std.testing.expectEqual(@as(u32, 20), g_input_serial);
+}
+
+test "the clip is read from the local copy only while the selection is ours" {
+    var proxies: [3]u64 = @splat(0);
+    const device: *wl.wl_proxy = @ptrCast(&proxies[0]);
+    const offer: *wl.wl_proxy = @ptrCast(&proxies[1]);
+    defer {
+        g_own_source = null;
+        g_selection_offer = null;
+        g_pending_offer = null;
+        g_selection_own = false;
+        g_selection_has_png = false;
+        g_own_echo_pending = false;
+    }
+    const Select = struct {
+        fn from(dev: *wl.wl_proxy, off: *wl.wl_proxy, mimes: []const [:0]const u8) void {
+            g_selection_offer = null; // no proxy to destroy in a test
+            g_pending_offer = off;
+            g_pending_mime = .none;
+            g_pending_has_png = false;
+            g_pending_own = false;
+            for (mimes) |mime| on_offer_mime(null, off, mime);
+            on_data_selection(null, dev, off);
+        }
+    };
+    _ = clipboard_changed_external();
+    g_own_source = @ptrCast(&proxies[2]);
+    g_own_echo_pending = true;
+    try std.testing.expect(holds_own_clip()); // written, nothing heard yet
+    g_clip.kind = .text;
+    defer g_clip.kind = .none;
+    try std.testing.expect(offers(MIME_UTF8_PLAIN));
+    try std.testing.expect(!offers(own_mime())); // a name, with no content behind it
+    // Another app's selection from before the write, then the write itself.
+    Select.from(device, offer, &.{MIME_IMAGE_PNG});
+    try std.testing.expect(!holds_own_clip());
+    try std.testing.expect(pasteboard_has_image());
+    try std.testing.expect(clipboard_changed_external());
+    Select.from(device, offer, &.{ MIME_UTF8_PLAIN, own_mime() });
+    try std.testing.expect(holds_own_clip());
+    try std.testing.expect(!clipboard_changed_external());
+    // It comes again when the window takes the keyboard, and is still no change.
+    Select.from(device, offer, &.{ MIME_UTF8_PLAIN, own_mime() });
+    try std.testing.expect(holds_own_clip());
+    try std.testing.expect(!clipboard_changed_external());
+    // Another app copies and no cancel ever came, as after a refused write.
+    Select.from(device, offer, &.{MIME_IMAGE_PNG});
+    try std.testing.expect(!holds_own_clip());
+    try std.testing.expect(clipboard_changed_external());
 }
