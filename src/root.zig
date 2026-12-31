@@ -1756,6 +1756,7 @@ test {
     _ = @import("platform/windows/wide_char.zig");
     _ = @import("platform/windows/field_key.zig");
     _ = @import("text_words.zig");
+    _ = @import("utf8_char.zig");
     _ = @import("field_reach.zig");
     _ = @import("ios_resource.zig");
     // The Linux field is plain logic over its own buffer, so its tests run on any host.

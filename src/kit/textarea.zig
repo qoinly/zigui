@@ -12,6 +12,7 @@ const custom_paint = @import("../window/paint.zig");
 const custom_shell = @import("../custom_shell.zig");
 const semantics = @import("../semantics.zig");
 const tr = @import("theme_resolve.zig");
+const columns = @import("columns.zig");
 const fling = @import("../fling.zig");
 
 pub const RenderBuilder = builder.RenderBuilder;
@@ -38,7 +39,7 @@ pub const FontWeight = text_system.FontWeight;
 const INDEX_MIN_CAP: usize = 64;
 const SHRINK_FACTOR: usize = 4;
 const MAX_FOLD_DEPTH: usize = 64; // bracket nesting the fold scanner tracks
-const TAB: usize = 4; // tab stop width in columns (caret/layout only)
+const TAB = columns.TAB;
 const CARET_W: f32 = 1.5;
 const BLINK_PERIOD_S: f64 = 1.0; // caret blink: 0.5s on / 0.5s off
 const PASTE_CAP: usize = 4096; // bounded paste scratch; a longer clipboard is UTF-8-trimmed to fit
@@ -232,8 +233,8 @@ pub const TextAreaState = struct {
     vis_collapse_seq: u64 = std.math.maxInt(u64), // collapse_seq the current vis index reflects
     folding_on: bool = false, // stashed from opts each render so edit-path re-indexing folds too
 
-    char_w: f32 = 0, // mono advance, cached per font size
-    char_w_size: f32 = 0,
+    char_w: f32 = 0, // mono advance
+    ascent: f32 = 0, // from the top of a row to its baseline, measured with it
 
     // Geometry stashed at the end of render, read by the click handler next
     // frame: render writes, the event thunk reads.
@@ -457,18 +458,25 @@ fn is_cont(b: u8) bool {
     return (b & 0xC0) == 0x80; // 0b10xxxxxx UTF-8 continuation byte
 }
 
-fn next_boundary(bytes: []const u8, i: usize) usize {
-    if (i >= bytes.len) return bytes.len;
-    var j = i + 1;
-    while (j < bytes.len and is_cont(bytes[j])) j += 1; // bounded: <= 4 steps
-    return j;
+// The caret and the delete keys go over what is drawn as one, an accent or a joined emoji with it.
+fn char_after(bytes: []const u8, at: usize) usize {
+    return if (at >= bytes.len) bytes.len else columns.step(bytes, .{ .at = at }).at;
 }
 
-fn prev_boundary(bytes: []const u8, i: usize) usize {
-    if (i == 0) return 0;
-    var j = i - 1;
-    while (j > 0 and is_cont(bytes[j])) j -= 1; // bounded: <= 4 steps
-    return j;
+fn char_before(st: *const TextAreaState, at: usize) usize {
+    std.debug.assert(at <= st.buf.len);
+    if (at == 0) return 0;
+    if (st.buf.bytes[at - 1] < 0x80) return at - 1;
+    // What a character joins depends on those before it, so this walks from the line's start.
+    var from: usize = line_start(st, row_of_offset(st, at));
+    const text = st.buf.bytes[0..at];
+    while (true) {
+        std.debug.assert(from < at);
+        const plain = columns.plain_len(text[from..]);
+        const next = if (plain > 0) from + plain else char_after(text, from);
+        if (next == at) return from;
+        from = next;
+    }
 }
 
 // The active selection as a half-open byte range, or null. A zero-width anchor
@@ -635,46 +643,33 @@ fn line_end(st: *const TextAreaState, r: usize) usize {
     return st.buf.len;
 }
 
-// Advance a display column over `bytes` (codepoint = +1; tab snaps to the next
-// multiple of TAB). Absolute column in, so tab stops stay correct mid-line.
-fn advance_col(start_col: usize, bytes: []const u8) usize {
-    var col = start_col;
-    var i: usize = 0;
-    while (i < bytes.len) {
-        if (bytes[i] == '\t') {
-            col = (col / TAB + 1) * TAB;
-            i += 1;
-        } else {
-            i = next_boundary(bytes, i);
-            col += 1;
-        }
-    }
-    return col;
-}
-
 // Where to cut [start, le) so it fits cols_max display columns: the byte after
 // the last space inside the fit (word wrap), else the overflow point itself (a
 // word longer than the line hard-breaks). Always consumes >= 1 char before it
 // can break, so the segment strictly advances; bounded by the line length.
 fn wrap_point(st: *const TextAreaState, start: usize, le: usize, cols_max: usize) usize {
-    const bytes = st.buf.slice();
-    var i = start;
-    var col: usize = 0;
+    std.debug.assert(cols_max > 0);
+    const text = st.buf.bytes[0..le];
+    var p: columns.Place = .{ .at = start };
     var last_break = start;
-    var saw_break = false;
-    while (i < le) {
-        const is_tab = bytes[i] == '\t';
-        const ni = if (is_tab) i + 1 else next_boundary(bytes, i);
-        const ncol = if (is_tab) (col / TAB + 1) * TAB else col + 1;
-        if (ncol > cols_max and i > start) {
-            return if (saw_break and last_break > start) last_break else i;
+    while (p.at < le) {
+        const room = cols_max -| p.col;
+        // Plain text is taken whole; four bytes past the room, for a mark on the last character.
+        const plain = @min(room, columns.plain_len(text[p.at..@min(le, p.at + room + 4)]));
+        if (plain > 0) {
+            const end = p.at + plain;
+            if (end == le) break;
+            const space = std.mem.lastIndexOfScalar(u8, text[p.at..end], ' ');
+            if (space) |i| last_break = p.at + i + 1;
+            p = .{ .at = end, .col = p.col + plain };
+            continue;
         }
-        col = ncol;
-        if (bytes[i] == ' ') {
-            last_break = ni;
-            saw_break = true;
+        const next = columns.step(text, p);
+        if (next.col > cols_max and p.at > start) {
+            return if (last_break > start) last_break else p.at;
         }
-        i = ni;
+        if (text[p.at] == ' ') last_break = next.at;
+        p = next;
     }
     return le;
 }
@@ -1047,26 +1042,29 @@ fn chunk_of(text: []const u8, max: usize) []const u8 {
 }
 
 fn vis_col_of(st: *const TextAreaState, row: usize, off: usize) usize {
-    return advance_col(0, st.buf.bytes[vis_start(st, row)..off]);
+    return columns.width(st.buf.bytes[vis_start(st, row)..off]);
 }
 
-// First byte offset in visual row whose display column reaches `target` (or its
-// visible end). Columns reset to 0 at each visual row's start.
-fn byte_offset_at_vis_col(st: *const TextAreaState, row: usize, target: usize) usize {
-    const bytes = st.buf.slice();
-    const le = vis_line_end(st, row);
-    var i: usize = vis_start(st, row);
-    var col: usize = 0;
-    while (i < le and col < target) {
-        if (bytes[i] == '\t') {
-            col = (col / TAB + 1) * TAB;
-            i += 1;
-        } else {
-            i = next_boundary(bytes, i);
-            col += 1;
-        }
+// The byte offset `cols` columns into visual row `row`: the start of the character there, or, past
+// `share` of its width, the next one. Columns reset to 0 at each visual row's start.
+fn byte_offset_at_cols(st: *const TextAreaState, row: usize, cols: f32, share: f32) usize {
+    std.debug.assert(share > 0 and share <= 1);
+    const text = st.buf.bytes[0..vis_line_end(st, row)];
+    var p: columns.Place = .{ .at = vis_start(st, row) };
+    while (p.at < text.len) {
+        const next = columns.step(text, p);
+        const from: f32 = @floatFromInt(p.col);
+        const to: f32 = @floatFromInt(next.col);
+        if (cols < from + (to - from) * share) break;
+        p = next;
     }
-    return i;
+    return p.at;
+}
+
+// The caret place nearest to a pointer `rel_x` points into visual row `row`.
+fn caret_place_at(st: *const TextAreaState, row: usize, rel_x: f32) usize {
+    const cols = if (rel_x <= 0 or st.char_w <= 0) 0 else rel_x / st.char_w;
+    return byte_offset_at_cols(st, row, cols, 0.5);
 }
 
 // Sticky column for up/down, in visual-row coordinates.
@@ -1124,7 +1122,7 @@ fn click_thunk(ctx: ?*anyopaque, px: f32, py: f32) void {
     const rel_x = px - st.last_text_x - @as(f32, @floatFromInt(row_indent_cols(st, row))) * st.char_w;
     const col: usize =
         if (rel_x <= 0 or st.char_w <= 0) 0 else @intFromFloat(rel_x / st.char_w + 0.5);
-    const off = byte_offset_at_vis_col(st, row, col);
+    const off = caret_place_at(st, row, rel_x);
 
     if (!st.dragging) {
         st.dragging = true;
@@ -1197,11 +1195,9 @@ fn click_thunk(ctx: ?*anyopaque, px: f32, py: f32) void {
 // The byte of the char under a pointer `rel_x` into visual row `row`. Past the end of a row it
 // is the row's last char, not the next row's first.
 fn char_under(st: *const TextAreaState, row: usize, rel_x: f32) usize {
-    const col: usize = if (rel_x <= 0 or st.char_w <= 0) 0 else @intFromFloat(rel_x / st.char_w);
-    const hit = byte_offset_at_vis_col(st, row, col);
-    if (hit == vis_line_end(st, row) and hit > vis_start(st, row)) {
-        return prev_boundary(st.buf.slice(), hit);
-    }
+    const cols = if (rel_x <= 0 or st.char_w <= 0) 0 else rel_x / st.char_w;
+    const hit = byte_offset_at_cols(st, row, cols, 1);
+    if (hit == vis_line_end(st, row) and hit > vis_start(st, row)) return char_before(st, hit);
     return hit;
 }
 
@@ -1597,7 +1593,7 @@ fn move_horiz(st: *TextAreaState, ev: custom_shell.KeyEvent, forward: bool) void
         return;
     };
     extend_begin(st, ev);
-    st.caret = if (forward) next_boundary(bytes, st.caret) else prev_boundary(bytes, st.caret);
+    st.caret = if (forward) char_after(bytes, st.caret) else char_before(st, st.caret);
     refresh_goal(st);
 }
 
@@ -1605,11 +1601,9 @@ fn move_horiz(st: *TextAreaState, ev: custom_shell.KeyEvent, forward: bool) void
 fn move_vert(st: *TextAreaState, ev: custom_shell.KeyEvent, down: bool) void {
     extend_begin(st, ev);
     const row = vis_row_of_offset(st, st.caret);
-    if (down) {
-        if (row + 1 < st.vis_count) st.caret = byte_offset_at_vis_col(st, row + 1, st.goal_col);
-    } else {
-        if (row > 0) st.caret = byte_offset_at_vis_col(st, row - 1, st.goal_col);
-    }
+    if (if (down) row + 1 >= st.vis_count else row == 0) return;
+    const goal: f32 = @floatFromInt(st.goal_col);
+    st.caret = byte_offset_at_cols(st, if (down) row + 1 else row - 1, goal, 0.5);
 }
 
 // Caret to the start (to_end=false) or end of the current visual line.
@@ -1645,7 +1639,7 @@ fn next_word(bytes: []const u8, start: usize) usize {
     var i = start;
     while (i < bytes.len and !is_word(bytes[i])) i += 1; // skip separators
     while (i < bytes.len and is_word(bytes[i])) i += 1; // then the word
-    return i;
+    return if (i == bytes.len) i else char_after(bytes, i - 1); // with a mark on its last letter
 }
 fn prev_word(bytes: []const u8, start: usize) usize {
     var i = start;
@@ -1679,7 +1673,7 @@ fn press_span(
     const hit = std.math.clamp(hit_in, lo, hi);
     if (strings) if (string_around(bytes[lo..hi], hit - lo)) |s| return .{ lo + s[0], lo + s[1] };
     if (hit == hi) return .{ hi, hi };
-    if (!is_word_byte(bytes[hit])) return .{ hit, next_boundary(bytes, hit) };
+    if (!is_word_byte(bytes[hit])) return .{ hit, char_after(bytes, hit) };
     var a = hit;
     var b = hit;
     while (a > lo and is_word_byte(bytes[a - 1])) a -= 1;
@@ -2129,7 +2123,7 @@ fn apply_key(
             if (word) return edit_replace(st, prev_word(bytes, st.caret), st.caret, "", false);
             if (code and st.caret < st.buf.len and is_empty_pair(bytes[st.caret - 1], bytes[st.caret]))
                 return edit_replace(st, st.caret - 1, st.caret + 1, "", false); // drop both of an empty pair
-            return edit_replace(st, prev_boundary(bytes, st.caret), st.caret, "", false);
+            return edit_replace(st, char_before(st, st.caret), st.caret, "", false);
         },
         .delete_fwd => {
             if (read_only) return false;
@@ -2137,7 +2131,7 @@ fn apply_key(
             if (st.caret >= st.buf.len) return false;
             const word = if (is_mac) ev.mods.alt else ev.mods.cmd;
             if (word) return edit_replace(st, st.caret, next_word(bytes, st.caret), "", false); // delete the next word
-            return edit_replace(st, st.caret, next_boundary(bytes, st.caret), "", false);
+            return edit_replace(st, st.caret, char_after(bytes, st.caret), "", false);
         },
         .left => {
             const word = if (is_mac) ev.mods.alt else ev.mods.cmd;
@@ -2218,22 +2212,18 @@ fn digit_count(n: usize) usize {
 // mid-codepoint; snap both so no path splits a UTF-8 sequence.
 fn snap_caret(st: *TextAreaState) void {
     if (st.caret > st.buf.len) st.caret = st.buf.len;
-    if (st.caret < st.buf.len and is_cont(st.buf.bytes[st.caret])) {
-        st.caret = prev_boundary(st.buf.slice(), st.caret);
-    }
+    st.caret = columns.char_start(st.buf.slice(), st.caret);
     if (st.sel_anchor) |an| {
-        var a = @min(an, st.buf.len);
-        if (a < st.buf.len and is_cont(st.buf.bytes[a])) a = prev_boundary(st.buf.slice(), a);
-        st.sel_anchor = a;
+        st.sel_anchor = columns.char_start(st.buf.slice(), @min(an, st.buf.len));
     }
 }
 
 // Caret nav runs on the column-sized visual index, so char_w must exist first.
-fn ensure_char_w(b: *RenderBuilder, st: *TextAreaState, opts: TextAreaOptions) void {
-    if (opts.font_size == st.char_w_size) return;
+fn measure_char_w(b: *RenderBuilder, st: *TextAreaState, opts: TextAreaOptions) void {
     const w_style = mono_style(opts.font_family, opts.font_size, opts.theme.foreground, .normal);
-    st.char_w = label.measure(b, "0", w_style).width;
-    st.char_w_size = opts.font_size;
+    const zero = label.measure(b, "0", w_style);
+    st.char_w = zero.width;
+    st.ascent = zero.ascent;
 }
 
 // Drain the shared key queue (only the focused area consumes). Returns whether
@@ -2529,6 +2519,85 @@ test "an editor under the keyboard shows only the rows above it, less one line" 
     try std.testing.expectEqual(@as(f32, 20), shown_h(100, 600, 20, 90)); // a line at least
 }
 
+// Draws row[from.at..to) with every piece at its own column on the row's baseline, whatever width
+// and height the font gives the one before it, and returns the place after it: past `to` when that
+// is inside a character. The first `plain` bytes of the row are known to be plain text. The row is
+// done at column `last`, see last_col.
+fn draw_text(
+    b: *RenderBuilder,
+    char_w: f32,
+    row: []const u8,
+    plain: usize,
+    from: columns.Place,
+    to: usize,
+    row_x: f32,
+    last: usize,
+    baseline: f32,
+    style: label.Style,
+) RenderError!columns.Place {
+    std.debug.assert(to <= row.len);
+    var p = from;
+    var tried = from.at; // narrow letters up to here are not on the font's grid
+    while (p.at < to) {
+        if (p.col >= last) return .{ .at = row.len, .col = p.col };
+        const x = row_x + @as(f32, @floatFromInt(p.col)) * char_w;
+        var next: columns.Place = if (to <= plain)
+            .{ .at = to, .col = p.col + to - p.at }
+        else
+            columns.piece(row, p, to, last);
+        const wide = next.col - p.col == 2 and columns.step(row, p).at == next.at;
+        if (!wide and next.at < to and p.at >= tried) {
+            // Accented letters are in most mono fonts: they go out with the text around them.
+            const run = columns.narrow_run(row, p, to, last);
+            tried = run.at;
+            if (run.at > next.at) {
+                const grid_w = @as(f32, @floatFromInt(run.col - p.col)) * char_w;
+                const font_w = label.measure(b, row[p.at..run.at], style).width;
+                if (@abs(font_w - grid_w) < 0.05) next = run;
+            }
+        }
+        if (row[p.at] != '\t') {
+            const from_sprites = .{ b.sprites.items.len, b.color_sprites.items.len };
+            const text = row[p.at..next.at];
+            const advance = try label.render_on_baseline(b, x, baseline, text, style);
+            if (wide) center_wide(b, from_sprites, x, char_w * 2, advance);
+        }
+        p = next;
+    }
+    return p;
+}
+
+// Where a row `room` points wide stops being drawn: an unwrapped line can be a megabyte long, and
+// shaping it whole every frame is slow. Eight columns past the edge, for a glyph that leans back
+// over it or a ligature that starts before it. A font that failed to load has no `char_w`.
+fn last_col(room: f32, char_w: f32) usize {
+    const cols = room / char_w;
+    if (!(cols > 0)) return 8; // no room, or not a number
+    return @as(usize, @intFromFloat(@min(cols, 1e6))) + 8;
+}
+
+// Moves a wide character just drawn at `x` to the middle of the `room` its columns have. By its
+// advance, which keeps a bracket or a full stop at its side of it; an emoji by its picture, which
+// can be much narrower than its advance. Whole pixels, so it stays as sharp as it was.
+fn center_wide(b: *RenderBuilder, from: [2]usize, x: f32, room: f32, advance: f32) void {
+    std.debug.assert(from[0] <= b.sprites.items.len);
+    std.debug.assert(b.scale_factor > 0);
+    const letters = b.sprites.items[from[0]..];
+    const pictures = b.color_sprites.items[from[1]..];
+    var left = x;
+    var right = x + advance;
+    if (pictures.len > 0) {
+        const last = pictures[pictures.len - 1];
+        left = pictures[0].position[0];
+        right = last.position[0] + last.size[0];
+    }
+    const off_center = (x + room - right) - (left - x);
+    const shift = @round(off_center / 2 * b.scale_factor) / b.scale_factor;
+    if (shift <= 0) return;
+    for (letters) |*s| s.position[0] += shift;
+    for (pictures) |*s| s.position[0] += shift;
+}
+
 // One visual row's glyphs: fast path (no spans) or coloured segments via the
 // shared forward span cursor; clips the row's sprites to the text band.
 fn draw_row_glyphs(
@@ -2546,12 +2615,19 @@ fn draw_row_glyphs(
     const spans = opts.spans;
     const t0 = b.sprites.items.len;
     const color0 = b.color_sprites.items.len;
+    const row = st.buf.bytes[ls..le];
+    const last = last_col(band[0] + band[2] - row_x, st.char_w);
+    const plain = columns.plain_len(row[0..@min(row.len, last + 4)]);
+    const baseline = yy + st.ascent;
+    const cell_w = st.char_w;
     if (spans.len == 0) {
-        if (le > ls) _ = try label.render(b, row_x, yy, st.buf.bytes[ls..le], base_style);
+        const start: columns.Place = .{};
+        const len = row.len;
+        _ = try draw_text(b, cell_w, row, plain, start, len, row_x, last, baseline, base_style);
     } else {
-        var cursor = ls;
-        var col: usize = 0;
-        while (cursor < le) {
+        var p: columns.Place = .{};
+        while (p.at < row.len) {
+            const cursor = ls + p.at;
             while (span_i.* < spans.len and spans[span_i.*].end <= cursor) span_i.* += 1;
             const in_span = span_i.* < spans.len and spans[span_i.*].start <= cursor;
             const seg_end = if (in_span)
@@ -2566,11 +2642,8 @@ fn draw_row_glyphs(
                 spans[span_i.*].color,
                 spans[span_i.*].weight,
             ) else base_style;
-            const seg = st.buf.bytes[cursor..seg_end];
-            const seg_x = row_x + @as(f32, @floatFromInt(col)) * st.char_w;
-            _ = try label.render(b, seg_x, yy, seg, sty);
-            col = advance_col(col, seg);
-            cursor = seg_end;
+            const to = seg_end - ls;
+            p = try draw_text(b, cell_w, row, plain, p, to, row_x, last, baseline, sty);
         }
     }
     inline for (.{ b.sprites.items[t0..], b.color_sprites.items[color0..] }) |run| {
@@ -2698,12 +2771,14 @@ fn draw_preedit(
     if (text.len == 0) return 0;
     const style = mono_style(opts.font_family, opts.font_size, opts.theme.foreground, .normal);
     const cx, const cy = caret_point(st, g);
-    const w = label.measure(b, text, style).width;
+    const w = @as(f32, @floatFromInt(columns.width(text))) * st.char_w;
     const x = preedit_x(cx, w, band);
     part_row(b.sprites.items[rows[0]..], .{ cy, cy + g.line_h }, cx, x, w);
     part_row(b.color_sprites.items[rows[1]..], .{ cy, cy + g.line_h }, cx, x, w);
     const from = .{ b.sprites.items.len, b.color_sprites.items.len };
-    _ = try label.render(b, x, cy, text, style);
+    const last = last_col(band[0] + band[2] - x, st.char_w);
+    const baseline = cy + st.ascent;
+    _ = try draw_text(b, st.char_w, text, 0, .{}, text.len, x, last, baseline, style);
     const drawn = .{ b.sprites.items[from[0]..], b.color_sprites.items[from[1]..] };
     inline for (drawn) |run| for (run) |*s| {
         s.clip_bounds = tr.clip_intersect(s.clip_bounds, band);
@@ -2875,8 +2950,7 @@ fn offset_at_point(st: *const TextAreaState, g: Geom, px: f32, py: f32) ?usize {
     const row: usize = @intFromFloat(rel_y / g.line_h);
     if (row >= st.vis_count) return null;
     const rel_x = px - g.text_x - @as(f32, @floatFromInt(row_indent_cols(st, row))) * st.char_w;
-    const col: usize = if (rel_x <= 0) 0 else @intFromFloat(rel_x / st.char_w + 0.5);
-    return byte_offset_at_vis_col(st, row, col);
+    return caret_place_at(st, row, rel_x);
 }
 
 // A subtle band over the token the pointer is on (hover_span_fn), so a read-only viewer's click
@@ -3104,7 +3178,7 @@ fn prepare(
     h: f32,
 ) Geom {
     if (st.buf.edit_seq != st.index_seq) rebuild_line_index(st);
-    ensure_char_w(b, st, opts);
+    measure_char_w(b, st, opts);
     const line_h = opts.font_size * opts.line_spacing;
     std.debug.assert(line_h > 0); // row math divides by it (cull, click->row)
     const pad = opts.pad;
@@ -4140,4 +4214,443 @@ test "shift+tab on a lone caret keeps it on its text" {
     try std.testing.expect(code_tab(&st, true));
     try std.testing.expectEqualStrings("  x", st.buf.slice());
     try std.testing.expectEqual(@as(usize, 0), st.caret);
+}
+
+// Hangul, an emoji, a decomposed accent and a tab in one row. Columns: a 0, Hangul 1, b 3, tab 4,
+// emoji 8, the accented e 10, c 11, end 12.
+const MIXED = "a\u{d55c}b\t\u{1F600}e\u{301}c";
+const MIXED_AT = [_]columns.Place{
+    .{ .at = 0, .col = 0 },   .{ .at = 1, .col = 1 },   .{ .at = 4, .col = 3 },
+    .{ .at = 5, .col = 4 },   .{ .at = 6, .col = 8 },   .{ .at = 10, .col = 10 },
+    .{ .at = 13, .col = 11 }, .{ .at = 14, .col = 12 },
+};
+
+fn mixed_area(bytes: []u8) TextAreaState {
+    var st: TextAreaState = .{
+        .buf = .{ .bytes = bytes, .len = 0 },
+        .alloc = std.testing.allocator,
+        .char_w = 10,
+    };
+    _ = st.buf.insert_bytes(0, MIXED);
+    rebuild_line_index(&st);
+    rebuild_vis_index(&st, 0, false);
+    return st;
+}
+
+test "the caret, a press and the arrow keys agree on where each character is" {
+    var bytes: [64]u8 = undefined;
+    var st = mixed_area(&bytes);
+    defer st.deinit();
+    const g: Geom = .{
+        .x = 0,
+        .y = 0,
+        .w = 400,
+        .h = 20,
+        .text_x = 0,
+        .text_y = 0,
+        .line_h = 20,
+        .view_h = 20,
+    };
+    for (MIXED_AT, 0..) |place, i| {
+        const x = @as(f32, @floatFromInt(place.col)) * 10;
+        try std.testing.expectEqual(place.at, st.caret);
+        try std.testing.expectEqual(x, caret_point(&st, g)[0]);
+        try std.testing.expectEqual(place.at, offset_at_point(&st, g, x + 1, 5).?);
+        if (i + 1 == MIXED_AT.len) break;
+        const next = MIXED_AT[i + 1];
+        const mid = (x + @as(f32, @floatFromInt(next.col)) * 10) / 2;
+        try std.testing.expectEqual(place.at, offset_at_point(&st, g, mid - 1, 5).?);
+        try std.testing.expectEqual(next.at, offset_at_point(&st, g, mid + 1, 5).?);
+        try std.testing.expectEqual(place.at, char_under(&st, 0, mid + 1));
+        _ = apply_key(&st, .{ .code = .right }, false, false, .{});
+    }
+    for (0..MIXED_AT.len - 1) |i| {
+        _ = apply_key(&st, .{ .code = .left }, false, false, .{});
+        try std.testing.expectEqual(MIXED_AT[MIXED_AT.len - 2 - i].at, st.caret);
+    }
+}
+
+test "backspace and delete take an accent and a joined emoji with their character" {
+    var bytes: [64]u8 = undefined;
+    var st = mixed_area(&bytes);
+    defer st.deinit();
+    st.caret = 13;
+    try std.testing.expect(apply_key(&st, .{ .code = .backspace }, false, false, .{}));
+    try std.testing.expectEqualStrings("a\u{d55c}b\t\u{1F600}c", st.buf.slice());
+    rebuild_line_index(&st);
+    st.caret = 1;
+    try std.testing.expect(apply_key(&st, .{ .code = .delete_fwd }, false, false, .{}));
+    try std.testing.expectEqualStrings("ab\t\u{1F600}c", st.buf.slice());
+    if (!builtin.os.tag.isDarwin()) return;
+    st.reset(.{ .bytes = &bytes, .len = 0 });
+    _ = st.buf.insert_bytes(0, "x\u{1F468}\u{200D}\u{1F469}\u{1F1EE}\u{1F1E9}");
+    rebuild_line_index(&st);
+    st.caret = st.buf.len;
+    try std.testing.expect(apply_key(&st, .{ .code = .backspace }, false, false, .{}));
+    try std.testing.expectEqual(@as(usize, 12), st.buf.len);
+    rebuild_line_index(&st);
+    try std.testing.expect(apply_key(&st, .{ .code = .backspace }, false, false, .{}));
+    try std.testing.expectEqualStrings("x", st.buf.slice());
+}
+
+test "a word jump and the caret keep off the inside of a character" {
+    try std.testing.expectEqual(@as(usize, 6), next_word("cafe\u{301} x", 0));
+    try std.testing.expectEqual(@as(usize, 8), next_word("cafe\u{301} x", 6));
+    try std.testing.expectEqual(@as(usize, 2), next_word("  ", 0));
+    var bytes: [16]u8 = undefined;
+    var st: TextAreaState = .{
+        .buf = .{ .bytes = &bytes, .len = 0 },
+        .alloc = std.testing.allocator,
+    };
+    defer st.deinit();
+    _ = st.buf.insert_bytes(0, "y\x93\u{d55c}");
+    rebuild_line_index(&st);
+    const stops = [_]usize{ 1, 2, 5 };
+    for (stops) |stop| {
+        _ = apply_key(&st, .{ .code = .right }, false, false, .{});
+        snap_caret(&st);
+        try std.testing.expectEqual(stop, st.caret);
+    }
+    st.caret = 4;
+    snap_caret(&st);
+    try std.testing.expectEqual(@as(usize, 2), st.caret);
+}
+
+test "a row wraps where its columns are full, not its characters" {
+    var bytes: [64]u8 = undefined;
+    var st: TextAreaState = .{
+        .buf = .{ .bytes = &bytes, .len = 0 },
+        .alloc = std.testing.allocator,
+    };
+    defer st.deinit();
+    const cases = .{
+        .{ "\u{65e5}\u{672c}\u{8a9e}", 5, &[_]u32{ 0, 6 } }, // the third would end in column 6
+        .{ "ab \u{65e5}\u{672c}", 6, &[_]u32{ 0, 3 } },
+        .{ "abcd", 4, &[_]u32{0} },
+        .{ "abcde", 4, &[_]u32{ 0, 4 } },
+        .{ "abcde\u{301}f", 5, &[_]u32{ 0, 7 } }, // the accent stays with its letter
+        .{ "ab cd ef", 5, &[_]u32{ 0, 3 } },
+        .{ "ab cdefg", 5, &[_]u32{ 0, 3 } },
+        .{ "a\tb", 4, &[_]u32{ 0, 2 } },
+        .{ "\u{1F600}", 1, &[_]u32{0} }, // wider than the row, it still takes one
+    };
+    inline for (cases) |case| {
+        st.reset(.{ .bytes = &bytes, .len = 0 });
+        _ = st.buf.insert_bytes(0, case[0]);
+        rebuild_line_index(&st);
+        rebuild_vis_index(&st, case[1], false);
+        try std.testing.expectEqualSlices(u32, case[2], st.vis_starts[0..st.vis_count]);
+    }
+}
+
+test "rows start at whole characters and keep to their columns, broken bytes too" {
+    const parts = [_][]const u8{
+        "a", "bc ", "\t", "\xff", "\x93", "\xe4\xb8", "\u{301}", "\u{d55c}", "\u{1F600}", "\u{e9}",
+    };
+    var bytes: [128]u8 = undefined;
+    var st: TextAreaState = .{
+        .buf = .{ .bytes = &bytes, .len = 0 },
+        .alloc = std.testing.allocator,
+    };
+    defer st.deinit();
+    var random_state = std.Random.DefaultPrng.init(3);
+    const random = random_state.random();
+    for (0..2000) |_| {
+        st.reset(.{ .bytes = &bytes, .len = 0 });
+        for (0..30) |_| {
+            _ = st.buf.insert_bytes(st.buf.len, parts[random.uintLessThan(usize, parts.len)]);
+        }
+        rebuild_line_index(&st);
+        const cols = random.intRangeAtMost(usize, 1, 12);
+        rebuild_vis_index(&st, cols, false);
+        var p: columns.Place = .{};
+        for (0..st.vis_count) |row| {
+            try std.testing.expectEqual(vis_start(&st, row), p.at);
+            const end = vis_line_end(&st, row);
+            p.col = 0;
+            const first = columns.step(st.buf.slice(), p);
+            while (p.at < end) p = columns.step(st.buf.slice(), p);
+            try std.testing.expect(p.col <= cols or p.at == first.at);
+        }
+    }
+}
+
+// Draws with the system's own fonts, into lists a test reads.
+const TestDraw = struct {
+    prims: std.ArrayListUnmanaged(primitives.Primitive) = .empty,
+    sprites: std.ArrayListUnmanaged(primitives.MonochromeSprite) = .empty,
+    color_sprites: std.ArrayListUnmanaged(primitives.PolychromeSprite) = .empty,
+    text: text_system.TextSystem,
+    color_atlas: text_system.ColorAtlas,
+    b: RenderBuilder,
+
+    extern "c" fn MTLCreateSystemDefaultDevice() ?*anyopaque;
+
+    fn init(self: *TestDraw) !void {
+        if (!is_mac) return error.SkipZigTest;
+        const gpa = std.testing.allocator;
+        const device = MTLCreateSystemDefaultDevice() orelse return error.SkipZigTest;
+        self.* = .{ .text = .init(gpa, device), .color_atlas = .init(gpa, device), .b = undefined };
+        self.b = .{
+            .prims = &self.prims,
+            .sprites = &self.sprites,
+            .color_sprites = &self.color_sprites,
+            .color_atlas = &self.color_atlas,
+            .text_system = &self.text,
+            .allocator = gpa,
+            .scale_factor = 2,
+        };
+    }
+
+    fn deinit(self: *TestDraw) void {
+        self.prims.deinit(self.b.allocator);
+        self.sprites.deinit(self.b.allocator);
+        self.color_sprites.deinit(self.b.allocator);
+        self.color_atlas.deinit();
+        self.text.deinit();
+    }
+
+    // Where the last glyph of `text` is (left, top, width, height) when an ASCII letter comes
+    // before it in the same label, the letter's column ending at `x`.
+    fn after_letter(self: *TestDraw, x: f32, y: f32, text: []const u8, style: label.Style) ![4]f32 {
+        const from = .{ self.sprites.items.len, self.color_sprites.items.len };
+        var buf: [32]u8 = undefined;
+        const joined = try std.fmt.bufPrint(&buf, "a{s}", .{text});
+        const letter_w = label.measure(&self.b, "a", style).width;
+        _ = try label.render(&self.b, x - letter_w, y, joined, style);
+        defer self.sprites.shrinkRetainingCapacity(from[0]);
+        defer self.color_sprites.shrinkRetainingCapacity(from[1]);
+        const pictures = self.color_sprites.items;
+        if (pictures.len > from[1]) return place_of(pictures[pictures.len - 1]);
+        return place_of(self.sprites.items[self.sprites.items.len - 1]);
+    }
+
+    fn place_of(s: anytype) [4]f32 {
+        return .{ s.position[0], s.position[1], s.size[0], s.size[1] };
+    }
+};
+
+test "a wide character on its own is on the row's baseline, in the middle of its columns" {
+    var draw: TestDraw = undefined;
+    try draw.init();
+    defer draw.deinit();
+    for ([_]f32{ 1, 2 }) |scale| for ([_]f32{ 12, 13, 16 }) |size| {
+        draw.b.scale_factor = scale;
+        const style = mono_style("SF Mono", size, Rgba.from_u8(0, 0, 0, 255), .normal);
+        const zero = label.measure(&draw.b, "0", style);
+        for ([_][]const u8{ "\u{d55c}", "\u{ae00}", "\u{8a9e}", "\u{1F600}" }) |text| {
+            draw.b.clear_frame();
+            const y = 20;
+            const end = try draw_text(
+                &draw.b,
+                zero.width,
+                text,
+                0,
+                .{},
+                text.len,
+                40,
+                99,
+                y + zero.ascent,
+                style,
+            );
+            try std.testing.expectEqual(@as(usize, 2), end.col);
+            const got = if (draw.color_sprites.items.len > 0)
+                TestDraw.place_of(draw.color_sprites.items[0])
+            else
+                TestDraw.place_of(draw.sprites.items[0]);
+            const want = try draw.after_letter(40, y, text, style);
+            try std.testing.expectApproxEqAbs(want[1] + want[3], got[1] + got[3], 0.01);
+            const left = got[0] - 40;
+            const right = 40 + zero.width * 2 - got[0] - got[2];
+            if (right < 0) continue; // the emoji picture for this size is wider than two columns
+            try std.testing.expectApproxEqAbs(left, right, 1);
+            const moved = (got[0] - want[0]) * scale;
+            if (scale == 2) try std.testing.expectApproxEqAbs(@round(moved), moved, 0.01);
+        }
+    };
+}
+
+test "words read right to left are drawn as one label draws them, and not moved" {
+    var draw: TestDraw = undefined;
+    try draw.init();
+    defer draw.deinit();
+    const style = mono_style("SF Mono", 13, Rgba.from_u8(0, 0, 0, 255), .normal);
+    const zero = label.measure(&draw.b, "0", style);
+    const rows = [_][]const u8{
+        "\u{5e9}\u{5dc}\u{5d5}\u{5dd}, \u{5e2}\u{5d5}\u{5dc}\u{5dd}",
+        "\u{5e9}\u{5dc} 12 \u{5e2}\u{5dd}",
+        "\u{645}\u{631}. \u{633}\u{644}",
+        "\u{644}\u{627}", // two narrow letters drawn as one, not a wide character
+    };
+    for (rows) |row| {
+        draw.b.clear_frame();
+        _ = try draw_text(&draw.b, zero.width, row, 0, .{}, row.len, 40, 99, 30, style);
+        const drawn = draw.sprites.items.len;
+        _ = try label.render_on_baseline(&draw.b, 40, 30, row, style);
+        const sprites = draw.sprites.items;
+        try std.testing.expectEqual(drawn * 2, sprites.len);
+        for (sprites[0..drawn], sprites[drawn..]) |got, want| {
+            try std.testing.expectEqual(want.position, got.position);
+        }
+    }
+}
+
+test "narrow letters go out in one piece only where the font keeps them on the grid" {
+    var draw: TestDraw = undefined;
+    try draw.init();
+    defer draw.deinit();
+    const style = mono_style("SF Mono", 13, Rgba.from_u8(0, 0, 0, 255), .normal);
+    const zero = label.measure(&draw.b, "0", style);
+    const cases = .{
+        .{ "caf\u{e9} \u{e0} la x", @as(u32, 1) }, // all of it in the mono font
+        .{ "x\u{263a}\u{e9}\u{263a}\u{263a}x", @as(u32, 7) }, // its smiley is under a column wide
+    };
+    inline for (cases) |case| {
+        const row = case[0];
+        draw.b.clear_frame();
+        const lines = draw.text.shape_cache.count();
+        _ = try draw_text(&draw.b, zero.width, row, 0, .{}, row.len, 40, 99, 30, style);
+        try std.testing.expect(draw.text.shape_cache.count() - lines <= case[1]);
+        const last = draw.sprites.items[draw.sprites.items.len - 1].position[0];
+        draw.b.clear_frame();
+        const x = 40 + @as(f32, @floatFromInt(columns.width(row) - 1)) * zero.width;
+        _ = try label.render_on_baseline(&draw.b, x, 30, "x", style);
+        try std.testing.expectApproxEqAbs(draw.sprites.items[0].position[0], last, 0.05);
+    }
+}
+
+test "a long row is shaped only as far as it shows, and what shows stays where it was" {
+    try std.testing.expectEqual(@as(usize, 18), last_col(100, 10));
+    try std.testing.expectEqual(@as(usize, 8), last_col(-5, 10));
+    try std.testing.expectEqual(@as(usize, 8), last_col(0, 0));
+    try std.testing.expect(last_col(100, 0) > 1000);
+    var draw: TestDraw = undefined;
+    try draw.init();
+    defer draw.deinit();
+    const style = mono_style("SF Mono", 13, Rgba.from_u8(0, 0, 0, 255), .normal);
+    const zero = label.measure(&draw.b, "0", style);
+    const parts = [_][]const u8{
+        "plain => text != ",   "caf\u{e9} \u{e0} la ",
+        "x\u{263a}y\u{263a} ", "ae\u{301}\u{d55c}o\u{302} ",
+    };
+    var bytes: [40 * 1024]u8 = undefined;
+    for (parts) |part| for (0..part.len) |shift| {
+        var len: usize = shift; // moves the edge over every place in the part
+        @memset(bytes[0..len], 'z');
+        while (len + part.len <= bytes.len) : (len += part.len) {
+            @memcpy(bytes[len..][0..part.len], part);
+        }
+        const row = bytes[0..len];
+        const short = row[0..columns.char_start(row, 400)];
+        const cell = zero.width;
+        const edge = 40 + 60 * cell;
+        const last = last_col(edge - 40, cell);
+        draw.b.clear_frame();
+        const plain = columns.plain_len(row[0 .. last + 4]);
+        const cached = draw.text.shape_bytes;
+        _ = try draw_text(&draw.b, cell, row, plain, .{}, row.len, 40, last, 30, style);
+        try std.testing.expect(draw.text.shape_bytes - cached < 64 * 1024);
+        const drawn = draw.sprites.items.len;
+        _ = try draw_text(&draw.b, cell, short, 0, .{}, short.len, 40, 9999, 30, style);
+        const sprites = draw.sprites.items;
+        for (sprites[drawn..], 0..) |want, i| {
+            if (want.position[0] >= edge) break;
+            try std.testing.expect(i < drawn);
+            try std.testing.expectApproxEqAbs(want.position[0], sprites[i].position[0], 0.05);
+            try std.testing.expectEqual(want.uv_origin, sprites[i].uv_origin);
+        }
+    };
+}
+
+test "a long unwrapped row is shaped as far as it shows, with and without spans" {
+    var draw: TestDraw = undefined;
+    try draw.init();
+    defer draw.deinit();
+    var bytes: [40 * 1024]u8 = @splat('x');
+    var st: TextAreaState = .{
+        .buf = .{ .bytes = &bytes, .len = bytes.len },
+        .alloc = std.testing.allocator,
+    };
+    defer st.deinit();
+    const theme = Theme.default_dark();
+    var paint: custom_paint.PaintContext = undefined;
+    const spans = [_]TextSpan{.{ .start = 5, .end = 30 * 1024, .color = theme.ring }};
+    var opts: TextAreaOptions = .{ .state = &st, .theme = &theme, .paint = &paint, .wrap = false };
+    const g = prepare(&draw.b, &st, opts, 0, 0, 400, 60);
+    for ([_][]const TextSpan{ &.{}, &spans }) |with| {
+        opts.spans = with;
+        draw.b.clear_frame();
+        try draw_rows(&draw.b, &st, opts, g, 0, 1, .{ 0, 0, 400, 60 });
+        try std.testing.expect(draw.text.shape_bytes < 64 * 1024);
+        const last = draw.sprites.items[draw.sprites.items.len - 1];
+        try std.testing.expect(last.position[0] >= 400 and last.position[0] < 500);
+    }
+    opts.font_family = "Monaco"; // the same size, another width
+    _ = prepare(&draw.b, &st, opts, 0, 0, 400, 60);
+    const style = mono_style("Monaco", opts.font_size, theme.foreground, .normal);
+    try std.testing.expectEqual(label.measure(&draw.b, "0", style).width, st.char_w);
+}
+
+test "every character is drawn, selected and composed at its own column" {
+    const ime = @import("../ime.zig");
+    var draw: TestDraw = undefined;
+    try draw.init();
+    defer draw.deinit();
+    var bytes: [64]u8 = undefined;
+    var st = mixed_area(&bytes);
+    defer st.deinit();
+    const theme = Theme.default_dark();
+    var paint: custom_paint.PaintContext = undefined;
+    paint.block_keys = false;
+    const spans = [_]TextSpan{.{ .start = 4, .end = 11, .color = theme.ring }}; // ends inside the e
+    var opts: TextAreaOptions = .{ .state = &st, .theme = &theme, .paint = &paint };
+    const g = prepare(&draw.b, &st, opts, 0, 0, 400, 60);
+    const band: [4]f32 = .{ 0, 0, 400, 60 };
+    st.sel_anchor = 1; // from the Hangul to after the emoji
+    st.caret = 10;
+
+    for ([_][]const TextSpan{ &.{}, &spans }) |with| {
+        opts.spans = with;
+        draw.b.clear_frame();
+        try draw_rows(&draw.b, &st, opts, g, 0, 1, band);
+        const box = draw.prims.items[0].quad.bounds;
+        try std.testing.expectApproxEqAbs(g.text_x + st.char_w, box[0], 0.01);
+        try std.testing.expectApproxEqAbs(st.char_w * 9, box[2], 0.01);
+        // The same characters one by one, each at its column on the baseline of an ASCII letter.
+        const style = mono_style(opts.font_family, opts.font_size, theme.foreground, .normal);
+        var letters: usize = 0;
+        for (MIXED_AT[0 .. MIXED_AT.len - 1], MIXED_AT[1..]) |from, to| {
+            const text = MIXED[from.at..to.at];
+            if (text[0] == '\t') continue;
+            const x = g.text_x + @as(f32, @floatFromInt(from.col)) * st.char_w;
+            const want = try draw.after_letter(x, g.text_y, text, style);
+            const emoji = text.len == 4;
+            const got = if (emoji)
+                TestDraw.place_of(draw.color_sprites.items[0])
+            else
+                TestDraw.place_of(draw.sprites.items[letters]);
+            if (!emoji) letters += 1;
+            try std.testing.expectApproxEqAbs(want[1], got[1], 0.01);
+            const slack: f32 = if (to.col - from.col == 2) st.char_w else 0.01;
+            try std.testing.expect(got[0] >= want[0] - 0.01 and got[0] <= want[0] + slack);
+        }
+        try std.testing.expectEqual(letters, draw.sprites.items.len);
+        try std.testing.expectEqual(@as(usize, 1), draw.color_sprites.items.len);
+    }
+
+    st.focused = true;
+    ime.publish(.{ .id = @intFromPtr(&st), .rect = .{ 0, 0, 1, 16 } });
+    _ = ime.end_frame(1, true);
+    defer ime.release(1);
+    ime.set_preedit("\u{ac00}\u{b098}");
+    draw.b.clear_frame();
+    const composed = try draw_preedit(&draw.b, &st, opts, g, band, .{ 0, 0 });
+    try std.testing.expectApproxEqAbs(st.char_w * 4, composed, 0.01);
+    const s = draw.sprites.items;
+    const apart = s[s.len - 1].position[0] - s[0].position[0];
+    try std.testing.expectApproxEqAbs(st.char_w * 2, apart, 1);
+    const x = g.text_x + 10 * st.char_w;
+    const style = mono_style(opts.font_family, opts.font_size, theme.foreground, .normal);
+    const want = try draw.after_letter(x, g.text_y, "\u{b098}", style);
+    try std.testing.expectApproxEqAbs(want[1], s[s.len - 1].position[1], 0.01);
 }

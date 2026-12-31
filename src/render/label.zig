@@ -29,12 +29,35 @@ pub fn render(
     style: Style,
 ) RenderError!f32 {
     if (text.len == 0) return 0;
-    const fid = font_of(b, style);
-    const line = b.text_system.shape_text(text, style.font_size, fid);
+    const line = b.text_system.shape_text(text, style.font_size, font_of(b, style));
+    return draw_line(b, x, y + line.ascent, line, style);
+}
+
+// For a piece of a longer row: text in a fallback font alone has that font's ascent, so `render`
+// would not put it on the row's baseline.
+pub fn render_on_baseline(
+    b: *RenderBuilder,
+    x: f32,
+    baseline: f32,
+    text: []const u8,
+    style: Style,
+) RenderError!f32 {
+    if (text.len == 0) return 0;
+    const line = b.text_system.shape_text(text, style.font_size, font_of(b, style));
+    return draw_line(b, x, baseline, line, style);
+}
+
+fn draw_line(
+    b: *RenderBuilder,
+    x: f32,
+    baseline: f32,
+    line: text_system.ShapedLine,
+    style: Style,
+) RenderError!f32 {
     try b.text_system.sprites_for_line(
         line,
         x,
-        y + line.ascent,
+        baseline,
         style.color,
         b.scale_factor,
         b.sprites,
